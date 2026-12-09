@@ -13,10 +13,12 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
@@ -41,11 +43,16 @@ use function array_keys;
 use function array_map;
 use function function_exists;
 use function gc_collect_cycles;
+use function is_int;
 use function mb_substr;
 use function print_r;
 use function serialize;
+use function str_repeat;
 use function stripos;
 use function unserialize;
+
+use const PHP_INT_MAX;
+use const PHP_INT_MIN;
 
 final class TypeParseTest extends TestCase
 {
@@ -312,6 +319,13 @@ final class TypeParseTest extends TestCase
         $this->assertSame('B<covariant int|string>', (string) Type::parseString('B<covariant int|string>'));
     }
 
+    public function testGenericWithInlineInvariantIsThePlainArgument(): void
+    {
+        $this->assertSame('B<int|string>', (string) Type::parseString('B<invariant int|string>'));
+        $this->assertSame('B<int, covariant string>', (string) Type::parseString('B<invariant int, covariant string>'));
+        $this->assertSame('list<int>', (string) Type::parseString('list<invariant int>'));
+    }
+
     public function testInlineVarianceIsPartOfTheType(): void
     {
         $covariant = Type::parseString('B<covariant int>');
@@ -324,6 +338,52 @@ final class TypeParseTest extends TestCase
     public function testIntersection(): void
     {
         $this->assertSame('I1&I2&I3', (string) Type::parseString('I1&I2&I3'));
+    }
+
+    public function testParenthesizedIntersectionAsFirstOperand(): void
+    {
+        $this->assertSame('A&B&C', (string) Type::parseString('(A&B)&C'));
+        $this->assertSame('A&B&C', (string) Type::parseString('A&(B&C)'));
+        $this->assertSame('A&B&C&D', (string) Type::parseString('(A&B)&(C&D)'));
+        $this->assertSame('A&B&C&D', (string) Type::parseString('((A&B)&C)&D'));
+        $this->assertSame('A&B&C&D', (string) Type::parseString('(A&B)&C&D'));
+        $this->assertSame('A&B&C&D', (string) Type::parseString('A&B&(C&D)'));
+    }
+
+    public function testParenthesizedIntersectionWithUnion(): void
+    {
+        $this->assertSame('A&B&C|D', (string) Type::parseString('(A&B)&C|D'));
+        $this->assertSame('A&B&C|D', (string) Type::parseString('D|(A&B)&C'));
+        $this->assertSame('A&B&C|A&B&D', (string) Type::parseString('(A&B)&(C|D)'));
+        $this->assertSame('A&B&D|C&D', (string) Type::parseString('((A&B)|C)&D'));
+        $this->assertSame('A|B|C', (string) Type::parseString('(A|B)|C'));
+    }
+
+    public function testParenthesizedIntersectionInGenericAndCallable(): void
+    {
+        $this->assertSame('list<A&B&C>', (string) Type::parseString('list<(A&B)&C>'));
+        $this->assertSame('callable[impure](A&B&C):void', (string) Type::parseString('callable((A&B)&C): void'));
+    }
+
+    public function testParenthesizedIntersectionWithTemplate(): void
+    {
+        $this->assertSame(
+            '(T:fn-foo as mixed)&A&B',
+            (string) Type::parseString('(T&A)&B', null, ['T' => ['fn-foo' => Type::getMixed()]]),
+        );
+    }
+
+    public function testParenthesizedIntersectionWithIterableAndCallable(): void
+    {
+        $this->assertSame('A&B&iterable<mixed, int>', (string) Type::parseString('(A&B)&iterable<int>'));
+        $this->assertSame('A&B&(callable-object():void)', (string) Type::parseString('(A&B)&callable(): void'));
+    }
+
+    public function testParenthesizedIntersectionWithArrayStaysInvalid(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Intersection types must be all objects');
+        Type::parseString('(A&B)&C[]');
     }
 
     public function testIntersectionOrNull(): void
@@ -1081,6 +1141,56 @@ final class TypeParseTest extends TestCase
         $this->assertSame('object{a:int, $b:string}', (string) Type::parseString('object{a:int, $b:string}'));
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function malformedTypeProvider(): iterable
+    {
+        yield 'union without a right side' => ['int|', 'Missing type after |'];
+        yield 'intersection without a right side' => ['A&', 'Missing type after &'];
+        yield 'union without a right side in parentheses' => ['(A|)', 'Missing type after |'];
+        yield 'doubled intersection operator' => ['A&&B', 'Missing type after &'];
+        yield 'nullable marker after a type' => ['int?[]', 'Unexpected token ? after a type'];
+        yield 'second string literal' => ["'a''b'", "Unexpected 'b' after 'a'"];
+        yield 'trailing namespace separator' => ['Foo\\', 'Invalid type'];
+        yield 'doubled namespace separator' => ['Foo\\\\Bar', 'Invalid type'];
+        yield '::class after a constant' => ['Foo::BAR::class', 'Unexpected token ::'];
+        yield '::class after parentheses' => ['(Foo)::class', 'Unexpected token ::'];
+        yield 'wildcard as a shape key' => ['array{PHP_*: int}', 'Invalid array shape key PHP_*'];
+    }
+
+    #[DataProvider('malformedTypeProvider')]
+    public function testMalformedTypeIsInvalid(string $type, string $message): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage($message);
+        Type::parseString($type);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function wellFormedTypeProvider(): iterable
+    {
+        yield 'intersection before a union' => ['A&B|C', 'A&B|C'];
+        yield 'nullable after a union operator' => ['A|?B', 'A|B|null'];
+        yield 'nullable callable param' => ['callable(...?int): void', 'callable[impure](int|null...):void'];
+        yield 'nullable type argument variance' => ['Foo<covariant ?A>', 'Foo<covariant A|null>'];
+        yield 'by-reference callable param' => ['callable(int&): void', 'callable[impure](int &$_):void'];
+        yield 'fully qualified name' => ['\\Foo\\Bar', 'Foo\\Bar'];
+        yield 'class name constant' => ['Foo::class', 'Foo::class'];
+        yield 'variable shape keys' => ['array{$a: int, $b?: int}', "array{'\$a': int, '\$b'?: int}"];
+        yield 'quoted wildcard shape key' => ["array{'PHP_*': int}", "array{'PHP_*': int}"];
+    }
+
+    #[DataProvider('wellFormedTypeProvider')]
+    public function testWellFormedType(string $type, string $id): void
+    {
+        $this->assertSame($id, Type::parseString($type)->getId());
+    }
+
     public function testTKeyedArrayWithUnionArgs(): void
     {
         $this->assertSame(
@@ -1352,6 +1462,20 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    public function testCallableWithAnArrayShorthandByReferenceParam(): void
+    {
+        $this->assertSame(
+            (string) Type::parseString('callable(array<int> &$x):void'),
+            (string) Type::parseString('callable(int[] &$x):void'),
+        );
+    }
+
+    public function testArrayShorthandIsNotCalled(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('int[](string $x)');
+    }
+
     public function testCallableParamWithAByReferenceMarkerInAnUnclosedGeneric(): void
     {
         $this->expectException(TypeParseTreeException::class);
@@ -1386,6 +1510,61 @@ final class TypeParseTest extends TestCase
             'callable[impure](int=):void',
             (string)Type::parseString("callable(int \$a=\t): void"),
         );
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function callableObjectProvider(): iterable
+    {
+        yield 'signature' => ['callable-object(int):void', 'callable-object(int):void', 'callable-object(int):void'];
+        yield 'classes' => [
+            'callable-object(NS\Foo, int...): NS\Bar',
+            'callable-object(NS\Foo, int...):NS\Bar',
+            'callable-object(Foo, int...):Bar',
+        ];
+        yield 'in a union' => [
+            'callable-object(int):void|callable-string',
+            'callable-object(int):void|callable-string',
+            'callable-object(int):void|callable-string',
+        ];
+        yield 'templates' => ['callable-object<T>(T):T', 'callable-object<T>(T):T', 'callable-object<T>(T):T'];
+        yield 'purity' => [
+            'callable-object[pure](NS\Foo):int',
+            'callable-object[pure](NS\Foo):int',
+            'callable-object[pure](Foo):int',
+        ];
+        yield 'impure' => ['callable-object[impure](int):int', 'callable-object(int):int', 'callable-object(int):int'];
+        yield 'purity without a signature' => ['callable-object[pure]', 'callable-object[pure]', 'callable-object[pure]'];
+        yield 'pure intersection without a signature' => [
+            'NS\Baz&pure-callable',
+            'NS\Baz&callable-object[pure]',
+            'Baz&callable-object[pure]',
+        ];
+        yield 'intersection' => ['callable-object&NS\Baz', 'NS\Baz&callable-object', 'Baz&callable-object'];
+        yield 'intersection with a signature' => [
+            '(callable-object(NS\Foo):void)&NS\Baz',
+            'NS\Baz&(callable-object(NS\Foo):void)',
+            'Baz&(callable-object(Foo):void)',
+        ];
+        yield 'intersection with a signature returning a class' => [
+            '(callable-object():NS\A)&NS\B',
+            'NS\B&(callable-object():NS\A)',
+            'B&(callable-object():A)',
+        ];
+    }
+
+    #[DataProvider('callableObjectProvider')]
+    public function testCallableObjectRoundTrip(string $string, string $expected_id, string $namespaced_in_ns): void
+    {
+        $type = Type::parseString($string);
+        self::assertSame($expected_id, $type->getId());
+        self::assertTrue($type->equals(Type::parseString($type->getId())), 'getId() round trip');
+
+        $namespaced = $type->toNamespacedString(null, [], null, false);
+        self::assertTrue($type->equals(Type::parseString($namespaced)), 'toNamespacedString() round trip: ' . $namespaced);
+        self::assertSame($namespaced_in_ns, $type->toNamespacedString('NS', [], null, false));
     }
 
     public function testCallableReturningIntersection(): void
@@ -1442,6 +1621,28 @@ final class TypeParseTest extends TestCase
             'callable[impure](string):void|int',
             (string)Type::parseString('callable(string):void|int'),
         );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function callableReturnTypeEndingAtABarProvider(): iterable
+    {
+        yield 'nullable return type' => ['callable(): ?A|B', 'B|callable[impure]():(A|null)'];
+        yield 'intersection return type' => ['callable(): A&B|C', 'C|callable[impure]():A&B'];
+        yield 'callable return type' => ['callable(): callable(): A|B', 'B|callable[impure]():callable[impure]():A'];
+        yield 'nullable return type of a param' => [
+            'callable(callable(): ?A|B): void',
+            'callable[impure](B|callable[impure]():(A|null)):void',
+        ];
+        yield 'parenthesised union return type' => ['callable(): (?A|B)', 'callable[impure]():(A|B|null)'];
+    }
+
+    #[DataProvider('callableReturnTypeEndingAtABarProvider')]
+    public function testCallableReturnTypeEndsAtABar(string $type, string $expected): void
+    {
+        $this->assertSame($expected, Type::parseString($type)->getId());
     }
 
     public function testCallableWithGoodVariadic(): void
@@ -1526,6 +1727,230 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    public function testConditionalTypeWithArrayShorthandTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, int> ? A : B)',
+            Type::parseString('(T is int[] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (int[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is int[] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithNegatedArrayShorthandTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, int> ? B : A)',
+            Type::parseString('(T is not int[] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is not (int[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is not int[] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithNestedArrayShorthandTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, array<array-key, int>> ? A : B)',
+            Type::parseString('(T is int[][] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is ((int[])[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is int[][] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithGenericArrayShorthandTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, array<array-key, int>> ? A : B)',
+            Type::parseString('(T is array<int>[] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (array<int>[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is array<int>[] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithArrayShorthandInUnionTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, string>|int ? A : B)',
+            Type::parseString('(T is int|string[] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (int|string[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is int|string[] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithNullableArrayShorthandTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, int>|null ? A : B)',
+            Type::parseString('(T is ?int[] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (?int[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is ?int[] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithArrayShorthandWithoutSpacesTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, int> ? A : B)',
+            Type::parseString('(T is int[]?A:B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (int[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is int[]?A:B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithCallableTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is callable[impure](int):void ? A : B)',
+            Type::parseString('(T is callable(int): void ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (callable(int): void) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is callable(int): void ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithClosureTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is Closure[impure](int):string ? A : B)',
+            Type::parseString('(T is Closure(int): string ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (Closure(int): string) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is Closure(int): string ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithCallableWithNullableReturnTypeTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is callable[impure]():(int|null) ? A : B)',
+            Type::parseString('(T is callable(): ?int ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (callable(): ?int) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is callable(): ?int ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithCallableWithArrayShorthandReturnTypeTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is callable[impure]():array<array-key, int> ? A : B)',
+            Type::parseString('(T is callable(): int[] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (callable(): int[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is callable(): int[] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithCallableReturningCallableTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is callable[impure]():callable[impure]():int ? A : B)',
+            Type::parseString('(T is callable(): callable(): int ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (callable(): callable(): int) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is callable(): callable(): int ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithCallableWithoutSpacesTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is callable[impure]():void ? A : B)',
+            Type::parseString('(T is callable():void?A:B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (callable():void) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is callable():void?A:B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithCallableInBranchesTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is callable[impure](int):void ? callable[impure]():int : B)',
+            Type::parseString('(T is callable(int): void ? callable(): int : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (callable(int): void) ? (callable(): int) : B)', null, $templates)->getId(false),
+            Type::parseString('(T is callable(int): void ? callable(): int : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithNestedConditionalWithArrayShorthandAndCallableTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, int> ? A : (U is callable[impure]():void ? B : C))',
+            Type::parseString('(T is int[] ? A : (U is callable(): void ? B : C))', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (int[]) ? A : (U is (callable(): void) ? B : C))', null, $templates)->getId(false),
+            Type::parseString('(T is int[] ? A : (U is callable(): void ? B : C))', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithUnionOfConditionalsWithArrayShorthandTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, int> ? A : B)|(U is callable[impure]():void ? C : D)',
+            Type::parseString('(T is int[] ? A : B)|(U is callable(): void ? C : D)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (int[]) ? A : B)|(U is (callable(): void) ? C : D)', null, $templates)->getId(false),
+            Type::parseString('(T is int[] ? A : B)|(U is callable(): void ? C : D)', null, $templates)->getId(false),
+        );
+    }
+
     public function testConditionalTypeWithNullableIfBranch(): void
     {
         $this->assertSame(
@@ -1549,6 +1974,13 @@ final class TypeParseTest extends TestCase
     {
         $this->expectException(TypeParseTreeException::class);
         Type::parseString('??int');
+    }
+
+    public function testInvariantAsAClassNameOrShapeKey(): void
+    {
+        $this->assertSame('array{a: int, invariant: int}', Type::parseString('array{a: int, invariant: int}')->getId());
+        $this->assertSame('B<int, invariant>', Type::parseString('B<int, invariant>')->getId());
+        $this->assertSame('B<int|invariant>', Type::parseString('B<invariant|int>')->getId());
     }
 
     public function testVarianceKeywordsAsShapeKeys(): void
@@ -1818,6 +2250,12 @@ final class TypeParseTest extends TestCase
         yield 'expression as a name after the optional marker without a space' => ['callable(int=$a+1): void'];
         yield 'spread without a type followed by a union' => ['callable(...|string): void'];
         yield 'spread without a type followed by array brackets' => ['callable(...[]): void'];
+        yield 'by-reference marker without a type or a name' => ['callable(&): void'];
+        yield 'param without a type followed by a union' => ['callable($a|int): void'];
+        yield 'param without a type with a default value' => ['callable($a = 1): void'];
+        yield 'by-reference marker after a spread without a type' => ['callable(...&): void'];
+        yield 'optional by-reference marker after a spread' => ['callable(...int&=): void'];
+        yield 'by-reference $this without a type' => ['callable(&$this): void'];
         yield 'spread without a type after a param followed by a union' => ['callable(int, ...|string): void'];
     }
 
@@ -1838,11 +2276,65 @@ final class TypeParseTest extends TestCase
         yield 'variadic without a type' => ['callable(...)', 'callable[impure](mixed...)'];
         yield 'variadic followed by a param' => ['callable(int..., string)', 'callable[impure](int..., string)'];
         yield 'variadic after a param' => ['callable(int, ...)', 'callable[impure](int, mixed...)'];
+        yield 'param without a type' => ['callable($a): void', 'callable[impure](mixed):void'];
+        yield 'params without a type, the second optional' => [
+            'callable($a, $b=): void',
+            'callable[impure](mixed, mixed=):void',
+        ];
+        yield 'variadic without a type with a name' => ['callable(...$a): void', 'callable[impure](mixed...):void'];
+        yield 'by-reference without a type' => ['callable(&$a): void', 'callable[impure](mixed &$_):void'];
+        yield 'by-reference variadic without a type' => ['callable(&...$a): void', 'callable[impure](mixed &...$_):void'];
+        yield 'params without a type after a typed one' => [
+            'callable(int $a, $b, &$c, ...$d): void',
+            'callable[impure](int, mixed, mixed &$_, mixed...):void',
+        ];
+        yield 'named variadic after a param' => ['callable(int, ...$a): void', 'callable[impure](int, mixed...):void'];
+        yield 'params without a type in a nested callable' => [
+            'callable(callable($a, $b): void): void',
+            'callable[impure](callable[impure](mixed, mixed):void):void',
+        ];
+        yield '$this is a type, not a name' => ['callable($this, int, $this)', 'callable[impure](static, int, static)'];
+        yield 'spread $this is a type, not a name' => ['callable(...$this)', 'callable[impure](static...)'];
+        yield 'by-reference without a name' => ['callable(int&): void', 'callable[impure](int &$_):void'];
+        yield 'by-reference without a name followed by a param' => [
+            'callable(int&, string): void',
+            'callable[impure](int &$_, string):void',
+        ];
+        yield 'by-reference variadic without a name' => ['callable(int&...): void', 'callable[impure](int &...$_):void'];
+        yield 'by-reference variadic with a space before the name' => [
+            'callable(int &... $a, int&... $b): void',
+            'callable[impure](int &...$_, int &...$_):void',
+        ];
+        yield 'optional by-reference without a name' => ['callable(int&=): void', 'callable[impure](int &$_=):void'];
+        yield 'optional by-reference with the name after the marker' => [
+            'callable(int&= $a): void',
+            'callable[impure](int &$_=):void',
+        ];
+        yield 'by-reference without a name of an intersection' => [
+            'callable(A&B&): void',
+            'callable[impure](A&B &$_):void',
+        ];
+        yield 'by-reference without a name of a callable returning a class' => [
+            'callable(callable(): A&): void',
+            'callable[impure](callable[impure]():A &$_):void',
+        ];
         yield 'variadic closure' => ['Closure(int...)', 'Closure[impure](int...)'];
         yield 'variadic with a name' => ['callable(int... $a)', 'callable[impure](int...)'];
         yield 'variadic with a name and no space' => ['callable(int...$a): void', 'callable[impure](int...):void'];
         yield 'optional with a name and no space' => ['callable(int=$a): void', 'callable[impure](int=):void'];
         yield 'spread before the type' => ['callable(...int): void', 'callable[impure](int...):void'];
+        yield 'spread before the type of a by-reference param without a name' => [
+            'callable(...int&): void',
+            'callable[impure](int &...$_):void',
+        ];
+        yield 'spread before the type of a by-reference param' => [
+            'callable(...int &$a): void',
+            'callable[impure](int &...$_):void',
+        ];
+        yield 'by-reference spread without a type and a space before the name' => [
+            'callable(&... $a): void',
+            'callable[impure](mixed &...$_):void',
+        ];
         yield 'spread before the type in a nested callable' => [
             'callable(callable(...int)): void',
             'callable[impure](callable[impure](int...)):void',
@@ -1882,6 +2374,17 @@ final class TypeParseTest extends TestCase
         $this->assertInstanceOf(TCallable::class, $callable);
         $this->assertSame(
             ['a', 'b', 'c', 'd'],
+            array_map(static fn(FunctionLikeParameter $param): string => $param->name, $callable->params ?? []),
+        );
+    }
+
+    public function testCallableParamNamesWithoutATypeOrAfterTheByReferenceMarkerAreKept(): void
+    {
+        $callable = Type::parseString('callable($a, &$b, ...$c, int&= $d, ...int &$e, int&): void')->getSingleAtomic();
+
+        $this->assertInstanceOf(TCallable::class, $callable);
+        $this->assertSame(
+            ['a', 'b', 'c', 'd', 'e', ''],
             array_map(static fn(FunctionLikeParameter $param): string => $param->name, $callable->params ?? []),
         );
     }
@@ -2083,6 +2586,38 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerIndexedAccessOffsets(): iterable
+    {
+        yield 'literal string' => ["T['a']", "T['a']"];
+        yield 'int' => ['T[int]', 'T[int]'];
+        yield 'literal int' => ['T[0]', 'T[0]'];
+        yield 'class constant' => ['T[Foo\\Baz::BAR]', 'T[Foo\\Baz::BAR]'];
+        yield 'union of templates' => ['T[K|L]', 'T[K|L]'];
+        yield 'nullable template' => ['T[?K]', 'T[K|null]'];
+        yield 'template and literal' => ["T[K|'a']", "T['a'|K]"];
+        yield 'key of a template' => ['T[key-of<K>]', 'T[key-of<K>]'];
+        yield 'shape holding a template' => ['T[array{a: K}]', 'T[array{a: K}]'];
+    }
+
+    #[DataProvider('providerIndexedAccessOffsets')]
+    public function testIndexedAccessOffsets(string $type, string $expected_id): void
+    {
+        $template_type_map = [
+            'T' => ['' => Type::getArray()],
+            'K' => ['fn-foo' => Type::getArrayKey()],
+            'L' => ['fn-foo' => Type::getArrayKey()],
+        ];
+
+        $id = Type::parseString($type, null, $template_type_map)->getId();
+
+        $this->assertSame($expected_id, $id);
+        $this->assertSame($id, Type::parseString($id, null, $template_type_map)->getId());
+    }
+
     public function testValueOfClassConstant(): void
     {
         $this->assertSame(
@@ -2226,6 +2761,25 @@ final class TypeParseTest extends TestCase
         $this->assertSame('10', Type::parseString('1_0')->getId());
     }
 
+    public function testIntRangeWithTheLargestIntConstants(): void
+    {
+        $this->assertSame('int', Type::parseString('int<PHP_INT_MIN, PHP_INT_MAX>')->getId());
+        $this->assertSame('int<min, 5>', Type::parseString('int<\\PHP_INT_MIN, 5>')->getId());
+        $this->assertSame('int<5, max>', Type::parseString('int<5, \\PHP_INT_MAX>')->getId());
+    }
+
+    public function testIntRangeWithAnotherConstantIsRejected(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Invalid type "PHP_INT_SIZE" as int min boundary');
+        Type::parseString('int<PHP_INT_SIZE, 5>');
+    }
+
+    public function testOpenResourceIsResource(): void
+    {
+        $this->assertSame('closed-resource|resource', Type::parseString('open-resource|closed-resource')->getId());
+    }
+
     public function testIntRangeWithSeparators(): void
     {
         $this->assertSame('int<10, 20>', Type::parseString('int<1_0, 2_0>')->getId());
@@ -2247,6 +2801,117 @@ final class TypeParseTest extends TestCase
             'float(6.315)',
             Type::parseString('6.315')->getId(),
         );
+    }
+
+    /**
+     * @return iterable<string, array{string, int|float}>
+     * @psalm-pure
+     */
+    public static function numberLiteralProvider(): iterable
+    {
+        yield 'plus sign' => ['+1', 1];
+        yield 'plus sign on a float' => ['+1.5', 1.5];
+        yield 'leading zero is octal' => ['017', 15];
+        yield 'hexadecimal' => ['0x1F', 31];
+        yield 'negative hexadecimal' => ['-0x1F', -31];
+        yield 'upper-case hexadecimal prefix' => ['0X1f', 31];
+        yield 'binary' => ['0b101', 5];
+        yield 'explicit octal' => ['0o17', 15];
+        yield 'exponent' => ['1e3', 1000.0];
+        yield 'upper-case negative exponent' => ['1E-3', 0.001];
+        yield 'fraction and exponent' => ['1.5e3', 1500.0];
+        yield 'separators in a float' => ['1_000.5', 1000.5];
+        yield 'separators in an exponent' => ['1e1_0', 1.0E10];
+        yield 'no integer part' => ['.5', 0.5];
+        yield 'negative without an integer part' => ['-.5', -0.5];
+        yield 'no fraction' => ['1.', 1.0];
+        yield 'leading zeros of a float' => ['007.5', 7.5];
+        yield 'exponent of a leading zero integer' => ['08e1', 80.0];
+        yield 'largest int' => ['9223372036854775807', PHP_INT_MAX];
+        yield 'smallest int' => ['-9223372036854775808', PHP_INT_MIN];
+        yield 'int above the range' => ['9223372036854775808', (float) PHP_INT_MAX];
+        yield 'int below the range' => ['-9223372036854775809', (float) PHP_INT_MIN];
+        yield 'signed int above the range' => ['+9223372036854775808', (float) PHP_INT_MAX];
+        yield 'largest hexadecimal' => ['0x7FFFFFFFFFFFFFFF', PHP_INT_MAX];
+        yield 'largest binary' => ['0b' . str_repeat('1', 63), PHP_INT_MAX];
+    }
+
+    #[DataProvider('numberLiteralProvider')]
+    public function testNumberLiteralHasThePhpValue(string $type, int|float $expected): void
+    {
+        $atomic = Type::parseString($type)->getSingleAtomic();
+
+        $this->assertInstanceOf(is_int($expected) ? TLiteralInt::class : TLiteralFloat::class, $atomic);
+        $this->assertSame($expected, $atomic->value);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function invalidNumberLiteralProvider(): iterable
+    {
+        yield 'doubled separator' => ['1__000'];
+        yield 'trailing separator' => ['1_'];
+        yield 'separator before the point' => ['1_.5'];
+        yield 'separator after the point' => ['1._5'];
+        yield 'separator after the exponent' => ['1e_3'];
+        yield 'digit 8 in an octal' => ['08'];
+        yield 'digit 8 in an octal with a separator' => ['0_8'];
+        yield 'no hexadecimal digits' => ['0x'];
+        yield 'separator after the hexadecimal prefix' => ['0x_1'];
+        yield 'non-binary digit' => ['0b12'];
+        yield 'non-octal digit' => ['0o18'];
+        yield 'no exponent digits' => ['1e'];
+        yield 'two points' => ['1.5.3'];
+        yield 'point after an exponent' => ['1e3.5'];
+        yield 'two signs' => ['+-1'];
+        yield 'sign before a name' => ['+a'];
+        yield 'point before a name' => ['.a'];
+        yield 'letters after a float' => ['1.a'];
+        yield 'float above the range' => ['1e999'];
+        yield 'space before the fraction' => ['1 .5'];
+        yield 'space after the point' => ['list<1. 25>'];
+        yield 'hexadecimal above the range' => ['0x8000000000000000'];
+        yield 'hexadecimal that PHP rounds' => ['0x8000000000000441'];
+        yield 'binary above the range' => ['0b1' . str_repeat('0', 63)];
+        yield 'octal above the range' => ['01000000000000000000000'];
+        yield 'explicit octal above the range' => ['0o1000000000000000000000'];
+        yield 'negative hexadecimal above the range' => ['-0x8000000000000000'];
+    }
+
+    #[DataProvider('invalidNumberLiteralProvider')]
+    public function testInvalidNumberLiteralIsRejected(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString($type);
+    }
+
+    public function testNumberLiteralsInOtherConstructs(): void
+    {
+        $this->assertSame('int<16, 255>', Type::parseString('int<0x10, 0xFF>')->getId());
+        $this->assertSame('int<min, 7>', Type::parseString('int<min, 0b111>')->getId());
+        $this->assertSame('int<-9223372036854775808, 9223372036854775807>', Type::parseString(
+            'int<-9223372036854775808, 9223372036854775807>',
+        )->getId());
+        $this->assertSame('1|31', Type::parseString('0x1|0x1F')->getId());
+        $this->assertSame('0|1|2|3', Type::parseString('int-mask<0x1, 0b10>')->getId());
+        $this->assertSame('array{a: 31}', Type::parseString('array{a: 0x1F}')->getId());
+        $this->assertSame('array{a: float(1.5), b: float(0.5)}', Type::parseString('array{a: 1.5, b: .5}')->getId());
+        $this->assertSame('list<float(0.5)>', Type::parseString('list<.5>')->getId());
+        $this->assertSame('callable[impure](float(1.5)):1', Type::parseString('callable(1.5): +1')->getId());
+        $this->assertSame("'0x1F'", Type::parseString("'0x1F'")->getId());
+        $this->assertSame("'1e3'", Type::parseString("'1e3'")->getId());
+    }
+
+    public function testNameThatLooksLikeANumberLiteralIsAName(): void
+    {
+        $this->assertSame('string', Type::parseString('string {@since v1.2}')->getId());
+        $this->assertSame("array{'v1.2': int}", Type::parseString('array{v1.2: int}')->getId());
+        $this->assertSame('a1e3', Type::parseString('a1e3')->getId());
+        $this->assertSame('x0x1F', Type::parseString('x0x1F')->getId());
+        $this->assertSame('Foo::A1E3', Type::parseString('Foo::A1E3')->getId());
+        $this->assertSame('Foo::E3', Type::parseString('Foo::E3')->getId());
     }
 
     public function testEnumWithClassConstants(): void
@@ -2614,6 +3279,35 @@ final class TypeParseTest extends TestCase
         self::assertSame('interface-string', $type->toNamespacedString(null, [], null, false));
     }
 
+    public function testCallableObjectParsesBackFromItsNamespacedString(): void
+    {
+        foreach ([
+            'object&pure-callable' => 'callable-object[pure]',
+            'object&callable(int):string' => 'callable-object(int):string',
+            'object&pure-callable(int):string' => 'callable-object[pure](int):string',
+            'Ns\Foo&pure-callable(int):string' => '\Ns\Foo&(callable-object[pure](int):string)',
+        ] as $docblock => $expected) {
+            $type = Type::parseString($docblock);
+            $namespaced = $type->toNamespacedString(null, [], null, false);
+            self::assertSame($expected, $namespaced);
+            self::assertSame($type->getId(), Type::parseString($namespaced)->getId());
+        }
+
+        $type = new Union([(new TCallableObject(false, new TCallable([], Type::getString(), Capabilities::NONE)))
+            ->setIntersectionTypes(['ns\foo' => new TNamedObject('Ns\Foo')])]);
+        self::assertSame(
+            '(callable-object[pure]():string)&\Ns\Foo',
+            $type->toNamespacedString(null, [], null, false),
+        );
+
+        // the PHPDoc format has no signatures, so it parses back to the unsigned callable object
+        foreach (['object&callable(int):string', 'object&pure-callable(int):string'] as $docblock) {
+            $phpdoc = Type::parseString($docblock)->toNamespacedString(null, [], null, true);
+            self::assertSame('callable-object', $phpdoc);
+            self::assertSame('callable-object', Type::parseString($phpdoc)->getId());
+        }
+    }
+
     /**
      * @return iterable<string, array{string, string}>
      * @psalm-pure
@@ -2810,6 +3504,10 @@ final class TypeParseTest extends TestCase
         yield 'outside a generic' => ['covariant Dog'];
         yield 'callable parameter' => ['callable(covariant Dog): void'];
         yield 'keyed array value' => ['array{a: covariant Dog}'];
+        yield 'invariant repeated' => ['Box<invariant invariant int>'];
+        yield 'invariant then covariant' => ['Box<invariant covariant int>'];
+        yield 'covariant then invariant' => ['Box<covariant invariant int>'];
+        yield 'invariant union member' => ['Box<int|invariant Dog>'];
     }
 
     #[DataProvider('misplacedVarianceProvider')]

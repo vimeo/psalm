@@ -48,13 +48,13 @@ final class UnusedAssignmentRemover
     ): void {
         $search_result = $this->findAssignStmt($stmts, $var_id, $original_location);
         [$assign_stmt, $assign_exp] = $search_result;
-        $chain_assignment = false;
 
         if ($assign_stmt !== null && $assign_exp !== null) {
             // Check if we have to remove assignment statement as expression (i.e. just "$var = ")
 
             // Consider chain of assignments
             $rhs_exp = $assign_exp->expr;
+            $chain_assignment = false;
             if ($rhs_exp instanceof PhpParser\Node\Expr\Assign
                 || $rhs_exp instanceof PhpParser\Node\Expr\AssignOp
                 || $rhs_exp instanceof PhpParser\Node\Expr\AssignRef
@@ -336,19 +336,9 @@ final class UnusedAssignmentRemover
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Do_
                 || $stmt instanceof PhpParser\Node\Stmt\While_
+                || $stmt instanceof PhpParser\Node\Stmt\Foreach_
+                || $stmt instanceof PhpParser\Node\Stmt\For_
             ) {
-                $search_result = $this->findAssignStmt($stmt->stmts, $var_id, $original_location);
-
-                if ($search_result[0] && $search_result[1]) {
-                    return $search_result;
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\Foreach_) {
-                $search_result = $this->findAssignStmt($stmt->stmts, $var_id, $original_location);
-
-                if ($search_result[0] && $search_result[1]) {
-                    return $search_result;
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\For_) {
                 $search_result = $this->findAssignStmt($stmt->stmts, $var_id, $original_location);
 
                 if ($search_result[0] && $search_result[1]) {
