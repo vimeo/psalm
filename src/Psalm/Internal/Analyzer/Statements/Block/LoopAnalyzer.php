@@ -58,7 +58,6 @@ use function reset;
 use function sort;
 use function spl_object_id;
 use function str_contains;
-use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
 use function strrpos;
