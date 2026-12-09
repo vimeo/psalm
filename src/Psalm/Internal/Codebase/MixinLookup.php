@@ -23,17 +23,22 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_keys;
+use function implode;
 use function strtolower;
 
 /**
  * A member a class lacks is looked up in its `@mixin`s, then in those of its traits, then in those of its parent
  * class, and so on, each class's in declaration order. The mixins of a mixin are looked up right after it. The first
- * mixin with the member wins, and a class reached a second time is skipped.
+ * mixin with the member wins, and a class reached a second time with the same template arguments (or already on the
+ * active lookup path) is skipped.
  *
  * @internal
  */
 final class MixinLookup
 {
+    /** Maximum distinct template instantiations of a single generic class visited in one lookup */
+    private const MAX_VISITS_PER_CLASS = 16;
+
     /**
      * The class, the traits it uses (each followed by the traits that one uses), then the same for each of its parent
      * classes, nearest first.
@@ -83,6 +88,7 @@ final class MixinLookup
     ): ?array {
         $visited = [];
         $seen_scopes = [];
+        $visit_counts = [];
 
         return self::find(
             $codebase,
@@ -92,6 +98,7 @@ final class MixinLookup
             $self_call,
             $visited,
             $seen_scopes,
+            $visit_counts,
             $unbound_receiver,
         );
     }
@@ -131,8 +138,10 @@ final class MixinLookup
 
     /**
      * @param Closure(ClassLikeStorage): bool $has_member
-     * @param array<lowercase-string, true> $visited
-     * @param array<lowercase-string, true> $seen_scopes
+     * @param array<string, true> $visited
+     * @param array<string, true> $seen_scopes
+     * @param array<lowercase-string, int> $visit_counts
+     * @param array<lowercase-string, true> $active
      * @return array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null
      */
     private static function find(
@@ -143,13 +152,30 @@ final class MixinLookup
         bool $self_call,
         array &$visited,
         array &$seen_scopes,
+        array &$visit_counts,
         ?Atomic $unbound_receiver = null,
+        array $active = [],
+        ?string $storage_key = null,
     ): ?array {
         // the members and mixins of the class and of its parent classes are the receiver's already
-        $visited[strtolower($storage->name)] = true;
+        $storage_name_lc = strtolower($storage->name);
+        $active[$storage_name_lc] = true;
+        $storage_key ??= self::visitedKey($codebase, $storage, $storage, $receiver, $self_call);
+        $visited[$storage_key] = true;
+
+        if ($storage->template_types !== null && $storage->template_types !== []) {
+            $visit_counts[$storage_name_lc] = ($visit_counts[$storage_name_lc] ?? 0) + 1;
+        }
 
         foreach ($storage->parent_classes as $parent_class_lc => $_) {
-            $visited[$parent_class_lc] = true;
+            try {
+                $parent_storage = $codebase->classlike_storage_provider->get($parent_class_lc);
+            } catch (InvalidArgumentException) {
+                $visited[$parent_class_lc] = true;
+                continue;
+            }
+
+            $visited[self::visitedKey($codebase, $parent_storage, $storage, $receiver, $self_call)] = true;
         }
 
         $scopes = [];
@@ -161,20 +187,31 @@ final class MixinLookup
                 $self_storage = $scope;
             }
 
-            $scope_name_lc = strtolower($scope->name);
-            $scopes[] = [$scope, $self_storage, isset($seen_scopes[$scope_name_lc])];
-            $seen_scopes[$scope_name_lc] = true;
+            $scope_key = $scope === $storage
+                ? $storage_key
+                : self::visitedKey($codebase, $scope, $storage, $receiver, $self_call);
+            $scopes[] = [$scope, $self_storage, isset($seen_scopes[$scope_key])];
+            $seen_scopes[$scope_key] = true;
         }
 
         foreach ($scopes as [$scope, $self_storage, $seen_scope]) {
             foreach ($scope->getMixins() as $mixin) {
-                if ($mixin instanceof TNamedObject
-                    // the named mixins of a class or trait shared with a class looked up before stay bound to that
-                    // class, while a `@mixin T` is bound to the type the receiver gives T
-                    && ($seen_scope
-                        || isset($visited[strtolower($codebase->classlikes->getUnAliasedName($mixin->value))]))
-                ) {
-                    continue;
+                if ($mixin instanceof TNamedObject) {
+                    $raw_mixin_name_lc = strtolower($codebase->classlikes->getUnAliasedName($mixin->value));
+
+                    if ($scope->is_trait && $raw_mixin_name_lc === strtolower($scope->name)) {
+                        $raw_mixin_name_lc = strtolower($self_storage->name);
+                    }
+
+                    // the named mixins of a class or trait shared with a class looked up before (with the same
+                    // template arguments, if generic) stay bound to that class, while a `@mixin T` is bound to the
+                    // type the receiver gives T
+                    if ($seen_scope
+                        || isset($active[$raw_mixin_name_lc])
+                        || isset($visited[$raw_mixin_name_lc])
+                    ) {
+                        continue;
+                    }
                 }
 
                 $mixin_receivers = $mixin instanceof TTemplateParam && $unbound_receiver !== null
@@ -198,7 +235,7 @@ final class MixinLookup
 
                     $mixin_name_lc = strtolower($codebase->classlikes->getUnAliasedName($bound_mixin->value));
 
-                    if (isset($visited[$mixin_name_lc])) {
+                    if (isset($active[$mixin_name_lc]) || isset($visited[$mixin_name_lc])) {
                         continue;
                     }
 
@@ -206,6 +243,20 @@ final class MixinLookup
                         $mixin_storage = $codebase->classlike_storage_provider->get($mixin_name_lc);
                     } catch (InvalidArgumentException) {
                         continue;
+                    }
+
+                    $mixin_key = null;
+
+                    if ($mixin_storage->template_types !== null && $mixin_storage->template_types !== []) {
+                        if (($visit_counts[$mixin_name_lc] ?? 0) >= self::MAX_VISITS_PER_CLASS) {
+                            continue;
+                        }
+
+                        $mixin_key = self::visitedKey($codebase, $mixin_storage, $mixin_storage, $bound_mixin, false);
+
+                        if (isset($visited[$mixin_key])) {
+                            continue;
+                        }
                     }
 
                     if ($has_member($mixin_storage)) {
@@ -220,6 +271,10 @@ final class MixinLookup
                         false,
                         $visited,
                         $seen_scopes,
+                        $visit_counts,
+                        null,
+                        $active,
+                        $mixin_key,
                     );
 
                     if ($found !== null) {
@@ -230,6 +285,73 @@ final class MixinLookup
         }
 
         return null;
+    }
+
+    /**
+     * Key identifying a class or trait for `$visited` and `$seen_scopes`. Non-generic classlikes use their lowercase
+     * name; generic ones append their template arguments and star/variance projections in `<...>` so distinct
+     * instantiations never collide with one another or with bare non-generic keys.
+     */
+    private static function visitedKey(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $receiver_storage,
+        Atomic $receiver,
+        bool $self_call,
+    ): string {
+        $class_name_lc = strtolower($class_storage->name);
+
+        if ($class_storage->template_types === null || $class_storage->template_types === []) {
+            return $class_name_lc;
+        }
+
+        $template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $class_storage,
+            $receiver_storage,
+            null,
+            $receiver,
+            $self_call,
+        );
+
+        if ($template_params === null) {
+            return $class_name_lc . '<>';
+        }
+
+        $template_result = new TemplateResult([], $template_params);
+        ClassTemplateParamCollector::markStarBindings(
+            $template_result,
+            $codebase,
+            $receiver_storage,
+            $receiver,
+            $template_params,
+        );
+
+        $parts = [];
+
+        foreach ($class_storage->template_types as $param_name => $_) {
+            $type = $template_params[$param_name][$class_storage->name] ?? null;
+            $part = $type !== null ? $type->getId() : '';
+            $star_binding = $template_result->star_bindings[$param_name][$class_storage->name] ?? null;
+
+            if ($star_binding === true) {
+                $part .= '#*';
+            } elseif ($star_binding instanceof TypeArgumentProjection) {
+                $part .= '#' . $star_binding->name;
+            } elseif ($star_binding !== null) {
+                $part .= '#' . $star_binding->getId();
+            }
+
+            $input_bound = $template_result->star_input_bounds[$param_name][$class_storage->name] ?? null;
+
+            if ($input_bound !== null) {
+                $part .= '#in:' . $input_bound->getId();
+            }
+
+            $parts[] = $part;
+        }
+
+        return $class_name_lc . '<' . implode(',', $parts) . '>';
     }
 
     /**
