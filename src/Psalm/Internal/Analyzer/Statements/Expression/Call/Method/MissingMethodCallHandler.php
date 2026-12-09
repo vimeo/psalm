@@ -212,6 +212,8 @@ final class MissingMethodCallHandler
                 $result->has_valid_method_call_type = true;
                 $result->existent_method_ids[$method_id->__toString()] = true;
 
+                $result->arguments_analyzed = true;
+
                 self::checkMagicCallArgs($statements_analyzer, $codebase, $stmt, $method_id, $context);
 
                 self::analyzeMagicCallPurity(
@@ -293,6 +295,8 @@ final class MissingMethodCallHandler
                 $mixin_type ?? $lhs_type_part,
                 $found_generic_params,
             );
+
+            $result->arguments_analyzed = true;
 
             ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
@@ -778,6 +782,8 @@ final class MissingMethodCallHandler
                 $lhs_type_part,
                 $found_generic_params,
             );
+
+            $result->arguments_analyzed = true;
 
             if (ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
