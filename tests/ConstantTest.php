@@ -868,6 +868,104 @@ final class ConstantTest extends TestCase
                     '$a===' => '7',
                 ],
             ],
+            'constantsOfAClassConstantResolveInTheNamespaceDeclaringIt' => [
+                'code' => '<?php
+                    namespace Vendor\Pkg {
+                        const X = 11;
+                    }
+
+                    namespace Lib\Sub {
+                        const X = 22;
+                    }
+
+                    namespace Other\Sub {
+                        const X = 33;
+                    }
+
+                    namespace Lib {
+                        use Vendor\Pkg as Alias;
+
+                        const OWN = 7;
+
+                        final class C {
+                            const UNQUALIFIED = OWN;
+                            const QUALIFIED = Sub\X;
+                            const ALIASED = Alias\X;
+                            const GLOBAL_FALLBACK = GLOBAL_ONLY;
+                            const BUILTIN = E_WARNING;
+                        }
+                    }
+
+                    namespace {
+                        const GLOBAL_ONLY = 5;
+                    }
+
+                    namespace Other {
+                        use Vendor\Pkg as Sub;
+
+                        const OWN = 3;
+                        const GLOBAL_ONLY = 4;
+                        const E_WARNING = 1;
+
+                        $unqualified = \Lib\C::UNQUALIFIED;
+                        $qualified = \Lib\C::QUALIFIED;
+                        $aliased = \Lib\C::ALIASED;
+                        $global_fallback = \Lib\C::GLOBAL_FALLBACK;
+                        $builtin = \Lib\C::BUILTIN;
+                    }',
+                'assertions' => [
+                    '$unqualified===' => '7',
+                    '$qualified===' => '22',
+                    '$aliased===' => '11',
+                    '$global_fallback===' => '5',
+                    '$builtin===' => '2',
+                ],
+            ],
+            'constantsOfAParamDefaultResolveInTheNamespaceDeclaringIt' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const OWN = 7;
+
+                        /**
+                         * @template T
+                         * @param T $v
+                         * @return T
+                         */
+                        function f($v = OWN) {
+                            return $v;
+                        }
+
+                        final class D {
+                            /**
+                             * @template T
+                             * @param T $v
+                             * @return T
+                             */
+                            public static function g($v = Sub\X) {
+                                return $v;
+                            }
+                        }
+                    }
+
+                    namespace Lib\Sub {
+                        const X = 22;
+                    }
+
+                    namespace Other\Sub {
+                        const X = 33;
+                    }
+
+                    namespace Other {
+                        const OWN = 3;
+
+                        $from_a_function = \Lib\f();
+                        $from_a_method = \Lib\D::g();
+                    }',
+                'assertions' => [
+                    '$from_a_function===' => '7',
+                    '$from_a_method===' => '22',
+                ],
+            ],
             'namespaceConstantShadowsAPhpConstantInAParamDefault' => [
                 'code' => '<?php
                     namespace Lib {

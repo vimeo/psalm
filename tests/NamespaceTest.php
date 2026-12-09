@@ -293,6 +293,36 @@ final class NamespaceTest extends TestCase
                     }',
                 'error_message' => 'UndefinedFunction',
             ],
+            'callMissingImportedFunctionNamedLikeABuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function Safe\json_encode;
+
+                    echo json_encode([1]);',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Function Safe\json_encode does not exist',
+            ],
+            'callMissingFunctionImportedWithAnAliasNamedLikeABuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function Other\helper as strlen;
+
+                    echo strlen("abc");',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Function Other\helper does not exist',
+            ],
+            'callMissingImportedFunctionNamedLikeARootFunction' => [
+                'code' => '<?php
+                    namespace {
+                        function foo(): void {}
+                    }
+                    namespace A {
+                        use function Lib\foo;
+
+                        foo();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - Function Lib\foo does not exist',
+            ],
             'duplicateUseInNamespaceBlock' => [
                 'code' => '<?php
                     namespace X;
