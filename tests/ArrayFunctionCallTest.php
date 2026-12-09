@@ -5299,6 +5299,18 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $x = non-empty-array<T, int<0, max>> */;
                     }',
             ],
+            'arrayFlipMixedBoundTemplateKeepsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param array<TKey, TValue> $items
+                     * @return array<TValue, TKey>
+                     */
+                    function flipEntries(array $items): array {
+                        return array_flip($items);
+                    }',
+            ],
             'arrayFlipOptionalDuplicateKeysCombine' => [
                 'code' => '<?php
                     /** @var array{a: \'x\', b?: \'x\'} $a */

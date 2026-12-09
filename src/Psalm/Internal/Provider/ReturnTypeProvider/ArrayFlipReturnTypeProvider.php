@@ -211,9 +211,12 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
                 if ($bound_flippable === null) {
                     continue;
                 }
+                // only part of the bound can flip: the keys stay the template,
+                // narrowed to the flippable part of its bound
+                $narrowed = new Union([$atomic->replaceAs($bound_flippable)]);
                 $flippable = $flippable === null
-                    ? $bound_flippable
-                    : Type::combineUnionTypes($flippable, $bound_flippable);
+                    ? $narrowed
+                    : Type::combineUnionTypes($flippable, $narrowed);
                 continue;
             }
             if ($atomic instanceof TNumeric) {
