@@ -920,7 +920,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
     }
 
     /**
-     * Analyses the arguments of a call that finds no method, unless another type of the receiver already did
+     * Analyses the arguments of a call that finds no method, unless another type of the receiver already did, or
+     * unless the receiver has several types and none of them has been found to have the method yet
      *
      * @return bool false if the analysis of the arguments failed
      */
@@ -931,6 +932,12 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         AtomicMethodCallAnalysisResult $result,
     ): bool {
         if (!$result->arguments_analyzed) {
+            if ($result->defer_arguments_analysis) {
+                $result->arguments_analysis_deferred = true;
+
+                return true;
+            }
+
             $result->arguments_analyzed = true;
 
             $result->arguments_analysis_failed = ArgumentsAnalyzer::analyze(
