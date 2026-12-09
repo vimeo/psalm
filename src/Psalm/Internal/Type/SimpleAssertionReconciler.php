@@ -49,15 +49,12 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
-use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TLiteralFloat;
-use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TLowercaseNumericString;
 use Psalm\Type\Atomic\TLowercaseString;
@@ -1917,12 +1914,6 @@ final class SimpleAssertionReconciler extends Reconciler
             ) {
                 $object_types[] = $type;
                 $redundant = false;
-            } elseif ($assertion instanceof IsLooselyEqual
-                && ($type instanceof TInt || $type instanceof TFloat)
-                && ($number = self::getLooselyEqualJuggledAtomic($type, $assertion_type))
-            ) {
-                $object_types[] = $number;
-                $redundant = false;
             } else {
                 $redundant = false;
             }
@@ -3650,27 +3641,6 @@ final class SimpleAssertionReconciler extends Reconciler
                 || ($new_type_part instanceof TKeyedArray && !$new_type_part->isNonEmpty()))
         ) {
             return $existing_type_part;
-        }
-
-        // an object is compared with a number as 1
-        if ($new_type_part->isObjectType() && !$new_type_part instanceof TEnumCase) {
-            if ($existing_type_part instanceof TInt) {
-                $can_be_one = match (true) {
-                    $existing_type_part instanceof TLiteralInt => $existing_type_part->value === 1,
-                    $existing_type_part instanceof TIntRange => $existing_type_part->contains(1),
-                    default => true,
-                };
-
-                return $can_be_one ? new TLiteralInt(1) : null;
-            }
-
-            if ($existing_type_part instanceof TFloat
-                && (!$existing_type_part instanceof TLiteralFloat || $existing_type_part->value === 1.0)
-            ) {
-                return new TLiteralFloat(1.0);
-            }
-
-            return null;
         }
 
         if ($new_type_part instanceof TString) {
