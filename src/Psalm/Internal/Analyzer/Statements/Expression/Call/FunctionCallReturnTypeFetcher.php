@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -1449,13 +1450,11 @@ final class FunctionCallReturnTypeFetcher
             }
 
             // the arguments were counted already
-            $analyzer = $statements_analyzer->getCodebase()->analyzer;
-            $file_path = $statements_analyzer->getFilePath();
-            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
-
-            $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
-
-            $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+            $analyzed = SideAnalysis::run(
+                $statements_analyzer,
+                static fn() => ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context),
+                SideAnalysis::KEEP_ALL,
+            );
 
             if ($analyzed === false) {
                 continue;

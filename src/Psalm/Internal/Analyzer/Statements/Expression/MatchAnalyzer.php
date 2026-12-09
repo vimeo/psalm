@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
@@ -337,27 +338,43 @@ final class MatchAnalyzer
 
             $statements_analyzer->addSuppressedIssues($analysis_suppressions);
 
-            if ($all_match_condition_is_a_chain) {
-                // analysed as a whole, each `||` of the chain would narrow the subject by every value before it
-                foreach ($chained_conditions as $chained_condition) {
-                    ExpressionAnalyzer::analyze($statements_analyzer, $chained_condition, $context);
-                }
-            } else {
-                ExpressionAnalyzer::analyze($statements_analyzer, $all_match_condition, $context);
+            try {
+                // the arms were counted already
+                SideAnalysis::run(
+                    $statements_analyzer,
+                    static function () use (
+                        $statements_analyzer,
+                        $all_match_condition_is_a_chain,
+                        $chained_conditions,
+                        $all_match_condition,
+                        $context,
+                    ): void {
+                        if ($all_match_condition_is_a_chain) {
+                            // analysed as a whole, each `||` of the chain would narrow the subject by every value
+                            // before it
+                            foreach ($chained_conditions as $chained_condition) {
+                                ExpressionAnalyzer::analyze($statements_analyzer, $chained_condition, $context);
+                            }
+                        } else {
+                            ExpressionAnalyzer::analyze($statements_analyzer, $all_match_condition, $context);
+                        }
+                    },
+                    SideAnalysis::KEEP_ALL,
+                );
+
+                $clauses = FormulaGenerator::getFormula(
+                    spl_object_id($all_match_condition),
+                    spl_object_id($all_match_condition),
+                    $all_match_condition,
+                    $context->self,
+                    $statements_analyzer,
+                    $codebase,
+                    false,
+                    false,
+                );
+            } finally {
+                $statements_analyzer->removeSuppressedIssues($analysis_suppressions);
             }
-
-            $clauses = FormulaGenerator::getFormula(
-                spl_object_id($all_match_condition),
-                spl_object_id($all_match_condition),
-                $all_match_condition,
-                $context->self,
-                $statements_analyzer,
-                $codebase,
-                false,
-                false,
-            );
-
-            $statements_analyzer->removeSuppressedIssues($analysis_suppressions);
 
             $reconcilable_types = Algebra::getTruthsFromFormula(
                 FormulaGenerator::getNegatedFormula(

@@ -11,12 +11,12 @@ use PhpParser\Node\Expr\Variable;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Scalar\VirtualString;
@@ -445,39 +445,29 @@ final class DynamicPropertyTaints
         array $args,
         Context $context,
     ): ?Union {
-        $node_data = $statements_analyzer->node_data;
-        $node_data->startTrial();
+        // the call is only one of those the name makes: what is wrong with it isn't reported, and the user's code
+        // was counted already
+        return SideAnalysis::run(
+            $statements_analyzer,
+            static function () use ($statements_analyzer, $stmt, $object_type, $method, $args, $context): ?Union {
+                $node_data = $statements_analyzer->node_data;
 
-        // it is called on this part of the type of the object only
-        $node_data->setType(
-            $stmt->var,
-            $node_data->getType($stmt->var)?->setTypes([$object_type]) ?? new Union([$object_type]),
+                // it is called on this part of the type of the object only
+                $node_data->setType(
+                    $stmt->var,
+                    $node_data->getType($stmt->var)?->setTypes([$object_type]) ?? new Union([$object_type]),
+                );
+
+                $call = new VirtualMethodCall(
+                    $stmt->var,
+                    new VirtualIdentifier($method, $stmt->name->getAttributes()),
+                    $args,
+                );
+
+                MethodCallAnalyzer::analyze($statements_analyzer, $call, clone $context, false);
+
+                return $node_data->getType($call);
+            },
         );
-
-        $call = new VirtualMethodCall(
-            $stmt->var,
-            new VirtualIdentifier($method, $stmt->name->getAttributes()),
-            $args,
-        );
-
-        // the call is only one of those the name makes: what is wrong with it isn't reported
-        IssueBuffer::startRecording();
-
-        // the user's code was counted already
-        $analyzer = $statements_analyzer->getCodebase()->analyzer;
-        $file_path = $statements_analyzer->getFilePath();
-        $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
-
-        try {
-            MethodCallAnalyzer::analyze($statements_analyzer, $call, clone $context, false);
-            $return_type = $statements_analyzer->node_data->getType($call);
-        } finally {
-            $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
-            $node_data->rollbackTrial();
-        }
-
-        return $return_type;
     }
 }

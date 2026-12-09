@@ -9,6 +9,7 @@ use PhpParser\Node\Expr;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -3072,7 +3073,55 @@ final class ArrayFetchAnalyzer
         ?Union $receiver_type,
         ?Union $replacement_type,
     ): void {
+        // the receiver and the offset are counted already: the calls are PHP's own
+        SideAnalysis::run(
+            $statements_analyzer,
+            static function () use (
+                $statements_analyzer,
+                $stmt,
+                $type,
+                $context,
+                $in_assignment,
+                $assign_value,
+                &$array_access_type,
+                &$has_array_access,
+                $in_place,
+                $receiver_type,
+                $replacement_type,
+            ): void {
+                self::callArrayAccessMethods(
+                    $statements_analyzer,
+                    $stmt,
+                    $type,
+                    $context,
+                    $in_assignment,
+                    $assign_value,
+                    $array_access_type,
+                    $has_array_access,
+                    $in_place,
+                    $receiver_type,
+                    $replacement_type,
+                );
+            },
+            SideAnalysis::KEEP_ALL,
+        );
+    }
+
+    private static function callArrayAccessMethods(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        TNamedObject $type,
+        Context $context,
+        bool $in_assignment,
+        ?PhpParser\Node\Expr $assign_value,
+        ?Union &$array_access_type,
+        bool &$has_array_access,
+        bool $in_place,
+        ?Union $receiver_type,
+        ?Union $replacement_type,
+    ): void {
         $codebase = $statements_analyzer->getCodebase();
+
         if (strtolower($type->value) === 'simplexmlelement'
             || ($codebase->classExists($type->value, null, $context)
                 && $codebase->classExtendsOrImplements($type->value, 'SimpleXMLElement'))
