@@ -671,14 +671,9 @@ final class ArrayAssignmentAnalyzer
             }
 
             $array_type = $context->vars_in_scope[$array_id];
-            $holds_mixed = $item_type->hasMixed();
 
             foreach ($array_type->getAtomicTypes() as $atomic_type) {
-                if ($atomic_type instanceof TKeyedArray) {
-                    $holds_mixed = $holds_mixed || $atomic_type->getGenericValueType()->hasMixed();
-                } elseif ($atomic_type instanceof TArray) {
-                    $holds_mixed = $holds_mixed || $atomic_type->type_params[1]->hasMixed();
-                } else {
+                if (!$atomic_type instanceof TKeyedArray && !$atomic_type instanceof TArray) {
                     return;
                 }
             }
@@ -712,6 +707,16 @@ final class ArrayAssignmentAnalyzer
                 }
 
                 // as for an assignment, an item under any of the keys that may be anything is mixed
+                $holds_mixed = $item_type->hasMixed();
+
+                foreach ($array_type->getAtomicTypes() as $atomic_type) {
+                    if ($atomic_type instanceof TKeyedArray) {
+                        $holds_mixed = $holds_mixed || $atomic_type->getGenericValueType()->hasMixed();
+                    } elseif ($atomic_type instanceof TArray) {
+                        $holds_mixed = $holds_mixed || $atomic_type->type_params[1]->hasMixed();
+                    }
+                }
+
                 $array_type = Type::combineUnionTypes(
                     $array_type,
                     new Union([new TNonEmptyArray([$key_type, $holds_mixed ? Type::getMixed() : $item_type])]),
