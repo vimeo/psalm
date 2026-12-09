@@ -3945,6 +3945,34 @@ final class IssetTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'checkOfAnOffsetOfAValueThatMayBeMixedKeepsItsOtherOffsets' => [
+                'code' => '<?php
+                    /** @return int|false */
+                    function read(string $data) {
+                        return strlen($data) ?: false;
+                    }
+
+                    /** @return array|false */
+                    function pageHeader() {
+                        return rand(0, 1) ? ["number" => 1] : false;
+                    }
+
+                    function f(array $info, string $data): void {
+                        $header = pageHeader();
+                        $info["pages"][$header["number"]] = $header;
+                        $info["pages"]["theora"]["numerator"] = read($data);
+                        $info["pages"]["theora"]["denominator"] = read($data);
+
+                        if ($info["pages"]["theora"]["denominator"] > 0) {
+                            $numerator = $info["pages"]["theora"]["numerator"];
+                            $denominator = $info["pages"]["theora"]["denominator"];
+                            /** @psalm-check-type-exact $numerator = int|false */;
+                            /** @psalm-check-type-exact $denominator = int<1, max> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedArrayOffset', 'MixedAssignment', 'PossiblyInvalidArrayAccess'],
+            ],
             'instanceofOfAnOffsetOfAMixedValueCheckedWithIssetNarrowsIt' => [
                 'code' => '<?php
                     interface D {}

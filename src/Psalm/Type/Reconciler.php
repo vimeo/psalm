@@ -1759,9 +1759,18 @@ class Reconciler
     ): bool {
         if ($before === null
             || $after === null
-            || !$before->isMixed()
+            || !$before->hasMixed()
             || !str_starts_with($offset_var_id, $var_id . '[')
         ) {
+            return false;
+        }
+
+        // narrowed by another offset of it (`$a['k'] > 0`), the value may still be anything
+        if ($after->hasMixed()) {
+            return true;
+        }
+
+        if (!$before->isMixed()) {
             return false;
         }
 
