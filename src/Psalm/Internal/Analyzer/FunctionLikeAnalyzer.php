@@ -2202,8 +2202,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * The type with the templates of the trait declaring the method replaced by what the `@use` of the class the
-     * method is analyzed in gives them
+     * The type with the templates of the trait declaring the method replaced by the templates of the class the
+     * method is analyzed in, where its `@use` gives them those
      */
     private static function localizeTraitTemplates(
         Codebase $codebase,
@@ -2236,6 +2236,22 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         );
 
         if ($class_template_params === null) {
+            return $type;
+        }
+
+        // only what the class binds to its own templates: under a concrete type the body stays one of the trait,
+        // which may branch on its template whatever a class gives it
+        foreach ($class_template_params as $template_name => $type_map) {
+            foreach ($type_map as $defining_class => $bound_type) {
+                if (!$bound_type->hasTemplate()) {
+                    unset($class_template_params[$template_name][$defining_class]);
+                }
+            }
+        }
+
+        $class_template_params = array_filter($class_template_params);
+
+        if ($class_template_params === []) {
             return $type;
         }
 
@@ -2629,7 +2645,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $checked_type = $param_type;
 
                 // the body of a trait method is analyzed as one of the class using the trait: the templates of the
-                // trait are what its `@use` gives them, as in the types of `$this` and its properties
+                // trait are those of the class its `@use` gives them, as in the types of `$this` and its properties
                 $param_type = self::localizeTraitTemplates($codebase, $storage, $context, $param_type);
 
                 if ($inherits_docblock_type && $signature_type) {
