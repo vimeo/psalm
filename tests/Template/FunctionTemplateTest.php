@@ -54,6 +54,68 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'listIterableCountableAndTraversableChecksNarrowTheBoundOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T
+                     */
+                    function f(array $a): array {
+                        if (array_is_list($a)) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template T of iterable|int
+                     * @param T $a
+                     * @return T
+                     */
+                    function g($a) {
+                        if (is_iterable($a)) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template T of array|int
+                     * @param T $a
+                     * @return T
+                     */
+                    function h($a) {
+                        if (is_countable($a)) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param T|string $u
+                     * @return T
+                     */
+                    function k($a, $u) {
+                        if ($a instanceof Traversable) {
+                            return $a;
+                        }
+
+                        if (is_iterable($u)) {
+                            return $u;
+                        }
+
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'concatenatingATemplateBoundByStringable' => [
                 'code' => '<?php
                     /**
@@ -6170,6 +6232,19 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'iterableCheckOfATemplateWhoseBoundIsNotIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template I of int
+                     * @param I $i
+                     */
+                    function f($i): void {
+                        if (is_iterable($i)) {
+                            echo "iterable";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'concatenatingATemplateBoundByStringableInAPureFunctionIsImpure' => [
                 'code' => '<?php
                     /**
