@@ -236,6 +236,17 @@ final class TemplateStandinTypeReplacer
                 );
             }
 
+            // an object a generic atom of the union takes for the same template binds that atom, not the bare `T`
+            // (`Box<int>` for `Box<T>|T` is not a `T`)
+            if ($atomic_input_type && $atomic_type instanceof TTemplateParam) {
+                $atomic_input_type = self::removeObjectsOfGenericAtomicTypes(
+                    $codebase,
+                    $atomic_input_type,
+                    $atomic_type,
+                    $original_atomic_types,
+                );
+            }
+
             // a class string outside the bound of `class-string<T>` is not one of its values when another atom of
             // the union takes it (`Foo::class` for `class-string<T>|string`, `T of Bar`), so it binds nothing
             if ($atomic_input_type
@@ -377,6 +388,60 @@ final class TemplateStandinTypeReplacer
         $template_collector->traverseArray($class_strings);
 
         return $template_collector->getTemplateTypes() ? null : $class_strings;
+    }
+
+    /**
+     * @param array<string, Atomic> $union_atomic_types
+     */
+    private static function removeObjectsOfGenericAtomicTypes(
+        Codebase $codebase,
+        Union $input_type,
+        TTemplateParam $template,
+        array $union_atomic_types,
+    ): ?Union {
+        $generic_classes = [];
+
+        foreach ($union_atomic_types as $union_atomic_type) {
+            if (!$union_atomic_type instanceof TGenericObject) {
+                continue;
+            }
+
+            $template_collector = new TemplateTypeCollector();
+            $template_collector->traverseArray($union_atomic_type->type_params);
+
+            foreach ($template_collector->getTemplateTypes() as $held_template) {
+                if ($held_template->param_name === $template->param_name
+                    && $held_template->defining_class === $template->defining_class
+                ) {
+                    $generic_classes[] = $union_atomic_type->value;
+                    break;
+                }
+            }
+        }
+
+        if (!$generic_classes) {
+            return $input_type;
+        }
+
+        $builder = $input_type->getBuilder();
+
+        foreach ($input_type->getAtomicTypes() as $input_key => $input_atomic_type) {
+            if (!$input_atomic_type instanceof TNamedObject) {
+                continue;
+            }
+
+            foreach ($generic_classes as $generic_class) {
+                if (strtolower($input_atomic_type->value) === strtolower($generic_class)
+                    || ($codebase->classOrInterfaceExists($input_atomic_type->value)
+                        && $codebase->classExtendsOrImplements($input_atomic_type->value, $generic_class))
+                ) {
+                    $builder->removeType($input_key);
+                    break;
+                }
+            }
+        }
+
+        return $builder->isUnionEmpty() ? null : $builder->freeze();
     }
 
     /**
