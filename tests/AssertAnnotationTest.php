@@ -1065,11 +1065,11 @@ final class AssertAnnotationTest extends TestCase
                     <?php
                     function f(string $a, string $b): void {
                         if (stripos($a, 'x') !== false) {
-                            /** @psalm-check-type-exact $a = non-empty-string */
+                            /** @psalm-check-type-exact $a = non-falsy-string */
                         }
 
                         if (false !== strpos($b, 'x')) {
-                            /** @psalm-check-type-exact $b = non-empty-string */
+                            /** @psalm-check-type-exact $b = non-falsy-string */
                         }
                     }
                     PHP,
