@@ -13,10 +13,12 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
@@ -1388,6 +1390,61 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function callableObjectProvider(): iterable
+    {
+        yield 'signature' => ['callable-object(int):void', 'callable-object(int):void', 'callable-object(int):void'];
+        yield 'classes' => [
+            'callable-object(NS\Foo, int...): NS\Bar',
+            'callable-object(NS\Foo, int...):NS\Bar',
+            'callable-object(Foo, int...):Bar',
+        ];
+        yield 'in a union' => [
+            'callable-object(int):void|callable-string',
+            'callable-object(int):void|callable-string',
+            'callable-object(int):void|callable-string',
+        ];
+        yield 'templates' => ['callable-object<T>(T):T', 'callable-object<T>(T):T', 'callable-object<T>(T):T'];
+        yield 'purity' => [
+            'callable-object[pure](NS\Foo):int',
+            'callable-object[pure](NS\Foo):int',
+            'callable-object[pure](Foo):int',
+        ];
+        yield 'impure' => ['callable-object[impure](int):int', 'callable-object(int):int', 'callable-object(int):int'];
+        yield 'purity without a signature' => ['callable-object[pure]', 'callable-object[pure]', 'callable-object[pure]'];
+        yield 'pure intersection without a signature' => [
+            'NS\Baz&pure-callable',
+            'NS\Baz&callable-object[pure]',
+            'Baz&callable-object[pure]',
+        ];
+        yield 'intersection' => ['callable-object&NS\Baz', 'NS\Baz&callable-object', 'Baz&callable-object'];
+        yield 'intersection with a signature' => [
+            '(callable-object(NS\Foo):void)&NS\Baz',
+            'NS\Baz&(callable-object(NS\Foo):void)',
+            'Baz&(callable-object(Foo):void)',
+        ];
+        yield 'intersection with a signature returning a class' => [
+            '(callable-object():NS\A)&NS\B',
+            'NS\B&(callable-object():NS\A)',
+            'B&(callable-object():A)',
+        ];
+    }
+
+    #[DataProvider('callableObjectProvider')]
+    public function testCallableObjectRoundTrip(string $string, string $expected_id, string $namespaced_in_ns): void
+    {
+        $type = Type::parseString($string);
+        self::assertSame($expected_id, $type->getId());
+        self::assertTrue($type->equals(Type::parseString($type->getId())), 'getId() round trip');
+
+        $namespaced = $type->toNamespacedString(null, [], null, false);
+        self::assertTrue($type->equals(Type::parseString($namespaced)), 'toNamespacedString() round trip: ' . $namespaced);
+        self::assertSame($namespaced_in_ns, $type->toNamespacedString('NS', [], null, false));
+    }
+
     public function testCallableReturningIntersection(): void
     {
         $this->assertSame(
@@ -1442,6 +1499,28 @@ final class TypeParseTest extends TestCase
             'callable[impure](string):void|int',
             (string)Type::parseString('callable(string):void|int'),
         );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function callableReturnTypeEndingAtABarProvider(): iterable
+    {
+        yield 'nullable return type' => ['callable(): ?A|B', 'B|callable[impure]():(A|null)'];
+        yield 'intersection return type' => ['callable(): A&B|C', 'C|callable[impure]():A&B'];
+        yield 'callable return type' => ['callable(): callable(): A|B', 'B|callable[impure]():callable[impure]():A'];
+        yield 'nullable return type of a param' => [
+            'callable(callable(): ?A|B): void',
+            'callable[impure](B|callable[impure]():(A|null)):void',
+        ];
+        yield 'parenthesised union return type' => ['callable(): (?A|B)', 'callable[impure]():(A|B|null)'];
+    }
+
+    #[DataProvider('callableReturnTypeEndingAtABarProvider')]
+    public function testCallableReturnTypeEndsAtABar(string $type, string $expected): void
+    {
+        $this->assertSame($expected, Type::parseString($type)->getId());
     }
 
     public function testCallableWithGoodVariadic(): void
@@ -1818,6 +1897,12 @@ final class TypeParseTest extends TestCase
         yield 'expression as a name after the optional marker without a space' => ['callable(int=$a+1): void'];
         yield 'spread without a type followed by a union' => ['callable(...|string): void'];
         yield 'spread without a type followed by array brackets' => ['callable(...[]): void'];
+        yield 'by-reference marker without a type or a name' => ['callable(&): void'];
+        yield 'param without a type followed by a union' => ['callable($a|int): void'];
+        yield 'param without a type with a default value' => ['callable($a = 1): void'];
+        yield 'by-reference marker after a spread without a type' => ['callable(...&): void'];
+        yield 'optional by-reference marker after a spread' => ['callable(...int&=): void'];
+        yield 'by-reference $this without a type' => ['callable(&$this): void'];
         yield 'spread without a type after a param followed by a union' => ['callable(int, ...|string): void'];
     }
 
@@ -1838,11 +1923,65 @@ final class TypeParseTest extends TestCase
         yield 'variadic without a type' => ['callable(...)', 'callable[impure](mixed...)'];
         yield 'variadic followed by a param' => ['callable(int..., string)', 'callable[impure](int..., string)'];
         yield 'variadic after a param' => ['callable(int, ...)', 'callable[impure](int, mixed...)'];
+        yield 'param without a type' => ['callable($a): void', 'callable[impure](mixed):void'];
+        yield 'params without a type, the second optional' => [
+            'callable($a, $b=): void',
+            'callable[impure](mixed, mixed=):void',
+        ];
+        yield 'variadic without a type with a name' => ['callable(...$a): void', 'callable[impure](mixed...):void'];
+        yield 'by-reference without a type' => ['callable(&$a): void', 'callable[impure](mixed &$_):void'];
+        yield 'by-reference variadic without a type' => ['callable(&...$a): void', 'callable[impure](mixed &...$_):void'];
+        yield 'params without a type after a typed one' => [
+            'callable(int $a, $b, &$c, ...$d): void',
+            'callable[impure](int, mixed, mixed &$_, mixed...):void',
+        ];
+        yield 'named variadic after a param' => ['callable(int, ...$a): void', 'callable[impure](int, mixed...):void'];
+        yield 'params without a type in a nested callable' => [
+            'callable(callable($a, $b): void): void',
+            'callable[impure](callable[impure](mixed, mixed):void):void',
+        ];
+        yield '$this is a type, not a name' => ['callable($this, int, $this)', 'callable[impure](static, int, static)'];
+        yield 'spread $this is a type, not a name' => ['callable(...$this)', 'callable[impure](static...)'];
+        yield 'by-reference without a name' => ['callable(int&): void', 'callable[impure](int &$_):void'];
+        yield 'by-reference without a name followed by a param' => [
+            'callable(int&, string): void',
+            'callable[impure](int &$_, string):void',
+        ];
+        yield 'by-reference variadic without a name' => ['callable(int&...): void', 'callable[impure](int &...$_):void'];
+        yield 'by-reference variadic with a space before the name' => [
+            'callable(int &... $a, int&... $b): void',
+            'callable[impure](int &...$_, int &...$_):void',
+        ];
+        yield 'optional by-reference without a name' => ['callable(int&=): void', 'callable[impure](int &$_=):void'];
+        yield 'optional by-reference with the name after the marker' => [
+            'callable(int&= $a): void',
+            'callable[impure](int &$_=):void',
+        ];
+        yield 'by-reference without a name of an intersection' => [
+            'callable(A&B&): void',
+            'callable[impure](A&B &$_):void',
+        ];
+        yield 'by-reference without a name of a callable returning a class' => [
+            'callable(callable(): A&): void',
+            'callable[impure](callable[impure]():A &$_):void',
+        ];
         yield 'variadic closure' => ['Closure(int...)', 'Closure[impure](int...)'];
         yield 'variadic with a name' => ['callable(int... $a)', 'callable[impure](int...)'];
         yield 'variadic with a name and no space' => ['callable(int...$a): void', 'callable[impure](int...):void'];
         yield 'optional with a name and no space' => ['callable(int=$a): void', 'callable[impure](int=):void'];
         yield 'spread before the type' => ['callable(...int): void', 'callable[impure](int...):void'];
+        yield 'spread before the type of a by-reference param without a name' => [
+            'callable(...int&): void',
+            'callable[impure](int &...$_):void',
+        ];
+        yield 'spread before the type of a by-reference param' => [
+            'callable(...int &$a): void',
+            'callable[impure](int &...$_):void',
+        ];
+        yield 'by-reference spread without a type and a space before the name' => [
+            'callable(&... $a): void',
+            'callable[impure](mixed &...$_):void',
+        ];
         yield 'spread before the type in a nested callable' => [
             'callable(callable(...int)): void',
             'callable[impure](callable[impure](int...)):void',
@@ -1882,6 +2021,17 @@ final class TypeParseTest extends TestCase
         $this->assertInstanceOf(TCallable::class, $callable);
         $this->assertSame(
             ['a', 'b', 'c', 'd'],
+            array_map(static fn(FunctionLikeParameter $param): string => $param->name, $callable->params ?? []),
+        );
+    }
+
+    public function testCallableParamNamesWithoutATypeOrAfterTheByReferenceMarkerAreKept(): void
+    {
+        $callable = Type::parseString('callable($a, &$b, ...$c, int&= $d, ...int &$e, int&): void')->getSingleAtomic();
+
+        $this->assertInstanceOf(TCallable::class, $callable);
+        $this->assertSame(
+            ['a', 'b', 'c', 'd', 'e', ''],
             array_map(static fn(FunctionLikeParameter $param): string => $param->name, $callable->params ?? []),
         );
     }
@@ -2612,6 +2762,35 @@ final class TypeParseTest extends TestCase
     {
         $type = Type::parseString('interface-string');
         self::assertSame('interface-string', $type->toNamespacedString(null, [], null, false));
+    }
+
+    public function testCallableObjectParsesBackFromItsNamespacedString(): void
+    {
+        foreach ([
+            'object&pure-callable' => 'callable-object[pure]',
+            'object&callable(int):string' => 'callable-object(int):string',
+            'object&pure-callable(int):string' => 'callable-object[pure](int):string',
+            'Ns\Foo&pure-callable(int):string' => '\Ns\Foo&(callable-object[pure](int):string)',
+        ] as $docblock => $expected) {
+            $type = Type::parseString($docblock);
+            $namespaced = $type->toNamespacedString(null, [], null, false);
+            self::assertSame($expected, $namespaced);
+            self::assertSame($type->getId(), Type::parseString($namespaced)->getId());
+        }
+
+        $type = new Union([(new TCallableObject(false, new TCallable([], Type::getString(), Capabilities::NONE)))
+            ->setIntersectionTypes(['ns\foo' => new TNamedObject('Ns\Foo')])]);
+        self::assertSame(
+            '(callable-object[pure]():string)&\Ns\Foo',
+            $type->toNamespacedString(null, [], null, false),
+        );
+
+        // the PHPDoc format has no signatures, so it parses back to the unsigned callable object
+        foreach (['object&callable(int):string', 'object&pure-callable(int):string'] as $docblock) {
+            $phpdoc = Type::parseString($docblock)->toNamespacedString(null, [], null, true);
+            self::assertSame('callable-object', $phpdoc);
+            self::assertSame('callable-object', Type::parseString($phpdoc)->getId());
+        }
     }
 
     /**

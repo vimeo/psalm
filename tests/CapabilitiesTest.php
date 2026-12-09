@@ -2051,6 +2051,34 @@ final class CapabilitiesTest extends TestCase
                         return $g();
                     }',
             ],
+            'callableObjectTypeWithPurity' => [
+                'code' => '<?php
+                    /**
+                     * @param object&callable[read-globals](): int $f
+                     * @param object&pure-callable(int): int $g
+                     * @psalm-capabilities read-globals
+                     */
+                    function run(object $f, object $g): int {
+                        return $f() + $f->__invoke() + $g(1) + $g->__invoke(1);
+                    }',
+            ],
+            'otherMethodOfACallableObjectIntersectionIsNotItsInvoke' => [
+                'code' => '<?php
+                    interface Sized {
+                        /** @psalm-pure */
+                        public function size(): int;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Sized&callable(): string $c
+                     */
+                    function size(Sized $c): int {
+                        $n = $c->size();
+                        /** @psalm-check-type-exact $n = int */
+                        return $n;
+                    }',
+            ],
             'throwingAnExceptionIsPure' => [
                 'code' => '<?php
                     final class MyException extends Exception {}
@@ -2444,6 +2472,84 @@ final class CapabilitiesTest extends TestCase
 
                             $limit = $this->limit;
                             /** @psalm-check-type-exact $limit = int */;
+                        }
+                    }',
+            ],
+            'callingAClosureWritingThisForgetsWhatIsKeyedByItsProperties' => [
+                'code' => '<?php
+                    final class Holder {
+                        public int $pos = 0;
+                    }
+
+                    final class Cursor {
+                        private int $pos = 0;
+
+                        /** @param array<int, string|null> $items */
+                        public function current(array $items, Holder $holder): void {
+                            if ($items[$this->pos] === null || $items[$holder->pos] === null) {
+                                return;
+                            }
+
+                            $advance = function (): void {
+                                $this->pos++;
+                            };
+                            $advance();
+
+                            $item = $items[$this->pos];
+                            /** @psalm-check-type-exact $item = null|string */;
+                            $kept = $items[$holder->pos];
+                            /** @psalm-check-type-exact $kept = string */;
+                        }
+
+                        /** @param array<int, string|null> $items */
+                        public function currentAfterACallback(array $items): void {
+                            if ($items[$this->pos] === null) {
+                                return;
+                            }
+
+                            call_user_func(function (): void {
+                                $this->pos++;
+                            });
+
+                            $item = $items[$this->pos];
+                            /** @psalm-check-type-exact $item = null|string */;
+                        }
+
+                        /** @param array<int, string|null> $items */
+                        public function currentInAClause(array $items, ?string $s): void {
+                            $advance = function (): void {
+                                $this->pos++;
+                            };
+
+                            if ($items[$this->pos] !== null || $s !== null) {
+                                $advance();
+
+                                if ($s === null) {
+                                    $item = $items[$this->pos];
+                                    /** @psalm-check-type-exact $item = null|string */;
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'callingAClosureWritingThisKeepsAnOffsetWhoseQuotedKeyNamesItsProperty' => [
+                'code' => '<?php
+                    final class Cursor {
+                        private int $pos = 0;
+
+                        /** @param ArrayAccess<string, string|null> $items */
+                        public function current(ArrayAccess $items): void {
+                            if (!is_string($items[\'$this->pos\'])) {
+                                return;
+                            }
+
+                            $advance = function (): void {
+                                $this->pos++;
+                            };
+                            $advance();
+
+                            $item = $items[\'$this->pos\'];
+                            /** @psalm-check-type-exact $item = string */;
                         }
                     }',
             ],
@@ -2881,6 +2987,18 @@ final class CapabilitiesTest extends TestCase
                     /** @psalm-capabilities write-refs */
                     function passesOwnByRefParam(int &$x): void {
                         setRef($x);
+                    }',
+            ],
+            'byReferenceArgumentsOfACallableObjectCostWhatTheyWrite' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param object&callable[write-refs](int&): void $set
+                     */
+                    function passesLocal(object $set): int {
+                        $x = 0;
+                        $set($x);
+                        return $x;
                     }',
             ],
             'bindingGlobalOnlyReadsIt' => [
@@ -4778,6 +4896,25 @@ final class CapabilitiesTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callingAClosureWritingThisChangesAnOffsetKeyedByItsProperty' => [
+                'code' => '<?php
+                    final class Cursor {
+                        private int $pos = 0;
+
+                        /** @param array<int, string|null> $items */
+                        public function current(array $items): string {
+                            if ($items[$this->pos] !== null) {
+                                $advance = function (): void {
+                                    $this->pos++;
+                                };
+                                $advance();
+                                return $items[$this->pos];
+                            }
+                            return "";
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
             'iteratingAnIteratorACallReturnedWithoutReturnFreshNeedsWriteProps' => [
                 'code' => '<?php
                     /** @implements Iterator<int, int> */
@@ -5624,6 +5761,62 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'callingACallableObjectIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param object&callable(int): int $c
+                     */
+                    function viaCallableObject(object $c): int {
+                        return $c(1);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'invokingACallableObjectIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param object&callable(int): int $c
+                     */
+                    function viaCallableObject(object $c): int {
+                        return $c->__invoke(1);
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'callingACallableObjectWithoutSignatureIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param callable-object $c
+                     */
+                    function viaCallableObject(object $c): int {
+                        $c();
+                        return 1;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'callingACallableObjectNeedsItsCapabilities' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-capabilities read-globals
+                     * @param object&callable[io](): int $c
+                     */
+                    function viaCallableObject(object $c): int {
+                        return $c();
+                    }',
+                'error_message' => 'requires io',
+            ],
+            'callingACallableObjectInAnIntersectionIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param Countable&callable(int): int $c
+                     */
+                    function viaCallableObject(Countable $c): int {
+                        return $c(1);
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
             'readingTheErrorHandlerIsImpure' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -5841,6 +6034,26 @@ final class CapabilitiesTest extends TestCase
                     }
                     /** @param callable():void $clear */
                     function f(Owner $owner, callable $clear): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $clear();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:12',
+            ],
+            'callableObjectCallForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    /** @param object&callable():void $clear */
+                    function f(Owner $owner, object $clear): Child {
                         if ($owner->getChild() === null) {
                             return new Child();
                         }
@@ -7780,6 +7993,70 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:25 - The context is read-globals but property assignment to Box::$n on an object reached from global state requires write-props|write-globals',
             ],
+            'functionCannotWriteAnObjectACallableObjectReadFromGlobalState' => [
+                'code' => '<?php
+                    /** @psalm-external-mutation-free */
+                    final class Box {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-globals|write-props
+                     * @param object&callable[read-globals](): Box $c
+                     */
+                    function set(object $c): void {
+                        $b = $c();
+                        $b->n = 5;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25 - The context is write-props|read-globals but property assignment to Box::$n on an object reached from global state requires write-props|write-globals',
+            ],
+            'functionCannotWriteAnObjectAnInvokedObjectReadFromGlobalState' => [
+                'code' => '<?php
+                    /** @psalm-external-mutation-free */
+                    final class Box {
+                        public int $n = 0;
+                    }
+
+                    final class Holder {
+                        public static ?Box $box = null;
+                    }
+
+                    final class Getter {
+                        /** @psalm-capabilities read-globals */
+                        public function __invoke(): Box {
+                            return Holder::$box ?? new Box();
+                        }
+                    }
+
+                    /** @psalm-capabilities read-globals|write-props */
+                    function set(Getter $g): void {
+                        $b = $g();
+                        $b->n = 5;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:25 - The context is write-props|read-globals but property assignment to Box::$n on an object reached from global state requires write-props|write-globals',
+            ],
+            'callableObjectCannotBeGivenAnObjectReachedFromGlobalState' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                    }
+
+                    final class Holder {
+                        public static ?Box $box = null;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-globals|write-props
+                     * @param object&callable[write-props](Box): void $c
+                     */
+                    function f(object $c): void {
+                        $b = Holder::$box;
+                        if ($b !== null) {
+                            $c($b);
+                        }
+                    }',
+                'error_message' => 'passing a value reached from global state to method callable-object::__invoke, which may mutate it, requires write-globals',
+            ],
             'pureClosureCannotWriteAPropertyOfAnObjectCapturedByValue' => [
                 'code' => '<?php
                     /** @psalm-external-mutation-free */
@@ -9063,6 +9340,24 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'globalObjectReadThroughAnUnknownKeyCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function leak(array $data, string $key): void {
+                        $data["global"] = Box::$g;
+                        $b = $data[$key];
+                        if ($b instanceof Box) {
+                            $b->x = 1;
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => ['MixedAssignment'],
             ],
             'passingGlobalObjectToMutatorNeedsWriteGlobals' => [
                 'code' => '<?php

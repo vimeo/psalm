@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Type\ParseTree\CallableParamTree;
+use Psalm\Internal\Type\ParseTree\CallableTemplateTree;
 use Psalm\Internal\Type\ParseTree\CallableTree;
 use Psalm\Internal\Type\ParseTree\CallableWithReturnTypeTree;
 use Psalm\Internal\Type\ParseTree\ConditionalTree;
@@ -27,6 +28,7 @@ use Psalm\Internal\Type\ParseTree\UnionTree;
 use Psalm\Internal\Type\ParseTree\Value;
 
 use function array_pop;
+use function array_slice;
 use function count;
 use function in_array;
 use function preg_match;
@@ -41,14 +43,16 @@ use function trim;
  */
 final class ParseTreeCreator
 {
-    private const CALLABLE_KEYWORDS = [
-        'callable',
-        'pure-callable',
-        'impure-callable',
-        'Closure',
-        '\\Closure',
-        'pure-Closure',
-        'impure-Closure',
+    /** A set, for isset(): the parser asks at every `<` and `(` that follows a name */
+    public const CALLABLE_KEYWORDS = [
+        'callable' => true,
+        'pure-callable' => true,
+        'impure-callable' => true,
+        'callable-object' => true,
+        'Closure' => true,
+        '\\Closure' => true,
+        'pure-Closure' => true,
+        'impure-Closure' => true,
     ];
 
     private ParseTree $parse_tree;
@@ -73,7 +77,8 @@ final class ParseTreeCreator
     /**
      * Whether the `$name` token at `$i` is the name of a parameter of a callable type, as parseCallableParam() and
      * handleAmpersand() read it: it follows the parameter's type (`int $x`, `int ...$x`, `int... $x`, `int &$x`,
-     * `int &...$x`, `int= $x`) directly inside the parentheses of a `callable` or `Closure`
+     * `int &...$x`, `int= $x`), or the `(` or `,` before a parameter without a type (`$x`, `&$x`, `...$x`), directly
+     * inside the parentheses of a `callable` or `Closure`
      *
      * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
      * @psalm-pure
@@ -86,14 +91,17 @@ final class ParseTreeCreator
             --$j;
         }
 
-        // a name follows the end of a type: `(int | $x)` and `(Closure(): $x)` refer to `$x`
-        if ($j === $i - 1
-            || in_array(
-                $type_tokens[$j][0] ?? '(',
-                ['(', ',', '|', ':', '?', '<', '{', '[', '::', 'is', 'is not'],
-                true,
-            )
-        ) {
+        $prev = $type_tokens[$j][0] ?? '(';
+
+        if ($prev === '(' || $prev === ',') {
+            // `callable($x)`, but not `callable($x is int ? A : B)` or `callable($x $y)`, where `$x` is a type
+            if ($type_tokens[$i][0] === '$this'
+                || !in_array($type_tokens[$i + 1][0] ?? null, [',', ')', '='], true)
+            ) {
+                return false;
+            }
+        } elseif ($j === $i - 1 || in_array($prev, ['|', ':', '?', '<', '{', '[', '::', 'is', 'is not'], true)) {
+            // a name follows the end of a type: `(int | $x)` and `(Closure(): $x)` refer to `$x`
             return false;
         }
 
@@ -116,18 +124,38 @@ final class ParseTreeCreator
                     return false;
                 }
 
-                // `Closure[pure](...)`: the purity stands between the keyword and the parameters
+                // `Closure[pure]<T>(...)`: the purity and templates stand between the keyword and the parameters
                 $k = $j - 1;
 
-                if (($type_tokens[$k][0] ?? '') === ']') {
-                    do {
-                        --$k;
-                    } while ($k >= 0 && ($type_tokens[$k][0] ?? '') !== '[');
+                if (($type_tokens[$k][0] ?? '') === '>') {
+                    for ($depth = 0; $k >= 0; --$k) {
+                        $token = $type_tokens[$k][0] ?? '';
+
+                        if ($token === '>') {
+                            ++$depth;
+                        } elseif ($token === '<' && --$depth === 0) {
+                            break;
+                        }
+                    }
 
                     --$k;
                 }
 
-                return in_array($type_tokens[$k][0] ?? '', self::CALLABLE_KEYWORDS, true);
+                if (($type_tokens[$k][0] ?? '') === ']') {
+                    for ($depth = 0; $k >= 0; --$k) {
+                        $token = $type_tokens[$k][0] ?? '';
+
+                        if ($token === ']') {
+                            ++$depth;
+                        } elseif ($token === '[' && --$depth === 0) {
+                            break;
+                        }
+                    }
+
+                    --$k;
+                }
+
+                return isset(self::CALLABLE_KEYWORDS[$type_tokens[$k][0] ?? '']);
             }
         }
 
@@ -309,20 +337,16 @@ final class ParseTreeCreator
 
         if ($current_token[0] === '&') {
             $byref = true;
-            ++$this->t;
-            $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
+            $current_token = $this->advance();
 
             // `&...$args`
             if ($current_token && $current_token[0] === '...') {
                 $variadic = true;
-                ++$this->t;
-                $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
+                $current_token = $this->advance();
             }
         } elseif ($current_token[0] === '...') {
             $variadic = true;
-
-            ++$this->t;
-            $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
+            $current_token = $this->advance();
         }
 
         if (!$current_token || !self::isParamName($current_token[0]) || $current_token[0] === '$this') {
@@ -415,57 +439,83 @@ final class ParseTreeCreator
 
         if ($current_token[0] === '&') {
             $by_ref = true;
-            ++$this->t;
-            $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
-
             // `I1 & $x`
-            if ($current_token && $current_token[0] === ' ') {
-                ++$this->t;
-                $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
-            }
+            $current_token = $this->advance(true);
 
-            // `&...$args`
             if ($current_token && $current_token[0] === '...') {
+                // `&...$args` and `&... $args`
                 $variadic = true;
-                ++$this->t;
-                $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
+                $current_token = $this->advance(true);
+            } elseif ($current_token && $current_token[0] === '=') {
+                // `int&=` and `int&= $x`
+                $has_default = true;
+                $current_token = $this->advance(true);
             }
         } elseif ($current_token[0] === '...') {
             $variadic = true;
-
-            ++$this->t;
-            $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
+            $current_token = $this->advance();
         } elseif ($current_token[0] === '=') {
             $has_default = true;
-
-            ++$this->t;
-            $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
+            $current_token = $this->advance();
         }
+
+        // `...int&=`
+        if ($has_default && $this->current_leaf instanceof CallableParamTree && $this->current_leaf->variadic) {
+            throw new TypeParseTreeException('Cannot have variadic param with a default');
+        }
+
+        // the param has no type: `&`, or the `...` of `...&`
+        $untyped = $current_parent === $this->current_leaf
+            || ($this->current_leaf instanceof CallableParamTree && $this->current_leaf->children === []);
 
         if (!$current_token || !self::isParamName($current_token[0])) {
-            throw new TypeParseTreeException('Unexpected token after space');
-        }
+            // `int&`, `int&...` and `int&=`: a typed param passed by reference, without a name
+            if (!$by_ref
+                || $untyped
+                || !$current_token
+                || ($current_token[0] !== ',' && $current_token[0] !== ')')
+            ) {
+                throw new TypeParseTreeException('Unexpected token after space');
+            }
 
-        if (!$this->callableParamEnds(!$variadic && !$has_default)) {
+            // the `,` or `)` is handled next
+            --$this->t;
+            $current_token = null;
+        } elseif ($untyped && $current_token[0] === '$this') {
+            throw new TypeParseTreeException('Invalid callable parameter name');
+        } elseif (!$this->callableParamEnds(!$variadic && !$has_default)) {
             throw new TypeParseTreeException('Unexpected token after callable parameter name');
         }
 
-        $new_leaf = new CallableParamTree($current_parent);
-        $new_leaf->has_default = $has_default;
-        $new_leaf->variadic = $variadic;
-        $new_leaf->by_ref = $by_ref;
-        $potential_name = substr($current_token[0], 1);
+        $param = $this->callableParam($current_parent);
+        $param->has_default = $param->has_default || $has_default;
+        $param->variadic = $param->variadic || $variadic;
+        $param->by_ref = $param->by_ref || $by_ref;
+        $potential_name = $current_token ? substr($current_token[0], 1) : '';
         if ($potential_name !== '') {
-            $new_leaf->name = $potential_name;
+            $param->name = $potential_name;
+        }
+    }
+
+    /**
+     * The param of `$callable` that the current leaf is, or that it is the type of. A marker or a name after the
+     * `...` of `...int` or the name of `int $x` (`...int &$x`, `int $x=`) goes on the param they already made.
+     */
+    private function callableParam(ParseTree $callable): CallableParamTree
+    {
+        if ($this->current_leaf instanceof CallableParamTree) {
+            return $this->current_leaf;
         }
 
-        if ($current_parent !== $this->current_leaf) {
-            $new_leaf->children = [$this->current_leaf];
-            array_pop($current_parent->children);
-        }
-        $current_parent->children[] = $new_leaf;
+        $param = new CallableParamTree($callable);
 
-        $this->current_leaf = $new_leaf;
+        if ($callable !== $this->current_leaf) {
+            $param->children = [$this->current_leaf];
+            array_pop($callable->children);
+        }
+        $callable->children[] = $param;
+
+        return $this->current_leaf = $param;
     }
 
     private function handleLessThan(): void
@@ -556,12 +606,226 @@ final class ParseTreeCreator
 
         $next_token = $this->t + 1 < $this->type_token_count ? $this->type_tokens[$this->t + 1] : null;
 
-        if ($next_token !== null && $next_token[0] === '<') {
+        if ($next_token !== null
+            && $next_token[0] === '<'
+            && isset(self::CALLABLE_KEYWORDS[$generic_leaf->value])
+            && ($header_end = $this->findTemplateHeaderEnd($this->t + 1)) !== null
+        ) {
+            // `Closure[purity]<T>(params): return`
+            $callable_leaf = $this->replaceWithCallableTree($generic_leaf);
+            $callable_leaf->templates = $this->parseTemplateHeader($this->t + 2, $header_end);
+            $this->t = $header_end + 1;
+        } elseif ($next_token !== null && $next_token[0] === '<') {
             // `Name[purity]<params>`: the type parameters follow
             ++$this->t;
         } else {
             $generic_leaf->terminated = true;
         }
+    }
+
+    /**
+     * The `>` that ends the templates of a callable type starting at the `<` at $start, if followed by `(`
+     *
+     * @psalm-mutation-free
+     */
+    private function findTemplateHeaderEnd(int $start): ?int
+    {
+        $depth = 0;
+
+        for ($i = $start; $i < $this->type_token_count; ++$i) {
+            $token = $this->type_tokens[$i][0];
+
+            if ($token === '<' || $token === '(' || $token === '{' || $token === '[') {
+                ++$depth;
+            } elseif ($token === '>' || $token === ')' || $token === '}' || $token === ']') {
+                if (--$depth === 0) {
+                    return $token === '>' && ($this->type_tokens[$i + 1][0] ?? null) === '(' ? $i : null;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Parses the templates a callable type declares, in the tokens from $start up to the `>` at $end
+     *
+     * @return non-empty-list<CallableTemplateTree>
+     */
+    private function parseTemplateHeader(int $start, int $end): array
+    {
+        $declarations = [];
+        $names = [];
+        $depth = 0;
+        $declaration_start = $start;
+
+        for ($i = $start; $i <= $end; ++$i) {
+            $token = $this->type_tokens[$i][0];
+
+            if ($token === '<' || $token === '(' || $token === '{' || $token === '[') {
+                ++$depth;
+            } elseif (($token === '>' && $i !== $end) || $token === ')' || $token === '}' || $token === ']') {
+                --$depth;
+            } elseif ($depth === 0 && ($token === ',' || $i === $end)) {
+                // a trailing comma ends the list
+                if ($i === $end && $i === $declaration_start && $declarations !== []) {
+                    break;
+                }
+
+                $declaration = $this->parseTemplateDeclaration($declaration_start, $i);
+
+                if (isset($names[$declaration->name])) {
+                    throw new TypeParseTreeException(
+                        'The template ' . $declaration->name . ' of a callable type is declared twice',
+                    );
+                }
+
+                $names[$declaration->name] = true;
+                $declarations[] = $declaration;
+                $declaration_start = $i + 1;
+            }
+        }
+
+        if ($declarations === []) {
+            throw new TypeParseTreeException('A callable type must declare a template between < and >');
+        }
+
+        return $declarations;
+    }
+
+    /**
+     * Parses a template declaration, `T`, `T of A`, `T super B`, `T of A super B`, `T = D` or `T of A = D`, in the
+     * tokens from $start up to $end (excluded)
+     */
+    private function parseTemplateDeclaration(int $start, int $end): CallableTemplateTree
+    {
+        $name_token = $start < $end ? $this->type_tokens[$start] : null;
+        // the name as written, not as qualified as a class name
+        $name = $name_token === null ? '<empty>' : $name_token[2] ?? $name_token[0];
+
+        if ($name_token !== null && ($name_token[0] === 'covariant' || $name_token[0] === 'contravariant')) {
+            throw new TypeParseTreeException(
+                'The template of a callable type has no variance, ' . $name_token[0] . ' is not allowed',
+            );
+        }
+
+        if ($name_token !== null && $name_token[0] === '(' && isset($name_token[2])) {
+            throw new TypeParseTreeException(
+                'The template ' . $name . ' of a callable type has the name of a type alias',
+            );
+        }
+
+        if ($name_token === null
+            || !preg_match('/^[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*$/', $name)
+            || isset(TypeTokenizer::PSALM_RESERVED_WORDS[strtolower($name)])
+        ) {
+            throw new TypeParseTreeException(
+                'Invalid template name ' . $name . ' in a callable type',
+            );
+        }
+
+        $clauses = ['as' => null, 'super' => null, 'default' => null];
+        $clause = null;
+        $clause_start = $start + 1;
+        $depth = 0;
+
+        for ($i = $start + 1; $i <= $end; ++$i) {
+            $token = $i < $end ? $this->type_tokens[$i][0] : null;
+
+            if ($token === '<' || $token === '(' || $token === '{' || $token === '[') {
+                ++$depth;
+                continue;
+            }
+
+            if ($token === '>' || $token === ')' || $token === '}' || $token === ']') {
+                --$depth;
+                continue;
+            }
+
+            $next_clause = match ($depth === 0 ? $token : null) {
+                'of', 'as' => 'as',
+                'super' => 'super',
+                '=' => 'default',
+                default => null,
+            };
+
+            // a limit after a limit, which a namespace qualifies as a class: `T of int of string`
+            if ($depth === 0 && $token !== null && preg_match('/\\\\(of|as|super)$/', $token) === 1) {
+                throw new TypeParseTreeException('Invalid declaration of the template ' . $name);
+            }
+
+            if ($next_clause === null && $token !== null) {
+                continue;
+            }
+
+            if ($clause === null) {
+                if ($i !== $start + 1) {
+                    throw new TypeParseTreeException('Unexpected token after the template ' . $name);
+                }
+            } elseif ($clauses[$clause] !== null || $i === $clause_start) {
+                throw new TypeParseTreeException('Invalid declaration of the template ' . $name);
+            } else {
+                $clauses[$clause] = (new self(
+                    array_slice($this->type_tokens, $clause_start, $i - $clause_start),
+                ))->create();
+            }
+
+            // the bound comes first, the default last
+            if (($next_clause === 'as' && $clause !== null)
+                || ($next_clause === 'super' && $clause === 'default')
+            ) {
+                throw new TypeParseTreeException('Invalid declaration of the template ' . $name);
+            }
+
+            $clause = $next_clause;
+            $clause_start = $i + 1;
+        }
+
+        return new CallableTemplateTree(
+            $name,
+            $clauses['as'],
+            $clauses['super'],
+            $clauses['default'],
+        );
+    }
+
+    /**
+     * Makes the callable type that `Closure[purity]` starts
+     */
+    private function replaceWithCallableTree(GenericTree $generic_leaf): CallableTree
+    {
+        if ($generic_leaf->children
+            || ($generic_leaf->purity !== null && count($generic_leaf->purity->children) !== 1)
+        ) {
+            throw new TypeParseTreeException(
+                $generic_leaf->value . '[...](...) must be given exactly one purity, e.g. '
+                . $generic_leaf->value . '[pure](int): void',
+            );
+        }
+
+        $parent = $generic_leaf->parent;
+        $callable_leaf = new CallableTree($generic_leaf->value, $parent);
+        $callable_leaf->offset_start = $generic_leaf->offset_start;
+        $callable_leaf->offset_end = $generic_leaf->offset_end;
+
+        if ($generic_leaf->purity !== null) {
+            $callable_leaf->purity = $generic_leaf->purity->children[0];
+            $callable_leaf->purity->parent = $callable_leaf;
+        }
+
+        if ($parent) {
+            foreach ($parent->children as $i => $child) {
+                if ($child === $generic_leaf) {
+                    $parent->children[$i] = $callable_leaf;
+                }
+            }
+        } else {
+            $this->parse_tree = $callable_leaf;
+        }
+
+        $this->current_leaf = $callable_leaf;
+
+        return $callable_leaf;
     }
 
     private function handleOpenRoundBracket(): void
@@ -572,41 +836,26 @@ final class ParseTreeCreator
 
         if ($this->current_leaf instanceof GenericTree
             && $this->current_leaf->terminated
-            && in_array($this->current_leaf->value, self::CALLABLE_KEYWORDS, true)
+            && isset(self::CALLABLE_KEYWORDS[$this->current_leaf->value])
         ) {
             // `Closure[purity](params): return`: the brackets only carry the purity
-            $generic_leaf = $this->current_leaf;
-
-            if ($generic_leaf->children
-                || $generic_leaf->purity === null
-                || count($generic_leaf->purity->children) !== 1
-            ) {
+            if ($this->current_leaf->purity === null) {
                 throw new TypeParseTreeException(
-                    $generic_leaf->value . '[...](...) must be given exactly one purity, e.g. '
-                    . $generic_leaf->value . '[pure](int): void',
+                    $this->current_leaf->value . '[...](...) must be given exactly one purity, e.g. '
+                    . $this->current_leaf->value . '[pure](int): void',
                 );
             }
 
-            $parent = $generic_leaf->parent;
-            $callable_leaf = new CallableTree($generic_leaf->value, $parent);
-            $callable_leaf->offset_start = $generic_leaf->offset_start;
-            $callable_leaf->offset_end = $generic_leaf->offset_end;
-            $callable_leaf->purity = $generic_leaf->purity->children[0];
-            $callable_leaf->purity->parent = $callable_leaf;
-
-            if ($parent) {
-                foreach ($parent->children as $i => $child) {
-                    if ($child === $generic_leaf) {
-                        $parent->children[$i] = $callable_leaf;
-                    }
-                }
-            } else {
-                $this->parse_tree = $callable_leaf;
-            }
-
-            $this->current_leaf = $callable_leaf;
+            $this->replaceWithCallableTree($this->current_leaf);
 
             return;
+        }
+
+        if ($this->current_leaf instanceof GenericTree && $this->current_leaf->terminated) {
+            throw new TypeParseTreeException(
+                $this->current_leaf->value . '<...>(...) is not a type: only callable, callable-object and Closure'
+                . ' types declare templates before their parameters, e.g. callable<T>(T): T',
+            );
         }
 
         $new_parent = !$this->current_leaf instanceof Root ? $this->current_leaf : null;
@@ -614,6 +863,7 @@ final class ParseTreeCreator
         $new_leaf = new EncapsulationTree(
             $new_parent,
         );
+        $new_leaf->alias = $this->type_tokens[$this->t][2] ?? null;
 
         if ($this->current_leaf instanceof Root) {
             $this->current_leaf = $this->parse_tree = $new_leaf;
@@ -726,8 +976,11 @@ final class ParseTreeCreator
             return;
         }
 
+        // `(...int` or `, ...int`: the marker comes first in a param of the callable just opened
+        $leading_ellipsis = $type_token[0] === '...' && $this->startsCallableParam();
+
         // `m(I1...$x)`: the ellipsis follows the type of a param, as in `m(I1 ...$x)`
-        if ($type_token[0] === '...') {
+        if ($type_token[0] === '...' && !$leading_ellipsis) {
             $param = self::findParamOf($this->current_leaf);
 
             if ($param !== null && $param[1] instanceof MethodTree) {
@@ -745,11 +998,7 @@ final class ParseTreeCreator
             return;
         }
 
-        // `(...int` or `, ...int`: the marker comes first in a param of the callable just opened
-        if ($type_token[0] === '...'
-            && $this->current_leaf instanceof CallableTree
-            && in_array($this->previousSignificantToken()[0] ?? null, ['(', ','], true)
-        ) {
+        if ($leading_ellipsis) {
             $current_parent = $this->current_leaf;
         }
 
@@ -789,17 +1038,13 @@ final class ParseTreeCreator
             );
         }
 
-        $new_leaf = new CallableParamTree($current_parent);
-        $new_leaf->has_default = $type_token[0] === '=';
-        $new_leaf->variadic = $type_token[0] === '...';
+        $param = $this->callableParam($current_parent);
 
-        if ($has_type) {
-            $new_leaf->children = [$this->current_leaf];
-            array_pop($current_parent->children);
+        if ($type_token[0] === '=') {
+            $param->has_default = true;
+        } else {
+            $param->variadic = true;
         }
-        $current_parent->children[] = $new_leaf;
-
-        $this->current_leaf = $new_leaf;
     }
 
     /**
@@ -846,6 +1091,34 @@ final class ParseTreeCreator
         }
 
         return null;
+    }
+
+    /**
+     * The token after the current one, past a space if `$skip_space`
+     *
+     * @return ?array{0: string, 1: int, 2?: string}
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function advance(bool $skip_space = false): ?array
+    {
+        ++$this->t;
+
+        if ($skip_space && ($this->type_tokens[$this->t][0] ?? null) === ' ') {
+            ++$this->t;
+        }
+
+        return $this->type_tokens[$this->t] ?? null;
+    }
+
+    /**
+     * Whether the current token starts a param of the callable that is the current leaf: it follows its `(` or a `,`
+     *
+     * @psalm-capabilities read-props
+     */
+    private function startsCallableParam(): bool
+    {
+        return $this->current_leaf instanceof CallableTree
+            && in_array($this->previousSignificantToken()[0] ?? null, ['(', ','], true);
     }
 
     /**
@@ -957,6 +1230,11 @@ final class ParseTreeCreator
         // a space inside the braces of a shape is not significant, one after it separates a method parameter's type
         // from its name
         if ($this->current_leaf instanceof KeyedArrayTree && !$this->current_leaf->terminated) {
+            return;
+        }
+
+        // nor is one before a callable param: `callable(int, $x)`, `callable(int, ...$x)`
+        if ($this->startsCallableParam()) {
             return;
         }
 
@@ -1078,12 +1356,13 @@ final class ParseTreeCreator
 
         $current_parent = $this->current_leaf->parent;
 
-        if ($current_parent instanceof CallableWithReturnTypeTree) {
-            $this->current_leaf = $current_parent;
-            $current_parent = $current_parent->parent;
-        }
-
-        if ($current_parent instanceof NullableTree) {
+        // `|` ends the return type of a callable: `callable(): ?A|B`, `callable(): A&B|C` and
+        // `callable(): callable(): A|B` are unions of `callable(): ?A`, `callable(): A&B` and
+        // `callable(): callable(): A` with the last type
+        while ($current_parent instanceof CallableWithReturnTypeTree
+            || $current_parent instanceof NullableTree
+            || $current_parent instanceof IntersectionTree
+        ) {
             $this->current_leaf = $current_parent;
             $current_parent = $current_parent->parent;
         }
@@ -1095,11 +1374,6 @@ final class ParseTreeCreator
         if ($current_parent instanceof UnionTree) {
             $this->current_leaf = $current_parent;
             return;
-        }
-
-        if ($current_parent instanceof IntersectionTree) {
-            $this->current_leaf = $current_parent;
-            $current_parent = $this->current_leaf->parent;
         }
 
         if ($current_parent instanceof TemplateIsTree) {
@@ -1160,23 +1434,35 @@ final class ParseTreeCreator
 
         $current_parent = $this->current_leaf->parent;
 
+        // a param without a type: `callable(&$x)`, `callable(int, &...$x)`
+        if ($this->startsCallableParam()) {
+            $this->parseCallableParam($this->type_tokens[$this->t], $this->current_leaf);
+
+            return;
+        }
+
         // `m(I1 &$x)`, `callable(int &$i)` and `callable(int &...$i)`: the tokenizer drops the space before `&`,
         // whereas `I1&I2 $x` is an intersection type
         $next_token = $this->t + 1 < $this->type_token_count ? $this->type_tokens[$this->t + 1] : null;
         $token_after_next = $this->t + 2 < $this->type_token_count ? $this->type_tokens[$this->t + 2] : null;
 
-        if ($next_token !== null
+        $named_param = $next_token !== null
             && ($next_token[0][0] === '$'
                 // `m(string & $x)` is rejected as the param it looks like
                 || ($next_token[0] === ' ' && ($current_parent instanceof MethodTree
                     || ($token_after_next !== null
                         && ($token_after_next[0][0] === '$' || $token_after_next[0] === '...'))))
                 || ($next_token[0] === '...' && ($current_parent instanceof MethodTree
-                    || ($token_after_next !== null && $token_after_next[0][0] === '$'))))
-        ) {
+                    || ($token_after_next !== null && $token_after_next[0][0] === '$'))));
+
+        // no type follows `&`, so it is not an intersection: `callable(int&)`, `callable(int&...)`,
+        // `callable(int&= $x)`
+        $callable_param = $next_token !== null && in_array($next_token[0], [',', ')', '...', '='], true);
+
+        if ($named_param || $callable_param) {
             $param = self::findParamOf($this->current_leaf);
 
-            if ($param !== null) {
+            if ($param !== null && ($named_param || $param[1] instanceof CallableTree)) {
                 [$this->current_leaf, $param_parent] = $param;
 
                 if ($param_parent instanceof MethodTree) {
@@ -1296,11 +1582,24 @@ final class ParseTreeCreator
             return;
         }
 
-        // the name of a param whose type came first and that `=` or `...` has just made, with no space: `int=$name`
-        if ($this->current_leaf instanceof CallableParamTree
+        // a param without a type: `callable($x)`, `callable(int, $x)`, but not `callable($x is int ? A : B)`,
+        // where `$x` is a type, as isCallableParamName() reads it
+        if ($type_token[0][0] === '$'
+            && $type_token[0] !== '$this'
+            && $this->startsCallableParam()
+            && self::isParamName($type_token[0])
+            && $this->callableParamEnds(true)
+        ) {
+            $this->parseCallableParam($type_token, $this->current_leaf);
+            return;
+        }
+
+        // the name of a param that `=` or `...` has just made, with no space: `int=$name`, `...$name`
+        if ($type_token[0][0] === '$'
+            && $this->current_leaf instanceof CallableParamTree
             && $this->current_leaf->name === null
-            && $this->current_leaf->children !== []
-            && $type_token[0][0] === '$'
+            && ($this->current_leaf->children !== []
+                || ($type_token[0] !== '$this' && $this->callableParamEnds(true)))
             && $this->current_leaf->parent !== null
         ) {
             $this->parseCallableParam($type_token, $this->current_leaf->parent);
@@ -1336,6 +1635,18 @@ final class ParseTreeCreator
 
         switch ($next_token[0] ?? null) {
             case '<':
+                if (isset(self::CALLABLE_KEYWORDS[$type_token[0]])
+                    && ($header_end = $this->findTemplateHeaderEnd($this->t + 1)) !== null
+                ) {
+                    // `Closure<T>(params): return`
+                    $new_leaf = new CallableTree($type_token[0], $new_parent);
+                    $new_leaf->offset_start = $type_token[1];
+                    $new_leaf->offset_end = $type_token[1] + strlen($type_token[0]);
+                    $new_leaf->templates = $this->parseTemplateHeader($this->t + 2, $header_end);
+                    $this->t = $header_end + 1;
+                    break;
+                }
+
                 $new_leaf = new GenericTree(
                     $type_token[0],
                     $new_parent,
@@ -1385,7 +1696,7 @@ final class ParseTreeCreator
                 break;
 
             case '(':
-                if (in_array($type_token[0], self::CALLABLE_KEYWORDS, true)) {
+                if (isset(self::CALLABLE_KEYWORDS[$type_token[0]])) {
                     $new_leaf = new CallableTree(
                         $type_token[0],
                         $new_parent,
@@ -1403,7 +1714,7 @@ final class ParseTreeCreator
                     throw new TypeParseTreeException(
                         'Parenthesis must be preceded by “Closure”, "pure-Closure", "impure-Closure",'
                         . ' "Closure[purity]", "callable”, "pure-callable", "impure-callable",'
-                        . ' "callable[purity]" or a valid @method name',
+                        . ' "callable[purity]", "callable-object" or a valid @method name',
                     );
                 }
 
