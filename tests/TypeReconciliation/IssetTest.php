@@ -25,6 +25,40 @@ final class IssetTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    public function testIssetOfAnOffsetOfAnOffsetThatMayBeMixedReportsTheWriteOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function save(array $args, array $values): void {
+                $args = array_merge(["data" => []], $args);
+                foreach ($args["data"] as $id => $_) {
+                }
+                foreach ($values as $id => $value) {
+                    if (!isset($args["data"][$id])) {
+                    }
+                    if (!isset($args["data"][$id]["value"])) {
+                        $args["data"][$id]["value"] = $value;
+                    }
+                }
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'MixedArrayAssignment') {
+                $issues[] = $issue->line_from . ': ' . $issue->message;
+            }
+        }
+
+        self::assertSame(
+            ['10: Cannot access array value on mixed variable $args[\'data\'][$id]'],
+            $issues,
+        );
+    }
+
     public function testIssetOfANullsafePropertyOffsetOfANonNullableReceiverIsOneRedundantCondition(): void
     {
         $this->testConfig->throw_exception = false;
