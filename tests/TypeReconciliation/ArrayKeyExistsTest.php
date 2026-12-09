@@ -1461,6 +1461,20 @@ final class ArrayKeyExistsTest extends TestCase
                         return $seen;
                     }',
             ],
+            'offsetOfAListComparedWithAValueLeavesTheOtherOffsetsAsTheyWere' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $data
+                     * @return list{mixed, mixed}
+                     */
+                    function f(array $data): array {
+                        if ($data[4] === "x") {
+                            throw new Exception("x");
+                        }
+
+                        return [$data[1], $data[4]];
+                    }',
+            ],
             'nullOffsetOfAGenericArrayMayBeMissing' => [
                 'code' => '<?php
                     /** @param array<string, ?string> $a */

@@ -3579,12 +3579,14 @@ class Reconciler
                         break;
                     }
 
-                    if ($base_atomic_type instanceof TKeyedArray
-                    || ($base_atomic_type instanceof TArray
-                        && !$base_atomic_type->isEmptyArray()
-                        // a shape with only an optional offset can't say the array is not empty
-                        && !($value_may_stand_for_a_missing_offset && $base_atomic_type instanceof TNonEmptyArray))
-                    || $base_atomic_type instanceof TClassStringMap
+                    if (($base_atomic_type instanceof TKeyedArray
+                        || ($base_atomic_type instanceof TArray && !$base_atomic_type->isEmptyArray())
+                        || $base_atomic_type instanceof TClassStringMap)
+                        // an offset the array doesn't declare is what its value type says already where it may be
+                        // missing: as an optional one, a later read of it would be possibly undefined
+                        && (!$value_may_stand_for_a_missing_offset
+                            || ($base_atomic_type instanceof TKeyedArray
+                                && isset($base_atomic_type->properties[$array_key_offset])))
                     ) {
                         // a list has no negative key, so the offset is one of the others
                         if ($base_atomic_type instanceof TKeyedArray
