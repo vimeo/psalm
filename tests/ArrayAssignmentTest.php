@@ -2159,6 +2159,29 @@ final class ArrayAssignmentTest extends TestCase
                     $g = $d["back\\\\"]["y"];
                     /** @psalm-check-type-exact $g = 6 */;',
             ],
+            'nestedWriteComparesEachKeyWithTheOffsetAtItsOwnDepth' => [
+                'code' => '<?php
+                    /** @var array<string, array<string, int|string>> $a */
+                    $a = [];
+                    $k = uniqid();
+                    $a["y"]["m"] = 6;
+                    $a["x"]["m"] = 5;
+                    $a["x"][$k] = "s";
+                    $b = $a["x"]["m"];
+                    /** @psalm-check-type-exact $b = \'s\'|5 */;
+                    $c = $a["y"]["m"];
+                    /** @psalm-check-type-exact $c = 6 */;
+
+                    /** @var array<string, array<string, int|string>> $d */
+                    $d = [];
+                    $d["q"]["y"] = 5;
+                    $d[$k]["x"] = 6;
+                    $d["p"]["x"] = "s";
+                    $e = $d["q"]["y"];
+                    /** @psalm-check-type-exact $e = 5 */;
+                    $f = $d[$k]["x"];
+                    /** @psalm-check-type-exact $f = int|string */;',
+            ],
             'unknownKeyAssignmentKeepsTheOffsetsItCannotBe' => [
                 'code' => '<?php
                     /** @var array{x: array<string, int>, y: int} $a */
