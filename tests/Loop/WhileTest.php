@@ -285,6 +285,24 @@ final class WhileTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nestedOffsetAWhileWaitsForIsSetAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{in: array{k?: int}} $a
+                     * @return array{in: array{k: int}}
+                     */
+                    function f(array $a): array {
+                        while (!isset($a['in']['k'])) {
+                            if (rand(0, 1)) {
+                                $a['in']['k'] = 1;
+                            }
+                        }
+
+                        return $a;
+                    }
+                    PHP,
+            ],
             'variableAssignedBeforeEveryBreakOfAnEnteredWhileInsideALoopIsDefinedAfterIt' => [
                 'code' => '<?php
                     function pick(): void {
