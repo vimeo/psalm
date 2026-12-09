@@ -487,12 +487,17 @@ final class CoreStubsTest extends TestCase
                 $with_empty_needle = strpos($h, "") !== false ? $h : "-";
                 $with_non_empty_needle = strpos($h, needle()) !== false ? $h : "-";
                 $case_insensitive_with_empty_needle = stripos($h, "") !== false ? $h : "-";
+                $case_insensitive_with_non_empty_needle = stripos($h, needle()) !== false ? $h : "-";
+                $truthy_with_needle_that_may_be_empty = strpos($h, haystack()) ? $h : "-";
             ',
             'assertions' => [
                 '$with_empty_needle===' => 'string',
                 '$with_non_empty_needle===' => 'non-empty-string',
                 '$case_insensitive_with_empty_needle===' => 'string',
+                '$case_insensitive_with_non_empty_needle===' => 'non-empty-string',
+                '$truthy_with_needle_that_may_be_empty===' => 'string',
             ],
+            'ignored_issues' => ['RiskyTruthyFalsyComparison'],
         ];
         yield 'long || chain of str_starts_with asserts non-empty-string' => [
             'code' => '<?php
@@ -737,6 +742,24 @@ final class CoreStubsTest extends TestCase
                 takesIterator($multiple);
             }',
             'error_message' => 'InvalidArgument',
+        ];
+        yield 'strpos with an int haystack is an invalid scalar argument' => [
+            'code' => '<?php
+                function f(int $haystack): int|false {
+                    return strpos($haystack, "a");
+                }',
+            'error_message' => 'InvalidScalarArgument',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'stripos with a string offset is an invalid scalar argument' => [
+            'code' => '<?php
+                function f(string $haystack, string $offset): int|false {
+                    return stripos($haystack, "a", $offset);
+                }',
+            'error_message' => 'InvalidScalarArgument',
+            'error_levels' => [],
+            'php_version' => '8.0',
         ];
         yield 'json_decode invalid depth' => [
             'code' => '<?php
