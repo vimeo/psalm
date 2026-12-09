@@ -3437,7 +3437,11 @@ final class AssertionFinder
                 ? self::processCustomAssertion($base_conditional, $this_class_name, $source)
                 : [];
 
-            $if_types = $operand_holds ? $base_assertions : self::getNegatedAssertions($base_assertions);
+            // `=== false` says nothing of what the function asserts for another result: the negation of
+            // `strpos($h, $n) !== false` implies `$h` is non-empty, but `strpos($h, $n) === false` doesn't make it
+            // empty, and a clause saying so would turn the negation of the condition into an OR no type can be
+            // taken from
+            $if_types = $operand_holds ? $base_assertions : [];
             $if_types = self::addCallAssertion(
                 $if_types,
                 $has_conditional_assertions ? $call_var_id : null,
