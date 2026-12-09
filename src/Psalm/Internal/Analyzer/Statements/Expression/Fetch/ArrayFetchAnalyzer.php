@@ -1569,6 +1569,11 @@ final class ArrayFetchAnalyzer
         $all_set = $extended_var_id !== null;
 
         foreach ($offset_type->getAtomicTypes() as $offset_type_part) {
+            // like a non-literal int, a range beside the literals isn't checked
+            if ($offset_type_part instanceof TInt && !$offset_type_part instanceof TLiteralInt) {
+                return false;
+            }
+
             if ($all_set
                 && $offset_type_part instanceof TLiteralInt
                 && !(isset($context->vars_in_scope[$extended_var_id . '[' . $offset_type_part->value . ']'])

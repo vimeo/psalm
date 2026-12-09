@@ -229,6 +229,24 @@ final class IntRangeTest extends TestCase
                         }
                     }',
             ],
+            'truthinessOfIntRangesWithGapsIsNotRisky' => [
+                'code' => '<?php
+                    /** @param int<0, 5>|int<min, -2> $limit */
+                    function f(int $limit): void {
+                        if (!$limit) {}
+                    }',
+            ],
+            'additionInALoopToALiteralBesideARangeKeepsTheBound' => [
+                'code' => '<?php
+                    /** @param int<2, max> $x */
+                    function takesAtLeastTwo(int $x): void {}
+
+                    $o = 0;
+                    while (rand(0, 1)) {
+                        takesAtLeastTwo($o + 2);
+                        $o += 6 + rand(0, 10);
+                    }',
+            ],
             'orOfBoundsOnABoolKeepsWhatTheOtherOperandSays' => [
                 'code' => '<?php
                     /** @param int|bool $x */
@@ -1107,6 +1125,30 @@ final class IntRangeTest extends TestCase
                     '$i===' => '1',
                 ],
             ],
+            'intRangeGrowingInAGapOfTheStartTypeIsWidened' => [
+                'code' => '<?php
+                    function a(): void {
+                        $j = 0;
+                        while (rand(0, 1)) {
+                            $j += 10;
+                            if (rand(0, 1)) {
+                                $j = -5;
+                            }
+                        }
+                        if ($j === 15) {}
+                    }
+
+                    function b(): void {
+                        $j = 0;
+                        foreach ([1, 2, 3, 4, 5] as $_) {
+                            $j += 3;
+                            if (rand(0, 1)) {
+                                $j = -1;
+                            }
+                        }
+                        if ($j === 5) {}
+                    }',
+            ],
             'loopAlwaysEnteredIsLeftWithTheNegatedCondition' => [
                 'code' => '<?php
                     $w = 5;
@@ -1168,7 +1210,7 @@ final class IntRangeTest extends TestCase
                 'assertions' => [
                     '$a===' => 'int<-1, 2>',
                     '$b===' => 'int<-1, 3>',
-                    '$c===' => 'int<0, 7>',
+                    '$c===' => '7|int<0, 2>',
                 ],
             ],
             'loopLeftWithWhatItsConditionWroteWhenTheBodyRestoresIt' => [
@@ -1420,7 +1462,7 @@ final class IntRangeTest extends TestCase
                     $a = getInt();
                     $_arr[$a] = 12;',
                 'assertions' => [
-                    '$_arr===' => "non-empty-array<int<0, max>, 'a'|'b'|'c'|12>",
+                    '$_arr===' => "non-empty-array<int<0, 2>|int<5, max>, 'a'|'b'|'c'|12>",
                 ],
             ],
             'integrateExistingArrayNegative' => [
@@ -2041,6 +2083,14 @@ final class IntRangeTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition',
             ],
+            'truthinessOfIntRangesWithGapsAndNullIsRisky' => [
+                'code' => '<?php
+                    /** @param int<0, 5>|int<10, 20>|null $limit */
+                    function f(?int $limit): void {
+                        if (!$limit) {}
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
             'checkInsideAnOrOfRangesIsRedundant' => [
                 'code' => '<?php
                     function f(int $cp): void {
@@ -2048,7 +2098,7 @@ final class IntRangeTest extends TestCase
                             if ($cp >= 10) {}
                         }
                     }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33 - Type int<10, 60> for $cp is always >= 10',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33 - Type int<10, 20>|int<30, 40>|int<50, 60> for $cp is always >= 10',
             ],
             'checkInsideAnOrOfManyRangesIsImpossible' => [
                 'code' => '<?php
@@ -2063,7 +2113,7 @@ final class IntRangeTest extends TestCase
                             if ($cp > 175) {}
                         }
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Type int<10, 175> for $cp is never > 175',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Type int<10, 15>|int<20, 25>|int<30, 35>|int<40, 45>|int<50, 55>|int<60, 65>|int<70, 75>|int<80, 175> for $cp is never > 175',
             ],
             'additionOfBoundedRangesCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2330,7 +2380,7 @@ final class IntRangeTest extends TestCase
                             echo $value;
                         }
                     }',
-                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type int<1, 7> for $value is never > 9223372036854775807',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type 7|int<1, 5> for $value is never > 9223372036854775807',
             ],
             'lessThanPhpIntMinIsImpossibleForInt' => [
                 'code' => '<?php
@@ -2349,7 +2399,7 @@ final class IntRangeTest extends TestCase
                             echo $value;
                         }
                     }',
-                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type int<-5, 7> for $value is never < -9223372036854775808',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock-defined type 7|int<-5, 5> for $value is never < -9223372036854775808',
             ],
             'notGreaterThanPhpIntMaxIsRedundantForInt' => [
                 'code' => '<?php

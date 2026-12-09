@@ -407,6 +407,25 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testDontEnsureArrayIntOffsetsExistForALiteralBesideAnIntRange(): void
+    {
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array<int, string> $a
+                 * @param -1|positive-int $i
+                 */
+                function f(array $a, int $i): string {
+                    return $a[$i];
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testEnsureArrayIntOffsetsExistInADestructuringWithAVariableKey(): void
     {
         $this->expectException(CodeException::class);

@@ -75,6 +75,7 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_shift;
 use function array_slice;
 use function array_values;
 use function arsort;
@@ -2623,22 +2624,24 @@ final class TypeCombiner
         );
 
         $merged = [];
-        $last = null;
+        $last = array_shift($ranges);
 
         foreach ($ranges as $range) {
-            if ($last === null
-                || ($last->max_bound !== null
-                    && $range->min_bound !== null
-                    && $range->min_bound > $last->max_bound
-                    && $range->min_bound - $last->max_bound !== 1)
+            if ($last->max_bound !== null
+                && $range->min_bound !== null
+                && $range->min_bound > $last->max_bound
+                && $range->min_bound - $last->max_bound !== 1
             ) {
-                $merged[] = $last = $range;
+                $merged[] = $last;
+                $last = $range;
             } elseif ($last->max_bound !== null
                 && ($range->max_bound === null || $range->max_bound > $last->max_bound)
             ) {
-                $merged[count($merged) - 1] = $last = new TIntRange($last->min_bound, $range->max_bound);
+                $last = new TIntRange($last->min_bound, $range->max_bound);
             }
         }
+
+        $merged[] = $last;
 
         return $merged;
     }

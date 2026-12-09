@@ -163,6 +163,17 @@ final class ArithmeticOpAnalyzer
                 $left_type_parts = self::getLiteralIntsAsRange($left_type_parts);
             }
 
+            // what a loop changes is not computed literal by literal: its literals and ranges are the range they span
+            if ($context !== null && $context->inside_loop) {
+                if (self::isChangeableByLoop($left, $context)) {
+                    $left_type_parts = self::getIntRangesAndLiteralsAsRange($left_type_parts);
+                }
+
+                if (self::isChangeableByLoop($right, $context)) {
+                    $right_type_parts = self::getIntRangesAndLiteralsAsRange($right_type_parts);
+                }
+            }
+
             $config = Config::getInstance();
             $literal_results = [];
 
@@ -332,6 +343,42 @@ final class ArithmeticOpAnalyzer
 
         if ($min === null || $max === null || $min === $max) {
             return $parts;
+        }
+
+        $other_parts[] = new TIntRange($min, $max);
+
+        return $other_parts;
+    }
+
+    /**
+     * @param list<Atomic> $parts
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getIntRangesAndLiteralsAsRange(array $parts): array
+    {
+        $other_parts = [];
+        $ints = [];
+        $has_range = false;
+
+        foreach ($parts as $part) {
+            if ($part instanceof TIntRange || $part instanceof TLiteralInt) {
+                $ints[] = $part;
+                $has_range = $has_range || $part instanceof TIntRange;
+            } else {
+                $other_parts[] = $part;
+            }
+        }
+
+        if (!$has_range || count($ints) < 2) {
+            return $parts;
+        }
+
+        $min = $max = null;
+        foreach ($ints as $i => $int) {
+            $range = TIntRange::convertToIntRange($int);
+            $min = $i === 0 ? $range->min_bound : TIntRange::getNewLowestBound($min, $range->min_bound);
+            $max = $i === 0 ? $range->max_bound : TIntRange::getNewHighestBound($max, $range->max_bound);
         }
 
         $other_parts[] = new TIntRange($min, $max);
