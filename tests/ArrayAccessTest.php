@@ -407,6 +407,25 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testDontEnsureArrayIntOffsetsExistForALiteralBesideAnIntRange(): void
+    {
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array<int, string> $a
+                 * @param -1|positive-int $i
+                 */
+                function f(array $a, int $i): string {
+                    return $a[$i];
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testEnsureArrayIntOffsetsExistInADestructuringWithAVariableKey(): void
     {
         $this->expectException(CodeException::class);
@@ -3129,6 +3148,25 @@ final class ArrayAccessTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment', 'PossiblyInvalidArrayOffset'],
             ],
+            'offsetOfALiteralAndARangePartlyOutsideTheKeysOfAShapeIsAValueOfTheShape' => [
+                'code' => '<?php
+                    /** @return array{0: int, 1?: int} */
+                    function getData(): array {
+                        return [1];
+                    }
+
+                    /** @return 0|int<2, 3> */
+                    function getOffset(): int {
+                        return 0;
+                    }
+
+                    $data = getData();
+                    $value = $data[getOffset()];',
+                'assertions' => [
+                    '$value===' => 'int',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
             'offsetAssignedInElseKeepsItsTypeAfterTheIf' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $o */
@@ -5601,6 +5639,17 @@ final class ArrayAccessTest extends TestCase
                         if ($i > 1 && $i < 4) {
                             echo $array[$i];
                         }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'offsetOfALiteralAndARangePartlyInsideTheKeysOfAShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0: int, 1?: int} $a
+                     * @param 0|int<2, 3> $l
+                     */
+                    function f(array $a, int $l): int {
+                        return $a[$l];
                     }',
                 'error_message' => 'PossiblyInvalidArrayOffset',
             ],

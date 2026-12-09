@@ -6625,7 +6625,7 @@ final class ConditionalTest extends TestCase
                     }
                     ',
                 'assertions' => [
-                    '$int' => 'int<48, 1000>',
+                    '$int' => 'int<256, 1000>|int<48, 57>',
                 ],
             ],
             'ctypeDigitKeepsTheIntsOfAUnion' => [
@@ -6709,7 +6709,7 @@ final class ConditionalTest extends TestCase
                     ',
                 'assertions' => [
                     '$int===' => '48|57|256',
-                    '$range===' => 'int<48, 300>',
+                    '$range===' => 'int<256, 300>|int<48, 57>',
                 ],
             ],
             'ctypeDigitOfAnIntDoesNotNarrowWhereItFails' => [
@@ -6727,7 +6727,7 @@ final class ConditionalTest extends TestCase
                     ',
                 'assertions' => [
                     '$int' => 'int<-999, 1001>',
-                    '$digit' => 'int<48, 1000>|null',
+                    '$digit' => 'int<256, 1000>|int<48, 57>|int<97, 122>|null',
                 ],
             ],
             'ctypeLowerMakesStringLowercase' => [
