@@ -62,7 +62,6 @@ use Psalm\Type\Union;
 use ReflectionFunction;
 use UnexpectedValueException;
 
-use function array_fill_keys;
 use function array_filter;
 use function array_keys;
 use function array_pop;
@@ -123,7 +122,6 @@ final class FunctionLikeNodeScanner
             ...($this->classlike_storage->template_types ?? []),
             ...($storage->template_types ?? []),
         ];
-        $template_map = array_fill_keys(array_keys($template_types), true);
         $comment_lines = explode("\n", $doc_comment->getText());
 
         foreach ($overloads as ['entry' => $entry, 'offset' => $offset]) {
@@ -138,7 +136,6 @@ final class FunctionLikeNodeScanner
                     'overload' . $entry,
                     $offset,
                     [],
-                    $template_map,
                 );
             } catch (DocblockParseException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
