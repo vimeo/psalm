@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TIterable;
@@ -18,6 +19,7 @@ use Psalm\Type\Union;
 use function count;
 use function current;
 use function in_array;
+use function str_ends_with;
 use function str_starts_with;
 use function strpos;
 use function strtolower;
@@ -43,7 +45,10 @@ final class ObjectComparator
             && $input_type_part instanceof TTemplateParam
             && $container_type_part->defining_class != $input_type_part->defining_class
             && 1 == count($container_type_part->as->getAtomicTypes())
-            && 1 == count($input_type_part->as->getAtomicTypes())) {
+            && 1 == count($input_type_part->as->getAtomicTypes())
+            // a template of a callable type or of a closure literal is no template of a function this reads
+            && !self::isTemplateOfACallable($container_type_part->defining_class)
+            && !self::isTemplateOfACallable($input_type_part->defining_class)) {
             $containerDefinedInFunction = str_starts_with($container_type_part->defining_class, 'fn-');
             $inputDefinedInFunction = str_starts_with($input_type_part->defining_class, 'fn-');
             if ($inputDefinedInFunction) {
@@ -108,12 +113,12 @@ final class ObjectComparator
 
             $any_inputs_contained = false;
 
-            $container_type_is_interface = $intersection_container_type_lower
+            $container_type_is_interface = $allow_interface_equality
+                && $intersection_container_type_lower
                 && $codebase->interfaceExists($intersection_container_type_lower);
 
             foreach ($intersection_input_types as $input_type_key => $intersection_input_type) {
-                if ($allow_interface_equality
-                    && $container_type_is_interface
+                if ($container_type_is_interface
                     && !isset($intersection_container_types[$input_type_key])
                 ) {
                     $any_inputs_contained = true;
@@ -188,6 +193,14 @@ final class ObjectComparator
         if ($intersection_container_type instanceof TTemplateParam
             && $intersection_input_type instanceof TTemplateParam
         ) {
+            // a rigid template of a callable type is only itself
+            if ($intersection_container_type->defining_class === CallableTemplates::RIGID_OWNER
+                || $intersection_input_type->defining_class === CallableTemplates::RIGID_OWNER
+            ) {
+                return $intersection_container_type->param_name === $intersection_input_type->param_name
+                    && $intersection_container_type->defining_class === $intersection_input_type->defining_class;
+            }
+
             if (!$allow_interface_equality) {
                 if (str_starts_with($intersection_container_type->defining_class, 'fn-')
                     || str_starts_with($intersection_input_type->defining_class, 'fn-')
@@ -287,6 +300,20 @@ final class ObjectComparator
             );
         }
 
+        // an object with __invoke() is a callable-object, of the signature of its __invoke()
+        if ($intersection_container_type instanceof TCallableObject
+            && $intersection_input_type instanceof TNamedObject
+            && CallableTypeComparator::getInvokeMember($codebase, $intersection_input_type) !== null
+        ) {
+            return $intersection_container_type->callable === null
+                || CallableTypeComparator::isNotExplicitlyCallableTypeCallable(
+                    $codebase,
+                    $intersection_input_type,
+                    $intersection_container_type->callable,
+                    $atomic_comparison_result,
+                );
+        }
+
         if ($intersection_container_type_lower === $intersection_input_type_lower) {
             if ($container_was_static && !$input_was_static) {
                 if ($atomic_comparison_result) {
@@ -328,12 +355,9 @@ final class ObjectComparator
             return true;
         }
 
-        $input_type_is_interface = $codebase->interfaceExists($intersection_input_type_lower);
-        $container_type_is_interface = $codebase->interfaceExists($intersection_container_type_lower);
-
         if ($allow_interface_equality
-            && $container_type_is_interface
-            && $input_type_is_interface
+            && $codebase->interfaceExists($intersection_container_type_lower)
+            && $codebase->interfaceExists($intersection_input_type_lower)
         ) {
             return true;
         }
@@ -357,7 +381,7 @@ final class ObjectComparator
             return true;
         }
 
-        if ($input_type_is_interface
+        if ($codebase->interfaceExists($intersection_input_type_lower)
             && $codebase->interfaceExtends(
                 $intersection_input_type_lower,
                 $intersection_container_type_lower,
@@ -371,5 +395,12 @@ final class ObjectComparator
         }
 
         return false;
+    }
+
+    /** @psalm-pure */
+    private static function isTemplateOfACallable(string $defining_class): bool
+    {
+        return CallableTemplates::isOwner($defining_class)
+            || str_ends_with($defining_class, ':-:closure');
     }
 }

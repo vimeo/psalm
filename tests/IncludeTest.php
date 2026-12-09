@@ -2330,6 +2330,23 @@ final class IncludeTest extends TestCase
             'required_files' => ['Old.php' => $base, 'New.php' => $base],
         ];
 
+        yield 'a bootstrap returning the file it requires per PHP version' => [
+            'require' => 'require __DIR__ . "/bootstrap.php";',
+            'required_files' => [
+                'bootstrap.php' => '<?php
+                    if (\PHP_VERSION_ID >= 80000) {
+                        return require __DIR__ . "/New.php";
+                    }
+
+                    return require __DIR__ . "/Old.php";',
+                'Old.php' => $base,
+                // not required at the analysed PHP version 7.4
+                'New.php' => '<?php
+                    namespace Lib;
+                    class Base {}',
+            ],
+        ];
+
         yield 'one file' => [
             'require' => 'require __DIR__ . "/New.php";',
             'required_files' => ['New.php' => $base],

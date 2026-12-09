@@ -229,6 +229,20 @@ final class Codebase
     public bool $record_string_starts = false;
 
     /**
+     * Whether a taint analysis may run on what this codebase scans: by the config, on the graph it tracks, or on
+     * the graph a server creates for a later request
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function mayRunTaintAnalysis(): bool
+    {
+        return $this->config->run_taint_analysis
+            || $this->taint_flow_graph !== null
+            || $this->record_string_starts;
+    }
+
+    /**
      * The `new` of each class (lowercase) in the classes scanned: the class making it and the starts of its arguments,
      * built once they all are (see StringStartScanner)
      *
@@ -3666,7 +3680,7 @@ final class Codebase
         }
 
         $graph->addNode($write_node);
-        foreach ($value_type?->parent_nodes ?? [] as $parent_node) {
+        foreach ($value_type->parent_nodes ?? [] as $parent_node) {
             $graph->addPath($parent_node, $write_node, $path_type);
         }
 
@@ -3822,7 +3836,7 @@ final class Codebase
         $guarded = null;
 
         foreach ([Context::PHP_VERSION_ID_VAR_ID, Context::PHP_SYMBOL_GUARD_VAR_ID] as $var_id) {
-            $type = $context?->vars_in_scope[$var_id] ?? null;
+            $type = $context->vars_in_scope[$var_id] ?? null;
 
             if ($type === null) {
                 continue;
