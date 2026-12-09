@@ -1918,7 +1918,7 @@ final class ClassLikeStringTest extends TestCase
                     '$r' => 'class-string<A>',
                 ],
             ],
-            'templateOfAUnionBoundWithAMemberThatIsNotAClassTakesTheWholeBound' => [
+            'templateOfAUnionBoundWithAMemberThatIsNotAClassTakesTheClassesOfTheBound' => [
                 'code' => '<?php
                     interface A {}
                     interface B {}
@@ -1954,8 +1954,8 @@ final class ClassLikeStringTest extends TestCase
                     $with_int = withInt("foo");
                     $single = single("foo");',
                 'assertions' => [
-                    '$nullable===' => 'list<A|B|null>',
-                    '$with_int===' => 'list<A|B|int>',
+                    '$nullable===' => 'list<A|B>',
+                    '$with_int===' => 'list<A|B>',
                     '$single===' => 'list<A>',
                 ],
             ],
