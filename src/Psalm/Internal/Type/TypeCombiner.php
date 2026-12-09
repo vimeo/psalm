@@ -25,6 +25,7 @@ use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TEmptyMixed;
+use Psalm\Type\Atomic\TEmptyScalar;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
@@ -904,6 +905,58 @@ final class TypeCombiner
     }
 
     /**
+     * The scalars a combination holds, besides a `scalar`
+     *
+     * @return list<Scalar>
+     * @psalm-capabilities read-props
+     */
+    private static function getScalarTypes(TypeCombination $combination): array
+    {
+        $scalar_types = [];
+
+        foreach ($combination->value_types as $key => $value_type) {
+            if ($key !== 'scalar' && $value_type instanceof Scalar) {
+                $scalar_types[] = $value_type;
+            }
+        }
+
+        foreach ([$combination->strings, $combination->ints, $combination->floats] as $literals) {
+            foreach ($literals ?? [] as $literal) {
+                $scalar_types[] = $literal;
+            }
+        }
+
+        return $scalar_types;
+    }
+
+    /**
+     * Whether an `empty-scalar` or a `non-empty-scalar` holds the scalar
+     *
+     * @psalm-pure
+     */
+    private static function isInScalarOfATruthiness(Scalar $scalar_type, TScalar $scalar): bool
+    {
+        return $scalar instanceof TEmptyScalar ? $scalar_type->isFalsy() : $scalar_type->isTruthy();
+    }
+
+    /**
+     * Widens an `empty-scalar` or a `non-empty-scalar` already combined to `scalar` if it doesn't hold the scalar
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function addToScalar(Scalar $type, TypeCombination $combination): void
+    {
+        $scalar = $combination->value_types['scalar'] ?? null;
+
+        if ($scalar instanceof TScalar
+            && $scalar::class !== TScalar::class
+            && !self::isInScalarOfATruthiness($type, $scalar)
+        ) {
+            $combination->value_types['scalar'] = new TScalar();
+        }
+    }
+
+    /**
      * @psalm-suppress ComplexMethod Unavoidably complex method
      */
     private static function scrapeTypeProperties(
@@ -946,6 +999,56 @@ final class TypeCombiner
             if (!$allow_mixed_union) {
                 return Type::getMixed($combination->mixed_from_loop_isset);
             }
+        }
+
+        // shortcut for the most common types: no check before the scalar ones applies to them
+        if ($type instanceof TString || $type instanceof TInt || $type instanceof TFloat) {
+            if (isset($combination->value_types['scalar'])) {
+                self::addToScalar($type, $combination);
+
+                return null;
+            }
+
+            $type_key = $type->getKey();
+
+            if ($type instanceof TString) {
+                self::scrapeStringProperties(
+                    $type_key,
+                    $type,
+                    $combination,
+                    $codebase,
+                    $literal_limit,
+                );
+            } elseif ($type instanceof TInt) {
+                self::scrapeIntProperties(
+                    $type_key,
+                    $type,
+                    $combination,
+                    $literal_limit,
+                );
+            } elseif ($type instanceof TLiteralFloat) {
+                if ($combination->floats !== null && count($combination->floats) < $literal_limit) {
+                    $combination->floats[$type_key] = $type;
+                } else {
+                    if ($combination->floats !== null) {
+                        Perf\Collector::cap('literals.combine.float');
+                    }
+
+                    $combination->floats = null;
+                    $combination->value_types['float'] = new TFloat();
+                }
+            } else {
+                $combination->floats = null;
+                $combination->value_types['float'] = $type;
+            }
+
+            return null;
+        }
+
+        if ($type instanceof TNull) {
+            $combination->value_types['null'] = $type;
+
+            return null;
         }
 
         // deal with false|bool => bool
@@ -1404,12 +1507,12 @@ final class TypeCombiner
             }
 
             if ($combination->array_min_counts !== null) {
-                $min_prop_count = count(
-                    array_filter(
-                        $type->properties,
-                        static fn(Union $p): bool => !$p->possibly_undefined,
-                    ),
-                );
+                $min_prop_count = 0;
+                foreach ($type->properties as $property) {
+                    if (!$property->possibly_undefined) {
+                        $min_prop_count++;
+                    }
+                }
                 $combination->array_min_counts[$min_prop_count] = true;
             }
 
@@ -1616,6 +1719,16 @@ final class TypeCombiner
         }
 
         if ($type instanceof TScalar) {
+            // `empty-scalar` and `non-empty-scalar` hold only the falsy or truthy scalars: with another, it's `scalar`
+            if ($type::class !== TScalar::class) {
+                foreach (self::getScalarTypes($combination) as $scalar_type) {
+                    if (!self::isInScalarOfATruthiness($scalar_type, $type)) {
+                        $type = new TScalar();
+                        break;
+                    }
+                }
+            }
+
             $combination->strings = null;
             $combination->ints = null;
             $combination->floats = null;
@@ -1640,6 +1753,8 @@ final class TypeCombiner
         }
 
         if ($type instanceof Scalar && isset($combination->value_types['scalar'])) {
+            self::addToScalar($type, $combination);
+
             return null;
         }
 
@@ -1651,49 +1766,6 @@ final class TypeCombiner
                 $combination->value_types['int'],
             );
             $combination->value_types[$type_key] = $type;
-
-            return null;
-        }
-
-        if ($type instanceof TString) {
-            self::scrapeStringProperties(
-                $type_key,
-                $type,
-                $combination,
-                $codebase,
-                $literal_limit,
-            );
-
-            return null;
-        }
-
-        if ($type instanceof TInt) {
-            self::scrapeIntProperties(
-                $type_key,
-                $type,
-                $combination,
-                $literal_limit,
-            );
-
-            return null;
-        }
-
-        if ($type instanceof TFloat) {
-            if ($type instanceof TLiteralFloat) {
-                if ($combination->floats !== null && count($combination->floats) < $literal_limit) {
-                    $combination->floats[$type_key] = $type;
-                } else {
-                    if ($combination->floats !== null) {
-                        Perf\Collector::cap('literals.combine.float');
-                    }
-
-                    $combination->floats = null;
-                    $combination->value_types['float'] = new TFloat();
-                }
-            } else {
-                $combination->floats = null;
-                $combination->value_types['float'] = $type;
-            }
 
             return null;
         }
@@ -2657,14 +2729,11 @@ final class TypeCombiner
             return false;
         }
 
+        // keys first: comparing the values costs much more
         foreach ($input->properties as $key => $input_property) {
             $container_property = $container->properties[$key] ?? null;
             if ($container_property === null
                 || ($input_property->possibly_undefined && !$container_property->possibly_undefined)
-                || ($input_property->getId() !== $container_property->getId()
-                    && !($codebase
-                        ? self::propertyHoldsProperty($container_property, $input_property, $codebase)
-                        : self::propertyHasTypesOfProperty($container_property, $input_property)))
             ) {
                 return false;
             }
@@ -2672,6 +2741,17 @@ final class TypeCombiner
 
         foreach ($container->properties as $key => $container_property) {
             if (!isset($input->properties[$key]) && !$container_property->possibly_undefined) {
+                return false;
+            }
+        }
+
+        foreach ($input->properties as $key => $input_property) {
+            $container_property = $container->properties[$key];
+            if ($input_property->getId() !== $container_property->getId()
+                && !($codebase
+                    ? self::propertyHoldsProperty($container_property, $input_property, $codebase)
+                    : self::propertyHasTypesOfProperty($container_property, $input_property))
+            ) {
                 return false;
             }
         }

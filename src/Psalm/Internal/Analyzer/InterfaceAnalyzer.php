@@ -41,7 +41,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         parent::__construct($interface, $source, $fq_interface_name);
     }
 
-    public function analyze(): void
+    public function analyze(?Context $global_context = null): void
     {
         if (!$this->class instanceof PhpParser\Node\Stmt\Interface_) {
             throw new LogicException('Something went badly wrong');
@@ -74,7 +74,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
             );
         }
 
-        $class_context = new Context($fq_interface_name);
+        $class_context = $this->createClassLikeContext($global_context);
 
         if ($this->class->extends) {
             foreach ($this->class->extends as $extended_interface) {
@@ -204,12 +204,12 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
                 $method_analyzer->analyze($interface_context, $type_provider);
 
-                $actual_method_id = $method_analyzer->getMethodId();
-
                 if ($stmt->name->name !== '__construct'
                     && $stmt->name->name !== '__destruct'
                     && $config->reportIssueInFile('InvalidReturnType', $this->getFilePath())
                 ) {
+                    $actual_method_id = $method_analyzer->getMethodId();
+
                     ClassAnalyzer::analyzeClassMethodReturnType(
                         $stmt,
                         $method_analyzer,

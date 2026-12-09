@@ -57,5 +57,75 @@ final class MinMaxReturnTypeProviderTest extends TestCase
             ],
             'ignored_issues' => ['DeprecatedFunction'],
         ];
+        yield 'unionOfLiterals' => [
+            'code' => '<?php
+                /** @param 1|10 $a */
+                function f(int $a): void {
+                    $r = min($a, 5);
+                    if ($r === 5) {
+                        echo "five";
+                    }
+                }
+                /** @var 1|10 $a */
+                $r = min($a, 5);
+                $s = max($a, 5);
+            ',
+            'assertions' => [
+                '$r===' => 'int<1, 5>',
+                '$s===' => 'int<5, 10>',
+            ],
+        ];
+        yield 'unionOfRanges' => [
+            'code' => '<?php
+                /** @var int<1, 3>|int<8, 10> $a */
+                $r = min($a, 5);
+                $s = max($a, 5);
+            ',
+            'assertions' => [
+                '$r===' => 'int<1, 5>',
+                '$s===' => 'int<5, 10>',
+            ],
+        ];
+        yield 'unpackedPossiblyEmptyListAndTernary' => [
+            'code' => '<?php
+                /**
+                 * @var list<1|10> $l
+                 * @var int $x
+                 */
+                $r = min(10, ...$l);
+                $s = max(1, ...$l);
+                $t = max($x > 0 ? 3 : 8, 5);
+            ',
+            'assertions' => [
+                '$r===' => 'int<1, 10>',
+                '$s===' => 'int<1, 10>',
+                '$t===' => 'int<5, 8>',
+            ],
+        ];
+        yield 'unpackedNonEmptyList' => [
+            'code' => '<?php
+                /** @var non-empty-list<1|3> $l */
+                $r = min(10, ...$l);
+                $s = max(0, ...$l);
+            ',
+            'assertions' => [
+                '$r===' => 'int<1, 3>',
+                '$s===' => 'int<1, 3>',
+            ],
+        ];
+        yield 'unpackedKeyedArrayOptionalEntry' => [
+            'code' => '<?php
+                /**
+                 * @var array{0: 10, 1?: 1} $a
+                 * @var array{0: 1, 1?: 10} $b
+                 */
+                $r = min(10, ...$a);
+                $s = max(1, ...$b);
+            ',
+            'assertions' => [
+                '$r===' => 'int<1, 10>',
+                '$s===' => 'int<1, 10>',
+            ],
+        ];
     }
 }

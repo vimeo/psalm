@@ -375,7 +375,14 @@ final class Reflection
                 $param_array = $this->getReflectionParamData($param);
                 $storage->addParam($param_array);
             }
-            $storage->return_type = $storage->signature_return_type;
+            // a method a later bundled PHP version introduced is only callable in a branch guarded by that
+            // version: the runtime's type serves its calls, but is no signature overrides must follow
+            $reflected_return_type = $method->getReturnType() ?? $method->getTentativeReturnType();
+            $storage->return_type = $storage->signature_return_type
+                ?? ($reflected_return_type !== null
+                    && InternalCallMapHandler::getIntroducingPhpVersionId($method_id) !== null
+                    ? self::getPsalmTypeFromReflectionType($reflected_return_type)
+                    : null);
         }
 
         $storage->required_param_count = 0;

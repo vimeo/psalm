@@ -112,6 +112,7 @@ final class InstancePropertyAssignmentAnalyzer
         Context $context,
         bool $direct_assignment = true,
         bool $modifies_value = false,
+        bool $object_analyzed = false,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
 
@@ -204,6 +205,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $prop_name,
                 $var_id,
                 $modifies_value,
+                object_analyzed: $object_analyzed,
             );
         }
 
@@ -782,11 +784,11 @@ final class InstancePropertyAssignmentAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-
-        $data_flow_graph = $statements_analyzer->data_flow_graph;
-
         if ($class_storage->specialize_instance) {
+            $codebase = $statements_analyzer->getCodebase();
+
+            $data_flow_graph = $statements_analyzer->data_flow_graph;
+
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $stmt->var,
                 null,
@@ -1160,8 +1162,11 @@ final class InstancePropertyAssignmentAnalyzer
         ?string &$var_id,
         bool $modifies_value,
         ?Expr $possible_name_arg = null,
+        bool $object_analyzed = false,
     ): array {
-        if ($possible_name_arg === null) {
+        // the caller may have analysed the object already, along with a name that isn't an identifier: doing it again
+        // would apply the side effects of the expression (`$objects[$i++]`) twice
+        if (!$object_analyzed && $possible_name_arg === null) {
             $was_inside_general_use = $context->inside_general_use;
             $context->inside_general_use = true;
 
@@ -2160,15 +2165,10 @@ final class InstancePropertyAssignmentAnalyzer
             true,
         );
 
-        $template_result = new TemplateResult(
-            $class_template_params ?: [],
-            [],
-        );
-
         if ($class_template_params) {
             $fleshed_out_type = TemplateStandinTypeReplacer::replace(
                 $fleshed_out_type,
-                $template_result,
+                new TemplateResult($class_template_params, []),
                 $codebase,
                 null,
                 null,

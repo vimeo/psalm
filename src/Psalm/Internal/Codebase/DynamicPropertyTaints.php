@@ -463,10 +463,16 @@ final class DynamicPropertyTaints
         // the call is only one of those the name makes: what is wrong with it isn't reported
         IssueBuffer::startRecording();
 
+        // the user's code was counted already
+        $analyzer = $statements_analyzer->getCodebase()->analyzer;
+        $file_path = $statements_analyzer->getFilePath();
+        $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
         try {
             MethodCallAnalyzer::analyze($statements_analyzer, $call, clone $context, false);
             $return_type = $statements_analyzer->node_data->getType($call);
         } finally {
+            $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
             IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
             $node_data->rollbackTrial();
