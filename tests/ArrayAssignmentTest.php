@@ -2201,7 +2201,7 @@ final class ArrayAssignmentTest extends TestCase
                     $l[$i][] = 2;',
                 'assertions' => [
                     '$a===' => "array{a: 'x'|1, c?: 'x', t: 't'}",
-                    '$l===' => 'list{0: list{0: 1|2, 1?: 2, ...<2>}, 1?: list{0: 1|2, 1?: 2, ...<2>}}',
+                    '$l===' => 'list{0: list{1|2, ...<2>}, 1?: non-empty-list<2>}',
                 ],
             ],
             'writeUnderOneOfSeveralKeysOfDisjointShapesMayLeaveAKeyAShapeLacksUnset' => [
