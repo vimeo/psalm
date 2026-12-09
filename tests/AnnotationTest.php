@@ -902,6 +902,51 @@ final class AnnotationTest extends TestCase
                     takesFlags(E_ALL);
                 ',
             ],
+            'numberLiteralsInDocblocks' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /**
+                     * @param +1 $plus
+                     * @param 017 $octal
+                     * @param 0x1F $hex
+                     * @param -0x1F $negativeHex
+                     * @param 0b101 $binary
+                     * @param 0o17 $explicitOctal
+                     * @param 1e3 $exponent
+                     * @param 1_000.5 $separators
+                     * @param .5 $noInteger
+                     * @param 1. $noFraction
+                     * @param int<0x10, 0xFF> $range
+                     */
+                    function numberLiterals(
+                        int $plus,
+                        int $octal,
+                        int $hex,
+                        int $negativeHex,
+                        int $binary,
+                        int $explicitOctal,
+                        float $exponent,
+                        float $separators,
+                        float $noInteger,
+                        float $noFraction,
+                        int $range,
+                    ): void {
+                        /** @psalm-check-type-exact $plus = 1 */
+                        /** @psalm-check-type-exact $octal = 15 */
+                        /** @psalm-check-type-exact $hex = 31 */
+                        /** @psalm-check-type-exact $negativeHex = -31 */
+                        /** @psalm-check-type-exact $binary = 5 */
+                        /** @psalm-check-type-exact $explicitOctal = 15 */
+                        /** @psalm-check-type-exact $exponent = 1000.0 */
+                        /** @psalm-check-type-exact $separators = 1000.5 */
+                        /** @psalm-check-type-exact $noInteger = 0.5 */
+                        /** @psalm-check-type-exact $noFraction = 1.0 */
+                        /** @psalm-check-type-exact $range = int<16, 255> */
+                        echo $plus, $octal, $hex, $negativeHex, $binary, $explicitOctal, $exponent, $separators,
+                            $noInteger, $noFraction, $range;
+                    }',
+            ],
             'intMaskOfAConstantOfTheNamespaceTakesPrecedenceOverTheGlobalOne' => [
                 'code' => '<?php
                     namespace Foo;
@@ -3379,6 +3424,22 @@ final class AnnotationTest extends TestCase
                         echo $flags;
                     }',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'doubledSeparatorInANumberLiteral' => [
+                'code' => '<?php
+                    /** @return 1__000 */
+                    function returnsNumber(): int {
+                        return 1000;
+                    }',
+                'error_message' => "Invalid type '1__000' in docblock for returnsNumber",
+            ],
+            'hexadecimalLiteralOutOfTheIntRange' => [
+                'code' => '<?php
+                    /** @return 0x8000000000000000 */
+                    function returnsNumber(): float {
+                        return 1.0;
+                    }',
+                'error_message' => "Invalid type '0x8000000000000000' in docblock for returnsNumber",
             ],
             'unrecognisedPsalmAnnotationOnTraitUse' => [
                 'code' => '<?php

@@ -43,11 +43,16 @@ use function array_keys;
 use function array_map;
 use function function_exists;
 use function gc_collect_cycles;
+use function is_int;
 use function mb_substr;
 use function print_r;
 use function serialize;
+use function str_repeat;
 use function stripos;
 use function unserialize;
+
+use const PHP_INT_MAX;
+use const PHP_INT_MIN;
 
 final class TypeParseTest extends TestCase
 {
@@ -2764,6 +2769,117 @@ final class TypeParseTest extends TestCase
             'float(6.315)',
             Type::parseString('6.315')->getId(),
         );
+    }
+
+    /**
+     * @return iterable<string, array{string, int|float}>
+     * @psalm-pure
+     */
+    public static function numberLiteralProvider(): iterable
+    {
+        yield 'plus sign' => ['+1', 1];
+        yield 'plus sign on a float' => ['+1.5', 1.5];
+        yield 'leading zero is octal' => ['017', 15];
+        yield 'hexadecimal' => ['0x1F', 31];
+        yield 'negative hexadecimal' => ['-0x1F', -31];
+        yield 'upper-case hexadecimal prefix' => ['0X1f', 31];
+        yield 'binary' => ['0b101', 5];
+        yield 'explicit octal' => ['0o17', 15];
+        yield 'exponent' => ['1e3', 1000.0];
+        yield 'upper-case negative exponent' => ['1E-3', 0.001];
+        yield 'fraction and exponent' => ['1.5e3', 1500.0];
+        yield 'separators in a float' => ['1_000.5', 1000.5];
+        yield 'separators in an exponent' => ['1e1_0', 1.0E10];
+        yield 'no integer part' => ['.5', 0.5];
+        yield 'negative without an integer part' => ['-.5', -0.5];
+        yield 'no fraction' => ['1.', 1.0];
+        yield 'leading zeros of a float' => ['007.5', 7.5];
+        yield 'exponent of a leading zero integer' => ['08e1', 80.0];
+        yield 'largest int' => ['9223372036854775807', PHP_INT_MAX];
+        yield 'smallest int' => ['-9223372036854775808', PHP_INT_MIN];
+        yield 'int above the range' => ['9223372036854775808', (float) PHP_INT_MAX];
+        yield 'int below the range' => ['-9223372036854775809', (float) PHP_INT_MIN];
+        yield 'signed int above the range' => ['+9223372036854775808', (float) PHP_INT_MAX];
+        yield 'largest hexadecimal' => ['0x7FFFFFFFFFFFFFFF', PHP_INT_MAX];
+        yield 'largest binary' => ['0b' . str_repeat('1', 63), PHP_INT_MAX];
+    }
+
+    #[DataProvider('numberLiteralProvider')]
+    public function testNumberLiteralHasThePhpValue(string $type, int|float $expected): void
+    {
+        $atomic = Type::parseString($type)->getSingleAtomic();
+
+        $this->assertInstanceOf(is_int($expected) ? TLiteralInt::class : TLiteralFloat::class, $atomic);
+        $this->assertSame($expected, $atomic->value);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function invalidNumberLiteralProvider(): iterable
+    {
+        yield 'doubled separator' => ['1__000'];
+        yield 'trailing separator' => ['1_'];
+        yield 'separator before the point' => ['1_.5'];
+        yield 'separator after the point' => ['1._5'];
+        yield 'separator after the exponent' => ['1e_3'];
+        yield 'digit 8 in an octal' => ['08'];
+        yield 'digit 8 in an octal with a separator' => ['0_8'];
+        yield 'no hexadecimal digits' => ['0x'];
+        yield 'separator after the hexadecimal prefix' => ['0x_1'];
+        yield 'non-binary digit' => ['0b12'];
+        yield 'non-octal digit' => ['0o18'];
+        yield 'no exponent digits' => ['1e'];
+        yield 'two points' => ['1.5.3'];
+        yield 'point after an exponent' => ['1e3.5'];
+        yield 'two signs' => ['+-1'];
+        yield 'sign before a name' => ['+a'];
+        yield 'point before a name' => ['.a'];
+        yield 'letters after a float' => ['1.a'];
+        yield 'float above the range' => ['1e999'];
+        yield 'space before the fraction' => ['1 .5'];
+        yield 'space after the point' => ['list<1. 25>'];
+        yield 'hexadecimal above the range' => ['0x8000000000000000'];
+        yield 'hexadecimal that PHP rounds' => ['0x8000000000000441'];
+        yield 'binary above the range' => ['0b1' . str_repeat('0', 63)];
+        yield 'octal above the range' => ['01000000000000000000000'];
+        yield 'explicit octal above the range' => ['0o1000000000000000000000'];
+        yield 'negative hexadecimal above the range' => ['-0x8000000000000000'];
+    }
+
+    #[DataProvider('invalidNumberLiteralProvider')]
+    public function testInvalidNumberLiteralIsRejected(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString($type);
+    }
+
+    public function testNumberLiteralsInOtherConstructs(): void
+    {
+        $this->assertSame('int<16, 255>', Type::parseString('int<0x10, 0xFF>')->getId());
+        $this->assertSame('int<min, 7>', Type::parseString('int<min, 0b111>')->getId());
+        $this->assertSame('int<-9223372036854775808, 9223372036854775807>', Type::parseString(
+            'int<-9223372036854775808, 9223372036854775807>',
+        )->getId());
+        $this->assertSame('1|31', Type::parseString('0x1|0x1F')->getId());
+        $this->assertSame('0|1|2|3', Type::parseString('int-mask<0x1, 0b10>')->getId());
+        $this->assertSame('array{a: 31}', Type::parseString('array{a: 0x1F}')->getId());
+        $this->assertSame('array{a: float(1.5), b: float(0.5)}', Type::parseString('array{a: 1.5, b: .5}')->getId());
+        $this->assertSame('list<float(0.5)>', Type::parseString('list<.5>')->getId());
+        $this->assertSame('callable[impure](float(1.5)):1', Type::parseString('callable(1.5): +1')->getId());
+        $this->assertSame("'0x1F'", Type::parseString("'0x1F'")->getId());
+        $this->assertSame("'1e3'", Type::parseString("'1e3'")->getId());
+    }
+
+    public function testNameThatLooksLikeANumberLiteralIsAName(): void
+    {
+        $this->assertSame('string', Type::parseString('string {@since v1.2}')->getId());
+        $this->assertSame("array{'v1.2': int}", Type::parseString('array{v1.2: int}')->getId());
+        $this->assertSame('a1e3', Type::parseString('a1e3')->getId());
+        $this->assertSame('x0x1F', Type::parseString('x0x1F')->getId());
+        $this->assertSame('Foo::A1E3', Type::parseString('Foo::A1E3')->getId());
+        $this->assertSame('Foo::E3', Type::parseString('Foo::E3')->getId());
     }
 
     public function testEnumWithClassConstants(): void

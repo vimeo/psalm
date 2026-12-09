@@ -108,6 +108,7 @@ use function array_unique;
 use function array_unshift;
 use function array_values;
 use function assert;
+use function bindec;
 use function chr;
 use function constant;
 use function count;
@@ -134,9 +135,14 @@ use function strtolower;
 use function strtoupper;
 use function strtr;
 use function substr;
+use function token_get_all;
 use function usort;
 
+use const INF;
 use const PHP_INT_MAX;
+use const PHP_INT_MIN;
+use const T_DNUMBER;
+use const T_LNUMBER;
 
 /**
  * @psalm-suppress InaccessibleProperty Allowed during construction
@@ -598,12 +604,15 @@ final class TypeParser
             return new TClassConstant($fq_classlike_name, $const_name, $from_docblock);
         }
 
-        if (preg_match('/^\-?(0|[1-9][0-9]*)(\.[0-9]{1,})$/', $parse_tree->value)) {
-            return new TLiteralFloat((float) $parse_tree->value, $from_docblock);
-        }
+        // a sign, a digit or a `.` starts a number literal, no name does
+        $number = strspn($parse_tree->value, '+-.0123456789', 0, 1) === 1
+            ? self::getNumberLiteralValue($parse_tree->value)
+            : null;
 
-        if (preg_match('/^\-?(0|[1-9]([0-9_]*[0-9])?)$/', $parse_tree->value)) {
-            return new TLiteralInt((int) strtr($parse_tree->value, ['_' => '']), $from_docblock);
+        if ($number !== null) {
+            return is_int($number)
+                ? new TLiteralInt($number, $from_docblock)
+                : new TLiteralFloat($number, $from_docblock);
         }
 
         // global constants matching a wildcard, e.g. `PHP_URL_*`
@@ -633,6 +642,50 @@ final class TypeParser
             $parse_tree->text,
             $from_docblock,
         );
+    }
+
+    /**
+     * The value of an integer or float literal as PHP reads it in code, with an optional sign, or null if $text is
+     * none. A decimal integer outside the range of int is a float, except `-9223372036854775808`. A hexadecimal,
+     * binary or octal one is no literal.
+     *
+     * @psalm-pure
+     */
+    private static function getNumberLiteralValue(string $text): int|float|null
+    {
+        $unsigned = $text[0] === '-' || $text[0] === '+' ? substr($text, 1) : $text;
+        $tokens = token_get_all('<?php ' . $unsigned);
+        $digits = strtolower(strtr($unsigned, ['_' => '']));
+
+        // PHP's lexer accepts `08`, but its compiler doesn't
+        if (count($tokens) !== 2
+            || !in_array($tokens[1][0], [T_LNUMBER, T_DNUMBER], true)
+            || preg_match('/^0[0-9]*[89][0-9]*$/D', $digits)
+        ) {
+            return null;
+        }
+
+        $value = match (true) {
+            // an out-of-range hexadecimal, binary or octal integer: hexdec() and its siblings round it differently
+            // from PHP, with a notice
+            $tokens[1][0] === T_DNUMBER
+                => preg_match('/^0(?:[xbo]|[0-9]+$)/D', $digits) === 1 ? null : (float) $digits,
+            str_starts_with($digits, '0x') => hexdec(substr($digits, 2)),
+            str_starts_with($digits, '0b') => bindec(substr($digits, 2)),
+            str_starts_with($digits, '0o') => octdec(substr($digits, 2)),
+            preg_match('/^0[0-9]+$/D', $digits) === 1 => octdec($digits),
+            default => (int) $digits,
+        };
+
+        if ($value === null || $value === INF) {
+            return null;
+        }
+
+        if ($text[0] !== '-') {
+            return $value;
+        }
+
+        return $digits === '9223372036854775808' ? PHP_INT_MIN : -$value;
     }
 
     /**

@@ -309,10 +309,15 @@ final class TypeTokenizer
             }
 
             if ($char === '.') {
-                if ($i + 1 < $c
-                    && is_numeric($chars[$i + 1])
-                    && $i > 0
-                    && is_numeric($chars[$i - 1])
+                // the point of `1.5`, or of a name like `v1.2`, or of the float literals `1.` and `.5`
+                $next_char = $chars[$i + 1] ?? '';
+                $is_next_digit = is_numeric($next_char);
+                $token = $type_tokens[$rtc][0];
+
+                if ((is_numeric($chars[$i - 1] ?? '')
+                        && ($is_next_digit
+                            || ($next_char !== '.' && preg_match('/^[+-]?[0-9][0-9_]*$/D', $token) === 1)))
+                    || ($is_next_digit && preg_match('/^[+-]?$/D', $token) === 1)
                 ) {
                     $type_tokens[$rtc][0] .= $char;
                     $was_char = false;
@@ -368,7 +373,7 @@ final class TypeTokenizer
     {
         $token = $type_tokens[count($type_tokens) - 1][0] ?? '';
 
-        if (!preg_match('/[a-zA-Z0-9_\x7f-\xff\\\\]$/', $token)
+        if (!preg_match('/(?:[a-zA-Z0-9_\x7f-\xff\\\\]|[0-9]\.)$/', $token)
             || !preg_match('/[a-zA-Z0-9_\x7f-\xff\\\\]/', $next_char)
         ) {
             return;
@@ -566,7 +571,9 @@ final class TypeTokenizer
                 continue;
             }
 
-            if ($first_byte === '-' && is_numeric($string_type_token[0])) {
+            if (($first_byte === '-' || $first_byte === '+' || $first_byte === '.')
+                && preg_match('/^[+-]?\.?[0-9]/', $string_type_token[0]) === 1
+            ) {
                 continue;
             }
 
