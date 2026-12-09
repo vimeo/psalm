@@ -933,16 +933,16 @@ final class ClassLikeNodeScanner
 
             if ($docblock_info->properties) {
                 foreach ($docblock_info->properties as $property) {
-                    $pseudo_property_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
-                        $property['type'],
-                        $this->aliases,
-                        $this->class_template_types,
-                        $this->type_aliases,
-                        $fq_classlike_name,
-                        $storage->parent_class,
-                    );
-
                     try {
+                        $pseudo_property_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
+                            $property['type'],
+                            $this->aliases,
+                            $this->class_template_types,
+                            $this->type_aliases,
+                            $fq_classlike_name,
+                            $storage->parent_class,
+                        );
+
                         $pseudo_property_type = TypeParser::parseTokens(
                             $pseudo_property_type_tokens,
                             null,

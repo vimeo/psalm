@@ -57,6 +57,7 @@ use function array_reverse;
 use function array_values;
 use function count;
 use function in_array;
+use function is_array;
 use function is_string;
 use function spl_object_id;
 use function str_starts_with;
@@ -1592,19 +1593,44 @@ final class FormulaGenerator
         return true;
     }
 
+    /**
+     * Whether an && or || anywhere in the node, closures included, assigns on its right side
+     */
     private static function hasAssigningRightSide(
-        PhpParser\Node\Expr $conditional,
+        PhpParser\Node $node,
         ?string $this_class_name,
         ?NodeDataProvider $node_data,
     ): bool {
-        return (new PhpParser\NodeFinder())->findFirst(
-            $conditional,
-            static fn(PhpParser\Node $node): bool => ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
-                    || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
-                    || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
-                && self::getAssignedVarIds($node->right, $this_class_name, $node_data) !== [],
-        ) !== null;
+        if (($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+            && self::getAssignedVarIds($node->right, $this_class_name, $node_data) !== []
+        ) {
+            return true;
+        }
+
+        foreach ($node->getSubNodeNames() as $name) {
+            /** @var mixed $sub_node */
+            $sub_node = $node->$name;
+
+            if ($sub_node instanceof PhpParser\Node) {
+                if (self::hasAssigningRightSide($sub_node, $this_class_name, $node_data)) {
+                    return true;
+                }
+            } elseif (is_array($sub_node)) {
+                /** @var mixed $item */
+                foreach ($sub_node as $item) {
+                    if ($item instanceof PhpParser\Node
+                        && self::hasAssigningRightSide($item, $this_class_name, $node_data)
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

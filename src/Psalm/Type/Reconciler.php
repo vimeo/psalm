@@ -2892,11 +2892,11 @@ class Reconciler
             null,
         );
 
-        $declaring_class_storage = $codebase->classlike_storage_provider->get(
-            $declaring_property_class,
-        );
-
         if ($class_property_type) {
+            $declaring_class_storage = $codebase->classlike_storage_provider->get(
+                $declaring_property_class,
+            );
+
             return TypeExpander::expandUnion(
                 $codebase,
                 $class_property_type,
@@ -3748,9 +3748,6 @@ class Reconciler
                                 $result_type,
                             )
                             : $result_type;
-                        $offset_is_set = $offset_type === $result_type
-                            ? $key_is_set
-                            : !$offset_type->possibly_undefined && !$offset_type->isNever();
 
                         // a key the array always has cannot be left without a value: no array of that shape can be
                         $shape_is_impossible = $base_atomic_type instanceof TKeyedArray
@@ -3773,6 +3770,10 @@ class Reconciler
                         } elseif ($base_atomic_type instanceof TClassStringMap) {
                             // do nothing
                         } elseif (!$shape_is_impossible) {
+                            $offset_is_set = $offset_type === $result_type
+                                ? $key_is_set
+                                : !$offset_type->possibly_undefined && !$offset_type->isNever();
+
                             $base_atomic_type = self::setOffsetOfShape(
                                 $base_atomic_type,
                                 $array_key_offset,

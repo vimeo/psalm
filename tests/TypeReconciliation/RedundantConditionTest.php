@@ -58,6 +58,42 @@ final class RedundantConditionTest extends TestCase
         );
     }
 
+    public function testTypeCheckOfARememberedCallIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(float $f): void {
+                    if (is_float(round($f))) {}
+                    if (is_string(round(3.5))) {}
+                    if (is_int(intdiv(8, 2))) {}
+                    if (gettype(round($f)) === "double") {}
+                    if (get_debug_type(round($f)) !== "float") {}
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [
+                ['RedundantCondition', 3, 25],
+                ['TypeDoesNotContainType', 4, 25],
+                ['RedundantCondition', 5, 25],
+                ['RedundantCondition', 6, 25],
+                ['TypeDoesNotContainType', 7, 25],
+            ],
+            array_map(
+                static fn($issue): array => [$issue->type, $issue->line_from, $issue->column_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testTypeCheckInTheArgumentOfACallInAssertIsStillReported(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -1260,6 +1296,14 @@ final class RedundantConditionTest extends TestCase
                         } else {
                             echo "Is an int.";
                         }
+                    }',
+            ],
+            'allowIntValueCheckOfAnExpressionThatMayOverflow' => [
+                'code' => '<?php
+                    function foo(int $x) : void {
+                        if (is_int($x * 2)) {}
+                        if (is_float($x + 1)) {}
+                        if (gettype($x - 1) === "double") {}
                     }',
             ],
             'allowIntValueCheckAfterComparisonDueToUnderflowDec' => [
@@ -4930,6 +4974,42 @@ final class RedundantConditionTest extends TestCase
                         echo "always";
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26 - Docblock type 123 can never contain string',
+            ],
+            'isFloatOfAFloatIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        if (is_float($f)) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Type float for $f is always float',
+            ],
+            'isFloatOfADocblockFloatIsRedundant' => [
+                'code' => '<?php
+                    /** @param float $f */
+                    function f($f): void {
+                        if (is_float($f)) {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'isFloatOfADocblockFloatAlreadyCheckedIsRedundant' => [
+                'code' => '<?php
+                    /** @param float $f */
+                    function f($f): void {
+                        if (!is_float($f)) {
+                            throw new Exception();
+                        }
+
+                        if (is_float($f)) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
+            'isIntOfAPowOfIntLiteralsIsRedundant' => [
+                'code' => '<?php
+                    function f(): void {
+                        $i = pow(2, 31);
+                        if (is_int($i)) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Type 2147483648 for $i is always int',
             ],
             'gettypeOfALiteralIsImpossible' => [
                 'code' => '<?php
