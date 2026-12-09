@@ -13,9 +13,18 @@ use function class_exists;
 final class Preloader
 {
     private static bool $preloaded = false;
-    public static function preload(?Progress $progress = null, bool $hasJit = false): void
-    {
-        if (self::$preloaded) {
+
+    /**
+     * Loads the classes before the worker pools fork, so that the workers share them instead of each loading its own
+     * copy. Without a pool, it would only load classes the run may never use.
+     */
+    public static function preload(
+        int $threads,
+        int $scan_threads,
+        ?Progress $progress = null,
+        bool $hasJit = false,
+    ): void {
+        if (self::$preloaded || ($threads <= 1 && $scan_threads <= 1)) {
             return;
         }
 

@@ -103,7 +103,6 @@ use function explode;
 use function fclose;
 use function file_exists;
 use function file_get_contents;
-use function filemtime;
 use function flock;
 use function fopen;
 use function function_exists;
@@ -114,6 +113,7 @@ use function getcwd;
 use function getenv;
 use function glob;
 use function hash;
+use function hash_file;
 use function implode;
 use function in_array;
 use function interface_exists;
@@ -911,8 +911,6 @@ final class Config
 
         $file_contents = file_get_contents($file_path);
 
-        $base_dir = dirname($file_path);
-
         if ($file_contents === false) {
             throw new ConfigException('Cannot read the config file ' . $file_path);
         }
@@ -924,6 +922,7 @@ final class Config
         }
 
         try {
+            $base_dir = dirname($file_path);
             $config = self::loadFromXML($base_dir, $file_contents, $current_dir, $file_path);
             $config->hash = hash('xxh3', $file_contents . PSALM_VERSION);
         } catch (ConfigException $e) {
@@ -2199,8 +2198,11 @@ final class Config
      * What keys the storage caches on the plugins, known before they are loaded:
      * - each plugin file;
      * - for each plugin class, the files under the directory of its file, where its hooks usually are, and the
-     *   installed.json of the Composer vendor directory that provides it, which Composer writes when it installs or
+     *   installed.json of the Composer vendor directory that provides it, which changes when Composer installs or
      *   updates a package there.
+     *
+     * Each file counts by its contents, not its mtime: a CI job that runs composer install gets a new installed.json,
+     * and a fresh checkout new project files, with the same contents.
      *
      * @internal
      * @return list<string>
@@ -2214,7 +2216,7 @@ final class Config
         }
 
         foreach ($this->plugin_paths as $path) {
-            $dependencies[] = $path . "\0" . (int) filemtime($path);
+            $dependencies[] = $path . "\0" . (string) @hash_file('xxh128', $path);
         }
 
         foreach ($this->plugin_classes as $plugin_entry) {
@@ -2264,13 +2266,13 @@ final class Config
             }
 
             foreach ($plugin_files as $plugin_file) {
-                $dependencies[] = $plugin_file . "\0" . (int) filemtime($plugin_file);
+                $dependencies[] = $plugin_file . "\0" . (string) @hash_file('xxh128', $plugin_file);
             }
 
             for ($dir = dirname($file); dirname($dir) !== $dir; $dir = dirname($dir)) {
                 $installed = $dir . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'installed.json';
                 if (is_file($installed)) {
-                    $dependencies[] = $installed . "\0" . (int) filemtime($installed);
+                    $dependencies[] = $installed . "\0" . (string) @hash_file('xxh128', $installed);
                     break;
                 }
             }
@@ -3440,9 +3442,9 @@ final class Config
 
         $stub_files = array_merge($this->internal_stubs, $this->stub_files);
 
-        $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
-
         if ($this->use_phpstorm_meta_path) {
+            $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
+
             if (is_file($phpstorm_meta_path)) {
                 $stub_files[] = $phpstorm_meta_path;
             } elseif (is_dir($phpstorm_meta_path)) {

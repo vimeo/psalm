@@ -306,9 +306,12 @@ final class MethodCallAnalyzer extends CallAnalyzer
                     $result->return_type = $memoized_type;
                     $context->vars_in_scope[$method_var_id] = $memoized_type;
                 } elseif ($result->return_type !== null) {
-                    // forgotten by calls that may mutate the receiver, unless the class is immutable
+                    // forgotten by calls that may mutate the receiver, unless the class is immutable,
+                    // or in the initialization pass, which doesn't know whether it is
                     $context->vars_in_scope[$method_var_id] = $result->return_type->setProperties([
-                        'has_mutations' => $result->can_memoize && $result->memoized_result_has_mutations,
+                        'has_mutations' => $result->can_memoize
+                            ? $result->memoized_result_has_mutations
+                            : !$was_memoizable,
                     ]);
                 }
 
@@ -328,7 +331,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $magic_args_analyzed = null;
 
         // issues from the arguments precede the issues of the call itself
-        if ($result->non_existent_magic_method_ids && !$result->existent_method_ids && !$stmt->isFirstClassCallable()) {
+        if ($result->non_existent_magic_method_ids
+            && !$result->existent_method_ids
+            && !$result->arguments_analyzed
+            && !$stmt->isFirstClassCallable()
+        ) {
             $magic_args_analyzed = self::checkMethodArgs(
                 null,
                 $stmt->getArgs(),
@@ -509,6 +516,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         if (!$result->existent_method_ids) {
+            if ($result->arguments_analyzed) {
+                return !$result->arguments_analysis_failed;
+            }
+
             return $stmt->isFirstClassCallable() || ($magic_args_analyzed ?? self::checkMethodArgs(
                 null,
                 $stmt->getArgs(),

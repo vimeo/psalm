@@ -89,7 +89,7 @@ use const PHP_INT_MAX;
  *      mixed_member_names: array<string, array<string, bool>>,
  *      file_manipulations: array<string, FileManipulation[]>,
  *      method_dependencies: array<string, array<string,bool>>,
- *      method_param_uses: array<string, array<int, array<string, bool>>>,
+ *      method_param_uses: array<string, array<int, array<string, string>>>,
  *      analyzed_methods: array<string, array<string, int>>,
  *      file_maps: array<string, FileMapType>,
  *      possible_method_param_types: array<string, array<int, Union>>,
@@ -308,6 +308,12 @@ final class Analyzer
             $this->file_provider->fileExists(...),
         );
 
+        // the private methods only running from the command line are found in the code use graph, if any method
+        // is known to (see CliOutput::getCliOnlyMethods())
+        if ($codebase->taint_flow_graph && CliOutput::declaresCliOnlyMethods($codebase)) {
+            $codebase->code_use_graph->record_edges = true;
+        }
+
         Perf\Collector::stage('analysis.files');
         $this->doAnalysis($project_analyzer, $pool_size, $in_copy);
 
@@ -343,7 +349,17 @@ final class Analyzer
         $codebase->file_reference_provider->setAnalyzedMethods($this->analyzed_methods);
         $codebase->file_reference_provider->setFileMaps($this->getFileMaps());
         $codebase->file_reference_provider->setTypeCoverage($this->mixed_counts);
-        $codebase->file_reference_provider->updateReferenceCache($codebase, $scanned_files);
+        // the files referencing each file only tell what a changed file affects: a later run reads them from the cache,
+        // a server and a diff run from memory
+        $codebase->file_reference_provider->updateReferenceCache(
+            $codebase,
+            $codebase->file_reference_provider->cache
+                || $codebase->diff_methods
+                || $codebase->server_mode
+                || $codebase->language_server
+                ? $scanned_files
+                : [],
+        );
 
         Perf\Collector::step('unused_suppressions');
 
@@ -798,6 +814,30 @@ final class Analyzer
                         && isset($newly_invalidated_methods[$correct_method_ids[1]]))
                 ) {
                     unset($this->analyzed_methods[$file_path][$trait_safe_method_id]);
+                }
+            }
+        }
+
+        // the analysis records again the parameter uses of the methods it doesn't skip, and those of a deleted file
+        // are gone
+        $skipped_methods = [];
+        foreach (array_intersect_key($this->analyzed_methods, $this->files_to_analyze) as $file_path => $methods) {
+            foreach ($methods as $trait_safe_method_id => $_) {
+                $skipped_methods[$file_path][explode('&', $trait_safe_method_id)[0]] = true;
+            }
+        }
+
+        $deleted_files = [];
+        foreach ($method_param_uses as $method_id => $offsets) {
+            foreach ($offsets as $offset => $referencing_methods) {
+                foreach ($referencing_methods as $referencing_method_id => $file_path) {
+                    $deleted_files[$file_path] ??= !$this->file_provider->fileExists($file_path);
+                    if ($deleted_files[$file_path]
+                        || (isset($this->files_to_analyze[$file_path])
+                            && !isset($skipped_methods[$file_path][$referencing_method_id]))
+                    ) {
+                        unset($method_param_uses[$method_id][$offset][$referencing_method_id]);
+                    }
                 }
             }
         }
