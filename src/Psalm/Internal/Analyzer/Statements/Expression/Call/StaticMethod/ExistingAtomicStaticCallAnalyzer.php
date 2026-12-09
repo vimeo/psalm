@@ -30,10 +30,12 @@ use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\IndexedAccessOffsetExpander;
 use Psalm\Issue\AbstractMethodCall;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
@@ -118,6 +120,30 @@ final class ExistingAtomicStaticCallAnalyzer
             $template_result->lower_bounds += $inferred_template_result->lower_bounds;
         }
 
+        // the closures among the arguments take the templates of the method the earlier arguments bind, as for an
+        // instance call (see ExistingAtomicMethodCallAnalyzer)
+        $method_template_types = self::getMethodStorage(
+            $codebase,
+            $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
+        )?->template_types;
+
+        if ($method_template_types !== null && $method_template_types !== []) {
+            // the `as` types of the method's templates name the class templates, which take the receiver's bindings
+            if ($found_generic_params !== null && $found_generic_params !== []) {
+                $receiver_template_result = new TemplateResult([], $found_generic_params);
+
+                foreach ($method_template_types as $template_name => $type_map) {
+                    foreach ($type_map as $defining_id => $as_type) {
+                        $method_template_types[$template_name][$defining_id]
+                            = TemplateInferredTypeReplacer::replace($as_type, $receiver_template_result, $codebase);
+                        $template_result->receiver_bound_template_types[$template_name][$defining_id] = true;
+                    }
+                }
+            }
+
+            $template_result->template_types += $method_template_types;
+        }
+
         $method_storage = $codebase->methods->getUserMethodStorage($method_id);
 
         $overload = null;
@@ -192,8 +218,6 @@ final class ExistingAtomicStaticCallAnalyzer
                 $context->include_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
                 $context->self = $appearing_method_class_name;
 
-                $file_analyzer = $statements_analyzer->getFileAnalyzer();
-
                 $local_vars_in_scope = [];
                 $local_vars_possibly_in_scope = [];
 
@@ -212,6 +236,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 if (!isset($context->initialized_methods[(string) $appearing_method_id])) {
                     $context->initialized_methods[(string) $appearing_method_id] = true;
 
+                    $file_analyzer = $statements_analyzer->getFileAnalyzer();
                     $file_analyzer->getMethodMutations($appearing_method_id, $context);
 
                     foreach ($local_vars_in_scope as $var => $type) {
@@ -276,8 +301,6 @@ final class ExistingAtomicStaticCallAnalyzer
             ? (string) $statements_analyzer->getFQCLN()
             : $fq_class_name;
 
-        $self_fq_class_name = $fq_class_name;
-
         $return_type_candidate = null;
 
         if ($codebase->methods->return_type_provider->has($fq_class_name)) {
@@ -316,6 +339,8 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         if (!$return_type_candidate) {
+            $self_fq_class_name = $fq_class_name;
+
             $return_type_candidate = self::getMethodReturnType(
                 $statements_analyzer,
                 $codebase,
@@ -705,6 +730,20 @@ final class ExistingAtomicStaticCallAnalyzer
                 $class_storage,
                 $return_type_candidate,
             );
+
+            // the constants in the offsets of `T[...]` are read in the class the call is for, and `parent::` in the
+            // parent of the class the signature is in
+            if ($template_result->lower_bounds) {
+                (new IndexedAccessOffsetExpander(
+                    $codebase,
+                    $self_fq_class_name,
+                    $static_type,
+                    $self_fq_class_name !== null
+                        ? $codebase->classlike_storage_provider->get($self_fq_class_name)->parent_class
+                        : $class_storage->parent_class,
+                    $final,
+                ))->traverse($return_type_candidate);
+            }
 
             $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
                 $return_type_candidate,

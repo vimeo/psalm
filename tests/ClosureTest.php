@@ -129,6 +129,59 @@ final class ClosureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nullableClosureParamDefaultWhereTheExpectedCallablePassesNonNull' => [
+                'code' => '<?php
+                    set_error_handler(static fn(int $t, string $m, ?string $f = null, int $l = 0): bool => false);
+
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = null): void {});',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedClosureParam'],
+            ],
+            'closureParamDefaultingToNullKeepsNullWhereTheExpectedCallablePassesNonNull' => [
+                'code' => '<?php
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = null): void {
+                        echo strlen($s ?? "");
+                    });
+
+                    take(static function ($s = null): void {
+                        echo strlen($s ?? "");
+                    });
+
+                    /** @param list<int> $list */
+                    function sum(array $list): void {
+                        array_map(static fn(?int $x = null): int => $x ?? 0, $list);
+                    }',
+            ],
+            'closureParamDefaultingToNullStaysMixedWhereTheExpectedCallablePassesMixed' => [
+                'code' => '<?php
+                    /** @param callable(mixed): void $c */
+                    function takeMixed(callable $c): void {}
+
+                    takeMixed(static function ($s = null): void {
+                        /** @psalm-check-type-exact $s = mixed */
+                        echo $s->foo();
+                        echo strlen($s);
+                    });',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'MixedArgument'],
+            ],
+            'closureParamDefaultingToNullStaysMixedInAnArrayMapOverMixed' => [
+                'code' => '<?php
+                    /** @param list<mixed> $arrayOfMixed */
+                    function names(array $arrayOfMixed): void {
+                        array_map(static function ($x = null): string {
+                            return $x->name;
+                        }, $arrayOfMixed);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedReturnStatement'],
+            ],
             'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
@@ -157,6 +210,37 @@ final class ClosureTest extends TestCase
                             echo $x->get();
                         }
                     }',
+            ],
+            'byRefClosureParamReassignedInTheBodyHasItsDeclaredTypeOnEveryCall' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    function f(): int {
+                        $count = 0;
+                        $c = function (int $x) use (&$count): void {
+                            takesInt($x);
+                            $x = "done";
+                            echo $x;
+                            $count++;
+                        };
+                        $c(1);
+                        return $count;
+                    }',
+            ],
+            'byRefClosureCapturedVariableDoesNotGetWhatAPreviousCallLeftInAParam' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    $o = 0;
+                    $c = function (int $x) use (&$o): void {
+                        takesInt($o);
+                        $o = $x;
+                        $x = "s";
+                    };
+                    $c(1);',
+                'assertions' => [
+                    '$o' => 'int',
+                ],
             ],
             'closureParamTypedForOneCallableOfAUnionKeepsItsTypeForEveryReceiver' => [
                 'code' => '<?php
@@ -3751,6 +3835,42 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => ['MissingClosureReturnType'],
                 'php_version' => '8.1',
             ],
+            'templateAnnotationOnClosure' => [
+                'code' => '<?php
+                    $f =
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return T
+                         */
+                        function ($x) {
+                            return $x;
+                        };
+                    $a = $f(1);
+                ',
+                'assertions' => [
+                    '$f===' => 'Closure[pure]<T>(T):T',
+                    '$a===' => '1',
+                ],
+            ],
+            'templateAnnotationOnShortClosure' => [
+                'code' => '<?php
+                    $f =
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        fn($x): array => [$x];
+                    $a = $f("a");
+                ',
+                'assertions' => [
+                    '$f===' => 'Closure[pure]<T>(T):list<T>',
+                    '$a===' => 'list<\'a\'>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
         ];
     }
 
@@ -3761,6 +3881,16 @@ final class ClosureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'closureParamDefaultOutsideTheDeclaredTypeWhereACallableIsExpected' => [
+                'code' => '<?php
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = 5): void {
+                        echo $s ?? "";
+                    });',
+                'error_message' => 'InvalidParamDefault',
+            ],
             'closureWritingAByRefCaptureThroughAByRefArgumentDropsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
@@ -3945,6 +4075,61 @@ final class ClosureTest extends TestCase
                 'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'byRefClosureReportsAnIssueOfItsParamOnceWithItsDeclaredType' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    function f(): void {
+                        $o = 0;
+                        $c = function ($x) use (&$o): void {
+                            takesInt($x);
+                            $x = 5;
+                            $o++;
+                        };
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:38 - Argument 1 of takesInt cannot be mixed, expecting int',
+                'error_levels' => ['MissingClosureParamType'],
+            ],
+            'byRefClosureStillReportsWhatAPreviousCallLeftInTheCapturedVariable' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    function f(): void {
+                        $o = 0;
+                        $c = function () use (&$o): void {
+                            takesInt($o);
+                            $o = "a";
+                        };
+                        $c();
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:38 - Argument 1 of takesInt expects int, but \'a\'|int provided',
+            ],
+            'byRefClosureReportsWhatAPreviousCallLeftInTheCapturedVariableWhenItIsRead' => [
+                'code' => '<?php
+                    function g(): void {
+                        $o = [];
+                        $c = function (string $k) use (&$o): void {
+                            echo $o[$k];
+                            $o = "x";
+                        };
+                        $c("a");
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
+                'error_levels' => ['EmptyArrayAccess'],
+            ],
+            'byRefClosureLocalIsNotDefinedByAPreviousCall' => [
+                'code' => '<?php
+                    function f(): void {
+                        $o = 0;
+                        $c = function () use (&$o): void {
+                            echo $y;
+                            $y = 1;
+                            $o++;
+                        };
+                        $c();
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
             ],
             'closureFromAnAssertionIsCoercedToASpecificClosure' => [
                 'code' => '<?php
@@ -4520,22 +4705,6 @@ final class ClosureTest extends TestCase
                     fn(): string => (string) $a;
                 ',
                 'error_message' => 'UndefinedVariable',
-                'error_levels' => [],
-                'php_version' => '7.4',
-            ],
-            'forbidTemplateAnnotationOnClosure' => [
-                'code' => '<?php
-                    /** @template T */
-                    function (): void {};
-                ',
-                'error_message' => 'InvalidDocblock',
-            ],
-            'forbidTemplateAnnotationOnShortClosure' => [
-                'code' => '<?php
-                    /** @template T */
-                    fn(): bool => false;
-                ',
-                'error_message' => 'InvalidDocblock',
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],

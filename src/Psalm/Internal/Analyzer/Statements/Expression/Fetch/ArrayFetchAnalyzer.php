@@ -243,8 +243,6 @@ final class ArrayFetchAnalyzer
 
         $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
 
-        $codebase = $statements_analyzer->getCodebase();
-
         if ($keyed_array_var_id !== null
             && $context->hasVariable($keyed_array_var_id)
             && !$context->vars_in_scope[$keyed_array_var_id]->possibly_undefined
@@ -291,6 +289,8 @@ final class ArrayFetchAnalyzer
         $own_type = null;
 
         if ($stmt_var_type) {
+            $codebase = $statements_analyzer->getCodebase();
+
             if ($stmt_var_type->isNull()) {
                 // an offset passed by reference turns null into an array
                 if (!$context->inside_isset
@@ -341,19 +341,28 @@ final class ArrayFetchAnalyzer
 
             $own_type = $stmt_type;
 
-            if ($stmt->dim && $stmt_var_type->hasArray()) {
-                $array_type = $stmt_var_type->getArray();
-
-                if ($array_type instanceof TClassStringMap) {
-                    $array_value_type = Type::getMixed();
-                } elseif ($array_type instanceof TArray) {
-                    $array_value_type = $array_type->type_params[1];
-                } else {
-                    $array_value_type = $array_type->getGenericValueType();
-                }
-
-                if ($context->inside_assignment || !$array_value_type->isMixed()) {
+            // the result is only stored for a fetch with an id, outside isset
+            if ($stmt->dim
+                && $keyed_array_var_id !== null
+                && !$context->inside_isset
+                && $stmt_var_type->hasArray()
+            ) {
+                if ($context->inside_assignment) {
                     $can_store_result = true;
+                } else {
+                    $array_type = $stmt_var_type->getArray();
+
+                    if ($array_type instanceof TClassStringMap) {
+                        $array_value_type = Type::getMixed();
+                    } elseif ($array_type instanceof TArray) {
+                        $array_value_type = $array_type->type_params[1];
+                    } else {
+                        $array_value_type = $array_type->getGenericValueType();
+                    }
+
+                    if (!$array_value_type->isMixed()) {
+                        $can_store_result = true;
+                    }
                 }
             }
 
@@ -2052,10 +2061,6 @@ final class ArrayFetchAnalyzer
                 $has_valid_offset = true;
             }
         } elseif (!$type->isEmptyArray()) {
-            $expected_offset_type = $type->type_params[0]->hasMixed()
-                ? new Union([new TArrayKey])
-                : $type->type_params[0];
-
             $templated_offset_type = null;
 
             foreach ($offset_type->getAtomicTypes() as $offset_atomic_type) {
@@ -2063,8 +2068,6 @@ final class ArrayFetchAnalyzer
                     $templated_offset_type = $offset_atomic_type;
                 }
             }
-
-            $union_comparison_results = new TypeComparisonResult();
 
             if ($value_of = self::getValueOfTemplateAtItsKey($original_type, $offset_type)) {
                 $type = $type->setTypeParams([$type->type_params[0], new Union([$value_of])]);
@@ -2081,7 +2084,7 @@ final class ArrayFetchAnalyzer
                             new Union([
                                 new TTemplateIndexedAccess(
                                     $offset_as->param_name,
-                                    $templated_offset_type->param_name,
+                                    new Union([$templated_offset_type]),
                                     $offset_as->defining_class,
                                 ),
                             ]),
@@ -2091,6 +2094,11 @@ final class ArrayFetchAnalyzer
                     }
                 }
             } else {
+                $expected_offset_type = $type->type_params[0]->hasMixed()
+                    ? new Union([new TArrayKey])
+                    : $type->type_params[0];
+                $union_comparison_results = new TypeComparisonResult();
+
                 $offset_type_contained_by_expected = UnionTypeComparator::isContainedBy(
                     $codebase,
                     $offset_type->freeze(),
@@ -2585,8 +2593,6 @@ final class ArrayFetchAnalyzer
             return;
         }
 
-        $generic_key_type = $type->getGenericKeyType();
-
         // a list already as long as a shape gets is appended to as any list is
         if (!$stmt->dim
             && $type->fallback_params === null
@@ -2740,6 +2746,7 @@ final class ArrayFetchAnalyzer
 
             $type = $type->setProperties($properties);
         } else {
+            $generic_key_type = $type->getGenericKeyType();
             $key_type = $generic_key_type->hasMixed()
                 ? Type::getArrayKey()
                 : $generic_key_type;
@@ -2859,7 +2866,7 @@ final class ArrayFetchAnalyzer
                 } else {
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getGenericValueType(),
+                        $type->getValueTypeOfUnknownKey(),
                     );
                 }
 
@@ -2878,7 +2885,7 @@ final class ArrayFetchAnalyzer
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getGenericValueType(),
+                        $type->getValueTypeOfUnknownKey(),
                     );
                 } else {
                     $array_access_type = Type::getMixed();

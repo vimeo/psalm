@@ -268,13 +268,13 @@ final class NullsafeAnalyzer
             // a chain of variables and properties is analysed as it stands, so that what is known of it applies
             $tmp_var = $stmt->var;
         } elseif (!$stmt->var instanceof PhpParser\Node\Expr\Variable) {
-            $tmp_name = '__tmp_nullsafe__' . (int) $stmt->var->getAttribute('startFilePos');
-
             // a property, static property or array item is the one the call acts on: what the call does to the
             // object (what it stores in it, for the taint analysis) would be lost on a temporary variable
             if ($var_type
                 && !self::isStoredInPlace($statements_analyzer, $stmt->var)
             ) {
+                $tmp_name = '__tmp_nullsafe__' . (int) $stmt->var->getAttribute('startFilePos');
+
                 $context->vars_in_scope['$' . $tmp_name] = $var_type;
 
                 $tmp_var = new VirtualVariable($tmp_name, $stmt->var->getAttributes());

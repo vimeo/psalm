@@ -1125,7 +1125,7 @@ class NoRewindIterator extends IteratorIterator {
  * @template-covariant TValue
  * @psalm-purity-template TPurity(impure)
  *
- * @template-implements Iterator[TPurity]<TKey, TValue>
+ * @template-implements Iterator[TPurity]<array<array-key, TKey|null>, array<array-key, TValue|null>>
  */
 class MultipleIterator implements Iterator {
     const MIT_NEED_ANY = 0 ;
@@ -1191,9 +1191,12 @@ class MultipleIterator implements Iterator {
     public function getFlags() {}
 
     /**
+     * nullable keys are returned when MIT_NEED_ANY is set
+     * and one of the iterators is already drained.
+     *
      * @psalm-pure
      * @psalm-purity-from-template TPurity
-     * @return array<array-key, TValue|null>
+     * @return array<array-key, TKey|null>
      */
     public function key() {}
 
@@ -1720,12 +1723,13 @@ class RecursiveRegexIterator extends RegexIterator implements RecursiveIterator 
     const SPLIT = 3 ;
     const REPLACE = 4 ;
     const USE_KEY = 1 ;
+    const INVERT_MATCH = 2 ;
 
     /**
      * @param TIterator $iterator
      * @param string $pattern
      * @param self::MATCH|self::GET_MATCH|self::ALL_MATCHES|self::SPLIT|self::REPLACE $mode
-     * @param self::USE_KEY|0 $flags
+     * @param int-mask<self::USE_KEY, self::INVERT_MATCH> $flags
      * @param int $pregFlags
      * @psalm-flow ($iterator) -> return
      * @psalm-pure
@@ -1931,12 +1935,13 @@ class RegexIterator extends FilterIterator {
     const SPLIT = 3 ;
     const REPLACE = 4 ;
     const USE_KEY = 1 ;
+    const INVERT_MATCH = 2 ;
 
     /**
      * @param TIterator $iterator
      * @param string $pattern
      * @param self::MATCH|self::GET_MATCH|self::ALL_MATCHES|self::SPLIT|self::REPLACE $mode
-     * @param int-mask<self::USE_KEY> $flags
+     * @param int-mask<self::USE_KEY, self::INVERT_MATCH> $flags
      * @param int $pregFlags
      * @psalm-flow ($iterator) -> return
      * @psalm-pure
@@ -1980,14 +1985,14 @@ class RegexIterator extends FilterIterator {
     public function setMode(int $mode) {}
 
     /**
-     * @return int-mask<self::USE_KEY>
+     * @return int-mask<self::USE_KEY, self::INVERT_MATCH>
      *
      * @psalm-mutation-free
      */
     public function getFlags() {}
 
     /**
-     * @param int-mask<self::USE_KEY> $flags
+     * @param int-mask<self::USE_KEY, self::INVERT_MATCH> $flags
      * @return void
      *
      * @psalm-capabilities read-props|write-this-props
