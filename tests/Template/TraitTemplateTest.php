@@ -23,6 +23,56 @@ final class TraitTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'traitMethodPassesItsCallableOfTheTraitTemplateToATemplatedFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @template Tv
+                     * @template T
+                     * @param iterable<Tk, Tv> $iterable
+                     * @param callable(Tv): T $function
+                     * @return list<T>
+                     */
+                    function map(iterable $iterable, callable $function): array {
+                        $result = [];
+                        foreach ($iterable as $value) {
+                            $result[] = $function($value);
+                        }
+                        return $result;
+                    }
+
+                    /** @template T */
+                    trait Mapper {
+                        /**
+                         * @template Z
+                         * @param callable(T): Z $mapper
+                         * @return list<Z>
+                         */
+                        public function map(callable $mapper): array {
+                            return map($this->getIterator(), $mapper);
+                        }
+                    }
+
+                    final class User {}
+                    final class Order {}
+
+                    /** @implements IteratorAggregate<int, User> */
+                    final class UserCollection implements IteratorAggregate {
+                        /** @use Mapper<User> */
+                        use Mapper;
+
+                        /** @param list<User> $users */
+                        public function __construct(private array $users) {}
+
+                        /** @return Traversable<int, User> */
+                        public function getIterator(): Traversable {
+                            yield from $this->users;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'argumentRebuiltForACallableParamKeepsTheTraitTemplateInTheScope' => [
                 'code' => '<?php
                     function takesCallable(callable $c): void {
@@ -1345,6 +1395,56 @@ final class TraitTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'traitMethodPassesItsCallableOfAnotherUseTypeToATemplatedFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @template Tv
+                     * @template T
+                     * @param iterable<Tk, Tv> $iterable
+                     * @param callable(Tv): T $function
+                     * @return list<T>
+                     */
+                    function map(iterable $iterable, callable $function): array {
+                        $result = [];
+                        foreach ($iterable as $value) {
+                            $result[] = $function($value);
+                        }
+                        return $result;
+                    }
+
+                    /** @template T */
+                    trait Mapper {
+                        /**
+                         * @template Z
+                         * @param callable(T): Z $mapper
+                         * @return list<Z>
+                         */
+                        public function map(callable $mapper): array {
+                            return map($this->getIterator(), $mapper);
+                        }
+                    }
+
+                    final class User {}
+                    final class Order {}
+
+                    /** @implements IteratorAggregate<int, User> */
+                    final class UserCollection implements IteratorAggregate {
+                        /** @use Mapper<Order> */
+                        use Mapper;
+
+                        /** @param list<User> $users */
+                        public function __construct(private array $users) {}
+
+                        /** @return Traversable<int, User> */
+                        public function getIterator(): Traversable {
+                            yield from $this->users;
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:36 - Type User should be a subtype of Order',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'closureInTraitMethodCallsACallableOfTheTraitTemplatesWithSwappedArguments' => [
                 'code' => '<?php
                     /**

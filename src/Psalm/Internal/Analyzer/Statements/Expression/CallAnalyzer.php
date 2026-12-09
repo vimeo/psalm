@@ -701,6 +701,7 @@ abstract class CallAnalyzer
                 $template_result,
                 $code_location,
                 strtolower((string) $method_id),
+                $context,
             );
         }
 
@@ -2181,6 +2182,7 @@ abstract class CallAnalyzer
         TemplateResult $template_result,
         CodeLocation $code_location,
         ?string $function_id,
+        ?Context $context = null,
     ): void {
         if ($template_result->lower_bounds && $template_result->upper_bounds) {
             foreach ($template_result->upper_bounds as $template_name => $defining_map) {
@@ -2228,6 +2230,31 @@ abstract class CallAnalyzer
                                 $code_location,
                                 $statements_analyzer->getSuppressedIssues(),
                             );
+                        }
+
+                        $source = $statements_analyzer->getSource();
+
+                        if (!$is_contained_by && $context && $source instanceof FunctionLikeAnalyzer) {
+                            // a callable of a trait method takes what the `@use` of the class gives the template
+                            $bound_upper_bound_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
+                                $statements_analyzer->getCodebase(),
+                                $source->getFunctionLikeStorage($statements_analyzer),
+                                $context,
+                                $upper_bound_type,
+                            );
+
+                            if ($bound_upper_bound_type !== $upper_bound_type) {
+                                $upper_bound_type = $bound_upper_bound_type;
+                                $union_comparison_result = new TypeComparisonResult();
+                                $is_contained_by = UnionTypeComparator::isContainedBy(
+                                    $statements_analyzer->getCodebase(),
+                                    $lower_bound_type,
+                                    $upper_bound_type,
+                                    false,
+                                    false,
+                                    $union_comparison_result,
+                                );
+                            }
                         }
 
                         // elements that may be mixed say nothing about the type the callback takes, as for
