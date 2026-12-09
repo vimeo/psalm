@@ -2185,6 +2185,52 @@ final class AnnotationTest extends TestCase
                         $a->bar();
                     }',
             ],
+            'nestedIntersections' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+                    interface D {}
+
+                    /** @return (A&B)&C */
+                    function left(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return (A&B)&(C&D) */
+                    function both(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return ((A&B)&C)&D */
+                    function deep(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return (A&B)&C|D */
+                    function withUnion(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return list<(A&B)&C> */
+                    function inGeneric(): array {
+                        return [];
+                    }
+
+                    $a = left();
+                    $b = both();
+                    $c = deep();
+                    $d = withUnion();
+                    $e = inGeneric();',
+                'assertions' => [
+                    '$a===' => 'A&B&C',
+                    '$b===' => 'A&B&C&D',
+                    '$c===' => 'A&B&C&D',
+                    '$d===' => 'A&B&C|D',
+                    '$e===' => 'list<A&B&C>',
+                ],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
             'allowClosingComma' => [
                 'code' => '<?php
                     /**

@@ -328,6 +328,52 @@ final class TypeParseTest extends TestCase
         $this->assertSame('I1&I2&I3', (string) Type::parseString('I1&I2&I3'));
     }
 
+    public function testParenthesizedIntersectionAsFirstOperand(): void
+    {
+        $this->assertSame('A&B&C', (string) Type::parseString('(A&B)&C'));
+        $this->assertSame('A&B&C', (string) Type::parseString('A&(B&C)'));
+        $this->assertSame('A&B&C&D', (string) Type::parseString('(A&B)&(C&D)'));
+        $this->assertSame('A&B&C&D', (string) Type::parseString('((A&B)&C)&D'));
+        $this->assertSame('A&B&C&D', (string) Type::parseString('(A&B)&C&D'));
+        $this->assertSame('A&B&C&D', (string) Type::parseString('A&B&(C&D)'));
+    }
+
+    public function testParenthesizedIntersectionWithUnion(): void
+    {
+        $this->assertSame('A&B&C|D', (string) Type::parseString('(A&B)&C|D'));
+        $this->assertSame('A&B&C|D', (string) Type::parseString('D|(A&B)&C'));
+        $this->assertSame('A&B&C|A&B&D', (string) Type::parseString('(A&B)&(C|D)'));
+        $this->assertSame('A&B&D|C&D', (string) Type::parseString('((A&B)|C)&D'));
+        $this->assertSame('A|B|C', (string) Type::parseString('(A|B)|C'));
+    }
+
+    public function testParenthesizedIntersectionInGenericAndCallable(): void
+    {
+        $this->assertSame('list<A&B&C>', (string) Type::parseString('list<(A&B)&C>'));
+        $this->assertSame('callable[impure](A&B&C):void', (string) Type::parseString('callable((A&B)&C): void'));
+    }
+
+    public function testParenthesizedIntersectionWithTemplate(): void
+    {
+        $this->assertSame(
+            '(T:fn-foo as mixed)&A&B',
+            (string) Type::parseString('(T&A)&B', null, ['T' => ['fn-foo' => Type::getMixed()]]),
+        );
+    }
+
+    public function testParenthesizedIntersectionWithIterableAndCallable(): void
+    {
+        $this->assertSame('A&B&iterable<mixed, int>', (string) Type::parseString('(A&B)&iterable<int>'));
+        $this->assertSame('A&B&(callable-object():void)', (string) Type::parseString('(A&B)&callable(): void'));
+    }
+
+    public function testParenthesizedIntersectionWithArrayStaysInvalid(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Intersection types must be all objects');
+        Type::parseString('(A&B)&C[]');
+    }
+
     public function testIntersectionOrNull(): void
     {
         $this->assertSame('I1&I2|null', (string) Type::parseString('I1&I2|null'));
