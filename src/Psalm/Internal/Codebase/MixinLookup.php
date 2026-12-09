@@ -307,6 +307,17 @@ final class MixinLookup
         }
 
         $bound_mixin = self::expand($codebase, $bound_mixin, $self_storage, $storage, $receiver);
+
+        // a `@mixin T` the receiver binds to several classes (`Host<A|B>`) is looked up through T's bound, which
+        // each of them is
+        if ($mixin instanceof TTemplateParam
+            && !$bound_mixin->isSingleAtomic()
+            && $mixin->as->isSingleAtomic()
+            && $mixin->as->getSingleAtomic() instanceof TNamedObject
+        ) {
+            $bound_mixin = self::expand($codebase, $mixin->as, $self_storage, $storage, $receiver);
+        }
+
         $bound_mixin = $bound_mixin->isSingleAtomic() ? $bound_mixin->getSingleAtomic() : null;
 
         if ($mixin_template_result !== null

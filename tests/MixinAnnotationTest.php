@@ -31,6 +31,44 @@ final class MixinAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'templateMixinBoundToSeveralClassesIsLookedUpThroughItsBound' => [
+                'code' => '<?php
+                    class Reader {
+                        public function read(int $id): int {
+                            return $id;
+                        }
+                    }
+
+                    final class A extends Reader {}
+
+                    final class B extends Reader {}
+
+                    final class Other {
+                        public function read(string $id): string {
+                            return $id;
+                        }
+                    }
+
+                    /**
+                     * @template T of Reader
+                     * @mixin T
+                     * @mixin Other
+                     */
+                    final class Host {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return (new A())->read(42);
+                        }
+                    }
+
+                    /** @param Host<A|B> $host */
+                    function read(Host $host): int {
+                        return $host->read(42);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'inaccessiblePropertyOfAClassWithGetterIsReadFromItsMixin' => [
                 'code' => '<?php
                     /** @mixin Extras */
