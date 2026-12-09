@@ -4143,6 +4143,16 @@ final class ConditionalTest extends TestCase
                         if ($row === $expected) {
                             /** @psalm-check-type-exact $row = array<never, never> */;
                         }
+                    }
+
+                    /**
+                     * @param array{age?: int, ...<string, string|bool>} $row
+                     * @param array<string, string> $expected
+                     */
+                    function narrowedToItsRest(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = array<string, string> */;
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

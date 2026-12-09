@@ -2086,11 +2086,6 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
-        if ($type_1_properties === []) {
-            // none of its optional items fits: the shape is the empty array, which the iterable has to allow
-            return $iterable instanceof TNonEmptyArray ? null : Type::getEmptyArrayAtomic();
-        }
-
         if ($keyed_array->fallback_params === null) {
             $fallback_types = null;
         } else {
@@ -2103,6 +2098,17 @@ final class AssertionReconciler extends Reconciler
             );
             // no value fits both types, so there can't be any extra entry
             $fallback_types = $filtered_fallback === null ? null : [$fallback_key, $filtered_fallback];
+        }
+
+        if ($type_1_properties === []) {
+            // none of its optional items fits: the shape is its rest, or the empty array
+            if ($fallback_types !== null) {
+                return $iterable instanceof TNonEmptyArray
+                    ? new TNonEmptyArray($fallback_types)
+                    : new TArray($fallback_types);
+            }
+
+            return $iterable instanceof TNonEmptyArray ? null : Type::getEmptyArrayAtomic();
         }
 
         $filtered_atomic_type = TKeyedArray::make(
