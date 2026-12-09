@@ -1330,7 +1330,7 @@ final class ParseTreeCreator
         }
 
         return $prev < 0 || in_array($this->type_tokens[$prev][0], [
-            '|', '&', '(', '<', ',', '{', ':', '?', '...', 'is', 'is not', 'as', 'of', 'super', 'covariant',
+            '|', '&', '(', '<', '[', ',', '{', ':', '?', '...', 'is', 'is not', 'as', 'of', 'super', 'covariant',
             'contravariant',
         ], true);
     }
