@@ -2135,6 +2135,30 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess', 'MixedArrayAssignment', 'MixedAssignment'],
             ],
+            'unknownKeyAssignmentReadsTheQuotesAndBracketsOfLiteralKeys' => [
+                'code' => '<?php
+                    /** @var array<string, array<string, int|string>> $d */
+                    $d = [];
+                    $d["q\']r"]["x"] = 1;
+                    $d["q\']r"]["y"] = 2;
+                    $d["a]b"]["x"] = 3;
+                    $d["a]b"]["y"] = 4;
+                    $d["back\\\\"]["x"] = 5;
+                    $d["back\\\\"]["y"] = 6;
+                    $d[str_repeat("a", rand(1, 3))]["x"] = "s";
+                    $a = $d["q\']r"]["x"];
+                    /** @psalm-check-type-exact $a = \'s\'|1 */;
+                    $b = $d["q\']r"]["y"];
+                    /** @psalm-check-type-exact $b = 2 */;
+                    $c = $d["a]b"]["x"];
+                    /** @psalm-check-type-exact $c = \'s\'|3 */;
+                    $e = $d["a]b"]["y"];
+                    /** @psalm-check-type-exact $e = 4 */;
+                    $f = $d["back\\\\"]["x"];
+                    /** @psalm-check-type-exact $f = \'s\'|5 */;
+                    $g = $d["back\\\\"]["y"];
+                    /** @psalm-check-type-exact $g = 6 */;',
+            ],
             'unknownKeyAssignmentKeepsTheOffsetsItCannotBe' => [
                 'code' => '<?php
                     /** @var array{x: array<string, int>, y: int} $a */

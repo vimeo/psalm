@@ -84,6 +84,7 @@ use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function strlen;
 use function substr;
 
@@ -2663,9 +2664,10 @@ final class ArrayAssignmentAnalyzer
         array $written_offsets,
     ): void {
         $key_types = [];
+        $offset_prefix = $root_var_id . '[';
 
         foreach ($context->vars_in_scope as $var_id => $_) {
-            if (!str_starts_with($var_id, $root_var_id . '[')) {
+            if (!str_starts_with($var_id, $offset_prefix)) {
                 continue;
             }
 
@@ -2878,8 +2880,24 @@ final class ArrayAssignmentAnalyzer
             return null;
         }
 
-        $depth = 0;
         $length = strlen($var_id);
+
+        // most keys are a literal, a variable or a quoted string without an escape: no need to walk them
+        if (substr($var_id, $position + 1, 1) === "'") {
+            $end = $position + 2 + strcspn($var_id, "'\\", $position + 2);
+
+            if ($end + 1 < $length && $var_id[$end] === "'" && $var_id[$end + 1] === ']') {
+                return substr($var_id, $position, $end - $position + 2);
+            }
+        } else {
+            $end = $position + 1 + strcspn($var_id, "[]'", $position + 1);
+
+            if ($end < $length && $var_id[$end] === ']') {
+                return substr($var_id, $position, $end - $position + 1);
+            }
+        }
+
+        $depth = 0;
 
         for ($i = $position; $i < $length; $i++) {
             if ($var_id[$i] === "'") {
