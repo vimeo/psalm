@@ -757,14 +757,13 @@ final class Psalm
     {
         $debug = array_key_exists('debug', $options) || array_key_exists('debug-by-line', $options);
 
-        $show_info = self::initShowInfo($options);
-
         if ($debug) {
             $progress = new DebugProgress();
         } elseif (CliUtils::progressIsSuppressed($options)) {
             $progress = new VoidProgress();
         } else {
             $show_errors = !$config->error_baseline || isset($options['ignore-baseline']);
+            $show_info = self::initShowInfo($options);
             // A `\r`-based progress bar on a piped stderr just floods the log
             // with every intermediate update. Fall back to the CI-style output,
             // which emits one line per phase transition.

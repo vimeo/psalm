@@ -124,7 +124,6 @@ final class FunctionCallReturnTypeFetcher
         Context $context,
     ): Union {
         $stmt_type = null;
-        $config = $codebase->config;
 
         if ($stmt->isFirstClassCallable()) {
             $candidate_callable = CallableTypeComparator::getCallableFromAtomic(
@@ -253,25 +252,28 @@ final class FunctionCallReturnTypeFetcher
                         $return_type = TypeVariableTracker::resolveTypeVariables($return_type, $codebase);
 
                         $return_type_location = $function_storage->return_type_location;
+                        $config = $codebase->config;
 
-                        $event = new AfterFunctionCallAnalysisEvent(
-                            $stmt,
-                            $function_id,
-                            $context,
-                            $statements_analyzer->getSource(),
-                            $codebase,
-                            $return_type,
-                            [],
-                        );
-
-                        $config->eventDispatcher->dispatchAfterFunctionCallAnalysis($event);
-                        $file_manipulations = $event->getFileReplacements();
-
-                        if ($file_manipulations) {
-                            FileManipulationBuffer::add(
-                                $statements_analyzer->getFilePath(),
-                                $file_manipulations,
+                        if ($config->eventDispatcher->after_function_checks !== []) {
+                            $event = new AfterFunctionCallAnalysisEvent(
+                                $stmt,
+                                $function_id,
+                                $context,
+                                $statements_analyzer->getSource(),
+                                $codebase,
+                                $return_type,
+                                [],
                             );
+
+                            $config->eventDispatcher->dispatchAfterFunctionCallAnalysis($event);
+                            $file_manipulations = $event->getFileReplacements();
+
+                            if ($file_manipulations) {
+                                FileManipulationBuffer::add(
+                                    $statements_analyzer->getFilePath(),
+                                    $file_manipulations,
+                                );
+                            }
                         }
 
                         $return_type = $return_type->setByRef($function_storage->returns_by_ref);

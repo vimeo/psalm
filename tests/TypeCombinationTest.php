@@ -20,6 +20,7 @@ use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -109,6 +110,27 @@ final class TypeCombinationTest extends TestCase
             ['literals.combine.float' => 1, 'literals.combine.int' => 1, 'literals.combine.string' => 1],
             array_column($result['caps'], 'count', 'name'),
         );
+    }
+
+    public function testCombiningTooManyDisjointIntRangesCountsTheCap(): void
+    {
+        $ints = array_map(static fn(int $i): TLiteralInt => new TLiteralInt($i * 10), range(0, 8));
+
+        Collector::start(null, []);
+
+        try {
+            $this->assertSame(
+                '0|10|20|30|40|50|int<100, 200>|int<60, 80>',
+                TypeCombiner::combine([...$ints, new TIntRange(100, 200)])->getId(),
+            );
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $this->assertSame(['int_ranges.disjoint' => 1], array_column($result['caps'], 'count', 'name'));
     }
 
     public function testCombiningALiteralAlreadyHeldKeepsTheLiteralsAndMergesTheFlags(): void
@@ -1999,7 +2021,7 @@ final class TypeCombinationTest extends TestCase
                 ],
             ],
             'combinePositiveIntAndMinusOne' => [
-                'int<-1, max>',
+                '-1|int<1, max>',
                 [
                     'positive-int',
                     '-1',
@@ -2014,7 +2036,7 @@ final class TypeCombinationTest extends TestCase
                 ],
             ],
             'combineMinusOneAndPositiveInt' => [
-                'int<-1, max>',
+                '-1|int<1, max>',
                 [
                     '-1',
                     'positive-int',
@@ -2049,6 +2071,90 @@ final class TypeCombinationTest extends TestCase
                 [
                     'positive-int',
                     'positive-int',
+                ],
+            ],
+            'combineDisjointIntRanges' => [
+                'int<0, 5>|int<10, 20>',
+                [
+                    'int<10, 20>',
+                    'int<0, 5>',
+                ],
+            ],
+            'combineAdjacentIntRanges' => [
+                'int<0, 9>',
+                [
+                    'int<5, 9>',
+                    'int<0, 4>',
+                ],
+            ],
+            'combineIntRangesAndARangeFillingTheirGap' => [
+                'int<0, 20>',
+                [
+                    'int<0, 5>',
+                    'int<10, 20>',
+                    'int<4, 11>',
+                ],
+            ],
+            'combineIntRangeAndAdjacentLiteral' => [
+                'int<0, 5>',
+                [
+                    'int<0, 4>',
+                    '5',
+                ],
+            ],
+            'combineIntRangeAndLiteralsAroundIt' => [
+                '-5|9|int<0, 5>',
+                [
+                    'int<0, 5>',
+                    '9',
+                    '3',
+                    '-5',
+                ],
+            ],
+            'combineIntRangesWithOneIntBetweenThem' => [
+                'int<1, max>|int<min, -1>',
+                [
+                    'negative-int',
+                    'positive-int',
+                ],
+            ],
+            'combineIntRangesWithTheIntBetweenThem' => [
+                'int<min, max>',
+                [
+                    'negative-int',
+                    'positive-int',
+                    '0',
+                ],
+            ],
+            'combineDisjointIntRangesAndInt' => [
+                'int',
+                [
+                    'int<0, 5>',
+                    'int<10, 20>',
+                    'int',
+                ],
+            ],
+            'combineIntRangesOfOneIntToLiterals' => [
+                '0|2',
+                [
+                    'int<0, 0>',
+                    'int<2, 2>',
+                ],
+            ],
+            'combineTooManyDisjointIntRangesClosesTheSmallestGaps' => [
+                '0|10|20|30|int<100, 200>|int<40, 42>|int<50, 52>|int<60, 62>',
+                [
+                    '0',
+                    '10',
+                    '20',
+                    '30',
+                    '40',
+                    '42',
+                    '50',
+                    '52',
+                    '60',
+                    '62',
+                    'int<100, 200>',
                 ],
             ],
             'combineNonEmptyArrayAndKeyedArray' => [
@@ -2133,6 +2239,50 @@ final class TypeCombinationTest extends TestCase
                 [
                     'non-empty-scalar',
                     'empty-scalar',
+                ],
+            ],
+            'combineNonEmptyScalarAndAFalsyScalar' => [
+                'scalar',
+                [
+                    'non-empty-scalar',
+                    '0',
+                ],
+            ],
+            'combineAFalsyScalarAndNonEmptyScalar' => [
+                'scalar',
+                [
+                    'false',
+                    'non-empty-scalar',
+                ],
+            ],
+            'combineEmptyScalarAndATruthyScalar' => [
+                'scalar',
+                [
+                    '"yes"',
+                    'empty-scalar',
+                ],
+            ],
+            'combineEmptyScalarAndABool' => [
+                'scalar',
+                [
+                    'empty-scalar',
+                    'bool',
+                ],
+            ],
+            'combineNonEmptyScalarAndATruthyScalar' => [
+                'non-empty-scalar',
+                [
+                    'non-empty-scalar',
+                    '"x"',
+                    '5',
+                ],
+            ],
+            'combineEmptyScalarAndAFalsyScalar' => [
+                'empty-scalar',
+                [
+                    '0',
+                    'empty-scalar',
+                    '""',
                 ],
             ],
             'combineLiteralStringAndNonspecificLiteral' => [
