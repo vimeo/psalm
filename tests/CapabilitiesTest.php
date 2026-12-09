@@ -10450,6 +10450,35 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'thisMemberNextToATemplateBoundToAScalarMustReturnThis' => [
+                'code' => '<?php
+                    /** @template T of string */
+                    final class Holder {
+                        /** @return $this|T */
+                        public function get(): object|string {
+                            return new static();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - The declared return type \'$this|T\' for Holder::get requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'templateObjectReturnedAsThisMemberIsNotThis' => [
+                'code' => '<?php
+                    /** @template T of Counter */
+                    class Counter {
+                        /**
+                         * @param T $other
+                         * @return ?$this
+                         */
+                        public function other(object $other): ?static {
+                            return $other;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - The declared return type \'?$this\' for Counter::other requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'ternaryWithABranchNotReturningThisIsNotThis' => [
                 'code' => '<?php
                     final class Counter {

@@ -974,13 +974,12 @@ final class ReturnAnalyzer
             $class,
             $class,
             $codebase->classlike_storage_provider->get($class)->parent_class,
+            expand_templates: true,
         );
 
-        // a template may stand for what is returned
-        return !$other_members->hasTemplate()
-            && self::mayReturnObjectOutside($statements_analyzer, $expr, $other_members)
-                ? $declaring_storage->this_member_return_type
-                : null;
+        return self::mayReturnObjectOutside($statements_analyzer, $expr, $other_members)
+            ? $declaring_storage->this_member_return_type
+            : null;
     }
 
     private static function mayReturnObjectOutside(
@@ -1012,7 +1011,14 @@ final class ReturnAnalyzer
         $returns_this_member = $expr->getAttribute(MethodCallPurityAnalyzer::RETURNS_THIS_MEMBER) === true;
 
         return $type !== null && array_any(
-            $type->getAtomicTypes(),
+            TypeExpander::expandUnion(
+                $statements_analyzer->getCodebase(),
+                $type,
+                null,
+                null,
+                null,
+                expand_templates: true,
+            )->getAtomicTypes(),
             static fn(Atomic $atomic): bool => ($atomic instanceof TNamedObject || $atomic instanceof TObject)
                 // what a call giving back its receiver returns of its class is the receiver
                 && !($returns_this_member
