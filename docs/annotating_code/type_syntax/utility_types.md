@@ -265,7 +265,7 @@ $a = a(['test' => 123], 'test');
 /** @psalm-trace $a */; // 123
 ```
 
-The offset can be any type, not only a template: a literal, a class constant, `int`, `string`, or a union of these and of templates. Psalm reads the template's type at each offset a value of the offset type may have, as `$arr[$offset]` does, and gives `mixed` when the type has nothing there:
+The offset can be any type, not only a template: a literal, a class constant, `int`, `string`, or a union of these and of templates. Psalm gives the types the array has at the keys a value of the offset may be, and `mixed` if the array has nothing at one of them:
 
 ```php
 <?php
@@ -328,10 +328,13 @@ function f(Table $table): void {
 
     $missing = $table->id(['name' => 'Ann']);
     /** @psalm-trace $missing */; // mixed
+
+    $empty = $table->id([]);
+    /** @psalm-trace $empty */; // mixed
 }
 ```
 
-`T[?K]` reads `null` as the `''` key, as PHP does. Only a template can be on the left of the brackets.
+`T[?K]` reads `null` as the `''` key, and `T[true]` and `T['1']` read the `1` key, as PHP does. Only a template can be on the left of the brackets.
 
 ## Type aliases
 

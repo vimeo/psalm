@@ -11,6 +11,8 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
 use function implode;
+use function sort;
+use function strlen;
 
 /**
  * Represents `T[offset]`: what a template bound to an array gives at the offset
@@ -44,12 +46,17 @@ final class TTemplateIndexedAccess extends Atomic
     {
         $offset_keys = [];
 
+        // the exact id tells refinements and the scopes of templates apart, and only the key holds a long literal
+        // whole; the length keeps a literal that looks like a list of them apart from it
         foreach ($this->offset->getAtomicTypes() as $atomic_type) {
-            $offset_keys[] = $atomic_type->getKey($include_extra);
+            $offset_key = $atomic_type instanceof TLiteralString ? $atomic_type->getKey() : $atomic_type->getId();
+            $offset_keys[] = strlen($offset_key) . ':' . $offset_key;
         }
 
+        sort($offset_keys);
+
         // as for a template, the scope tells templates of the same name apart
-        return $this->array_param_name . ':' . $this->defining_class . '[' . implode('|', $offset_keys) . ']';
+        return $this->array_param_name . ':' . $this->defining_class . '[' . implode(',', $offset_keys) . ']';
     }
 
     #[Override]
@@ -100,6 +107,8 @@ final class TTemplateIndexedAccess extends Atomic
                 default => $atomic_type->getId($exact),
             };
         }
+
+        sort($parts);
 
         return implode('|', $parts);
     }

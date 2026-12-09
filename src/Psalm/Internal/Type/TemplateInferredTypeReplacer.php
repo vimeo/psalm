@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use InvalidArgumentException;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -16,15 +17,19 @@ use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -44,6 +49,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTraitString;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\CallableTemplateParam;
@@ -56,6 +62,7 @@ use function array_filter;
 use function array_merge;
 use function array_shift;
 use function array_values;
+use function count;
 use function is_int;
 use function str_starts_with;
 use function strtolower;
@@ -368,97 +375,142 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
-     * The type that each array of `$array_type` gives at each offset of `$offset_type`, or null if one of them gives
-     * none: `$a[$k]`, but for a shape the keys that fit a type that is not a literal are read together
+     * The type that each array of `$array_type` gives at each key of `$offset_type`, or null if one of them has
+     * nothing there; for a shape, the keys that fit a type that is not a literal are read together
      */
     public static function getIndexedAccessType(Union $array_type, Union $offset_type, ?Codebase $codebase): ?Union
     {
-        if ($offset_type->isUnionEmpty()) {
-            return null;
-        }
-
         $types = [];
 
         foreach ($array_type->getAtomicTypes() as $array_atomic) {
             foreach ($offset_type->getAtomicTypes() as $offset_atomic) {
-                // PHP reads null as the empty key
-                if ($offset_atomic instanceof TNull) {
-                    $offset_atomic = Type::getAtomicStringFromLiteral('');
+                foreach (self::getOffsetKeys($offset_atomic) as $key_atomic) {
+                    if (!($array_atomic instanceof TKeyedArray
+                        ? self::addShapeOffsetTypes($types, $array_atomic, $key_atomic, $codebase)
+                        : $array_atomic instanceof TArray
+                            && self::addArrayOffsetType($types, $array_atomic->type_params, $key_atomic, $codebase))
+                    ) {
+                        return null;
+                    }
                 }
-
-                $read_types = $array_atomic instanceof TKeyedArray
-                    ? self::getShapeOffsetTypes($array_atomic, $offset_atomic, $codebase)
-                    : ($array_atomic instanceof TArray
-                        ? self::getArrayOffsetTypes($array_atomic->type_params, $offset_atomic, $codebase)
-                        : null);
-
-                if ($read_types === null) {
-                    return null;
-                }
-
-                $types = [...$types, ...$read_types];
             }
         }
 
-        return Type::combineUnionTypeArray($types, $codebase);
+        return $types === [] ? null : Type::combineUnionTypeArray($types, $codebase);
     }
 
     /**
-     * @return non-empty-list<Union>|null
+     * The keys PHP reads an offset as: a bool as an int, null as '' and a string holding a decimal int as the int
+     *
+     * @return non-empty-list<Atomic>
      */
-    private static function getShapeOffsetTypes(
+    private static function getOffsetKeys(Atomic $offset_atomic): array
+    {
+        if ($offset_atomic instanceof TNull) {
+            return [Type::getAtomicStringFromLiteral('')];
+        }
+
+        if ($offset_atomic instanceof TBool) {
+            return match (true) {
+                $offset_atomic instanceof TTrue => [new TLiteralInt(1)],
+                $offset_atomic instanceof TFalse => [new TLiteralInt(0)],
+                default => [new TLiteralInt(0), new TLiteralInt(1)],
+            };
+        }
+
+        if ($offset_atomic instanceof TLiteralString
+            && !$offset_atomic instanceof TLiteralClassString
+            && ($int = ArrayAnalyzer::getLiteralArrayKeyInt($offset_atomic->value)) !== false
+        ) {
+            return [new TLiteralInt($int)];
+        }
+
+        return [$offset_atomic];
+    }
+
+    /**
+     * Adds the types the shape has at the keys of the offset, or returns false if it has nothing there
+     *
+     * @param list<Union> $types
+     */
+    private static function addShapeOffsetTypes(
+        array &$types,
         TKeyedArray $shape,
         Atomic $offset_atomic,
         ?Codebase $codebase,
-    ): ?array {
-        $is_literal = $offset_atomic instanceof TLiteralString || $offset_atomic instanceof TLiteralInt;
+    ): bool {
+        if ($offset_atomic instanceof TLiteralString || $offset_atomic instanceof TLiteralInt) {
+            if (isset($shape->properties[$offset_atomic->value])) {
+                $types[] = $shape->properties[$offset_atomic->value]->setPossiblyUndefined(false);
 
-        if ($is_literal && isset($shape->properties[$offset_atomic->value])) {
-            return [$shape->properties[$offset_atomic->value]->setPossiblyUndefined(false)];
+                return true;
+            }
+
+            return $shape->fallback_params !== null
+                && self::addArrayOffsetType($types, $shape->fallback_params, $offset_atomic, $codebase);
         }
 
-        $types = [];
+        $found = false;
 
-        // a key is read by an offset type that holds it
-        if (!$is_literal && $codebase) {
+        // a key is read by an offset type that holds it, and an int key also by a string type that holds the int
+        if ($codebase) {
             foreach ($shape->properties as $key => $property) {
-                $key_atomic = is_int($key) ? new TLiteralInt($key) : Type::getAtomicStringFromLiteral($key);
-
-                if (AtomicTypeComparator::isContainedBy($codebase, $key_atomic, $offset_atomic)
-                    || (is_int($key) && self::mayReadAsAnIntKey($offset_atomic))
-                ) {
+                if (AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    is_int($key) ? new TLiteralInt($key) : Type::getAtomicStringFromLiteral($key),
+                    $offset_atomic,
+                ) || (is_int($key) && AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    Type::getAtomicStringFromLiteral((string) $key),
+                    $offset_atomic,
+                ))) {
                     $types[] = $property->setPossiblyUndefined(false);
+                    $found = true;
                 }
             }
         }
 
-        if ($shape->fallback_params) {
-            $types = [
-                ...$types,
-                ...self::getArrayOffsetTypes($shape->fallback_params, $offset_atomic, $codebase) ?? [],
-            ];
+        // the keys of the rest of a list come after those it lists
+        if ($shape->fallback_params !== null
+            && !($shape->is_list
+                && $offset_atomic instanceof TIntRange
+                && $offset_atomic->max_bound !== null
+                && $offset_atomic->max_bound < count($shape->properties))
+        ) {
+            $found = self::addArrayOffsetType($types, $shape->fallback_params, $offset_atomic, $codebase) || $found;
         }
 
-        return $types ?: null;
+        return $found;
     }
 
     /**
-     * The value of an array with these key and value types when the offset may be one of its keys
+     * Adds the value of an array with these key and value types if the offset may be one of its keys, or returns
+     * false if it may not
      *
+     * @param list<Union> $types
      * @param array{Union, Union} $type_params
-     * @return list{Union}|null
      */
-    private static function getArrayOffsetTypes(array $type_params, Atomic $offset_atomic, ?Codebase $codebase): ?array
-    {
-        return $codebase
-            && (UnionTypeComparator::canExpressionTypesBeIdentical(
+    private static function addArrayOffsetType(
+        array &$types,
+        array $type_params,
+        Atomic $offset_atomic,
+        ?Codebase $codebase,
+    ): bool {
+        // an empty array has nothing at any offset
+        if (!$codebase
+            || $type_params[1]->isNever()
+            || !(UnionTypeComparator::canExpressionTypesBeIdentical(
                 $codebase,
                 new Union([$offset_atomic]),
                 $type_params[0],
-            )
-                || ($type_params[0]->hasInt() && self::mayReadAsAnIntKey($offset_atomic)))
-            ? [$type_params[1]]
-            : null;
+            ) || ($type_params[0]->hasInt() && self::mayReadAsAnIntKey($offset_atomic)))
+        ) {
+            return false;
+        }
+
+        $types[] = $type_params[1];
+
+        return true;
     }
 
     /**

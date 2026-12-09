@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Internal\TypeVisitor;
 
 use Override;
+use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
@@ -39,6 +41,16 @@ final class ContainsStaticVisitor extends TypeVisitor
         ) {
             $this->contains_static = true;
             return self::STOP_TRAVERSAL;
+        }
+
+        // `T[static::KEY]` reads the class the method is called on
+        if ($type instanceof TTemplateIndexedAccess) {
+            foreach ($type->offset->getAtomicTypes() as $offset_type) {
+                if ($offset_type instanceof TClassConstant && $offset_type->fq_classlike_name === 'static') {
+                    $this->contains_static = true;
+                    return self::STOP_TRAVERSAL;
+                }
+            }
         }
 
         // unlike that of a template parameter, their bound is not a child node

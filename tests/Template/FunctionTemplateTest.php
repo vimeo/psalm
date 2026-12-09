@@ -2066,6 +2066,29 @@ final class FunctionTemplateTest extends TestCase
                     '$x===' => 'int',
                 ],
             ],
+            'indexedAccessOfATemplateWhereTheArrayHasNothingIsMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T["id"]
+                     */
+                    function get(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var array{id?: int} $optional */
+                    $optional = [];
+                    $empty = get([]);
+                    $missing = get(["name" => "x"]);
+                    $id = get($optional);',
+                'assertions' => [
+                    '$empty===' => 'mixed',
+                    '$missing===' => 'mixed',
+                    '$id===' => 'int',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'indexedAccessOfATemplateByAnIntOnAList' => [
                 'code' => '<?php
                     /**
@@ -2274,6 +2297,24 @@ final class FunctionTemplateTest extends TestCase
                     '$x===' => 'int|string',
                 ],
             ],
+            'indexedAccessOfAnUnsealedListByAnIntRangeInItsPrefix' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T[int<0, 1>]
+                     */
+                    function get(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var list{int, int, ...<string>} $list */
+                    $list = [1, 2];
+                    $x = get($list);',
+                'assertions' => [
+                    '$x===' => 'int',
+                ],
+            ],
             'indexedAccessOfAShapeByARefinedString' => [
                 'code' => '<?php
                     /**
@@ -2290,6 +2331,24 @@ final class FunctionTemplateTest extends TestCase
                     $x = get($shape);',
                 'assertions' => [
                     '$x===' => 'string',
+                ],
+            ],
+            'indexedAccessOfAShapeByANonFalsyStringSkipsTheZeroKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T[non-falsy-string]
+                     */
+                    function get(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var array{0: int, 5: float, a: string} $shape */
+                    $shape = [];
+                    $x = get($shape);',
+                'assertions' => [
+                    '$x===' => 'float|string',
                 ],
             ],
             'indexedAccessOfATemplateByClassConstantsOfTheClass' => [
@@ -2373,6 +2432,27 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'indexedAccessOfAClassTemplateInAPseudoMethodReturnTypeKeepsEveryLiteralOfTheOffset' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @method T["a"|"b"|"c"|"d"] pick()
+                     */
+                    class Box {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @param Box<array{a: int, b: string, c: int, d: float, e: bool}> $box */
+                    function f(Box $box): void {
+                        $x = $box->pick();
+                        /** @psalm-check-type-exact $x = float|int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'indexedAccessesOfAUnionDifferingByLongLiteralOffsets' => [
                 'code' => '<?php
                     /**
@@ -2438,6 +2518,87 @@ final class FunctionTemplateTest extends TestCase
                     '$parent===' => 'int',
                     '$self===' => 'string',
                 ],
+            ],
+            'indexedAccessOfATemplateByStaticAndParentConstantsInInheritedStaticCalls' => [
+                'code' => '<?php
+                    class P {
+                        /** @var string */
+                        public const K = "p";
+                    }
+
+                    class Reader extends P {
+                        /** @var string */
+                        public const K = "r";
+
+                        /**
+                         * @template T of array
+                         * @param T $a
+                         * @return T[static::K]
+                         */
+                        public static function viaStatic(array $a) {
+                            throw new Exception();
+                        }
+
+                        /**
+                         * @template T of array
+                         * @param T $a
+                         * @return T[parent::K]
+                         */
+                        public static function viaParent(array $a) {
+                            throw new Exception();
+                        }
+
+                        /**
+                         * @template T of array
+                         * @param T $a
+                         * @return T[self::K]
+                         */
+                        public static function viaSelf(array $a) {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class Caller extends Reader {
+                        public const K = "c";
+                    }
+
+                    /** @var array{p: int, r: string, c: float} $shape */
+                    $shape = [];
+                    $reader = Reader::viaStatic($shape);
+                    $static = Caller::viaStatic($shape);
+                    $parent = Caller::viaParent($shape);
+                    $self = Caller::viaSelf($shape);',
+                'assertions' => [
+                    '$reader===' => 'string',
+                    '$static===' => 'float',
+                    '$parent===' => 'int',
+                    '$self===' => 'string',
+                ],
+            ],
+            'indexedAccessOfATemplateByAStaticConstantInAStaticCallFromAnotherClass' => [
+                'code' => '<?php
+                    final class Reader {
+                        public const KEY = "r";
+
+                        /**
+                         * @template T of array
+                         * @param T $a
+                         * @return T[static::KEY]
+                         */
+                        public static function get(array $a) {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class Caller {
+                        public const KEY = "c";
+
+                        /** @param array{r: int, c: string} $row */
+                        public function run(array $row): void {
+                            $x = Reader::get($row);
+                            /** @psalm-check-type-exact $x = int */
+                        }
+                    }',
             ],
             'indexedAccessOfAClassTemplateInANamespacedPseudoMethodReturnType' => [
                 'code' => '<?php
@@ -2562,6 +2723,67 @@ final class FunctionTemplateTest extends TestCase
                     '$numeric===' => 'int',
                     '$name===' => 'string',
                 ],
+            ],
+            'indexedAccessOfATemplateCastsTheOffsetAsAKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T["0"]
+                     */
+                    function byNumericLiteral(array $a) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T[true]
+                     */
+                    function byTrue(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var array<int, string> $ints */
+                    $ints = [];
+                    /** @var array{0: int, 1: float, a: string} $shape */
+                    $shape = [];
+                    $numeric = byNumericLiteral($ints);
+                    $true = byTrue($shape);',
+                'assertions' => [
+                    '$numeric===' => 'string',
+                    '$true===' => 'float',
+                ],
+            ],
+            'indexedAccessOfATemplateByAnOffsetThatCannotBeAKeyIsMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T[stdClass]
+                     */
+                    function byObject(array $a) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T["a"|stdClass]
+                     */
+                    function byKeyOrObject(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var array{0: int, a: string} $shape */
+                    $shape = [];
+                    $object = byObject($shape);
+                    $keyOrObject = byKeyOrObject($shape);',
+                'assertions' => [
+                    '$object===' => 'mixed',
+                    '$keyOrObject===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
             ],
             'indexedAccessOfATemplateBoundByAUnionOfShapes' => [
                 'code' => '<?php
@@ -7011,6 +7233,29 @@ final class FunctionTemplateTest extends TestCase
                         $box->accept("x");
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'indexedAccessOfAClassTemplateInPseudoMethodsKeepsAClassStringMapTemplate' => [
+                'code' => '<?php
+                    final class A {}
+                    /**
+                     * @template T of A
+                     * @method void withList(class-string-map<T, T> $map, T[] $list)
+                     * @method T["a"] withOffset(class-string-map<T, T> $map)
+                     */
+                    class Box {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @param Box<A> $box */
+                    function f(Box $box): void {
+                        $box->withOffset([]);
+                        $box->withList([], ["x"]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:44 - Argument 2 of withList expects array<array-key, A>, but list{\'x\'} provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'templateDefaultNamingAnUndefinedClass' => [
                 'code' => '<?php

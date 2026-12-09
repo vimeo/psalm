@@ -15,6 +15,8 @@ use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Type\ParseTree;
+use Psalm\Internal\Type\ParseTree\GenericTree;
 use Psalm\Internal\Type\ParseTree\MethodParamTree;
 use Psalm\Internal\Type\ParseTree\MethodTree;
 use Psalm\Internal\Type\ParseTree\MethodWithReturnTypeTree;
@@ -192,16 +194,6 @@ final class PseudoMethodParser
                 );
             }
 
-            // a template with an offset (`T['a']`) is read as the template in the types below, for the offset to be
-            // one; any other name stays what it was, as `T` of `class-string-map<T, T>` declares its own template
-            $type_template_map = $purity_template_map;
-
-            foreach ($method_tokens as $i => [$token]) {
-                if (isset($param_template_map[$token]) && ($method_tokens[$i + 1][0] ?? '') === '[') {
-                    $type_template_map[$token] ??= ['' => Type::getMixed()];
-                }
-            }
-
             $parse_tree_creator = new ParseTreeCreator($method_tokens);
 
             $method_tree = $parse_tree_creator->create();
@@ -232,7 +224,7 @@ final class PseudoMethodParser
                         $method_tree->children[1],
                         $codebase,
                         null,
-                        $type_template_map,
+                        self::getTemplateMap($method_tree->children[1], $purity_template_map, $param_template_map),
                     );
                 } catch (TypeParseTreeException $e) {
                     throw new DocblockParseException(
@@ -272,7 +264,11 @@ final class PseudoMethodParser
                         $method_tree_child->children[0],
                         $codebase,
                         null,
-                        $type_template_map,
+                        self::getTemplateMap(
+                            $method_tree_child->children[0],
+                            $purity_template_map,
+                            $param_template_map,
+                        ),
                     );
                 } catch (Exception $e) {
                     throw new DocblockParseException(
@@ -386,6 +382,32 @@ final class PseudoMethodParser
         }
 
         return $tokens;
+    }
+
+    /**
+     * The templates to parse a type of the entry with: the purity templates, and the templates of the class the
+     * type reads at an offset (`T['a']`), for the offset to be one. Any other name stays what it was, as `T` of
+     * `class-string-map<T, T>` in another type declares a template of its own.
+     *
+     * @param array<string, array<string, Union>> $template_map
+     * @param array<string, mixed> $param_template_map the templates of the class
+     * @return array<string, array<string, Union>>
+     */
+    private static function getTemplateMap(ParseTree $tree, array $template_map, array $param_template_map): array
+    {
+        if ($tree instanceof GenericTree && $tree->purity !== null) {
+            if ($tree->children === [] && isset($param_template_map[$tree->value])) {
+                $template_map[$tree->value] ??= ['' => Type::getMixed()];
+            }
+
+            $template_map = self::getTemplateMap($tree->purity, $template_map, $param_template_map);
+        }
+
+        foreach ($tree->children as $child_tree) {
+            $template_map = self::getTemplateMap($child_tree, $template_map, $param_template_map);
+        }
+
+        return $template_map;
     }
 
     /**
