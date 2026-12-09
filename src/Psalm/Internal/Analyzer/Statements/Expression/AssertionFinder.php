@@ -2055,7 +2055,7 @@ final class AssertionFinder
             return null;
         }
 
-        $arg = self::getArgumentOfParameter($args, $parts[0], $parts[1]);
+        $arg = ArgumentsAnalyzer::getArgByPositionOrName($args, $parts[0], $parts[1]);
 
         if ($arg === null) {
             return null;
@@ -4580,14 +4580,14 @@ final class AssertionFinder
         $args = $expr->getArgs();
         $has_unpack = array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack);
 
-        $needle_arg = self::getArgumentOfParameter($args, 0, 'needle');
-        $haystack_arg = self::getArgumentOfParameter($args, 1, 'haystack');
+        $needle_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'needle');
+        $haystack_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'haystack');
 
         if ($needle_arg === null || $haystack_arg === null) {
             return [];
         }
 
-        $strict_arg = self::getArgumentOfParameter($args, 2, 'strict');
+        $strict_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 2, 'strict');
         $strict = null;
 
         if ($strict_arg !== null) {
@@ -5743,8 +5743,8 @@ final class AssertionFinder
             return null;
         }
 
-        $array_arg = self::getArgumentOfParameter($args, (int) $matches[1], $matches[2]);
-        $key_arg = self::getArgumentOfParameter($args, (int) $matches[3], $matches[4]);
+        $array_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, (int) $matches[1], $matches[2]);
+        $key_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, (int) $matches[3], $matches[4]);
 
         if ($array_arg === null || $key_arg === null) {
             return null;
@@ -5755,27 +5755,6 @@ final class AssertionFinder
             $this_class_name,
             $source,
         );
-    }
-
-    /**
-     * The argument passed for the parameter at $index called $name: by its name, or by its position if it isn't named
-     *
-     * @param list<PhpParser\Node\Arg> $args
-     * @psalm-capabilities read-props
-     */
-    private static function getArgumentOfParameter(array $args, int $index, string $name): ?PhpParser\Node\Arg
-    {
-        foreach ($args as $position => $arg) {
-            if ($arg->unpack) {
-                return null;
-            }
-
-            if ($arg->name !== null ? $arg->name->name === $name : $position === $index) {
-                return $arg;
-            }
-        }
-
-        return null;
     }
 
     /**

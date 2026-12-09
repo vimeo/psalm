@@ -186,7 +186,6 @@
   <file src="src/Psalm/Internal/Analyzer/ClassAnalyzer.php">
     <ImplicitToStringCast>
       <code><![CDATA[$analyzed_method_id]]></code>
-      <code><![CDATA[$const->name]]></code>
       <code><![CDATA[$prop->name]]></code>
     </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
@@ -308,11 +307,6 @@
       <code><![CDATA[$this->storage->template_types]]></code>
       <code><![CDATA[strpos($cased_method_id, '__destruct')]]></code>
     </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/InterfaceAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$const->name]]></code>
-    </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Internal/Analyzer/MethodAnalyzer.php">
     <ImplicitToStringCast>

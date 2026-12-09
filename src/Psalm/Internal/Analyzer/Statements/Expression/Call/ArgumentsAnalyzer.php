@@ -2913,6 +2913,28 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * The argument passed for the parameter at $position called $name: by its name, or by its position if it isn't
+     * named. Null if it isn't passed or an argument before it is unpacked
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-mutation-free
+     */
+    public static function getArgByPositionOrName(array $args, int $position, string $name): ?PhpParser\Node\Arg
+    {
+        foreach ($args as $i => $arg) {
+            if ($arg->unpack) {
+                return null;
+            }
+
+            if ($arg->name !== null ? $arg->name->name === $name : $i === $position) {
+                return $arg;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     private static function hasAnalyzedBody(

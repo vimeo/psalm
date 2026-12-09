@@ -2385,8 +2385,8 @@ final class TemplateStandinTypeReplacer
                     : $atomic_input_type;
             }
 
-            if (in_array('Traversable', $classlike_storage->class_implements)
-                && $base_type->value === 'Iterator'
+            if ($base_type->value === 'Iterator'
+                && in_array('Traversable', $classlike_storage->class_implements)
             ) {
                 return $atomic_input_type;
             }
