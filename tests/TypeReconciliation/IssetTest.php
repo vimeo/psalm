@@ -3124,6 +3124,44 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
             ],
+            'coalesceReadsTheItemOfAListAtAVariableKeyAsSet' => [
+                'code' => '<?php
+                    /** @param list<mixed> $a */
+                    function f(array $a, int $i): void {
+                        $h = $a[$i]["host"] ?? $a[$i]["path"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
+            ],
+            'coalesceReadsTheFirstItemOfAListAsSet' => [
+                'code' => '<?php
+                    /** @param list<mixed> $a */
+                    function g(array $a): void {
+                        $h = $a[0]["host"] ?? $a[0]["path"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
+            ],
+            'coalesceReadsTheUnlistedItemOfAShapeAtAVariableKeyAsSet' => [
+                'code' => '<?php
+                    /** @param array{p: int, ...<int, mixed>} $a */
+                    function f(array $a, int $i): void {
+                        $h = $a[$i]["host"] ?? $a[$i]["path"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
+            ],
+            'assertionOnANestedOffsetOfAListLeavesItsItemSet' => [
+                'code' => '<?php
+                    /** @param list<mixed> $a */
+                    function f(array $a, int $i): void {
+                        if (is_string($a[$i]["x"])) {
+                            $y = $a[$i]["y"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
+            ],
             'coalesceOnAnOffsetKeepsTheTypeOfTheArrayItReads' => [
                 'code' => '<?php
                     /** @param list<mixed> $l */
@@ -4610,6 +4648,29 @@ final class IssetTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23',
+            ],
+            'listItemAtAVariableKeyReadWhereIssetIsFalseIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<mixed> $a */
+                    function f(array $a, int $i): void {
+                        if (!isset($a[$i])) {
+                            echo (string) $a[$i];
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23',
+            ],
+            'coalesceOnANestedOffsetKeepsTheOptionalKeyOfAShapePossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{x?: mixed} $a */
+                    function f(array $a): void {
+                        $h = $a['x']['host'] ?? $a['x']['path'];
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAccess'],
             ],
             'appendUnderAnIntOffsetOfADeclaredStringCheckedWithIssetIsReported' => [
                 'code' => '<?php
