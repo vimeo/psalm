@@ -43,7 +43,6 @@ final class FilterVarReturnTypeProvider implements FunctionReturnTypeProviderInt
         if (!$statements_analyzer instanceof StatementsAnalyzer) {
             throw new UnexpectedValueException();
         }
-        $context = $event->getContext();
 
         $arg_names = array_flip(['value', 'filter', 'options']);
         $call_args = [];
@@ -84,6 +83,7 @@ final class FilterVarReturnTypeProvider implements FunctionReturnTypeProviderInt
         $options = null;
         $flags_int_used = FILTER_FLAG_NONE;
         if (isset($call_args[2])) {
+            $context = $event->getContext();
             $helper = FilterUtils::getOptionsArgValueOrError(
                 $call_args[2],
                 $statements_analyzer,

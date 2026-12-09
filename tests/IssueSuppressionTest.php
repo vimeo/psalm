@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Closure;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
@@ -122,6 +123,48 @@ final class IssueSuppressionTest extends TestCase
         IssueBuffer::addUnusedSuppressions(['test.php' => [30 => 40]]);
 
         $this->assertSame([10 => 20, 30 => 40], IssueBuffer::getUnusedSuppressions()['test.php']);
+    }
+
+    #[DataProvider('providerSuppressedTaintedInput')]
+    public function testSuppressedTaintedInputIsNotReportedUnused(string $code, bool $find_unused_variables): void
+    {
+        $this->project_analyzer->getCodebase()->find_unused_variables = $find_unused_variables;
+        $this->project_analyzer->trackTaintedInputs();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerSuppressedTaintedInput(): iterable
+    {
+        $cases = [
+            'statement' => '<?php
+                /** @psalm-suppress TaintedInput */
+                echo (string) filter_input(INPUT_GET, "foo");',
+            'function' => '<?php
+                /** @psalm-suppress TaintedInput */
+                function show(): void {
+                    echo (string) filter_input(INPUT_GET, "foo");
+                }',
+            'class' => '<?php
+                /** @psalm-suppress TaintedInput */
+                final class Page {
+                    public function show(): void {
+                        echo (string) filter_input(INPUT_GET, "foo");
+                    }
+                }',
+        ];
+
+        foreach ($cases as $name => $code) {
+            yield $name => [$code, false];
+            yield $name . 'TrackingUnusedVariables' => [$code, true];
+        }
     }
 
     public function testMissingThrowsDocblockSuppressed(): void

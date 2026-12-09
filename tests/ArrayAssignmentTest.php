@@ -1242,6 +1242,64 @@ final class ArrayAssignmentTest extends TestCase
                     '$b===' => 'array{1: array{0: 42}}',
                 ],
             ],
+            'keyOfAnIncrementedArrayItemIsEvaluatedOnce' => [
+                'code' => '<?php
+                    $k = 0;
+                    $l = 0;
+                    $c = [[1, 2], [3, 4]];
+                    $c[$k++][$l++]--;
+
+                    $m = 0;
+                    $d = [1, 2, 3];
+                    $x = $d[$m++]++;
+                    $y = ++$d[$m++];',
+                'assertions' => [
+                    '$k===' => '1',
+                    '$l===' => '1',
+                    '$c===' => 'list{list{0, 2}, list{3, 4}}',
+                    '$m===' => '2',
+                    '$d===' => 'list{2, 3, 3}',
+                    '$x===' => '1',
+                    '$y===' => '3',
+                ],
+            ],
+            'callInTheKeyOfAnIncrementedArrayItemIsEvaluatedOnce' => [
+                'code' => '<?php
+                    $q = [0, 1, 2];
+                    $a = [1, 2, 3];
+                    $a[array_shift($q)]++;',
+                'assertions' => [
+                    '$q===' => 'list{1, 2}',
+                    '$a===' => 'list{2, 2, 3}',
+                ],
+            ],
+            'variableKeyOfAnIncrementedArrayItemIsReadWhenTheItemIsWritten' => [
+                'code' => '<?php
+                    $i = 0;
+                    $a = [[1, 2], [3, 4]];
+                    $a[$i][$i++]++;
+
+                    $j = 0;
+                    $b = [[1, 2], [3, 4]];
+                    $x = $b[$j++][$j]++;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$a===' => 'list{list{1, 2}, list{4, 4}}',
+                    '$j===' => '1',
+                    '$b===' => 'list{list{1, 3}, list{3, 4}}',
+                    '$x===' => '2',
+                ],
+            ],
+            'keysOfAnIncrementedArrayItemAreEvaluatedInOrder' => [
+                'code' => '<?php
+                    $i = 0;
+                    $a = [[[1, 2, 3], [4, 5, 6]], [[7, 8, 9], [10, 11, 12]]];
+                    $a[$i++][$i++][$i]++;',
+                'assertions' => [
+                    '$i===' => '2',
+                    '$a===' => 'list{list{list{1, 2, 3}, list{4, 5, 7}}, list{list{7, 8, 9}, list{10, 11, 12}}}',
+                ],
+            ],
             'varAnnotationAppliesToTheKeysOfAnArrayItem' => [
                 'code' => '<?php
                     /**
@@ -1900,6 +1958,50 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'appendUnderAnUnknownKeyForgetsTheOffsetsItMayGrow' => [
+                'code' => '<?php
+                    function f(int $i): string {
+                        $a = [[1], [2]];
+                        echo $a[0][0];
+                        $a[$i][] = 5;
+                        if (count($a[0]) > 1) {
+                            return "grown";
+                        }
+                        return "same";
+                    }
+
+                    /** @param array<string, list<int>> $groups */
+                    function group(array $groups, string $key): void {
+                        if (isset($groups["x"]) && count($groups["x"]) === 1) {
+                            $groups[$key][] = 3;
+                            if (count($groups["x"]) > 1) {
+                                echo "grown";
+                            }
+                        }
+                    }
+
+                    function g(int $i): void {
+                        $a = [[1], [2]];
+                        echo $a[0][0];
+                        $a[$i][] = 5;
+                        $grown = $a[0];
+                        $kept = $a[0][0];
+                        /** @psalm-check-type-exact $grown = list{0: 1|2|5, 1?: 5, ...<5>} */;
+                        /** @psalm-check-type-exact $kept = 1 */;
+
+                        $b = [[[1]], [[2]]];
+                        echo $b[0][0][0];
+                        $b[$i][][0] = 5;
+                        $deeper_kept = $b[0][0];
+                        /** @psalm-check-type-exact $deeper_kept = list{1} */;
+
+                        $c = [[1], [2]];
+                        echo $c[0][0];
+                        $c[1][] = 5;
+                        $other_literal_kept = $c[0];
+                        /** @psalm-check-type-exact $other_literal_kept = list{1} */;
+                    }',
             ],
             'unknownKeyAssignmentForgetsTheOffsetsItMayBe' => [
                 'code' => '<?php
@@ -5006,7 +5108,7 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }',
                 'assertions' => [
-                    '$pieces===' => 'non-empty-array<int, string>',
+                    '$pieces===' => 'list{0: string, 1?: string, ...<string>}',
                 ],
             ],
             'listThatMayBeEmptyStaysPossiblyEmptyAfterAConditionalWriteUnderAnUnknownKeyAndALiteralKey' => [

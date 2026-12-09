@@ -108,6 +108,7 @@ use function array_unique;
 use function array_unshift;
 use function array_values;
 use function assert;
+use function bindec;
 use function chr;
 use function constant;
 use function count;
@@ -131,11 +132,17 @@ use function strpos;
 use function strrev;
 use function strspn;
 use function strtolower;
+use function strtoupper;
 use function strtr;
 use function substr;
+use function token_get_all;
 use function usort;
 
+use const INF;
 use const PHP_INT_MAX;
+use const PHP_INT_MIN;
+use const T_DNUMBER;
+use const T_LNUMBER;
 
 /**
  * @psalm-suppress InaccessibleProperty Allowed during construction
@@ -144,6 +151,12 @@ use const PHP_INT_MAX;
  */
 final class TypeParser
 {
+    /**
+     * A class name, or `$this`: the namespace separators of a name are single, and none ends it
+     */
+    private const NAME_PATTERN = '@^(\$this|\\\\?[a-zA-Z_\x7f-\xff][\-0-9a-zA-Z_\x7f-\xff]*'
+        . '(?:\\\\[\-0-9a-zA-Z_\x7f-\xff]+)*)$@';
+
     /**
      * Parses a string type representation
      *
@@ -165,7 +178,7 @@ final class TypeParser
             $only_token = $type_tokens[0];
 
             // Note: valid identifiers can include class names or $this
-            if (preg_match('@^(\$this|\\\\?[a-zA-Z_\x7f-\xff][\\\\\-0-9a-zA-Z_\x7f-\xff]*)$@', $only_token[0])) {
+            if (preg_match(self::NAME_PATTERN, $only_token[0])) {
                 $only_token[0] = TypeTokenizer::fixScalarTerms($only_token[0], $analysis_php_version_id);
 
                 $atomic = Atomic::create(
@@ -591,12 +604,15 @@ final class TypeParser
             return new TClassConstant($fq_classlike_name, $const_name, $from_docblock);
         }
 
-        if (preg_match('/^\-?(0|[1-9][0-9]*)(\.[0-9]{1,})$/', $parse_tree->value)) {
-            return new TLiteralFloat((float) $parse_tree->value, $from_docblock);
-        }
+        // a sign, a digit or a `.` starts a number literal, no name does
+        $number = strspn($parse_tree->value, '+-.0123456789', 0, 1) === 1
+            ? self::getNumberLiteralValue($parse_tree->value)
+            : null;
 
-        if (preg_match('/^\-?(0|[1-9]([0-9_]*[0-9])?)$/', $parse_tree->value)) {
-            return new TLiteralInt((int) strtr($parse_tree->value, ['_' => '']), $from_docblock);
+        if ($number !== null) {
+            return is_int($number)
+                ? new TLiteralInt($number, $from_docblock)
+                : new TLiteralFloat($number, $from_docblock);
         }
 
         // global constants matching a wildcard, e.g. `PHP_URL_*`
@@ -610,7 +626,7 @@ final class TypeParser
             );
         }
 
-        if (!preg_match('@^(\$this|\\\\?[a-zA-Z_\x7f-\xff][\\\\\-0-9a-zA-Z_\x7f-\xff]*)$@', $parse_tree->value)) {
+        if (!preg_match(self::NAME_PATTERN, $parse_tree->value)) {
             throw new TypeParseTreeException('Invalid type \'' . $parse_tree->value . '\'');
         }
 
@@ -626,6 +642,50 @@ final class TypeParser
             $parse_tree->text,
             $from_docblock,
         );
+    }
+
+    /**
+     * The value of an integer or float literal as PHP reads it in code, with an optional sign, or null if $text is
+     * none. A decimal integer outside the range of int is a float, except `-9223372036854775808`. A hexadecimal,
+     * binary or octal one is no literal.
+     *
+     * @psalm-pure
+     */
+    private static function getNumberLiteralValue(string $text): int|float|null
+    {
+        $unsigned = $text[0] === '-' || $text[0] === '+' ? substr($text, 1) : $text;
+        $tokens = token_get_all('<?php ' . $unsigned);
+        $digits = strtolower(strtr($unsigned, ['_' => '']));
+
+        // PHP's lexer accepts `08`, but its compiler doesn't
+        if (count($tokens) !== 2
+            || !in_array($tokens[1][0], [T_LNUMBER, T_DNUMBER], true)
+            || preg_match('/^0[0-9]*[89][0-9]*$/D', $digits)
+        ) {
+            return null;
+        }
+
+        $value = match (true) {
+            // an out-of-range hexadecimal, binary or octal integer: hexdec() and its siblings round it differently
+            // from PHP, with a notice
+            $tokens[1][0] === T_DNUMBER
+                => preg_match('/^0(?:[xbo]|[0-9]+$)/D', $digits) === 1 ? null : (float) $digits,
+            str_starts_with($digits, '0x') => hexdec(substr($digits, 2)),
+            str_starts_with($digits, '0b') => bindec(substr($digits, 2)),
+            str_starts_with($digits, '0o') => octdec(substr($digits, 2)),
+            preg_match('/^0[0-9]+$/D', $digits) === 1 => octdec($digits),
+            default => (int) $digits,
+        };
+
+        if ($value === null || $value === INF) {
+            return null;
+        }
+
+        if ($text[0] !== '-') {
+            return $value;
+        }
+
+        return $digits === '9223372036854775808' ? PHP_INT_MIN : -$value;
     }
 
     /**
@@ -1421,6 +1481,7 @@ final class TypeParser
                     || (!$generic_param->getSingleAtomic() instanceof TLiteralInt
                         && $parse_tree->value !== $bound_name
                         && $parse_tree->text !== $bound_name
+                        && ltrim($parse_tree->text ?? $parse_tree->value, '\\') !== 'PHP_INT_' . strtoupper($bound_name)
                     )
                 ) {
                     throw new TypeParseTreeException(
@@ -2881,15 +2942,6 @@ final class TypeParser
             $is_by_ref = false;
             $param_name = '';
 
-            // `$x=` wraps the named parameter in a parameter that only carries the default
-            if ($child_tree instanceof CallableParamTree
-                && isset($child_tree->children[0])
-                && $child_tree->children[0] instanceof CallableParamTree
-            ) {
-                $is_optional = $child_tree->has_default;
-                $child_tree = $child_tree->children[0];
-            }
-
             if ($child_tree instanceof CallableParamTree) {
                 if (isset($child_tree->children[0])) {
                     $tree_type = self::getTypeFromTree(
@@ -2905,7 +2957,7 @@ final class TypeParser
                 }
 
                 $is_variadic = $child_tree->variadic;
-                $is_optional = $is_optional || $child_tree->has_default;
+                $is_optional = $child_tree->has_default;
                 $is_by_ref = $child_tree->by_ref;
                 $param_name = $child_tree->name ?? '';
             } else {
@@ -3247,6 +3299,10 @@ final class TypeParser
                             ':: in array key is only allowed for ::class',
                         );
                     }
+                } elseif (preg_match('/^(?![\'"]).*\*/', $property_branch->value)) {
+                    throw new TypeParseTreeException(
+                        'Invalid array shape key ' . $property_branch->value . ', quote a key that is not a name',
+                    );
                 } else {
                     $property_key = $property_branch->value;
                 }
@@ -3456,6 +3512,40 @@ final class TypeParser
     }
 
     /**
+     * The types of an intersection, with the types an operand is already intersected with listed after it, so that
+     * `(A&B)&C` is `A&B&C` and not `A&C`
+     *
+     * @param array<Atomic> $intersection_types
+     * @return list<Atomic>
+     * @psalm-mutation-free
+     */
+    private static function flattenIntersectedTypes(array $intersection_types): array
+    {
+        $flattened = [];
+
+        foreach ($intersection_types as $intersection_type) {
+            if (($intersection_type instanceof TNamedObject
+                    || $intersection_type instanceof TIterable
+                    || $intersection_type instanceof TTemplateParam
+                    || $intersection_type instanceof TObjectWithProperties)
+                && $intersection_type->extra_types !== []
+            ) {
+                $flattened[] = $intersection_type->setIntersectionTypes([]);
+
+                foreach (self::flattenIntersectedTypes($intersection_type->extra_types) as $extra_type) {
+                    $flattened[] = $extra_type;
+                }
+
+                continue;
+            }
+
+            $flattened[] = $intersection_type;
+        }
+
+        return $flattened;
+    }
+
+    /**
      * @param non-empty-array<Atomic> $intersection_types
      * @return non-empty-array<string,TIterable|TNamedObject|TCallableObject|TTemplateParam|TObjectWithProperties|TKeyedArray>
      */
@@ -3468,7 +3558,7 @@ final class TypeParser
         $callable_object = null;
         $any_object_type_found = $any_array_found = false;
 
-        foreach ($intersection_types as $intersection_type) {
+        foreach (self::flattenIntersectedTypes($intersection_types) as $intersection_type) {
             if ($intersection_type instanceof TKeyedArray
                 && !$intersection_type->is_callable
             ) {
