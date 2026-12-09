@@ -1875,6 +1875,42 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testArgumentsOfAMethodCallOnAMockClassAreEvaluatedOnce(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <mockClasses>
+                        <class name="MyMockClass" />
+                    </mockClasses>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class MyMockClass {}
+
+                $a = new MyMockClass();
+                $i = 0;
+                $a->foo($i++);',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('1', $context->vars_in_scope['$i']->getId());
+    }
+
     public function testProtobufExtensionStubIsLoadedWhenEnabled(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

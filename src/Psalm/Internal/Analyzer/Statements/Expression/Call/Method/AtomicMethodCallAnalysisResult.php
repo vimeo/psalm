@@ -24,6 +24,11 @@ final class AtomicMethodCallAnalysisResult
     public bool $has_mixed_method_call = false;
 
     /**
+     * Whether a call that found no method analysed the arguments: they are evaluated once
+     */
+    public bool $arguments_analyzed = false;
+
+    /**
      * @var array<string>
      */
     public array $invalid_method_call_types = [];

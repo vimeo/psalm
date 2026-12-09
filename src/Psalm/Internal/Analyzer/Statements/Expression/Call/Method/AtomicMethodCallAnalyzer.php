@@ -217,6 +217,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $context,
             );
 
+            $result->arguments_analyzed = true;
+
             return;
         }
 
@@ -265,6 +267,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 null,
                 $context,
             );
+
+            $result->arguments_analyzed = true;
 
             $unknown_method_capabilities = MethodCallPurityAnalyzer::getUnknownMethodCapabilities(
                 $statements_analyzer,
@@ -873,6 +877,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 if ($stmt->isFirstClassCallable()) {
                     $result->return_type = Type::getClosure();
                 } else {
+                    $result->arguments_analyzed = true;
+
                     if (ArgumentsAnalyzer::analyze(
                         $statements_analyzer,
                         $stmt->getArgs(),

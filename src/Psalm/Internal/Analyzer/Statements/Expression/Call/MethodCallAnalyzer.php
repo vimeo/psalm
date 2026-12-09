@@ -328,7 +328,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $magic_args_analyzed = null;
 
         // issues from the arguments precede the issues of the call itself
-        if ($result->non_existent_magic_method_ids && !$result->existent_method_ids && !$stmt->isFirstClassCallable()) {
+        if ($result->non_existent_magic_method_ids
+            && !$result->existent_method_ids
+            && !$result->arguments_analyzed
+            && !$stmt->isFirstClassCallable()
+        ) {
             $magic_args_analyzed = self::checkMethodArgs(
                 null,
                 $stmt->getArgs(),
@@ -509,6 +513,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         if (!$result->existent_method_ids) {
+            if ($result->arguments_analyzed) {
+                return true;
+            }
+
             return $stmt->isFirstClassCallable() || ($magic_args_analyzed ?? self::checkMethodArgs(
                 null,
                 $stmt->getArgs(),

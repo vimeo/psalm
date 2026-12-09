@@ -3336,6 +3336,168 @@ final class MethodCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedMethodCall', 'MissingParamType'],
             ],
+            'argumentsOfAMethodCallOnAMixedReceiverAreEvaluatedOnce' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function increment($m): int {
+                        $i = 0;
+                        $m->foo($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function assign($m): int {
+                        $i = 0;
+                        $m->foo($i = $i + 1);
+                        return $i;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return list{2}
+                     */
+                    function pop($m): array {
+                        $items = [2, 3];
+                        $m->foo(array_pop($items));
+                        return $items;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 2
+                     */
+                    function twoArguments($m): int {
+                        $i = 0;
+                        $m->foo($i++, $i++);
+                        return $i;
+                    }
+
+                    /** @param mixed $m */
+                    function throwOnNull($m, ?string $s): void {
+                        $m->foo($s ?? throw new LogicException());
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 0|1
+                     */
+                    function nullsafe($m): int {
+                        $i = 0;
+                        $m?->foo($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function methodNamedByAVariable($m, string $name): int {
+                        $i = 0;
+                        $m->$name($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function nullableReceiver($m): int {
+                        $i = 0;
+                        $receiver = rand(0, 1) ? $m : null;
+                        $receiver->foo($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function mixedOrIntReceiver($m, int $n): int {
+                        $i = 0;
+                        $receiver = rand(0, 1) ? $m : $n;
+                        $receiver->foo($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'MixedAssignment', 'PossiblyNullReference', 'PossiblyInvalidMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfAMethodCallOnAnObjectOrATemplateAreEvaluatedOnce' => [
+                'code' => '<?php
+                    /** @return 1 */
+                    function onObject(object $o): int {
+                        $i = 0;
+                        $o->foo($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return 1
+                     */
+                    function onTemplate($t): int {
+                        $i = 0;
+                        $t->foo($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
+            'argumentsOfAMethodNamedByAVariableAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        public function bar(int $_x): void {}
+                    }
+
+                    /** @return 1 */
+                    function f(A $a, string $name): int {
+                        $i = 0;
+                        $a->$name($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'argumentsOfAMethodCallOnAClassThatMayExistAreEvaluatedOnce' => [
+                'code' => '<?php
+                    /** @return 0|1 */
+                    function f(): int {
+                        $i = 0;
+                        if (class_exists(Missing::class)) {
+                            (new Missing())->foo($i++);
+                        }
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
+            'argumentsOfAMissingMagicMethodOrAMethodOfAMixedReceiverAreEvaluatedOnce' => [
+                'code' => '<?php
+                    /** @method void known() */
+                    final class Magic {
+                        public function __call(string $name, array $arguments): void {}
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function f(Magic $magic, $m): int {
+                        $i = 0;
+                        $receiver = rand(0, 1) ? $magic : $m;
+                        $receiver->unknown($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'MixedAssignment', 'UndefinedMagicMethod'],
+            ],
             'staticCallAfterMethodExists' => [
                 'code' => '<?php
                     class A
