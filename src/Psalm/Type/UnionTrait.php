@@ -74,7 +74,6 @@ use function count;
 use function explode;
 use function implode;
 use function ksort;
-use function reset;
 use function sort;
 use function str_contains;
 use function strpos;
@@ -96,16 +95,19 @@ trait UnionTrait
      */
     public function __construct(array $types, array $properties = [])
     {
-        foreach ($properties as $key => $value) {
-            $this->{$key} = $value;
+        // Without properties, the type maps, cached ids and $checked already hold their defaults.
+        if ($properties !== []) {
+            foreach ($properties as $key => $value) {
+                $this->{$key} = $value;
+            }
+            $this->literal_int_types = [];
+            $this->literal_string_types = [];
+            $this->literal_float_types = [];
+            $this->typed_class_strings = [];
+            $this->checked = false;
+            $this->id = null;
+            $this->exact_id = null;
         }
-        $this->literal_int_types = [];
-        $this->literal_string_types = [];
-        $this->literal_float_types = [];
-        $this->typed_class_strings = [];
-        $this->checked = false;
-        $this->id = null;
-        $this->exact_id = null;
 
         $keyed_types = [];
 
@@ -1242,7 +1244,7 @@ trait UnionTrait
     public function isGenerator(): bool
     {
         return count($this->types) === 1
-            && (($single_type = reset($this->types)) instanceof TNamedObject)
+            && (($single_type = $this->types[array_key_first($this->types)]) instanceof TNamedObject)
             && ($single_type->value === 'Generator');
     }
 
@@ -1439,7 +1441,7 @@ trait UnionTrait
             throw new InvalidArgumentException('Not a string literal');
         }
 
-        return reset($this->literal_string_types);
+        return $this->literal_string_types[array_key_first($this->literal_string_types)];
     }
 
     /**
@@ -1558,20 +1560,24 @@ trait UnionTrait
 
     /**
      * @psalm-mutation-free
-     * @psalm-suppress InvalidFalsableReturnType
      */
     public function getSingleLiteral(): TLiteralInt|TLiteralString|TLiteralFloat
     {
-        if (!$this->isSingleLiteral()) {
-            throw new InvalidArgumentException("Not a single literal");
+        if ($this->isSingleLiteral()) {
+            if ($this->literal_int_types) {
+                return $this->literal_int_types[array_key_first($this->literal_int_types)];
+            }
+
+            if ($this->literal_string_types) {
+                return $this->literal_string_types[array_key_first($this->literal_string_types)];
+            }
+
+            if ($this->literal_float_types) {
+                return $this->literal_float_types[array_key_first($this->literal_float_types)];
+            }
         }
 
-        return ($literal = reset($this->literal_int_types)) !== false
-            ? $literal
-            : (($literal = reset($this->literal_string_types)) !== false
-                ? $literal
-                : reset($this->literal_float_types))
-        ;
+        throw new InvalidArgumentException("Not a single literal");
     }
 
     /**
@@ -1610,7 +1616,7 @@ trait UnionTrait
             throw new InvalidArgumentException('Not an int literal');
         }
 
-        return reset($this->literal_int_types);
+        return $this->literal_int_types[array_key_first($this->literal_int_types)];
     }
 
     /**
@@ -1897,7 +1903,7 @@ trait UnionTrait
             throw new InvalidArgumentException('Not a float literal');
         }
 
-        return reset($this->literal_float_types);
+        return $this->literal_float_types[array_key_first($this->literal_float_types)];
     }
 
     /**
@@ -1913,7 +1919,7 @@ trait UnionTrait
      */
     public function getSingleAtomic(): Atomic
     {
-        return reset($this->types);
+        return $this->types[array_key_first($this->types)];
     }
 
     /**
@@ -1998,6 +2004,11 @@ trait UnionTrait
     {
         if ($atomic->isFromTypeVariable()) {
             return 0;
+        }
+
+        // the value of a template is always within its bound
+        if ($atomic instanceof TTemplateParam) {
+            return $atomic->as->getTaintsToRemove($input_taints);
         }
 
         // a value the code wrote, or null, cannot hold what the client sends

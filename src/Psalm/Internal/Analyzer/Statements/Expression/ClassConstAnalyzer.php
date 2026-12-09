@@ -1040,10 +1040,10 @@ final class ClassConstAnalyzer
 
         foreach ($stmt->consts as $const) {
             ExpressionAnalyzer::analyze($statements_analyzer, $const->value, $context);
-            $const_storage = $class_storage->constants[$const->name->name];
 
             // Check assigned type matches docblock type
             if ($assigned_type = $statements_analyzer->node_data->getType($const->value)) {
+                $const_storage = $class_storage->constants[$const->name->name];
                 $const_storage_type = $const_storage->type;
 
                 if ($const_storage_type !== null

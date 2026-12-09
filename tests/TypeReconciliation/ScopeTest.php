@@ -503,6 +503,51 @@ final class ScopeTest extends TestCase
                     }
                     PHP,
             ],
+            'psalmScopeThisReachesClosure' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace A {
+                        final class View { public function f(): void {} }
+                    }
+                    namespace B {
+                        /** @psalm-scope-this \A\View */
+                        $f = function (): void {
+                            $this->f();
+                        };
+                    }
+                    PHP,
+            ],
+            'psalmScopeThisReachesNestedClosures' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace A {
+                        final class View { public function f(): int { return 1; } }
+                    }
+                    namespace B {
+                        /** @psalm-scope-this \A\View */
+                        $f = function (): \Closure {
+                            return function (): void {
+                                $this->f();
+                            };
+                        };
+                        $g = fn(): int => $this->f();
+                    }
+                    PHP,
+            ],
+            'psalmVarThisInsideClosure' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace A {
+                        final class View { public function f(): void {} }
+                    }
+                    namespace B {
+                        $f = function (): void {
+                            /** @var \A\View $this */
+                            $this->f();
+                        };
+                    }
+                    PHP,
+            ],
             'globalStatementInOtherFunctionKeepsLocalType' => [
                 'code' => '<?php
                     function function1(): void {
@@ -573,6 +618,22 @@ final class ScopeTest extends TestCase
                 ?>
                 <h1><?= $this->getMessage() ?></h1>',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'psalmScopeThisDoesNotReachEarlierClosure' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace A {
+                        final class View { public function f(): void {} }
+                    }
+                    namespace B {
+                        $f = function (): void {
+                            $this->f();
+                        };
+                        /** @psalm-scope-this \A\View */
+                        $this->f();
+                    }
+                    PHP,
+                'error_message' => 'InvalidScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:9',
             ],
             'variableUnsetInACaseThatFallsThroughIsPossiblyUndefined' => [
                 'code' => '<?php

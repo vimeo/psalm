@@ -4789,6 +4789,41 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - $c->n has already been asserted',
             ],
+            'propertyOfAnObjectAPropertyHoldsThatAPrivateMethodOfTheMethodCalledWritesKeepsTheOthers' => [
+                'code' => '<?php
+                    final class Inner {
+                        public int $a = 1;
+                        public int $b = 1;
+                    }
+
+                    final class Outer {
+                        public Inner $inner;
+
+                        public function __construct() {
+                            $this->inner = new Inner();
+                        }
+
+                        public function resetIndirect(): bool {
+                            $this->doReset();
+                            return true;
+                        }
+
+                        private function doReset(): void {
+                            $this->inner->a = 0;
+                        }
+                    }
+
+                    function f(Outer $o): void {
+                        if ($o->inner->b) {
+                            $o->resetIndirect();
+
+                            if ($o->inner->b) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:28:33 - $o->inner->b has already been asserted',
+            ],
             'propertyOfAnArgumentThatAFunctionDoesNotWrite' => [
                 'code' => '<?php
                     final class Counter {

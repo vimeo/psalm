@@ -166,6 +166,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     private ?string $fake_this_class = null;
 
+    /**
+     * The source's class when this analyzer is built. An enclosing analyzer's later `setFQCLN()` doesn't reach it,
+     * which is fine: `setFQCLN()` is only called on the analyzer of the statement being analysed.
+     */
+    private readonly ?string $source_fqcln;
+
     public ?TaintFlowGraph $taint_flow_graph = null;
     public ?VariableUseGraph $variable_use_graph = null;
     public TaintFlowGraph|CombinedFlowGraph|VariableUseGraph|null $data_flow_graph = null;
@@ -243,6 +249,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $this->file_name = $source->getFileName();
         $this->file_analyzer = $source->getFileAnalyzer();
         $this->codebase = $source->getCodebase();
+        $this->source_fqcln = $source->getFQCLN();
 
         $parent_statements_analyzer = $source instanceof FunctionLikeAnalyzer
             ? $source->getSource()
@@ -1125,8 +1132,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
         PhpParser\Node\Stmt $stmt,
         Context $context,
     ): void {
-        $codebase = $this->getCodebase();
-
         try {
             $this->parsed_docblock = DocComment::parsePreservingLength($docblock);
         } catch (DocblockParseException $e) {
@@ -1156,7 +1161,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $trimmed = trim(reset($comments->tags['psalm-scope-this']));
             $scope_fqcn = Type::getFQCLNFromString($trimmed, $this->getAliases());
 
-            if (!$codebase->classExists($scope_fqcn, null, $context)) {
+            if (!$this->getCodebase()->classExists($scope_fqcn, null, $context)) {
                 IssueBuffer::maybeAdd(
                     new UndefinedDocblockClass(
                         'Scope class ' . $scope_fqcn . ' does not exist',
@@ -1719,11 +1724,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     #[Override]
     public function getFQCLN(): ?string
     {
-        if ($this->fake_this_class) {
-            return $this->fake_this_class;
-        }
-
-        return parent::getFQCLN();
+        return $this->fake_this_class ?: $this->source_fqcln;
     }
 
     /**

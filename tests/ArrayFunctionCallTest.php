@@ -5353,6 +5353,26 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $list = list{mixed, mixed} */
                     }',
             ],
+            'arrayUnshiftOfSeveralValuesKeepsArgumentOrder' => [
+                'code' => '<?php
+                    $list = [1, 2];
+                    array_unshift($list, "x", "y");
+                    /** @psalm-check-type-exact $list = list{\'x\', \'y\', 1, 2} */
+
+                    $empty = [];
+                    array_unshift($empty, "x", "y");
+                    /** @psalm-check-type-exact $empty = list{\'x\', \'y\'} */',
+            ],
+            'arrayUnshiftOfMixedAndOtherValuesOnEmptyArray' => [
+                'code' => '<?php
+                    function unshift(callable $get): void {
+                        $list = [];
+                        array_unshift($list, $get(), "y");
+                        /** @psalm-check-type-exact $list = list{mixed, \'y\'} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'arrayUnshiftOnEmptyArrayMeansNonEmptyList' => [
                 'code' => '<?php
                     /**

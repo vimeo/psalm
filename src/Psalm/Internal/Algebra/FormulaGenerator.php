@@ -1167,7 +1167,8 @@ final class FormulaGenerator
         }
 
         return array_map(
-            static fn(Clause $clause): Clause => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id),
+            static fn(Clause $clause): Clause
+                => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id, []),
             $clauses,
         );
     }
@@ -1270,6 +1271,7 @@ final class FormulaGenerator
             $set_clause = $clause->forgetItemsOfMixedVars(
                 array_diff_key($mixed_vars, $clause->possibilities),
                 $conditional_object_id,
+                [],
             );
 
             if ($set_clause !== $clause && !$set_clause->wedge) {

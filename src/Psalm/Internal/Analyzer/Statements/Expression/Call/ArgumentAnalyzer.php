@@ -1419,10 +1419,6 @@ final class ArgumentAnalyzer
                     ? $container_callable_type
                     : null;
 
-                // only a closure is a Closure: an invokable object, a function name or an array is not
-                $replaces = !$param_type->getSingleAtomic() instanceof TClosure
-                    || ($atomic_type instanceof TNamedObject && $atomic_type->value === 'Closure');
-
                 $candidate_callable = CallableTypeComparator::getCallableFromAtomic(
                     $codebase,
                     $atomic_type,
@@ -1478,6 +1474,10 @@ final class ArgumentAnalyzer
                             continue;
                         }
                     }
+
+                    // only a closure is a Closure: an invokable object, a function name or an array is not
+                    $replaces = !$param_type->getSingleAtomic() instanceof TClosure
+                        || ($atomic_type instanceof TNamedObject && $atomic_type->value === 'Closure');
 
                     if ($replaces) {
                         $input_type->removeType($key);
@@ -1830,11 +1830,11 @@ final class ArgumentAnalyzer
         Codebase $codebase,
         StatementsAnalyzer $statements_analyzer,
     ): ?bool {
-        $method_identifier = $cased_method_id !== null ? ' of ' . $cased_method_id : '';
-
         if (!$method_id
             || $potential_method_id->fq_class_name !== $context->self
             || $method_id->fq_class_name !== $context->self) {
+            $method_identifier = $cased_method_id !== null ? ' of ' . $cased_method_id : '';
+
             if ($input_type_part instanceof TKeyedArray) {
                 [$lhs,] = $input_type_part->properties;
             } else {

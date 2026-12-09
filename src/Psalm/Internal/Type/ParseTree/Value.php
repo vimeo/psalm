@@ -13,6 +13,9 @@ final class Value extends ParseTree
 {
     public ?string $text = null;
 
+    /** Whether the token was `$this`; `$value` holds `static` */
+    public bool $is_this = false;
+
     /**
      * @psalm-mutation-free
      */
