@@ -80,26 +80,26 @@ abstract class TypeMismatchReporter
      */
     final public function reportNullAndFalse(): bool
     {
-        if (!$this->acceptsNull()) {
+        if ($this->value_type->isNullable() && !$this->acceptsNull()) {
             if ($this->value_type->isNull()) {
                 $this->add($this->nullIssue());
 
                 return true;
             }
 
-            if ($this->value_type->isNullable() && !$this->value_type->ignore_nullable_issues) {
+            if (!$this->value_type->ignore_nullable_issues) {
                 $this->add($this->possiblyNullIssue());
             }
         }
 
-        if (!$this->acceptsFalse()) {
+        if ($this->value_type->isFalsable() && !$this->acceptsFalse()) {
             if ($this->value_type->isFalse()) {
                 $this->add($this->falseIssue());
 
                 return true;
             }
 
-            if ($this->value_type->isFalsable() && !$this->value_type->ignore_falsable_issues) {
+            if (!$this->value_type->ignore_falsable_issues) {
                 $this->add($this->possiblyFalseIssue());
             }
         }

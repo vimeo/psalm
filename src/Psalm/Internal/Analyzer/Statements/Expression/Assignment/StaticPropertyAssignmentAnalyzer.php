@@ -203,11 +203,11 @@ final class StaticPropertyAssignmentAnalyzer
 
                 $source_analyzer = $statements_analyzer->getSource()->getSource();
 
-                $prop_name_name = $prop_name->name;
-
                 if ($source_analyzer instanceof ClassAnalyzer
                     && $fq_class_name === $source_analyzer->getFQCLN()
                 ) {
+                    $prop_name_name = $prop_name->name;
+
                     $source_analyzer->inferred_property_types[$prop_name_name] = Type::combineUnionTypes(
                         $assignment_value_type,
                         $source_analyzer->inferred_property_types[$prop_name_name] ?? null,
