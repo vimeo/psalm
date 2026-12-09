@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\Codebase\HardcodedSecrets;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -167,7 +168,10 @@ final class ConstFetchAnalyzer
 
                 if ($const_type) {
                     self::checkDeclaredLater($statements_analyzer, $context, $stmt, $stmt);
-                    $statements_analyzer->node_data->setType($stmt, $const_type);
+                    $statements_analyzer->node_data->setType(
+                        $stmt,
+                        HardcodedSecrets::addSource($statements_analyzer, $stmt, $const_type, $global_const_name),
+                    );
                 } elseif ($is_dated_native) {
                     $statements_analyzer->node_data->setType($stmt, Type::getMixed());
                 } elseif ($context->check_consts) {

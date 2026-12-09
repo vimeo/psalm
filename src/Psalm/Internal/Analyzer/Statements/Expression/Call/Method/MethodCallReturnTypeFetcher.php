@@ -1108,6 +1108,8 @@ final class MethodCallReturnTypeFetcher
             $method_call_node,
             $codebase->getInputTaints(),
             $method_storage->removed_taints,
+            0,
+            FunctionCallReturnTypeFetcher::getJoinedArgRemovedTaints($statements_analyzer, $method_storage, $args),
         );
 
         FunctionCallReturnTypeFetcher::taintUsingCallableFlows(

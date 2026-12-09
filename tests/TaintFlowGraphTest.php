@@ -190,7 +190,7 @@ final class TaintFlowGraphTest extends TestCase
         $files = [
             'hashes.php' => '<?php
                 final class Hashes {
-                    public static function sign(string $data): string { return hash_hmac("sha256", $data, "key"); }
+                    public static function sign(string $data): string { return hash_hmac("sha256", $data, (string) phpversion()); }
                     public static function checksum(string $data): string { return md5($data); }
                 }',
             'compared.php' => '<?php

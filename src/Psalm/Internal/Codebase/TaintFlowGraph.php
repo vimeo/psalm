@@ -20,6 +20,7 @@ use Psalm\Issue\TaintedCustom;
 use Psalm\Issue\TaintedEval;
 use Psalm\Issue\TaintedExtract;
 use Psalm\Issue\TaintedFile;
+use Psalm\Issue\TaintedHardcodedSecret;
 use Psalm\Issue\TaintedHeader;
 use Psalm\Issue\TaintedHtml;
 use Psalm\Issue\TaintedHtmlAttribute;
@@ -2871,6 +2872,12 @@ final class TaintFlowGraph extends DataFlowGraph
                 TaintKind::SECRET_KEY => new TaintedTimingComparison(
                     'Detected a secret compared in a time that depends on how much of it the other value matches:'
                         . ' use hash_equals()',
+                    $issue_location,
+                    $issue_trace,
+                    $path,
+                ),
+                TaintKind::HARDCODED_SECRET => new TaintedHardcodedSecret(
+                    'Detected a key, IV or nonce written in the code: anyone who has the code has it',
                     $issue_location,
                     $issue_trace,
                     $path,
