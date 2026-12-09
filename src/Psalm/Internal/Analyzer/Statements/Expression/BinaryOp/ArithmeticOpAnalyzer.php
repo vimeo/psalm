@@ -155,16 +155,8 @@ final class ArithmeticOpAnalyzer
                 $left_type_parts = self::expandDisjointShapes($left_type_parts);
             }
 
-            if ($context !== null
-                && $context->inside_loop
-                && ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus)
-                && self::isChangeableByLoop($left, $context)
-            ) {
-                $left_type_parts = self::getLiteralIntsAsRange($left_type_parts);
-            }
-
-            $left_type_parts = self::getIntRangesAndLiteralsAsRange($left_type_parts, $left, $context);
-            $right_type_parts = self::getIntRangesAndLiteralsAsRange($right_type_parts, $right, $context);
+            $left_type_parts = self::getLoopOperandParts($left_type_parts, $left, $parent, true, $context);
+            $right_type_parts = self::getLoopOperandParts($right_type_parts, $right, $parent, false, $context);
 
             $config = Config::getInstance();
             $literal_results = [];
@@ -348,14 +340,31 @@ final class ArithmeticOpAnalyzer
      * @param list<Atomic> $parts
      * @return list<Atomic>
      */
-    private static function getIntRangesAndLiteralsAsRange(
+    private static function getLoopOperandParts(
         array $parts,
         PhpParser\Node\Expr $operand,
+        PhpParser\Node $parent,
+        bool $is_left,
         ?Context $context,
     ): array {
         if ($context === null || !$context->inside_loop || !self::isChangeableByLoop($operand, $context)) {
             return $parts;
         }
+
+        if ($is_left && ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus)) {
+            $parts = self::getLiteralIntsAsRange($parts);
+        }
+
+        return self::getIntRangesAndLiteralsAsRange($parts);
+    }
+
+    /**
+     * @param list<Atomic> $parts
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getIntRangesAndLiteralsAsRange(array $parts): array
+    {
 
         $other_parts = [];
         $ints = [];
