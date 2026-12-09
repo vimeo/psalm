@@ -975,32 +975,25 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
-            'aByReferenceArgumentOnlySomeTargetsFillIsPossiblyUndefinedAfterTheCall' => [
+            'aVariableOnlySomeTargetsOfACallAssertKeepsItsType' => [
                 'code' => '<?php
                     final class A {
-                        /** @param-out int $out */
-                        public function m(mixed &$out = null): void {
-                            $out = 1;
-                        }
-
-                        /** @param-out int $out */
-                        public static function f(mixed &$out = null): void {
-                            $out = 1;
-                        }
+                        /** @psalm-assert !null $x */
+                        public function check(mixed $x): void {}
                     }
 
                     final class B {
-                        public function m(mixed $_out = null): void {}
-                        public static function f(mixed $_out = null): void {}
+                        public function check(mixed $x): void {}
                     }
 
-                    (random_int(0, 1) ? new A() : new B())->m($out);
-                    (random_int(0, 1) ? A::class : B::class)::f($static_out);',
+                    /** @var mixed $raw */
+                    $raw = null;
+                    $x = random_int(0, 1) ? "a" : (random_int(0, 1) ? null : $raw);
+                    (random_int(0, 1) ? new A() : new B())->check($x);',
                 'assertions' => [
-                    '$out===' => 'int',
-                    '$static_out===' => 'int',
+                    '$x===' => '\'a\'|mixed|null',
                 ],
-                'ignored_issues' => ['UndefinedGlobalVariable'],
+                'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
             'assertIfTrueOfACallWithSeveralTargetsNarrowsOnlyWhenEveryTargetAssertsIt' => [
@@ -5886,6 +5879,26 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'aByReferenceArgumentOnlySomeTargetsFillIsPossiblyUndefinedAfterTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param-out int $out */
+                        public function m(mixed &$out = null): void {
+                            $out = 1;
+                        }
+                    }
+
+                    final class B {
+                        public function m(mixed $_out = null): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedGlobalVariable */
+                    (random_int(0, 1) ? new A() : new B())->m($out);
+                    echo $out;',
+                'error_message' => 'PossiblyUndefinedGlobalVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'anIssueOfOnlyOneTargetOfACallIsReported' => [
                 'code' => '<?php
                     final class A {
