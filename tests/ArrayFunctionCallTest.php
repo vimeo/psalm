@@ -5261,6 +5261,22 @@ final class ArrayFunctionCallTest extends TestCase
                     '$x===' => 'non-empty-array<string, string>',
                 ],
             ],
+            'arrayFlipNonEmptyArrayOfArrayKeyStaysNonEmpty' => [
+                'code' => '<?php
+                    /** @var non-empty-array<string, array-key> $a */
+                    $x = array_flip($a);',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<array-key, string>',
+                ],
+            ],
+            'arrayFlipNonEmptyListOfArrayKeyStaysNonEmpty' => [
+                'code' => '<?php
+                    /** @var non-empty-list<array-key> $l */
+                    $x = array_flip($l);',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<array-key, int<0, max>>',
+                ],
+            ],
             'arrayFlipTemplateValuesFlipByTheirBound' => [
                 'code' => '<?php
                     /**
@@ -5272,9 +5288,37 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $x = array<array-key, int<0, max>> */;
                     }',
             ],
+            'arrayFlipTemplateOfArrayKeyStaysNonEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array-key
+                     * @param non-empty-list<T> $a
+                     */
+                    function flipTOfArrayKey(array $a): void {
+                        $x = array_flip($a);
+                        /** @psalm-check-type-exact $x = non-empty-array<array-key, int<0, max>> */;
+                    }',
+            ],
             'arrayFlipOptionalDuplicateKeysCombine' => [
                 'code' => '<?php
                     /** @var array{a: \'x\', b?: \'x\'} $a */
+                    $x = array_flip($a);',
+                'assertions' => [
+                    '$x===' => 'array{x: \'a\'|\'b\'}',
+                ],
+            ],
+            'arrayFlipShapeDuplicateValuesCombineWithoutKnownOrder' => [
+                'code' => '<?php
+                    /** @var array{a: \'x\', b: \'x\'} $a */
+                    $x = array_flip($a);',
+                'assertions' => [
+                    '$x===' => 'array{x: \'a\'|\'b\'}',
+                ],
+            ],
+            'arrayFlipConditionalShapesCombineDuplicateValues' => [
+                'code' => '<?php
+                    /** @var bool $c */
+                    $a = $c ? ["a" => "x", "b" => "x"] : ["b" => "x", "a" => "x"];
                     $x = array_flip($a);',
                 'assertions' => [
                     '$x===' => 'array{x: \'a\'|\'b\'}',

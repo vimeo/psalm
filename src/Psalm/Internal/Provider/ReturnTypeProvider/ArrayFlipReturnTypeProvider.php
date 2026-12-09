@@ -12,6 +12,7 @@ use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -109,20 +110,22 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
                         $value_type->possibly_undefined,
                     );
                     if (isset($properties[$literal])) {
-                        if (!$value_type->possibly_undefined) {
-                            // a later entry that is always present always wins
-                            // at runtime, so it replaces the earlier one
+                        if (!$value_type->possibly_undefined && $array->is_list) {
+                            // a list's property order is the runtime order, so
+                            // a later entry that is always present wins there;
+                            // other shapes don't encode the order their entries
+                            // were inserted in
                             $properties[$literal] = $flipped_value;
                         } else {
-                            // when the later entry is optional the runtime value
-                            // is either entry's, and the key is present when any
-                            // of them is
+                            // the runtime value is either entry's, and the key
+                            // is absent only when every entry that could produce
+                            // it is absent
                             $combined = Type::combineUnionTypes(
                                 $properties[$literal]->setPossiblyUndefined(false),
                                 $flipped_value->setPossiblyUndefined(false),
                             );
                             $properties[$literal] = $combined->setPossiblyUndefined(
-                                $properties[$literal]->possibly_undefined,
+                                $properties[$literal]->possibly_undefined && $value_type->possibly_undefined,
                             );
                         }
                     } else {
@@ -246,7 +249,7 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
     private static function allValuesFlippable(Union $value_type): bool
     {
         foreach ($value_type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TInt || $atomic instanceof TString) {
+            if ($atomic instanceof TInt || $atomic instanceof TString || $atomic instanceof TArrayKey) {
                 continue;
             }
             if ($atomic instanceof TTemplateParam && self::allValuesFlippable($atomic->as)) {
