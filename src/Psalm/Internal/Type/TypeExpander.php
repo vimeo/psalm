@@ -17,6 +17,8 @@ use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\StaticConstantCollector;
 use Psalm\Internal\TypeVisitor\TemplateBoundNarrower;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\TemplateVariance;
@@ -34,6 +36,7 @@ use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TGlobalConstant;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntMask;
 use Psalm\Type\Atomic\TIntMaskOf;
@@ -852,6 +855,22 @@ final class TypeExpander
             );
         }
 
+        if ($return_type instanceof TIndexedAccess) {
+            return self::expandIndexedAccess(
+                $codebase,
+                $return_type,
+                $self_class,
+                $static_class_type,
+                $parent_class,
+                $evaluate_class_constants,
+                $evaluate_conditional_types,
+                $final,
+                $expand_generic,
+                $expand_templates,
+                $throw_on_unresolvable_constant,
+            );
+        }
+
         if ($return_type instanceof TTemplateIndexedAccess) {
             return [new TTemplateIndexedAccess(
                 $return_type->array_param_name,
@@ -1635,8 +1654,9 @@ final class TypeExpander
                 $return_type->from_docblock,
             );
         } catch (TypeParseTreeException) {
-            if (!$evaluate_class_constants) {
-                // intersected once the class constants and type aliases its types refer to are evaluated
+            // intersected once the class constants and type aliases its types refer to are evaluated, and an offset
+            // access once its templates are bound
+            if (!$evaluate_class_constants || array_any($types, TypeParser::hasIndexedAccess(...))) {
                 return [new TIntersection($types, $return_type->from_docblock)];
             }
 
@@ -1647,6 +1667,110 @@ final class TypeExpander
 
         // an intersection no value has all the types of, reported by TypeChecker when the declared type is one
         return $atomic_types === [] ? [new TNever($return_type->from_docblock)] : $atomic_types;
+    }
+
+    /**
+     * What the type before the brackets gives at the offset, once the templates, class constants and type aliases
+     * they refer to are known: mixed if it has nothing there
+     *
+     * @return non-empty-list<Atomic>
+     */
+    private static function expandIndexedAccess(
+        Codebase $codebase,
+        TIndexedAccess $return_type,
+        ?string $self_class,
+        string|TNamedObject|TTemplateParam|null $static_class_type,
+        ?string $parent_class,
+        bool $evaluate_class_constants,
+        bool $evaluate_conditional_types,
+        bool $final,
+        bool $expand_generic,
+        bool $expand_templates,
+        bool $throw_on_unresolvable_constant,
+    ): array {
+        // where the templates are not bound, as in the function declaring them, they stand for their bounds
+        $at_bounds = $expand_templates || $evaluate_conditional_types;
+
+        $expand = static fn(Union $type): Union => self::expandUnion(
+            $codebase,
+            $at_bounds ? self::getTemplateIndexedAccessesAsOffsetAccesses($type) : $type,
+            $self_class,
+            $static_class_type,
+            $parent_class,
+            $evaluate_class_constants,
+            $evaluate_conditional_types,
+            $final,
+            $expand_generic,
+            $at_bounds,
+            $throw_on_unresolvable_constant,
+        );
+
+        $array_type = $expand($return_type->array_type);
+        $offset = $expand($return_type->offset);
+
+        if ($at_bounds) {
+            $array_type = self::expandTemplateKeyOfAndValueOf($codebase, $array_type);
+            $offset = self::expandTemplateKeyOfAndValueOf($codebase, $offset);
+        }
+
+        $type = self::getKnownIndexedAccessType($array_type, $offset, $codebase);
+
+        if ($type === false) {
+            return [$return_type->setTypes($array_type, $offset)];
+        }
+
+        // a `never` would end the code that reads the offset
+        return $type === null || $type->isNever()
+            ? [new TMixed(false, $return_type->from_docblock)]
+            : array_values($type->getAtomicTypes());
+    }
+
+    /**
+     * `T[K]` as `(T)[K]`, which reads the bound of `T` at the offset rather than every value of it
+     *
+     * @psalm-pure
+     */
+    private static function getTemplateIndexedAccessesAsOffsetAccesses(Union $type): Union
+    {
+        $builder = null;
+
+        foreach ($type->getAtomicTypes() as $atomic_key => $atomic) {
+            if ($atomic instanceof TTemplateIndexedAccess && $atomic->as !== null) {
+                $builder ??= $type->getBuilder();
+                $builder->removeType($atomic_key);
+                $builder->addType(new TIndexedAccess($atomic->as, $atomic->offset, $atomic->from_docblock));
+            }
+        }
+
+        return $builder ? $builder->freeze() : $type;
+    }
+
+    /**
+     * What `$array_type` gives at the offset: false while either depends on a template, a class constant or a type
+     * alias, and null if it has nothing there
+     */
+    public static function getKnownIndexedAccessType(
+        Union $array_type,
+        Union $offset,
+        Codebase $codebase,
+    ): Union|false|null {
+        $template_collector = new TemplateTypeCollector(true);
+        $template_collector->traverse($array_type);
+        $template_collector->traverse($offset);
+
+        if ($template_collector->getTemplateTypes() !== []
+            || array_any($array_type->getAtomicTypes(), TypeParser::hasUnresolvedReference(...))
+            || array_any($offset->getAtomicTypes(), TypeParser::hasUnresolvedReference(...))
+        ) {
+            return false;
+        }
+
+        // a type variable is read as what it holds so far
+        return TemplateInferredTypeReplacer::getIndexedAccessType(
+            TypeVariableResolver::resolveTopLevel($array_type, $codebase),
+            TypeVariableResolver::resolveTopLevel($offset, $codebase),
+            $codebase,
+        );
     }
 
     /**
