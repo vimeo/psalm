@@ -1678,6 +1678,16 @@ final class IntRangeTest extends TestCase
                     }
 
                     /**
+                     * @param int<-5, max> $b
+                     */
+                    function greaterOrEqualToNegative(?int $a, int $b): void {
+                        // null >= $b is true for $b = 0
+                        if ($a >= $b) {
+                            /** @psalm-check-type-exact $a = int<-5, max>|null */;
+                        }
+                    }
+
+                    /**
                      * @param int<min, 0> $b
                      */
                     function less(?int $a, int $b): void {
@@ -1700,10 +1710,183 @@ final class IntRangeTest extends TestCase
                         if ($flag) {
                             echo "reachable";
                         }
+                    }
+
+                    /**
+                     * @param int<min, 5> $b
+                     */
+                    function upperBound(int $a, int $b, bool $flag): void {
+                        if (($a <= $b || $a > 4) && $flag) {
+                            return;
+                        }
+                        // $a = 10, $b = 0, $flag = true ends up here
+                        if ($flag) {
+                            echo "reachable";
+                        }
+                    }
+
+                    /**
+                     * @param int<min, 5> $b
+                     */
+                    function sameBound(int $a, int $b, bool $flag): void {
+                        if (($a <= $b || $a > 5) && $flag) {
+                            return;
+                        }
+                        // $a = 4, $b = 0, $flag = true ends up here
+                        if ($flag) {
+                            echo "reachable";
+                        }
+                    }
+
+                    /**
+                     * @param int<min, 5> $b
+                     * @param int<5, max> $c
+                     */
+                    function boundAfterLiteral(int $a, int $b, int $c, bool $flag): void {
+                        if (($a > 5 || $a <= $b) && ($a < 5 || $a >= $c) && $flag) {
+                            return;
+                        }
+                        // $a = 4, $b = 0, $c = 10, $flag = true ends up here
+                        if ($flag) {
+                            echo "reachable";
+                        }
                     }',
+            ],
+            'intRangeBoundComparisonIsNoComplementOfMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $expected
+                     * @psalm-assert-if-true T $actual
+                     */
+                    function same(mixed $expected, mixed $actual): bool {
+                        return $expected === $actual;
+                    }
+
+                    /**
+                     * @param int<5, max> $b
+                     */
+                    function f(int $a, int $b, bool $flag, mixed $m): void {
+                        if ($a >= $b && (same($m, $a) || $flag)) {
+                            // $a = 10, $b = 5, $m = 10, $flag = false ends up here
+                            /** @psalm-check-type-exact $flag = bool */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'intRangeBoundComparisonOfMixedIsNotTheLiteralComparison' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max> $b
+                     */
+                    function greaterOrEqual(mixed $a, int $b): void {
+                        if ($a >= $b) {
+                            // "2x" >= 10 is true, "2x" >= 5 is false
+                            if ($a >= 5) {
+                                echo "possible";
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param int<5, max> $b
+                     */
+                    function greater(mixed $a, int $b): void {
+                        if ($a > $b) {
+                            if ($a > 5) {
+                                echo "possible";
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param int<min, 5> $b
+                     */
+                    function lessOrEqual(mixed $a, int $b): void {
+                        if ($a <= $b) {
+                            if ($a <= 5) {
+                                echo "possible";
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param int<min, 5> $b
+                     */
+                    function less(mixed $a, int $b): void {
+                        if ($a < $b) {
+                            if ($a < 5) {
+                                echo "possible";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'intRangeBoundComparisonNegatedEarlyReturnNarrows' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max> $b
+                     */
+                    function f(int $a, int $b): void {
+                        if (!($a >= $b)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = int<5, max> */;
+                    }',
+            ],
+            'intRangeBoundComparisonsInALongOrChainKeepTheOtherClauses' => [
+                'code' => '<?php
+                    /**
+                     * @param int<0, 255> $a0
+                     * @param int<0, 255> $b0
+                     * @param int<0, 255> $a1
+                     * @param int<0, 255> $b1
+                     * @param int<0, 255> $a2
+                     * @param int<0, 255> $b2
+                     * @param int<0, 255> $a3
+                     * @param int<0, 255> $b3
+                     * @param int<0, 255> $a4
+                     * @param int<0, 255> $b4
+                     * @param int<0, 255> $a5
+                     * @param int<0, 255> $b5
+                     * @param int<0, 255> $a6
+                     * @param int<0, 255> $b6
+                     * @param int<0, 255> $a7
+                     * @param int<0, 255> $b7
+                     * @param int<0, 255> $a8
+                     * @param int<0, 255> $b8
+                     */
+                    function f(
+                        ?string $s,
+                        int $a0, int $b0, int $a1, int $b1, int $a2, int $b2, int $a3, int $b3, int $a4, int $b4,
+                        int $a5, int $b5, int $a6, int $b6, int $a7, int $b7, int $a8, int $b8,
+                    ): void {
+                        if (($a0 > $b0 || $a1 > $b1 || $a2 > $b2 || $a3 > $b3 || $a4 > $b4
+                            || $a5 > $b5 || $a6 > $b6 || $a7 > $b7 || $a8 > $b8) && $s !== null
+                        ) {
+                            /** @psalm-check-type-exact $s = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'intRangeBoundComparisonComparedToFalseHasNoComplement' => [
                 'code' => '<?php
+                    /**
+                     * @param int<5, max> $b
+                     */
+                    function alone(int $a, int $b): void {
+                        if (($a >= $b) === false) {
+                            // $a = 7, $b = 10 ends up here
+                            /** @psalm-check-type-exact $a = int */;
+                        }
+                    }
+
                     /**
                      * @param int<5, max> $b
                      * @param int<0, max> $c
@@ -2805,6 +2988,74 @@ final class IntRangeTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'intRangeBoundComparisonWithDocblockBoundIsRedundantGivenDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param positive-int $limit
+                     */
+                    function f(int $count, int $limit): void {
+                        if ($count >= $limit) {
+                            if ($count > 0) {}
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Docblock-defined type int<1, max> for $count is always > 0',
+            ],
+            'intRangeBoundComparisonWithDocblockBoundIsDocblockContradiction' => [
+                'code' => '<?php
+                    /**
+                     * @param int<min, 5> $b
+                     */
+                    function f(int $a, int $b): void {
+                        if ($a <= $b) {
+                            if ($a > 5) {}
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Docblock-defined type int<min, 5> for $a is never > 5',
+            ],
+            'intRangeBoundComparisonWithRedundantDocblockBoundKeepsTheNativeType' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max> $b
+                     */
+                    function f(int $a, int $b): void {
+                        if ($a < 5) {
+                            return;
+                        }
+                        if ($a >= $b) {
+                            if ($a < 5) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Type int<5, max> for $a is never < 5',
+            ],
+            'comparisonWithDocblockLiteralIsDocblockContradiction' => [
+                'code' => '<?php
+                    /**
+                     * @param 5 $b
+                     */
+                    function f(int $a, int $b): void {
+                        if ($a >= $b) {
+                            if ($a < 5) {}
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Docblock-defined type int<5, max> for $a is never < 5',
+            ],
+            'negatedComparisonWithDocblockLiteralIsDocblockContradiction' => [
+                'code' => '<?php
+                    /**
+                     * @return 5
+                     */
+                    function five(): int {
+                        return 5;
+                    }
+
+                    function f(int $a): void {
+                        if ($a > five()) {
+                            return;
+                        }
+                        if ($a > 5) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29 - Docblock-defined type int<min, 5> for $a is never > 5',
             ],
             'intRangeBoundComparisonImpossibleWhenFalse' => [
                 'code' => '<?php

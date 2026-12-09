@@ -5149,18 +5149,24 @@ final class AssertionFinder
 
             if ($var_name !== null) {
                 $or_equal = $conditional instanceof GreaterOrEqual || $conditional instanceof SmallerOrEqual;
+                $literal_expr = $literal_value_position === self::ASSIGNMENT_TO_RIGHT
+                    ? $conditional->right
+                    : $conditional->left;
+                // a value only a docblock gives (`@param 5 $b`) narrows to a type only the docblock guarantees
+                $from_docblock = $source instanceof StatementsAnalyzer
+                    && $source->node_data->getType($literal_expr)?->from_docblock === true;
 
                 // the variable is on the greater side of the comparison
                 if (($literal_value_position === self::ASSIGNMENT_TO_RIGHT)
                     === ($conditional instanceof Greater || $conditional instanceof GreaterOrEqual)
                 ) {
                     $if_types[$var_name] = [[$or_equal
-                        ? new IsGreaterThanOrEqualTo($literal_value_comparison)
-                        : new IsGreaterThan($literal_value_comparison)]];
+                        ? new IsGreaterThanOrEqualTo($literal_value_comparison, true, $from_docblock)
+                        : new IsGreaterThan($literal_value_comparison, true, $from_docblock)]];
                 } else {
                     $if_types[$var_name] = [[$or_equal
-                        ? new IsLessThanOrEqualTo($literal_value_comparison)
-                        : new IsLessThan($literal_value_comparison)]];
+                        ? new IsLessThanOrEqualTo($literal_value_comparison, true, $from_docblock)
+                        : new IsLessThan($literal_value_comparison, true, $from_docblock)]];
                 }
             }
 
@@ -5209,21 +5215,27 @@ final class AssertionFinder
 
         $if_types = [];
 
-        $lesser_min = self::getIntBound($source, $lesser_expr, true);
-        if ($lesser_min !== null
+        $lesser_type = $source->node_data->getType($lesser_expr);
+        if ($lesser_type !== null
+            && ($lesser_min = self::getIntBound($lesser_type, true)) !== null
             && ($var_name = ExpressionIdentifier::getExtendedVarId($greater_expr, $this_class_name, $source)) !== null
         ) {
             $if_types[$var_name][] = [
-                $strict ? new IsGreaterThan($lesser_min, false) : new IsGreaterThanOrEqualTo($lesser_min, false),
+                $strict
+                    ? new IsGreaterThan($lesser_min, false, $lesser_type->from_docblock)
+                    : new IsGreaterThanOrEqualTo($lesser_min, false, $lesser_type->from_docblock),
             ];
         }
 
-        $greater_max = self::getIntBound($source, $greater_expr, false);
-        if ($greater_max !== null
+        $greater_type = $source->node_data->getType($greater_expr);
+        if ($greater_type !== null
+            && ($greater_max = self::getIntBound($greater_type, false)) !== null
             && ($var_name = ExpressionIdentifier::getExtendedVarId($lesser_expr, $this_class_name, $source)) !== null
         ) {
             $if_types[$var_name][] = [
-                $strict ? new IsLessThan($greater_max, false) : new IsLessThanOrEqualTo($greater_max, false),
+                $strict
+                    ? new IsLessThan($greater_max, false, $greater_type->from_docblock)
+                    : new IsLessThanOrEqualTo($greater_max, false, $greater_type->from_docblock),
             ];
         }
 
@@ -5231,18 +5243,13 @@ final class AssertionFinder
     }
 
     /**
-     * Returns the lowest (or highest) value of an expression whose type only contains ints,
-     * or null if the expression is not an int or is unbounded in that direction
+     * Returns the lowest (or highest) value of a type that only contains ints,
+     * or null if the type is not an int or is unbounded in that direction
      *
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
-    private static function getIntBound(StatementsAnalyzer $source, PhpParser\Node\Expr $expr, bool $lowest): ?int
+    private static function getIntBound(Union $type, bool $lowest): ?int
     {
-        $type = $source->node_data->getType($expr);
-        if ($type === null) {
-            return null;
-        }
-
         $bound = null;
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TLiteralInt) {

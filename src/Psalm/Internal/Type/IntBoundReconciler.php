@@ -249,6 +249,13 @@ final class IntBoundReconciler extends Reconciler
         ?CodeLocation $code_location,
         array $suppressed_issues,
     ): Union {
+        $from_docblock = $existing_var_type->from_docblock;
+
+        // a bound only a docblock gives narrows to a type only the docblock guarantees
+        if ($assertion->from_docblock) {
+            $existing_var_type->from_docblock = true;
+        }
+
         // a non-negatable assertion is only implied by the condition, so it being redundant says nothing
         if (!$inside_loop && $redundant && $assertion->is_negatable && $var_id !== null && $code_location) {
             self::triggerIssueForImpossible(
@@ -261,6 +268,10 @@ final class IntBoundReconciler extends Reconciler
                 $code_location,
                 $suppressed_issues,
             );
+        }
+
+        if ($redundant) {
+            $existing_var_type->from_docblock = $from_docblock;
         }
 
         if ($existing_var_type->isUnionEmpty()) {
