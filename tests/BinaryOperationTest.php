@@ -2454,6 +2454,21 @@ final class BinaryOperationTest extends TestCase
                     $assigned = intOrString();
                     $assigned |= intOrString();
                     $strings = (string) $a & (string) $b;
+                    $with_string_on_the_right = $a ^ (string) $b;
+                    $with_string_on_the_left = (string) $a & $b;
+
+                    /** @return numeric-string|int */
+                    function numericStringOrInt() {
+                        return rand(0, 1) ? 6 : "3";
+                    }
+
+                    /** @return int|numeric-string */
+                    function intOrNumericString() {
+                        return rand(0, 1) ? 6 : "3";
+                    }
+
+                    $numeric_strings_first = numericStringOrInt() & numericStringOrInt();
+                    $ints_first = intOrNumericString() & intOrNumericString();
                     PHP,
                 'assertions' => [
                     '$and===' => 'int|string',
@@ -2462,8 +2477,21 @@ final class BinaryOperationTest extends TestCase
                     '$keys===' => 'int|string',
                     '$assigned===' => 'int|string',
                     '$strings===' => 'string',
+                    '$with_string_on_the_right===' => 'int|string',
+                    '$with_string_on_the_left===' => 'int|string',
+                    '$numeric_strings_first===' => 'int|string',
+                    '$ints_first===' => 'int|string',
                 ],
                 'ignored_issues' => ['PossiblyInvalidOperand'],
+            ],
+            'postIncrementOfAnIntCastToAStringIsThatString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(int $i): string {
+                        $s = (string) $i;
+                        return $s++;
+                    }
+                    PHP,
             ],
             'bitwiseOperationOnStringsOfAnyKindGivesAString' => [
                 'code' => <<<'PHP'
@@ -2984,7 +3012,7 @@ final class BinaryOperationTest extends TestCase
                     function scope(array $a): int|float {
                         $offset = array_search("foo", $a);
                         if(is_numeric($offset)){
-                            return $offset++;
+                            return ++$offset;
                         }
                         else{
                             return 0;
@@ -4322,6 +4350,15 @@ final class BinaryOperationTest extends TestCase
                 'error_message' => 'StringIncrement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Incrementing a non-alphanumeric string is deprecated since PHP 8.3',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'bitwiseOperationOfAnIntAndAStringThatMayNotBeNumericIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): void {
+                        echo $a & $b;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'decrementingAnEmptyString' => [
                 'code' => '<?php
