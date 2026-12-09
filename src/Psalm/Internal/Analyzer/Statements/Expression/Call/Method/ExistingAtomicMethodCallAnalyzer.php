@@ -89,8 +89,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         array $intersection_method_ids = [],
         ?array $mixin_user_type_params = null,
     ): Union {
-        $config = $codebase->config;
-
         $fq_class_name = $lhs_type_part->value;
 
         if ($fq_class_name === 'static') {
@@ -524,7 +522,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $purity_method_storage,
                     $purity_class_storage,
                     $context,
-                    $config,
+                    $codebase->config,
                     $result,
                     $template_result,
                     $class_template_params ?? [],

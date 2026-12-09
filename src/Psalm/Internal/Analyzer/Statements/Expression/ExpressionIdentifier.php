@@ -209,6 +209,10 @@ final class ExpressionIdentifier
         ?string $this_class_name,
         ?FileSource $source = null,
     ): ?string {
+        if ($stmt instanceof PhpParser\Node\Expr\Variable && is_string($stmt->name)) {
+            return '$' . $stmt->name;
+        }
+
         // the value of `$a ??= $b`, `$a += $b`, `++$a` and `--$a` is the value `$a` has afterwards
         if ($stmt instanceof PhpParser\Node\Expr\Assign
             || $stmt instanceof PhpParser\Node\Expr\AssignRef
@@ -222,9 +226,9 @@ final class ExpressionIdentifier
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             $root_var_id = self::getExtendedVarId($stmt->var, $this_class_name, $source);
 
-            $offset = null;
-
             if ($root_var_id) {
+                $offset = null;
+
                 if ($stmt->dim instanceof PhpParser\Node\Scalar\String_
                     || $stmt->dim instanceof PhpParser\Node\Scalar\Int_
                 ) {

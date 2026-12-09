@@ -23,6 +23,7 @@ use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
+use Psalm\Internal\Type\Comparator\IntegerRangeComparator;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
@@ -122,8 +123,6 @@ final class LoopAnalyzer
         $always_assigned_before_loop_body_vars = [];
 
         $pre_condition_clauses = [];
-
-        $original_protected_var_ids = $loop_parent_context->protected_var_ids;
 
         $codebase = $statements_analyzer->getCodebase();
 
@@ -242,6 +241,7 @@ final class LoopAnalyzer
             self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
         } else {
             $original_parent_context = clone $loop_parent_context;
+            $original_protected_var_ids = $loop_parent_context->protected_var_ids;
 
             $analyzer = $statements_analyzer->getCodebase()->analyzer;
 
@@ -2521,9 +2521,9 @@ final class LoopAnalyzer
             $active_while_types,
         );
 
-        $changed_var_ids = [];
-
         if ($reconcilable_while_types) {
+            $changed_var_ids = [];
+
             [$loop_context->vars_in_scope, $loop_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_while_types,
                 $active_while_types,
@@ -2705,6 +2705,8 @@ final class LoopAnalyzer
 
         $widen_min = false;
         $widen_max = false;
+        // a range growing in a gap between the ints of the start type is merged with them
+        $fill_gaps = false;
 
         foreach ($end_type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TIntRange) {
@@ -2718,9 +2720,13 @@ final class LoopAnalyzer
             if ($start_max !== null && ($atomic->max_bound === null || $atomic->max_bound > $start_max)) {
                 $widen_max = true;
             }
+
+            if (!$fill_gaps && !self::isInOneIntOf($atomic, $start_type)) {
+                $fill_gaps = true;
+            }
         }
 
-        if (!$widen_min && !$widen_max) {
+        if (!$widen_min && !$widen_max && !$fill_gaps) {
             return $end_type;
         }
 
@@ -2746,6 +2752,24 @@ final class LoopAnalyzer
             ->setFromTypeVariable($end_type->isFromTypeVariable());
 
         return $end_type->setTypes($types);
+    }
+
+    /**
+     * The ints of a combined type have gaps between them, so a range in their union is in one of them
+     *
+     * @psalm-pure
+     */
+    private static function isInOneIntOf(TIntRange $range, Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TInt
+                && IntegerRangeComparator::isContainedBy($range, TIntRange::convertToIntRange($atomic))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

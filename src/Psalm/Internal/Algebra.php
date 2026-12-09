@@ -7,14 +7,21 @@ namespace Psalm\Internal;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Perf;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLessThan;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Type;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TResource;
 use UnexpectedValueException;
 
 use function array_filter;
@@ -62,11 +69,19 @@ final class Algebra
                 $new_anded_types = [];
 
                 foreach ($anded_types as $orred_types) {
-                    if (count($orred_types) === 1) {
-                        $new_anded_types[] = $orred_types[0]->getNegation();
-                    } else {
+                    if (count($orred_types) !== 1) {
                         continue 2;
                     }
+
+                    $negation = $orred_types[0]->getNegation();
+
+                    // an assertion only implied by the expression (e.g. a bound taken from another operand)
+                    // has no negation, so nothing is known when the anded assertions don't all hold
+                    if ($negation instanceof Any && !$orred_types[0] instanceof Any) {
+                        continue 2;
+                    }
+
+                    $new_anded_types[] = $negation;
                 }
 
                 assert($new_anded_types !== []);
@@ -78,10 +93,19 @@ final class Algebra
             $new_orred_types = [];
 
             foreach ($anded_types[0] as $orred_type) {
-                $new_orred_types[] = [$orred_type->getNegation()];
+                $negation = $orred_type->getNegation();
+
+                // an assertion only implied by the expression has no negation: drop it from the anded result
+                if ($negation instanceof Any && !$orred_type instanceof Any) {
+                    continue;
+                }
+
+                $new_orred_types[] = [$negation];
             }
 
-            $negated_types[$key] = $new_orred_types;
+            if ($new_orred_types) {
+                $negated_types[$key] = $new_orred_types;
+            }
         }
 
         return $negated_types;
@@ -226,9 +250,23 @@ final class Algebra
             $only_possibilities = $clause_a->possibilities[$clause_var];
             $only_type = $only_possibilities[array_key_first($only_possibilities)];
             $negated_clause_type = $only_type->getNegation();
-            $negated_clause_type_string = (string)$negated_clause_type;
 
-            if (!isset($present_possibilities[$clause_var][$negated_clause_type_string])) {
+            $negated_clause_type_string = (string)$negated_clause_type;
+            $remove_negation = isset($present_possibilities[$clause_var][$negated_clause_type_string]);
+
+            // a variable that is an object, a scalar, an array, an iterable, a callable or a resource is not null
+            $remove_null = isset($present_possibilities[$clause_var]['null'])
+                && $only_type instanceof IsType
+                && ($only_type->type instanceof TNamedObject
+                    || $only_type->type instanceof TObject
+                    || $only_type->type instanceof Scalar
+                    || $only_type->type instanceof TArray
+                    || $only_type->type instanceof TKeyedArray
+                    || $only_type->type instanceof TIterable
+                    || $only_type->type instanceof TCallable
+                    || $only_type->type instanceof TResource);
+
+            if (!$remove_negation && !$remove_null) {
                 continue;
             }
 
@@ -239,9 +277,17 @@ final class Algebra
 
                 if (isset($clause_b->possibilities[$clause_var])) {
                     $clause_var_possibilities = $clause_b->possibilities[$clause_var];
+                    $has_negation = $remove_negation && isset($clause_var_possibilities[$negated_clause_type_string]);
+                    $has_null = $remove_null && isset($clause_var_possibilities['null']);
 
-                    if (isset($clause_var_possibilities[$negated_clause_type_string])) {
-                        unset($clause_var_possibilities[$negated_clause_type_string]);
+                    if ($has_negation || $has_null) {
+                        if ($has_negation) {
+                            unset($clause_var_possibilities[$negated_clause_type_string]);
+                        }
+
+                        if ($has_null) {
+                            unset($clause_var_possibilities['null']);
+                        }
 
                         if (!$clause_var_possibilities) {
                             $updated_clause = $clause_b->removePossibilities($clause_var);
@@ -896,6 +942,12 @@ final class Algebra
 
         foreach ($var_possibilities as $assertion) {
             if ($assertion instanceof IsGreaterThan || $assertion instanceof IsGreaterThanOrEqualTo) {
+                // a bound only implied by the condition (not equivalent to it) may be false for any value,
+                // so only the other bounds can make the clause a tautology
+                if (!$assertion->is_negatable) {
+                    continue;
+                }
+
                 $inclusive = $assertion instanceof IsGreaterThanOrEqualTo;
                 $covers_null = $covers_null || !$assertion->doesFilterNullOrFalse();
                 $covers_true = $covers_true || $inclusive || $assertion->value === 0;
@@ -908,6 +960,10 @@ final class Algebra
                     $lower_inclusive = $inclusive;
                 }
             } elseif ($assertion instanceof IsLessThan || $assertion instanceof IsLessThanOrEqualTo) {
+                if (!$assertion->is_negatable) {
+                    continue;
+                }
+
                 $inclusive = $assertion instanceof IsLessThanOrEqualTo;
                 $covers_null = $covers_null || !$assertion->doesFilterNullOrFalse();
                 $covers_true = $covers_true || ($inclusive && $assertion->value !== 0);
@@ -987,7 +1043,20 @@ final class Algebra
             return [new Clause([], $cond_id, $cond_id, true)];
         }
 
-        $negated = self::simplifyCNF($impossible_clauses);
+        if (count($clauses_with_impossibilities) === 1
+            && count($impossible_clauses) <= self::MAX_FORMULA_CLAUSES
+        ) {
+            // the unit clauses of one negated clause: simplifyCNF() would only drop duplicates
+            $negated = [];
+
+            foreach ($impossible_clauses as $impossible_clause) {
+                $negated[$impossible_clause->hash] = $impossible_clause;
+            }
+
+            $negated = array_values($negated);
+        } else {
+            $negated = self::simplifyCNF($impossible_clauses);
+        }
 
         if (!$negated) {
             $cond_id = self::$synthetic_id--;

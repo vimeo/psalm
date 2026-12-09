@@ -5631,6 +5631,29 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'onlyVariadicClosureAssignability' => [
+                'code' => '<?php
+                    function sum(int ...$nums): int
+                    {
+                        return array_sum($nums);
+                    }
+
+                    /** @param Closure(): int $f */
+                    function none(Closure $f): void {}
+
+                    /** @param Closure(int, int): int $f */
+                    function int_int(Closure $f): void {}
+
+                    /** @param Closure(int...): int $f */
+                    function ints(Closure $f): void {}
+
+                    none(sum(...));
+                    int_int(sum(...));
+                    ints(sum(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableArrayTypes' => [
                 'code' => '<?php
                     /** @var callable-list $c */
@@ -6193,6 +6216,64 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableParamsWithoutATypeNamedLikeFunctionParams' => [
+                'code' => '<?php
+                    /**
+                     * @return Closure($name, &$names, ...$rest): void
+                     */
+                    function makeGreeter(string $name, array $names, int $rest): Closure {
+                        return function (mixed $name, mixed &$names, mixed ...$rest): void {};
+                    }
+
+                    $greet = makeGreeter("Ann", [], 1);',
+                'assertions' => [
+                    '$greet===' => 'Closure[impure](mixed, mixed &$_, mixed...):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionParamReferenceAsTheTypeOfACallableParam' => [
+                'code' => '<?php
+                    /**
+                     * @return Closure($value is null ? int : string): void
+                     */
+                    function makeConditional(?string $value): Closure {
+                        return function (int|string $v): void {};
+                    }
+
+                    /**
+                     * @return Closure($value $arg): void
+                     */
+                    function makeNamed(string $value): Closure {
+                        return function (string $arg): void {};
+                    }
+
+                    $conditional = makeConditional(null);
+                    $named = makeNamed("Ann");',
+                'assertions' => [
+                    '$conditional===' => 'Closure[impure](int):void',
+                    '$named===' => 'Closure[impure](\'Ann\'):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableParamWithoutATypeAfterPurityWithBrackets' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int>|int $tag
+                     * @return Closure[($tag is list<int[]> ? pure : io)]($value): void
+                     */
+                    function makeHandler($tag, int $value): Closure {
+                        throw new RuntimeException();
+                    }
+
+                    $handler = makeHandler(1, 2);',
+                'assertions' => [
+                    '$handler===' => 'Closure[io](mixed):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -6489,6 +6570,22 @@ final class CallableTest extends TestCase
                         return function (int $count = 0): void {};
                     }',
                 'error_message' => 'MissingParamType',
+            ],
+            'byReferenceCallableParamWithoutANameTakesAVariable' => [
+                'code' => '<?php
+                    /** @param callable(int&): void $f */
+                    function run(callable $f): void {
+                        $f(1);
+                    }',
+                'error_message' => 'InvalidPassByReference',
+            ],
+            'byReferenceCallableParamWithoutATypeTakesAVariable' => [
+                'code' => '<?php
+                    /** @param callable(&$count): void $f */
+                    function run(callable $f): void {
+                        $f(1);
+                    }',
+                'error_message' => 'InvalidPassByReference',
             ],
             'callableObjectWithUndefinedParamClass' => [
                 'code' => '<?php
@@ -8501,6 +8598,51 @@ final class CallableTest extends TestCase
                     int_int_int_string_int(add(...));
                     int_int_int_int_string(add(...));',
                 'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'onlyVariadicFirstClassCallableIsCheckedAgainstEveryParam' => [
+                'code' => '<?php
+                    function sum(int ...$nums): int
+                    {
+                        return array_sum($nums);
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function int_string(callable $f): void {}
+
+                    int_string(sum(...));',
+                'error_message' => 'Argument 1 of int_string expects callable[impure](int, string):int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'onlyVariadicFunctionNameIsCheckedAgainstEveryParam' => [
+                'code' => '<?php
+                    function sum(int ...$nums): int
+                    {
+                        return array_sum($nums);
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function int_string(callable $f): void {}
+
+                    int_string("sum");',
+                'error_message' => 'Argument 1 of int_string expects callable[impure](int, string):int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'onlyVariadicArrowFunctionIsCheckedAgainstEveryParam' => [
+                'code' => '<?php
+                    function sum(int ...$nums): int
+                    {
+                        return array_sum($nums);
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function int_string(callable $f): void {}
+
+                    int_string(fn(int ...$nums): int => array_sum($nums));',
+                'error_message' => 'Argument 1 of int_string expects callable[impure](int, string):int',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
