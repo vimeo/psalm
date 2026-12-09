@@ -11,6 +11,7 @@ use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Scope\LoopScope;
@@ -266,52 +267,26 @@ final class DoAnalyzer
     ): array {
         $do_context = clone $context;
 
-        $suppressed_issues = $statements_analyzer->getSuppressedIssues();
-
-        if (!isset($suppressed_issues['RedundantCondition'])) {
-            $statements_analyzer->addSuppressedIssues(['RedundantCondition']);
-        }
-        if (!isset($suppressed_issues['RedundantConditionGivenDocblockType'])) {
-            $statements_analyzer->addSuppressedIssues(['RedundantConditionGivenDocblockType']);
-        }
-        if (!isset($suppressed_issues['TypeDoesNotContainType'])) {
-            $statements_analyzer->addSuppressedIssues(['TypeDoesNotContainType']);
-        }
-        // a branch only impossible in the first iteration is reachable in the next ones
-        if (!isset($suppressed_issues['NoValue'])) {
-            $statements_analyzer->addSuppressedIssues(['NoValue']);
-        }
-
         $do_context->loop_scope = $loop_scope;
 
         $bounds_before = $statements_analyzer->type_variable_tracker->snapshotBounds();
 
-        IssueBuffer::startRecording();
-
-        $statements_analyzer->analyze($stmt->stmts, $do_context);
+        // the loop analysis below counts the body
+        SideAnalysis::run(
+            $statements_analyzer,
+            static fn() => $statements_analyzer->analyze($stmt->stmts, $do_context),
+            SideAnalysis::KEEP_NODE_DATA,
+            // a branch only impossible in the first iteration is reachable in the next ones
+            ['RedundantCondition', 'RedundantConditionGivenDocblockType', 'TypeDoesNotContainType', 'NoValue'],
+            $issues,
+        );
         // the conditions and the next pass don't run right after what the body assigned
         $loop_scope->pass_assigned_types = [];
-
-        $issues = IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
 
         // the loop analysis records the bounds of the first iteration again, with the types of all of them
         $statements_analyzer->type_variable_tracker->discardBoundsRecordedBetween($bounds_before);
 
-        if (!isset($suppressed_issues['RedundantCondition'])) {
-            $statements_analyzer->removeSuppressedIssues(['RedundantCondition']);
-        }
-        if (!isset($suppressed_issues['RedundantConditionGivenDocblockType'])) {
-            $statements_analyzer->removeSuppressedIssues(['RedundantConditionGivenDocblockType']);
-        }
-        if (!isset($suppressed_issues['TypeDoesNotContainType'])) {
-            $statements_analyzer->removeSuppressedIssues(['TypeDoesNotContainType']);
-        }
-        if (!isset($suppressed_issues['NoValue'])) {
-            $statements_analyzer->removeSuppressedIssues(['NoValue']);
-        }
-
-        return $issues;
+        return $issues ?? [];
     }
 
     /**

@@ -655,9 +655,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
             $virtual_while->setAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE, $byref_uses);
 
-            $statements_analyzer->analyze(
-                [$virtual_while],
-                $ref_context,
+            // the analysis of the body below counts it
+            SideAnalysis::run(
+                $statements_analyzer,
+                static fn() => $statements_analyzer->analyze([$virtual_while], $ref_context),
+                SideAnalysis::KEEP_ALL,
             );
 
             foreach ($byref_uses as $var_id => $_) {
@@ -685,10 +687,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         : $enclosing_type;
                 }
 
-                IssueBuffer::startRecording();
-                $statements_analyzer->analyze([$virtual_while], $ref_context);
-                IssueBuffer::clearRecordingLevel();
-                IssueBuffer::stopRecording();
+                SideAnalysis::run(
+                    $statements_analyzer,
+                    static fn() => $statements_analyzer->analyze([$virtual_while], $ref_context),
+                    SideAnalysis::KEEP_NODE_DATA,
+                );
             }
 
             // the analysis of the body below records the bounds of these passes again, with the types they found
@@ -1995,17 +1998,24 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             $attributes = $param->getAttributes();
-            InstancePropertyAssignmentAnalyzer::analyze(
+            $param_type = $context->vars_in_scope['$' . $name];
+
+            // the assignment is not in the code
+            SideAnalysis::run(
                 $statements_analyzer,
-                new VirtualPropertyFetch(
-                    new VirtualVariable('this', $attributes),
-                    new VirtualIdentifier($name, $attributes),
-                    ['promoted_parameter' => true] + $attributes,
+                static fn() => InstancePropertyAssignmentAnalyzer::analyze(
+                    $statements_analyzer,
+                    new VirtualPropertyFetch(
+                        new VirtualVariable('this', $attributes),
+                        new VirtualIdentifier($name, $attributes),
+                        ['promoted_parameter' => true] + $attributes,
+                    ),
+                    $name,
+                    new VirtualVariable($name, $var->getAttributes()),
+                    $param_type,
+                    $context,
                 ),
-                $name,
-                new VirtualVariable($name, $var->getAttributes()),
-                $context->vars_in_scope['$' . $name],
-                $context,
+                SideAnalysis::KEEP_ALL,
             );
         }
     }

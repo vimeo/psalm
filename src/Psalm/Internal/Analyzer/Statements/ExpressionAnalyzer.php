@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
@@ -542,6 +543,20 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\FuncCall) {
+            // the calls a switch case is compared with aren't in the code
+            if ($stmt->getAttribute('switchCaseCondition')) {
+                return SideAnalysis::run(
+                    $statements_analyzer,
+                    static fn() => FunctionCallAnalyzer::analyze(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $template_result,
+                    ),
+                    SideAnalysis::KEEP_ALL,
+                );
+            }
+
             return FunctionCallAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt,

@@ -10,6 +10,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\SideAnalysis;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
@@ -609,16 +610,13 @@ final class TryAnalyzer
                 }
 
                 if ($partially_assigned_var_ids !== []) {
-                    $statements_analyzer->node_data->startTrial();
-                    IssueBuffer::startRecording();
+                    $finally_stmts = $stmt->finally->stmts;
 
-                    try {
-                        $statements_analyzer->analyze($stmt->finally->stmts, $post_try_context);
-                    } finally {
-                        IssueBuffer::clearRecordingLevel();
-                        IssueBuffer::stopRecording();
-                        $statements_analyzer->node_data->rollbackTrial();
-                    }
+                    // the analysis above counted the block
+                    SideAnalysis::run(
+                        $statements_analyzer,
+                        static fn() => $statements_analyzer->analyze($finally_stmts, $post_try_context),
+                    );
                 }
 
                 // the code after the try runs after the finally
