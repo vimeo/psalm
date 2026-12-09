@@ -2183,6 +2183,38 @@ final class FunctionTemplateTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'indexedAccessOfATemplateParamWhereTheArrayHasNothingIsMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $row
+                     * @param T["id"] $id
+                     */
+                    function put(array $row, $id): void {}
+
+                    put(["name" => "hi"], 42);',
+            ],
+            'indexedAccessOfATemplateAtANeverValueIsMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return T["id"]
+                     */
+                    function get(array $a) {
+                        throw new Exception();
+                    }
+
+                    /** @var array{id?: never, a: int} $s */
+                    $s = ["a" => 1];
+                    $x = get($s);
+                    $after = 1;',
+                'assertions' => [
+                    '$x===' => 'mixed',
+                    '$after===' => '1',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'indexedAccessOfATemplateByAnIntOnAList' => [
                 'code' => '<?php
                     /**
@@ -2530,7 +2562,7 @@ final class FunctionTemplateTest extends TestCase
                 'code' => '<?php
                     /**
                      * @template T of array
-                     * @method T["a"|"b"|"c"|"d"] pick()
+                     * @method pick(): T["a"|"b"|"c"|"d"]
                      */
                     class Box {
                         public function __call(string $name, array $args): mixed {
@@ -2538,10 +2570,10 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }
 
-                    /** @param Box<array{a: int, b: string, c: int, d: float, e: bool}> $box */
+                    /** @param Box<array{a: int, b: string, c: bool, d: float, e: null}> $box */
                     function f(Box $box): void {
                         $x = $box->pick();
-                        /** @psalm-check-type-exact $x = float|int|string */
+                        /** @psalm-check-type-exact $x = bool|float|int|string */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -2694,6 +2726,33 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
             ],
+            'indexedAccessOfATemplateByAStaticConstantInAConditionalOffsetFromAnotherClass' => [
+                'code' => '<?php
+                    final class Reader {
+                        public const KEY = "r";
+
+                        /**
+                         * @template T of array
+                         * @template B of bool
+                         * @param T $a
+                         * @param B $b
+                         * @return T[(B is true ? static::KEY : "z")]
+                         */
+                        public static function get(array $a, bool $b) {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class Caller {
+                        public const KEY = "c";
+
+                        /** @param array{r: int, c: string, z: float} $row */
+                        public function run(array $row): void {
+                            $x = Reader::get($row, true);
+                            /** @psalm-check-type-exact $x = int */
+                        }
+                    }',
+            ],
             'indexedAccessOfAClassTemplateInANamespacedPseudoMethodReturnType' => [
                 'code' => '<?php
                     namespace Review;
@@ -2721,6 +2780,32 @@ final class FunctionTemplateTest extends TestCase
                     function f(Rows $rows): void {
                         $x = $rows->entry();
                         /** @psalm-check-type $x = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classTemplatesInTheOffsetOfAPseudoMethodIndexedAccess' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @template K of array-key
+                     * @template M of array
+                     * @method void pick(T[K|"b"] $v)
+                     * @method entry(): T[key-of<M>]
+                     */
+                    class Box {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @param Box<array{a: int, b: string, c: float}, "a", array{c: bool}> $box */
+                    function f(Box $box): void {
+                        $box->pick(1);
+                        $box->pick("x");
+                        $x = $box->entry();
+                        /** @psalm-check-type-exact $x = float */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -7344,6 +7429,8 @@ final class FunctionTemplateTest extends TestCase
                         $box->accept(1.5);
                     }',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'indexedAccessOfATemplateCannotUseTheTemplateOfACallableNamedLikeAClass' => [
                 'code' => '<?php
@@ -7376,6 +7463,33 @@ final class FunctionTemplateTest extends TestCase
                         $box->accept("x");
                     }',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'indexedAccessOfAClassTemplateInAPseudoMethodOfAnObjectBuiltFromAnArrayChecksTheArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @method void set(T["a"] $v)
+                     */
+                    class Rows {
+                        /** @param T $r */
+                        public function __construct(array $r) {}
+
+                        /** @param T $r */
+                        public function replace(array $r): void {}
+
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    $rows = new Rows(["a" => 1]);
+                    $rows->replace(["a" => 2]);
+                    $rows->set("x");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:32 - Argument 1 of set expects 1|2, but \'x\' provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'indexedAccessOfAClassTemplateInPseudoMethodsKeepsAClassStringMapTemplate' => [
                 'code' => '<?php

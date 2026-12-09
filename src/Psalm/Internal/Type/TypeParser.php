@@ -773,6 +773,7 @@ final class TypeParser
         // `T[K]`, with a template T: an indexed access, as a template takes no purity arguments
         if ($parse_tree->children === []
             && $purity_trees !== []
+            && $parse_tree->text === null
             && isset($template_type_map[$generic_type])
         ) {
             if (count($purity_trees) !== 1) {

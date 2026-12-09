@@ -170,10 +170,11 @@ final class TemplateInferredTypeReplacer
                     $new_types = [...$new_types, ...$class_template_types];
                 }
             } elseif ($atomic_type instanceof TTemplateIndexedAccess) {
-                $should_set = false;
-
                 /** @psalm-suppress ImpureMethodCall reads codebase storage */
                 $template_type = self::resolveIndexedAccess($atomic_type, $template_result, $codebase);
+
+                // like a template, it is left to the bindings applied after the star marks
+                $should_set = $template_type === null && $template_result->star_marks_only;
 
                 if ($template_type) {
                     foreach ($template_type->getAtomicTypes() as $template_type_part) {
@@ -183,7 +184,7 @@ final class TemplateInferredTypeReplacer
 
                         $new_types[] = $template_type_part;
                     }
-                } else {
+                } elseif (!$should_set) {
                     $new_types[] = new TMixed();
                 }
             } elseif ($atomic_type instanceof TTemplateKeyOf
@@ -331,8 +332,8 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
-     * What `T[offset]` is once the templates stand for their bounds, or null while one of them is unknown or the
-     * array has nothing at the offset
+     * What `T[offset]` is once the templates stand for their bounds: mixed if the array has nothing at the offset, or
+     * null while one of them is unknown
      */
     public static function resolveIndexedAccess(
         TTemplateIndexedAccess $atomic_type,
@@ -360,7 +361,13 @@ final class TemplateInferredTypeReplacer
         }
 
         $offset = TypeVariableResolver::resolveTopLevel(
-            self::replace($atomic_type->offset, $template_result, $codebase),
+            self::replace(
+                $atomic_type->offset,
+                $template_result->readonly
+                    ? new TemplateResult([], $template_result->template_types)
+                    : $template_result,
+                $codebase,
+            ),
             $codebase,
         );
 
@@ -375,7 +382,10 @@ final class TemplateInferredTypeReplacer
             return null;
         }
 
-        return self::getIndexedAccessType($array_type, $offset, $codebase);
+        $type = self::getIndexedAccessType($array_type, $offset, $codebase);
+
+        // a `never` would end the code that reads the offset
+        return $type === null || $type->isNever() ? Type::getMixed() : $type;
     }
 
     /**

@@ -21,6 +21,8 @@ final class ContainsStaticVisitor extends TypeVisitor
 {
     private bool $contains_static = false;
 
+    private bool $in_offset = false;
+
     /**
      * @param bool $declared_only whether only `static` as declared counts, not a type it was resolved to
      * @psalm-mutation-free
@@ -43,14 +45,19 @@ final class ContainsStaticVisitor extends TypeVisitor
             return self::STOP_TRAVERSAL;
         }
 
-        // `T[static::KEY]` reads the class the method is called on
+        // `T[static::KEY]` reads the class the method is called on, wherever the offset names it
         if ($type instanceof TTemplateIndexedAccess) {
-            foreach ($type->offset->getAtomicTypes() as $offset_type) {
-                if ($offset_type instanceof TClassConstant && $offset_type->fq_classlike_name === 'static') {
-                    $this->contains_static = true;
-                    return self::STOP_TRAVERSAL;
-                }
-            }
+            $in_offset = $this->in_offset;
+            $this->in_offset = true;
+            $this->traverse($type->offset);
+            $this->in_offset = $in_offset;
+
+            return $this->contains_static ? self::STOP_TRAVERSAL : self::DONT_TRAVERSE_CHILDREN;
+        }
+
+        if ($this->in_offset && $type instanceof TClassConstant && $type->fq_classlike_name === 'static') {
+            $this->contains_static = true;
+            return self::STOP_TRAVERSAL;
         }
 
         // unlike that of a template parameter, their bound is not a child node

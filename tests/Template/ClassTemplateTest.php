@@ -4998,6 +4998,39 @@ final class ClassTemplateTest extends TestCase
                     }
                 ',
             ],
+            'importAliasInAPseudoMethodIsNotTheClassTemplateItResolvesTo' => [
+                'code' => '<?php
+                    namespace {
+                        /**
+                         * @psalm-purity-template P
+                         * @psalm-purity-template D
+                         */
+                        final class Worker {}
+                    }
+
+                    namespace App {
+                        use Worker as External;
+
+                        /**
+                         * @template Worker
+                         * @method work(): External[pure, io]
+                         */
+                        class Jobs {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        /** @param Jobs<int> $jobs */
+                        function f(Jobs $jobs): void {
+                            $x = $jobs->work();
+                            /** @psalm-check-type-exact $x = \Worker[pure, io] */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classTemplateShadowsImportAliasInDocblockMethodParam' => [
                 'code' => '<?php
                     namespace Vendor {

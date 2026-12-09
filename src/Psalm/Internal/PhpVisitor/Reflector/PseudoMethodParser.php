@@ -20,6 +20,7 @@ use Psalm\Internal\Type\ParseTree\GenericTree;
 use Psalm\Internal\Type\ParseTree\MethodParamTree;
 use Psalm\Internal\Type\ParseTree\MethodTree;
 use Psalm\Internal\Type\ParseTree\MethodWithReturnTypeTree;
+use Psalm\Internal\Type\ParseTree\Value;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -386,25 +387,44 @@ final class PseudoMethodParser
 
     /**
      * The templates to parse a type of the entry with: the purity templates, and the templates of the class the
-     * type reads at an offset (`T['a']`), for the offset to be one. Any other name stays what it was, as `T` of
-     * `class-string-map<T, T>` in another type declares a template of its own.
+     * type reads at an offset (`T['a']`) or names in such an offset (`T[K]`), for the offset to be one. Any other
+     * name stays what it was, as `T` of `class-string-map<T, T>` in another type declares a template of its own.
      *
      * @param array<string, array<string, Union>> $template_map
      * @param array<string, mixed> $param_template_map the templates of the class
      * @return array<string, array<string, Union>>
      */
-    private static function getTemplateMap(ParseTree $tree, array $template_map, array $param_template_map): array
-    {
-        if ($tree instanceof GenericTree && $tree->purity !== null) {
-            if ($tree->children === [] && isset($param_template_map[$tree->value])) {
+    private static function getTemplateMap(
+        ParseTree $tree,
+        array $template_map,
+        array $param_template_map,
+        bool $in_offset = false,
+    ): array {
+        $reads_offset = false;
+
+        // a name an import resolves to a template is not the template
+        if (($tree instanceof GenericTree || $tree instanceof Value)
+            && $tree->text === null
+            && isset($param_template_map[$tree->value])
+        ) {
+            $reads_offset = $tree instanceof GenericTree && $tree->purity !== null && $tree->children === [];
+
+            if ($reads_offset || $in_offset) {
                 $template_map[$tree->value] ??= ['' => Type::getMixed()];
             }
+        }
 
-            $template_map = self::getTemplateMap($tree->purity, $template_map, $param_template_map);
+        if ($tree instanceof GenericTree && $tree->purity !== null) {
+            $template_map = self::getTemplateMap(
+                $tree->purity,
+                $template_map,
+                $param_template_map,
+                $in_offset || $reads_offset,
+            );
         }
 
         foreach ($tree->children as $child_tree) {
-            $template_map = self::getTemplateMap($child_tree, $template_map, $param_template_map);
+            $template_map = self::getTemplateMap($child_tree, $template_map, $param_template_map, $in_offset);
         }
 
         return $template_map;

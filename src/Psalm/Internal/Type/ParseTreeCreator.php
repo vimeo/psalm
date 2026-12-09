@@ -1694,6 +1694,8 @@ final class ParseTreeCreator
             $new_leaf = new GenericTree($type_token[0], $new_parent);
             $new_leaf->offset_start = $type_token[1];
             $new_leaf->offset_end = $type_token[1] + strlen($type_token[0]);
+            $text = $type_token[2] ?? null;
+            $new_leaf->text = $text === $type_token[0] ? null : $text;
             $new_leaf->purity = new PurityTree($new_leaf);
 
             if ($this->current_leaf instanceof Root) {
