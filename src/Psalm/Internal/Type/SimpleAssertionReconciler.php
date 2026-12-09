@@ -7,6 +7,7 @@ namespace Psalm\Internal\Type;
 use AssertionError;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Codebase\ClassConstantByWildcardResolver;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
@@ -87,6 +88,7 @@ use Psalm\Type\MutableUnion;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_filter;
 use function array_is_list;
 use function array_keys;
@@ -573,6 +575,37 @@ final class SimpleAssertionReconciler extends Reconciler
             && $existing_var_type->hasInt()
         ) {
             return Type::getFloat();
+        }
+
+        // `is_float()` of a float always holds, as `is_int()` of an int
+        if ($assertion instanceof IsType
+            && $assertion_type
+            && $assertion_type::class === TFloat::class
+            && array_all(
+                $existing_var_type->getAtomicTypes(),
+                static fn(Atomic $type): bool => $type instanceof TFloat,
+            )
+        ) {
+            return self::finishReconciliation(
+                // the check makes a float of a docblock certain
+                new Union(array_map(
+                    static fn(Atomic $type): Atomic => $type::class === TFloat::class
+                        ? $type->setFromDocblock(false)
+                        : $type,
+                    array_values($existing_var_type->getAtomicTypes()),
+                )),
+                true,
+                true,
+                false,
+                $existing_var_type,
+                $existing_var_type->getId(),
+                $key,
+                $assertion,
+                $negated,
+                $code_location,
+                $suppressed_issues,
+                $failed_reconciliation,
+            );
         }
 
         if ($assertion_type instanceof TClassConstant) {
@@ -1073,6 +1106,20 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
+     * Whether the method, which exists, is also in the analysed PHP version: a native method a later version introduces
+     * makes a `method_exists()` check meaningful
+     */
+    private static function isMethodAvailable(Codebase $codebase, string $fq_class_name, string $method_name): bool
+    {
+        $since_php_version_id = MethodAnalyzer::getMethodSincePhpVersionId(
+            $codebase,
+            new MethodIdentifier($fq_class_name, strtolower($method_name)),
+        );
+
+        return $since_php_version_id === null || $since_php_version_id <= $codebase->analysis_php_version_id;
+    }
+
+    /**
      * @param   string[]  $suppressed_issues
      * @param Reconciler::RECONCILIATION_* $failed_reconciliation
      */
@@ -1131,6 +1178,8 @@ final class SimpleAssertionReconciler extends Reconciler
                     }
 
                     $type = $type->setIntersectionTypes($extra_types);
+                } elseif (!self::isMethodAvailable($codebase, $type->value, $method_name)) {
+                    $redundant = false;
                 }
                 $object_types[] = $type;
             } elseif ($type instanceof TObjectWithProperties) {
@@ -1253,12 +1302,14 @@ final class SimpleAssertionReconciler extends Reconciler
             } elseif ($type instanceof TTemplateParam) {
                 $bound = self::getTemplateBound($type);
 
-                // a bound a string can be of: `numeric` and `array-key` include numeric strings
+                // a bound a string can be of: `numeric` and `array-key` include numeric strings, `callable` callable
+                // strings
                 if ($bound->hasString()
                     || $bound->hasMixed()
                     || $bound->hasScalar()
                     || $bound->hasNumeric()
                     || $bound->hasArrayKey()
+                    || self::hasCallableAtomic($bound)
                 ) {
                     $type = $type->replaceAs(self::reconcileString(
                         $assertion,
@@ -1805,7 +1856,8 @@ final class SimpleAssertionReconciler extends Reconciler
             } elseif ($type instanceof TTemplateParam) {
                 $bound = self::getTemplateBound($type);
 
-                if ($bound->hasObjectType() || $bound->hasMixed()) {
+                // a callable can be an object (`Closure`, an invokable one)
+                if ($bound->hasObjectType() || $bound->hasMixed() || self::hasCallableAtomic($bound)) {
                     /**
                      * @psalm-suppress PossiblyInvalidArgument This looks wrong, psalm assumes that $assertion_type
                      *                                         can contain TNamedObject due to the reconciliation above
@@ -2359,7 +2411,12 @@ final class SimpleAssertionReconciler extends Reconciler
             } elseif ($type instanceof TTemplateParam) {
                 $bound = self::getTemplateBound($type);
 
-                if ($bound->hasArray() || $bound->hasIterable() || $bound->hasMixed()) {
+                // a callable can be an array (`[$object, 'method']`)
+                if ($bound->hasArray()
+                    || $bound->hasIterable()
+                    || self::hasCallableAtomic($bound)
+                    || $bound->hasMixed()
+                ) {
                     $type = $type->replaceAs(self::reconcileArray(
                         $assertion,
                         $type->as,
@@ -2572,11 +2629,12 @@ final class SimpleAssertionReconciler extends Reconciler
                     } else {
                         $array_types[] = Type::getListAtomic($type->type_params[1]);
                     }
-                }
-
-                if ($type->isEmptyArray()) {
+                } elseif ($type->isEmptyArray()) {
                     //we allow an empty array to pass as a list. We keep the type as empty array though (more precise)
                     $array_types[] = $type;
+                } elseif (!$type instanceof TNonEmptyArray && !$is_non_empty) {
+                    // an array whose keys can't be ints is a list only when it is empty
+                    $array_types[] = Type::getEmptyArrayAtomic();
                 }
 
                 $redundant = false;

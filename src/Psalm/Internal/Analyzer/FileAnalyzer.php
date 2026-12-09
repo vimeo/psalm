@@ -69,11 +69,6 @@ class FileAnalyzer extends SourceAnalyzer
     private array $suppressed_issues = [];
 
     /**
-     * @var array<string, array<string, string>>
-     */
-    private array $namespace_aliased_classes = [];
-
-    /**
      * @var array<string, array<lowercase-string, string>>
      */
     private array $namespace_aliased_classes_flipped = [];
@@ -247,7 +242,7 @@ class FileAnalyzer extends SourceAnalyzer
 
         // check any leftover interfaces not already evaluated
         foreach ($this->interface_analyzers_to_analyze as $interface_analyzer) {
-            $interface_analyzer->analyze();
+            $interface_analyzer->analyze($this->context);
         }
 
         // check any leftover classes not already evaluated
@@ -360,7 +355,6 @@ class FileAnalyzer extends SourceAnalyzer
                 $namespace_analyzer = new NamespaceAnalyzer($stmt, $this);
                 $namespace_analyzer->collectAnalyzableInformation($analyze_namespace_statements);
 
-                $this->namespace_aliased_classes[$namespace_name] = $namespace_analyzer->getAliases()->uses;
                 $this->namespace_aliased_classes_flipped[$namespace_name] =
                     $namespace_analyzer->getAliasedClassesFlipped();
                 $this->namespace_aliased_classes_flipped_replaceable[$namespace_name] =

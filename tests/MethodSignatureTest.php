@@ -2291,6 +2291,29 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.1',
             ],
+            'nativeMethodOfALaterPhpVersionImposesNoSignatureOnAnOverride' => [
+                'code' => '<?php
+                    /** @extends ReflectionClass<object> */
+                    final class Ref extends ReflectionClass {
+                        public function isEnum(): int {
+                            return 1;
+                        }
+
+                        private function isReadOnly(): bool {
+                            return false;
+                        }
+                    }
+
+                    /** @extends ReflectionClass<object> */
+                    final class Untyped extends ReflectionClass {
+                        public function isEnum() {
+                            return 5;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
             'consistentConstructor' => [
                 'code' => '<?php
                     /**
@@ -4009,15 +4032,13 @@ final class MethodSignatureTest extends TestCase
             ],
             'narrowerParamOfAStubbedNativeMethodMissingFromTheCallmap' => [
                 'code' => '<?php
-                    final class Property extends ReflectionProperty {
-                        /** @psalm-capabilities read-props */
-                        public function isReadable(int $scope, ?object $object = null): bool {
-                            return true;
-                        }
+                    final class Connection extends Pdo\Sqlite {
+                        /** @psalm-capabilities read-props|io */
+                        public function loadExtension(int $name): void {}
                     }',
                 'error_message' => 'MethodSignatureMismatch',
                 'error_levels' => [],
-                'php_version' => '8.5',
+                'php_version' => '8.4',
             ],
             'floatParamOverridingIntParam' => [
                 'code' => '<?php

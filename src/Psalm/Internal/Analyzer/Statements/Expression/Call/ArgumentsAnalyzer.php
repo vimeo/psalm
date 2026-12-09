@@ -36,6 +36,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateDefaults;
@@ -717,6 +718,101 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * A closure whose parameters declare no type, given for a generic callable, is generic itself: its parameters
+     * take the types of the callable's, with the callable's templates as its own, which hold rigid in its body, as
+     * those a closure declares with `@template` do. Its type then has the templates. A closure with a default value
+     * or a variadic parameter is typed by none, as what an omitted argument gives is not the callable's.
+     *
+     * A closure given here declares no templates (it has no docblock): those its storage has are those an analysis
+     * of the call gave it before, which another analysis gives again, e.g. for another receiver or class using a trait.
+     */
+    private static function typeClosureByGenericCallable(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $closure_storage,
+        string $owner,
+        Union $hint_type,
+        TemplateResult $template_result,
+    ): void {
+        $callable_types = $hint_type->getCallableTypes() ?: $hint_type->getClosureTypes();
+        $callable = count($callable_types) === 1 ? reset($callable_types) : null;
+
+        if ($closure_storage->template_types !== null) {
+            foreach ($closure_storage->params as $param_storage) {
+                $param_storage->type = $param_storage->signature_type;
+                $param_storage->type_inferred = false;
+            }
+
+            $closure_storage->template_types = null;
+            $closure_storage->template_defaults = [];
+        }
+
+        if ($callable === null || $callable->templates === null) {
+            return;
+        }
+
+        foreach ($closure_storage->params as $param_storage) {
+            if ($param_storage->signature_type !== null
+                || $param_storage->default_type !== null
+                || $param_storage->is_variadic
+            ) {
+                return;
+            }
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $callable = CallableTemplates::withInferredBounds($codebase, $callable, $template_result);
+        $names = CallableTemplates::getScopeNames($codebase, $statements_analyzer);
+
+        $aliases = $statements_analyzer->getAliases();
+
+        // nor may a template of a function-like have the name of a class
+        foreach ($callable->templates ?? [] as $template) {
+            if (CallableTemplates::isClassName($codebase, $template->name, $aliases)) {
+                $names[$template->name] = true;
+            }
+        }
+
+        // the body sees the templates of the scope, which the closure's must not hide
+        [$opened, $template_params, $defaults] = CallableTemplates::open(
+            $codebase,
+            CallableTemplates::renameAway($codebase, $callable, $names, $aliases),
+            $owner,
+        );
+
+        $param_types = [];
+
+        foreach (array_keys($closure_storage->params) as $offset) {
+            $type = CallableTemplates::getParamAt($opened->params ?? [], $offset)?->type;
+
+            if ($type !== null) {
+                $param_types[$offset] = $type;
+            }
+        }
+
+        // a closure without parameters to type is compared as written
+        if ($param_types === []) {
+            return;
+        }
+
+        foreach ($param_types as $offset => $type) {
+            $closure_storage->params[$offset]->type = $type;
+            $closure_storage->params[$offset]->type_inferred = true;
+        }
+
+        $template_types = [];
+
+        foreach ($template_params as $offset => $template_param) {
+            $template_types[$template_param->param_name] = [$owner => $template_param->as];
+
+            if ($defaults[$offset] !== null) {
+                $closure_storage->template_defaults[$template_param->param_name] = $defaults[$offset];
+            }
+        }
+
+        $closure_storage->template_types = $template_types;
+    }
+
+    /**
      * @param   array<int, PhpParser\Node\Arg>  $args
      */
     private static function handleClosureArg(
@@ -966,6 +1062,17 @@ final class ArgumentsAnalyzer
             return;
         }
 
+        // a closure with a docblock is typed by it
+        if ($arg->getDocComment() === null && $arg->value->getDocComment() === null) {
+            self::typeClosureByGenericCallable(
+                $statements_analyzer,
+                $closure_storage,
+                'fn-' . $closure_id,
+                $untyped_replaced_type,
+                $template_result,
+            );
+        }
+
         foreach ($closure_storage->params as $closure_param_offset => $param_storage) {
             $param_type_inferred = $param_storage->type_inferred;
 
@@ -984,8 +1091,10 @@ final class ArgumentsAnalyzer
                 $hint_type = $param_storage->signature_type !== null ? $typed_replaced_type : $untyped_replaced_type;
 
                 foreach ($hint_type->getAtomicTypes() as $replaced_type_part) {
-                    if ($replaced_type_part instanceof TCallable
-                        || $replaced_type_part instanceof TClosure
+                    // a generic callable takes any type its templates allow: it types no parameter of the closure
+                    if (($replaced_type_part instanceof TCallable
+                            || $replaced_type_part instanceof TClosure)
+                        && $replaced_type_part->templates === null
                     ) {
                         if (isset($replaced_type_part->params[$closure_param_offset]->type)) {
                             $replaced_param_type = $replaced_type_part->params[$closure_param_offset]->type;
@@ -1096,6 +1205,19 @@ final class ArgumentsAnalyzer
             }
 
             if ($newly_inferred_type) {
+                // a closure may also be called without the argument elsewhere: a parameter defaulting to null keeps it
+                if ($param_storage->default_type instanceof Union
+                    && $param_storage->default_type->isNull()
+                    && !$newly_inferred_type->isNullable()
+                    && !$newly_inferred_type->hasMixed()
+                ) {
+                    $newly_inferred_type = Type::combineUnionTypes(
+                        $newly_inferred_type,
+                        Type::getNull(),
+                        $codebase,
+                    );
+                }
+
                 $param_storage->type = $newly_inferred_type;
                 $param_storage->type_inferred = true;
             }
@@ -1653,6 +1775,19 @@ final class ArgumentsAnalyzer
                 $class_generic_params[$template_name][$class] = $lower_bound_type;
 
                 $template_bound = $function_storage->template_types[$template_name][$class] ?? null;
+
+                // a bound of a template of the function that names that template comes from an argument holding the
+                // caller's template (a recursive call) or a leaked one: the parameters read that name as its bound
+                if (str_starts_with($class, 'fn-')
+                    && self::boundNamesItsTemplate($lower_bound_type, $template_name, $class)
+                ) {
+                    $lower_bound_type = TemplateInferredTypeReplacer::replace(
+                        $lower_bound_type,
+                        new TemplateResult([], [$template_name => [$class => $template_bound ?? Type::getMixed()]]),
+                        $codebase,
+                    );
+                }
+
                 $bound_comparison = new TypeComparisonResult();
 
                 if ($template_bound === null
@@ -2349,6 +2484,21 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function boundNamesItsTemplate(Union $bound, string $template_name, string $defining_class): bool
+    {
+        $collector = new TemplateTypeCollector(true);
+        $collector->traverseArray($bound->getAtomicTypes());
+
+        return array_any(
+            $collector->getTemplateTypes(),
+            static fn(TTemplateParam $template_type): bool => $template_type->param_name === $template_name
+                && $template_type->defining_class === $defining_class,
+        );
+    }
+
+    /**
      * @param  array<int, FunctionLikeParameter> $function_params
      * @param  array<int, PhpParser\Node\Arg> $args
      * @return false|null
@@ -2763,6 +2913,28 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * The argument passed for the parameter at $position called $name: by its name, or by its position if it isn't
+     * named. Null if it isn't passed or an argument before it is unpacked
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-mutation-free
+     */
+    public static function getArgByPositionOrName(array $args, int $position, string $name): ?PhpParser\Node\Arg
+    {
+        foreach ($args as $i => $arg) {
+            if ($arg->unpack) {
+                return null;
+            }
+
+            if ($arg->name !== null ? $arg->name->name === $name : $i === $position) {
+                return $arg;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     private static function hasAnalyzedBody(
@@ -2931,28 +3103,10 @@ final class ArgumentsAnalyzer
         PhpParser\Node\Arg $arg,
         Context $context,
     ): ?bool {
-        // there are a bunch of things we want to evaluate even when we don't
-        // know what function/method is being called
-        if ($arg->value instanceof PhpParser\Node\Expr\Closure
-            || $arg->value instanceof PhpParser\Node\Expr\ConstFetch
-            || $arg->value instanceof PhpParser\Node\Expr\ClassConstFetch
-            || $arg->value instanceof PhpParser\Node\Expr\FuncCall
-            || $arg->value instanceof PhpParser\Node\Expr\MethodCall
-            || $arg->value instanceof PhpParser\Node\Expr\StaticCall
-            || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
-            || $arg->value instanceof PhpParser\Node\Expr\New_
-            || $arg->value instanceof PhpParser\Node\Expr\Cast
-            || $arg->value instanceof PhpParser\Node\Expr\Assign
-            || $arg->value instanceof PhpParser\Node\Expr\ArrayDimFetch
-            || $arg->value instanceof PhpParser\Node\Expr\PropertyFetch
-            || $arg->value instanceof PhpParser\Node\Expr\Array_
-            || $arg->value instanceof PhpParser\Node\Expr\BinaryOp
-            || $arg->value instanceof PhpParser\Node\Expr\Ternary
-            || $arg->value instanceof PhpParser\Node\Scalar\InterpolatedString
-            || $arg->value instanceof PhpParser\Node\Expr\PostInc
-            || $arg->value instanceof PhpParser\Node\Expr\PostDec
-            || $arg->value instanceof PhpParser\Node\Expr\PreInc
-            || $arg->value instanceof PhpParser\Node\Expr\PreDec
+        // the function or method being called is unknown: a variable or a static property may be passed by reference
+        // and is handled below, any other expression is evaluated
+        if (!$arg->value instanceof PhpParser\Node\Expr\Variable
+            && !$arg->value instanceof PhpParser\Node\Expr\StaticPropertyFetch
         ) {
             $was_inside_call = $context->inside_call;
             $context->inside_call = true;
@@ -3106,11 +3260,6 @@ final class ArgumentsAnalyzer
             $statements_analyzer,
         );
 
-        $builtin_array_functions = [
-            'ksort', 'asort', 'krsort', 'arsort', 'natcasesort', 'natsort',
-            'reset', 'end', 'next', 'prev', 'array_pop', 'array_shift', 'extract',
-        ];
-
         if ($arg->value instanceof PhpParser\Node\Expr\PropertyFetch
             && $arg->value->name instanceof PhpParser\Node\Identifier) {
             $prop_name = $arg->value->name->name;
@@ -3161,6 +3310,11 @@ final class ArgumentsAnalyzer
             && VariableFetchAnalyzer::isReadAsSetSuperGlobal($var_id);
 
         try {
+            $builtin_array_functions = [
+                'ksort', 'asort', 'krsort', 'arsort', 'natcasesort', 'natsort',
+                'reset', 'end', 'next', 'prev', 'array_pop', 'array_shift', 'extract',
+            ];
+
             // passing a variable by reference defines it, as null when it was not set (a superglobal is read as set)
             if ($var_id !== null
                 && !$read_as_set_superglobal

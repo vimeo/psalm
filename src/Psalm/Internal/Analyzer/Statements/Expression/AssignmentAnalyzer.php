@@ -52,6 +52,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\AtomicParts;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
@@ -159,6 +160,31 @@ final class AssignmentAnalyzer
     public const CHANGED_BY_LOOP_ATTRIBUTE = 'changedByLoop';
 
     /**
+     * What a variable doesn't keep of the property its value was read from
+     */
+    private const NOT_FROM_A_PROPERTY = [
+        'from_property' => false,
+        'from_static_property' => false,
+        'ignore_isset' => false,
+    ];
+
+    /**
+     * Whether we don't know where the data assigned to a target goes: it isn't a variable, an item of one or a
+     * superglobal
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isGeneralUseTarget(PhpParser\Node\Expr $assign_var): bool
+    {
+        while ($assign_var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $assign_var = $assign_var->var;
+        }
+
+        return !$assign_var instanceof PhpParser\Node\Expr\Variable
+            || (is_string($assign_var->name) && VariableFetchAnalyzer::isSuperGlobal('$' . $assign_var->name));
+    }
+
+    /**
      * The type of a variable a closure calls itself through (`$f = function () use (&$f) { $f(); }`): its own signature
      */
     private static function getRecursiveClosureType(
@@ -196,7 +222,11 @@ final class AssignmentAnalyzer
             $storage->params,
         );
 
-        return new Union([new TClosure($params, $storage->return_type, $storage->capabilities)]);
+        return new Union([CallableTemplates::bind(
+            $codebase,
+            new TClosure($params, $storage->return_type, $storage->capabilities),
+            $storage,
+        )]);
     }
 
     /**
@@ -450,15 +480,34 @@ final class AssignmentAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         $base_assign_value = $assign_value;
+        $value_goes_to_general_use = self::isGeneralUseTarget($assign_var);
 
         while ($base_assign_value instanceof PhpParser\Node\Expr\Assign) {
+            $value_goes_to_general_use = $value_goes_to_general_use
+                || self::isGeneralUseTarget($base_assign_value->var);
             $base_assign_value = $base_assign_value->expr;
         }
 
+        $evaluated_base_value = [];
+
         if ($base_assign_value !== null && $base_assign_value !== $assign_value) {
+            $was_inside_general_use = $context->inside_general_use;
+
+            // the value reaches every target of the chain, and one we don't know the data flow of is a dead-end usage
+            if ($value_goes_to_general_use) {
+                $context->inside_general_use = true;
+            }
+
             ExpressionAnalyzer::analyze($statements_analyzer, $base_assign_value, $context);
 
-            $assign_value_type = $statements_analyzer->node_data->getType($base_assign_value) ?? $assign_value_type;
+            $context->inside_general_use = $was_inside_general_use;
+
+            $assign_value_type = $statements_analyzer->node_data->getType($base_assign_value)
+                ?->setProperties(self::NOT_FROM_A_PROPERTY) ?? $assign_value_type;
+
+            // PHP evaluates it once: the assignments it is nested in don't analyse it again
+            $evaluated_base_value = [$base_assign_value];
+            $statements_analyzer->node_data->markEvaluated($evaluated_base_value);
         }
 
         $removed_taints = 0;
@@ -613,7 +662,11 @@ final class AssignmentAnalyzer
                 ? $was_in_assignment
                 : $context->inside_assignment;
 
-            $analyzed_value = ExpressionAnalyzer::analyze($statements_analyzer, $assign_value, $context);
+            try {
+                $analyzed_value = ExpressionAnalyzer::analyze($statements_analyzer, $assign_value, $context);
+            } finally {
+                $statements_analyzer->node_data->unmarkEvaluated($evaluated_base_value);
+            }
 
             $context->inside_assignment = true;
 
@@ -701,11 +754,7 @@ final class AssignmentAnalyzer
             }
 
             if ($assign_value_type) {
-                $assign_value_type = $assign_value_type->setProperties([
-                    'from_property' => false,
-                    'from_static_property' => false,
-                    'ignore_isset' => false,
-                ]);
+                $assign_value_type = $assign_value_type->setProperties(self::NOT_FROM_A_PROPERTY);
             } else {
                 $assign_value_type = Type::getMixed();
             }
@@ -751,8 +800,14 @@ final class AssignmentAnalyzer
             }
         }
 
-        if ($extended_var_id !== null) {
-            // the keys taken from a list are no keys of what is assigned to it
+        if ($extended_var_id !== null
+            && ($assign_value === null || ExpressionIdentifier::getExtendedVarId(
+                $assign_value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            ) !== $extended_var_id)
+        ) {
+            // the keys taken from a list are no keys of what is assigned to it, unless that is the list itself
             $context->releaseKeysBoundToList($extended_var_id);
         }
 
@@ -2611,9 +2666,9 @@ final class AssignmentAnalyzer
             if (!$context->hasVariable($var_id)) {
                 $context->vars_possibly_in_scope[$var_id] = true;
 
-                $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-
                 if (!$statements_analyzer->hasVariable($var_id)) {
+                    $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+
                     if ($constrain_type
                         && $prevent_null
                         && !$by_ref_type->isMixed()
@@ -3417,18 +3472,16 @@ final class AssignmentAnalyzer
             return;
         }
 
-        $location = new CodeLocation($statements_analyzer, $var);
-
         if (!$statements_analyzer->hasVariable($list_var_id)) {
             $statements_analyzer->registerVariable(
                 $list_var_id,
-                $location,
+                new CodeLocation($statements_analyzer, $var),
                 $context->branch_point,
             );
-        } else {
+        } elseif ($statements_analyzer->tracksVariableAssignments()) {
             $statements_analyzer->registerVariableAssignment(
                 $list_var_id,
-                $location,
+                new CodeLocation($statements_analyzer, $var),
             );
         }
     }
@@ -3916,18 +3969,16 @@ final class AssignmentAnalyzer
                     );
                 }
 
-                $location = new CodeLocation($statements_analyzer, $assign_var);
-
                 if (!$statements_analyzer->hasVariable($var_id)) {
                     $statements_analyzer->registerVariable(
                         $var_id,
-                        $location,
+                        new CodeLocation($statements_analyzer, $assign_var),
                         $context->branch_point,
                     );
-                } elseif (!$context->inside_isset) {
+                } elseif (!$context->inside_isset && $statements_analyzer->tracksVariableAssignments()) {
                     $statements_analyzer->registerVariableAssignment(
                         $var_id,
-                        $location,
+                        new CodeLocation($statements_analyzer, $assign_var),
                     );
                 }
 
@@ -4158,7 +4209,7 @@ final class AssignmentAnalyzer
         $known_clauses = [];
 
         foreach ($clauses as $clause) {
-            $clause = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id);
+            $clause = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id, []);
 
             if (!$clause->wedge) {
                 $known_clauses[] = $clause;

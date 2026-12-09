@@ -213,7 +213,7 @@ final class ArrayTypeComparator
     /**
      * @psalm-pure
      */
-    private static function containsDisjointShapes(Union $type): bool
+    public static function containsDisjointShapes(Union $type): bool
     {
         $visitor = new ContainsDisjointShapesVisitor();
         $visitor->traverseArray($type->getAtomicTypes());
