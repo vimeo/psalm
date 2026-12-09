@@ -2229,6 +2229,10 @@ final class Context
      */
     public function forgetFunctionCallsDependingOn(string $var_id): void
     {
+        if (!$this->hasFunctionCallResults()) {
+            return;
+        }
+
         $written_var_ids = [
             $var_id,
             ...$this->getVarsBoundTo($var_id),
@@ -2243,6 +2247,31 @@ final class Context
                     && ExpressionIdentifier::dependsOnVar($id, $root_var_id),
             );
         }
+    }
+
+    /**
+     * Whether a call is remembered at all: most scopes have none, which spares looking for the ones to forget at
+     * every write
+     *
+     * @psalm-capabilities read-props
+     */
+    private function hasFunctionCallResults(): bool
+    {
+        foreach ($this->vars_in_scope as $var_id => $_) {
+            if (str_contains($var_id, '(') && ExpressionIdentifier::isFunctionCallId($var_id)) {
+                return true;
+            }
+        }
+
+        foreach ($this->clauses as $clause) {
+            foreach ($clause->possibilities as $key => $_) {
+                if (str_contains($key, '(') && ExpressionIdentifier::isFunctionCallId($key)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
