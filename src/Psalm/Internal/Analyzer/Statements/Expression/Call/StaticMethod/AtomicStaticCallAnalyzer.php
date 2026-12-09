@@ -1347,7 +1347,6 @@ final class AtomicStaticCallAnalyzer
         bool $ignore_nullable_issues,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
-        $config = $codebase->config;
 
         if ($lhs_type_part instanceof TMixed
             || $lhs_type_part instanceof TTemplateParam
@@ -1373,7 +1372,7 @@ final class AtomicStaticCallAnalyzer
         }
 
         if ($lhs_type_part instanceof TString) {
-            if ($config->allow_string_standin_for_class
+            if ($codebase->config->allow_string_standin_for_class
                 && !$lhs_type_part instanceof TNumericString
             ) {
                 return;
@@ -1576,10 +1575,15 @@ final class AtomicStaticCallAnalyzer
             $statements_analyzer->node_data->setIfFalseAssertions($stmt, $if_false_assertions);
         }
 
-        if ($fake_method_call_type) {
-            $statements_analyzer->node_data->setType($stmt, $fake_method_call_type);
-        } elseif ($always_set_node_type) {
-            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+        // the call on another class of a union of class-strings (`class-string<A>|class-string<B>`) has typed the
+        // call already: this class's call is one more of the types it may have
+        $forwarded_type = $fake_method_call_type ?? ($always_set_node_type ? Type::getMixed() : null);
+
+        if ($forwarded_type) {
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                Type::combineUnionTypes($statements_analyzer->node_data->getType($stmt), $forwarded_type),
+            );
         }
 
         return true;

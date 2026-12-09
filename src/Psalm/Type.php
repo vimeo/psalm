@@ -893,7 +893,6 @@ abstract class Type
 
         if ($held === null
             || $held::class !== $literal::class
-            || $held->getId() !== $literal->getId()
             || $held->from_docblock !== $literal->from_docblock
             || count($types) >= $literal_limit
         ) {

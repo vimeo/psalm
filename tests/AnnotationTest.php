@@ -773,6 +773,33 @@ final class AnnotationTest extends TestCase
                         echo gettype($a), gettype($b), gettype($c);
                     }',
             ],
+            'invariantTypeArgumentInNamespace' => [
+                'code' => '<?php
+                    namespace N;
+
+                    /** @template T */
+                    final class Box {}
+
+                    /** @param Box<invariant int> $a */
+                    function f(Box $a): void {
+                        /** @psalm-check-type-exact $a = Box<int> */
+                        echo get_class($a);
+                    }',
+            ],
+            'largestIntConstantsAsIntRangeBoundsInNamespace' => [
+                'code' => '<?php
+                    namespace N;
+
+                    /**
+                     * @param int<\\PHP_INT_MIN, 5> $a
+                     * @param int<5, PHP_INT_MAX> $b
+                     */
+                    function f(int $a, int $b): void {
+                        /** @psalm-check-type-exact $a = int<min, 5> */
+                        /** @psalm-check-type-exact $b = int<5, max> */
+                        echo $a, $b;
+                    }',
+            ],
             'uppercaseStringKeywordTypesInNamespace' => [
                 'code' => '<?php
                     namespace N;
@@ -874,6 +901,51 @@ final class AnnotationTest extends TestCase
 
                     takesFlags(E_ALL);
                 ',
+            ],
+            'numberLiteralsInDocblocks' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /**
+                     * @param +1 $plus
+                     * @param 017 $octal
+                     * @param 0x1F $hex
+                     * @param -0x1F $negativeHex
+                     * @param 0b101 $binary
+                     * @param 0o17 $explicitOctal
+                     * @param 1e3 $exponent
+                     * @param 1_000.5 $separators
+                     * @param .5 $noInteger
+                     * @param 1. $noFraction
+                     * @param int<0x10, 0xFF> $range
+                     */
+                    function numberLiterals(
+                        int $plus,
+                        int $octal,
+                        int $hex,
+                        int $negativeHex,
+                        int $binary,
+                        int $explicitOctal,
+                        float $exponent,
+                        float $separators,
+                        float $noInteger,
+                        float $noFraction,
+                        int $range,
+                    ): void {
+                        /** @psalm-check-type-exact $plus = 1 */
+                        /** @psalm-check-type-exact $octal = 15 */
+                        /** @psalm-check-type-exact $hex = 31 */
+                        /** @psalm-check-type-exact $negativeHex = -31 */
+                        /** @psalm-check-type-exact $binary = 5 */
+                        /** @psalm-check-type-exact $explicitOctal = 15 */
+                        /** @psalm-check-type-exact $exponent = 1000.0 */
+                        /** @psalm-check-type-exact $separators = 1000.5 */
+                        /** @psalm-check-type-exact $noInteger = 0.5 */
+                        /** @psalm-check-type-exact $noFraction = 1.0 */
+                        /** @psalm-check-type-exact $range = int<16, 255> */
+                        echo $plus, $octal, $hex, $negativeHex, $binary, $explicitOctal, $exponent, $separators,
+                            $noInteger, $noFraction, $range;
+                    }',
             ],
             'intMaskOfAConstantOfTheNamespaceTakesPrecedenceOverTheGlobalOne' => [
                 'code' => '<?php
@@ -2185,6 +2257,52 @@ final class AnnotationTest extends TestCase
                         $a->bar();
                     }',
             ],
+            'nestedIntersections' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+                    interface D {}
+
+                    /** @return (A&B)&C */
+                    function left(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return (A&B)&(C&D) */
+                    function both(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return ((A&B)&C)&D */
+                    function deep(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return (A&B)&C|D */
+                    function withUnion(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return list<(A&B)&C> */
+                    function inGeneric(): array {
+                        return [];
+                    }
+
+                    $a = left();
+                    $b = both();
+                    $c = deep();
+                    $d = withUnion();
+                    $e = inGeneric();',
+                'assertions' => [
+                    '$a===' => 'A&B&C',
+                    '$b===' => 'A&B&C&D',
+                    '$c===' => 'A&B&C&D',
+                    '$d===' => 'A&B&C|D',
+                    '$e===' => 'list<A&B&C>',
+                ],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
             'allowClosingComma' => [
                 'code' => '<?php
                     /**
@@ -2738,6 +2856,85 @@ final class AnnotationTest extends TestCase
                     '$_a' => 'A|null',
                 ],
             ],
+            'spacesInsideATypeKeepItWhole' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class G {}
+
+                    interface R {
+                        /** @return G <int> */
+                        public function r1();
+
+                        /** @return int [] | null */
+                        public function r2();
+                    }
+
+                    /**
+                     * @param int [] $list the list
+                     * @return int[]
+                     */
+                    function f($list) { return $list; }
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r1 = $r->r1();
+                    $_r2 = $r->r2();
+                    $_f = f([1]);',
+                'assertions' => [
+                    '$_r1' => 'G<int>',
+                    '$_r2' => 'array<array-key, int>|null',
+                    '$_f' => 'array<array-key, int>',
+                ],
+            ],
+            'descriptionsStartingLikeTypeSyntaxStayDescriptions' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    interface R {
+                        /** @return string <code>$value</code> */
+                        public function r1();
+
+                        /** @return string <https://example.org> */
+                        public function r2();
+
+                        /** @return int [Optional] */
+                        public function r3();
+
+                        /** @return int [optional] the count */
+                        public function r4();
+
+                        /** @return Foo <int> the foo */
+                        public function r5();
+
+                        /** @return string  ::1 on IPv6 loopback */
+                        public function r6();
+                    }
+
+                    /** @var string <code>$value</code> as text */
+                    $_v = json_decode(\'1\');
+
+                    /** @var callable (PHP 8 only): converts the response to a string */
+                    $_c = json_decode(\'1\');
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r1 = $r->r1();
+                    $_r2 = $r->r2();
+                    $_r3 = $r->r3();
+                    $_r4 = $r->r4();
+                    $_r5 = $r->r5();
+                    $_r6 = $r->r6();',
+                'assertions' => [
+                    '$_v' => 'string',
+                    '$_c' => 'callable[impure]',
+                    '$_r1' => 'string',
+                    '$_r2' => 'string',
+                    '$_r3' => 'int',
+                    '$_r4' => 'int',
+                    '$_r5' => 'Foo',
+                    '$_r6' => 'string',
+                ],
+            ],
             'thisUnionWithSpacesAroundPipe' => [
                 'code' => '<?php
                     class T {
@@ -2826,6 +3023,24 @@ final class AnnotationTest extends TestCase
                     '$_r' => 'A|null',
                     '$_p' => 'A|null',
                     '$_f' => 'A|null',
+                ],
+            ],
+            'unquotedDollarShapeKeyIsAStringKey' => [
+                'code' => '<?php
+                    /** @return array<array{image: array{$type: string}}> */
+                    function f() { return [["image" => ["\$type" => "x"]]]; }
+
+                    /**
+                     * @param int $a
+                     * @return array{$a: int}
+                     */
+                    function g($a) { return ["\$a" => $a]; }
+
+                    $_f = f();
+                    $_g = g(1);',
+                'assertions' => [
+                    '$_f===' => 'array<array-key, array{image: array{\'$type\': string}}>',
+                    '$_g===' => 'array{\'$a\': int}',
                 ],
             ],
             'phpstanParamWithStarProjectionNextToPsalmParam' => [
@@ -3288,6 +3503,22 @@ final class AnnotationTest extends TestCase
                         echo $flags;
                     }',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'doubledSeparatorInANumberLiteral' => [
+                'code' => '<?php
+                    /** @return 1__000 */
+                    function returnsNumber(): int {
+                        return 1000;
+                    }',
+                'error_message' => "Invalid type '1__000' in docblock for returnsNumber",
+            ],
+            'hexadecimalLiteralOutOfTheIntRange' => [
+                'code' => '<?php
+                    /** @return 0x8000000000000000 */
+                    function returnsNumber(): float {
+                        return 1.0;
+                    }',
+                'error_message' => "Invalid type '0x8000000000000000' in docblock for returnsNumber",
             ],
             'unrecognisedPsalmAnnotationOnTraitUse' => [
                 'code' => '<?php
@@ -3998,6 +4229,18 @@ final class AnnotationTest extends TestCase
                      * @psalm-type Foo = array{a:}
                      */',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'docblockUnionWithoutRightSide' => [
+                'code' => '<?php
+                    /** @return int| */
+                    function f() {}',
+                'error_message' => 'Missing type after | in docblock for f',
+            ],
+            'docblockTrailingNamespaceSeparator' => [
+                'code' => '<?php
+                    /** @return Foo\\ */
+                    function f() {}',
+                'error_message' => 'Invalid type \'Foo\\\' in docblock for f',
             ],
             'mismatchingDocblockParamName' => [
                 'code' => '<?php

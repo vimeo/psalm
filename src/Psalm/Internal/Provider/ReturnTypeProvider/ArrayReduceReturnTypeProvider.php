@@ -106,11 +106,11 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
             }
         }
 
-        $initial_type = $reduce_return_type;
-
         $closure_types = $function_call_arg_type->getClosureTypes() ?: $function_call_arg_type->getCallableTypes();
 
         if ($closure_types) {
+            $initial_type = $reduce_return_type;
+
             $closure_atomic_type = CallableTemplates::atBounds($codebase, reset($closure_types));
 
             $closure_return_type = $closure_atomic_type->return_type ?: Type::getMixed();

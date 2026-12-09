@@ -30,8 +30,6 @@ trait ConsoleIssueFormatter
      */
     private function formatIssue(IssueData $issue_data, string $level_label = ''): string
     {
-        $is_error = $issue_data->severity === Config::REPORT_ERROR;
-
         $issue_reference = $issue_data->link && !$this->agent_output ? ' (see ' . $issue_data->link . ')' : '';
 
         $issue_string = $this->formatIssueHeader(
@@ -50,6 +48,7 @@ trait ConsoleIssueFormatter
             } else {
                 $selection_start = $issue_data->from - $issue_data->snippet_from;
                 $selection_length = $issue_data->to - $issue_data->from;
+                $is_error = $issue_data->severity === Config::REPORT_ERROR;
 
                 $issue_string .= $this->escapeControlCharacters(substr($snippet, 0, $selection_start))
                     . ($is_error ? "\e[97;41m" : "\e[30;47m")

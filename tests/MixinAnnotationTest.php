@@ -31,6 +31,46 @@ final class MixinAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticCallOnAUnionOfClassStringsHasTheTypesOfEachMixin' => [
+                'code' => '<?php
+                    final class IntMixin {
+                        public function read(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class StringMixin {
+                        public function read(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @mixin IntMixin */
+                    final class A {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return (new IntMixin())->read();
+                        }
+                    }
+
+                    /** @mixin StringMixin */
+                    final class B {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return (new StringMixin())->read();
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function read(string $class): int|string {
+                        return $class::read();
+                    }
+
+                    $r = read(A::class);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'inaccessiblePropertyOfAClassWithGetterIsReadFromItsMixin' => [
                 'code' => '<?php
                     /** @mixin Extras */
@@ -3595,6 +3635,44 @@ final class MixinAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'staticCallOnAUnionOfClassStringsIsNotOnlyTheLastMixin' => [
+                'code' => '<?php
+                    final class IntMixin {
+                        public function read(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class StringMixin {
+                        public function read(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @mixin IntMixin */
+                    final class A {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return (new IntMixin())->read();
+                        }
+                    }
+
+                    /** @mixin StringMixin */
+                    final class B {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return (new StringMixin())->read();
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function read(string $class): string {
+                        return $class::read();
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'inaccessiblePropertyOfAClassWithGetterAndNoMixinIsStillReported' => [
                 'code' => '<?php
                     final class Host {
