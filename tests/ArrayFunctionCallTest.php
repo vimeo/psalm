@@ -2072,6 +2072,21 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $replaced = non-empty-array<0|1|2|3|4|5|6|7|10|11|12|13|14|15|16|17, "a"|"b"|"c"|"d"|"e"|"f"|"g"|"h"|1|2|3|4|5|6|7|8> */
                     }',
             ],
+            'arrayMergeAddingNoKeyToABigShapeKeepsTheShape' => [
+                'code' => '<?php
+                    $s = array_merge(["SERVER_SOFTWARE" => ""], $_SERVER);
+                    if (isset($s["SCRIPT_NAME"])) {
+                        echo str_contains($s["SCRIPT_NAME"], "php.cgi") ? "y" : "n";
+                    }
+                    $script = $s["SCRIPT_NAME"] ?? "";
+                    $software = $s["SERVER_SOFTWARE"];',
+                'assertions' => [
+                    '$script===' => 'string',
+                    '$software===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayReplaceRecursiveGenericArrays' => [
                 'code' => '<?php
                     /**

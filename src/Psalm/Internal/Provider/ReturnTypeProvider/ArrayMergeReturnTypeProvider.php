@@ -387,10 +387,12 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
         $generic_property_count = count($generic_properties);
 
+        // a merge that adds no key to its biggest shape keeps that shape whatever its size
         if ($generic_properties
-            && $generic_property_count < 64
-            && ($generic_property_count < $max_keyed_array_size * 2
-                || $generic_property_count < 16)
+            && ($generic_property_count <= $max_keyed_array_size
+                || ($generic_property_count < 64
+                    && ($generic_property_count < $max_keyed_array_size * 2
+                        || $generic_property_count < 16)))
         ) {
             $objectlike = TKeyedArray::make(
                 $generic_properties,
