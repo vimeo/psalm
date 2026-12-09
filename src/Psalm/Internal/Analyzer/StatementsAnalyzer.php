@@ -1536,6 +1536,25 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The offsets of the assignments whose value each mixed variable assigned in the function may hold
+     *
+     * @return array<string, list<int>>
+     * @psalm-mutation-free
+     */
+    public static function getMixedAssignmentOffsets(Context $context): array
+    {
+        $offsets = [];
+
+        foreach ($context->assigned_var_ids as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->hasMixed()) {
+                $offsets[$var_id] = self::getAssignmentOffsets($context, $var_id);
+            }
+        }
+
+        return $offsets;
+    }
+
+    /**
      * The mixed variable is typed from here on: the assignments whose value it holds are not reported. One made before
      * the statements being analysed may reach the code after them another way: it is only not reported if it does not
      * leave the variable mixed after the statement around them

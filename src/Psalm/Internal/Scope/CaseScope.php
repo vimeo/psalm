@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Psalm\Internal\Scope;
 
 use Psalm\Context;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Type\Union;
 
 use function array_intersect_key;
+use function array_merge_recursive;
 use function max;
 
 /**
@@ -40,6 +42,13 @@ final class CaseScope
     public array $vars_possibly_in_scope_at_breaks = [];
 
     /**
+     * The assignments leaving a variable mixed at a `break` out of the switch in the case
+     *
+     * @var array<string, list<int>>
+     */
+    public array $mixed_assignment_offsets_at_breaks = [];
+
+    /**
      * The latest stamps (see Context::$parent_remove_vars) of the variables changed before a `break` out of the switch
      *
      * @var array<string, int>
@@ -62,6 +71,10 @@ final class CaseScope
     public function addBreak(Context $context): void
     {
         $this->vars_possibly_in_scope_at_breaks += $context->vars_possibly_in_scope;
+        $this->mixed_assignment_offsets_at_breaks = array_merge_recursive(
+            $this->mixed_assignment_offsets_at_breaks,
+            StatementsAnalyzer::getMixedAssignmentOffsets($context),
+        );
 
         foreach ($context->parent_remove_vars as $var_id => $stamp) {
             $this->parent_remove_vars_at_breaks[$var_id] = max(

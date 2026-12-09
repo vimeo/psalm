@@ -489,7 +489,10 @@ final class SwitchCaseAnalyzer
         }
 
         if ($case_scope->null_array_offsets_read_at_breaks !== null) {
-            $switch_scope->addWayOut($case_scope->null_array_offsets_read_at_breaks);
+            $switch_scope->addWayOut(
+                $case_scope->null_array_offsets_read_at_breaks,
+                $case_scope->mixed_assignment_offsets_at_breaks,
+            );
         }
 
         self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
@@ -1252,7 +1255,10 @@ final class SwitchCaseAnalyzer
                 ];
             }
         } else {
-            $switch_scope->addWayOut($case_context->null_array_offsets_read);
+            $switch_scope->addWayOut(
+                $case_context->null_array_offsets_read,
+                StatementsAnalyzer::getMixedAssignmentOffsets($case_context),
+            );
 
             $case_redefined_vars = $case_context->getRedefinedVars($original_context->vars_in_scope);
 
