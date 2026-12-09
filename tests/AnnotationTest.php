@@ -2901,6 +2901,24 @@ final class AnnotationTest extends TestCase
                     '$_f' => 'A|null',
                 ],
             ],
+            'unquotedDollarShapeKeyIsAStringKey' => [
+                'code' => '<?php
+                    /** @return array<array{image: array{$type: string}}> */
+                    function f() { return [["image" => ["\$type" => "x"]]]; }
+
+                    /**
+                     * @param int $a
+                     * @return array{$a: int}
+                     */
+                    function g($a) { return ["\$a" => $a]; }
+
+                    $_f = f();
+                    $_g = g(1);',
+                'assertions' => [
+                    '$_f===' => 'array<array-key, array{image: array{\'$type\': string}}>',
+                    '$_g===' => 'array{\'$a\': int}',
+                ],
+            ],
             'phpstanParamWithStarProjectionNextToPsalmParam' => [
                 'code' => '<?php
                     /**
@@ -4083,15 +4101,6 @@ final class AnnotationTest extends TestCase
                     /** @return Foo\\ */
                     function f() {}',
                 'error_message' => 'Invalid type \'Foo\\\' in docblock for f',
-            ],
-            'docblockParamNameAsAShapeKey' => [
-                'code' => '<?php
-                    /**
-                     * @param mixed $a
-                     * @return array{$a: int}
-                     */
-                    function f($a) {}',
-                'error_message' => 'Invalid array shape key $a, quote a key that is not a name in docblock for f',
             ],
             'mismatchingDocblockParamName' => [
                 'code' => '<?php
