@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\Test;
+use Psalm\Context;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -14,6 +17,19 @@ final class DocblockInheritanceTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    #[Test]
+    public function aMethodOfAReflectedNativeClassInCallMapKeepsItsNativeParameterTypes(): void
+    {
+        $this->addFile('somefile.php', '<?php (new Phar("/tmp/a.phar"))->offsetExists("a");');
+        $this->analyzeFile('somefile.php', new Context());
+
+        $storage = $this->project_analyzer->getCodebase()->methods->getStorage(
+            new MethodIdentifier('Phar', 'offsetexists'),
+        );
+
+        self::assertSame('string', $storage->params[0]->type?->getId());
+    }
 
     /**
      * @psalm-pure
@@ -295,6 +311,16 @@ final class DocblockInheritanceTest extends TestCase
                         }
                     }
 
+                    final class NoParam implements P {
+                        /**
+                         * @template T
+                         */
+                        #[Override]
+                        public function first($value, array $list) {
+                            return $value;
+                        }
+                    }
+
                     final class OtherParam implements P {
                         /** @param list<mixed> $list */
                         #[Override]
@@ -305,10 +331,12 @@ final class DocblockInheritanceTest extends TestCase
 
                     $all = (new AllParams())->first("a", [1]);
                     $one = (new OneParam())->first("a", [1]);
+                    $none = (new NoParam())->first("a", [1]);
                     $other = (new OtherParam())->first("a", [1]);',
                 'assertions' => [
                     '$all===' => "'a'|1",
                     '$one===' => "'a'|1",
+                    '$none===' => "'a'|1",
                     '$other===' => "'a'",
                 ],
                 'ignored_issues' => [],
@@ -1054,6 +1082,109 @@ final class DocblockInheritanceTest extends TestCase
 
                     (new X())->boo([1, 2]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'aParameterInheritsTheTypeASharedAncestorInheritsWhateverTheOrderOfTheClasses' => [
+                'code' => '<?php
+                    final class C implements L, R {
+                        #[Override]
+                        public function m(int $x): void {}
+                    }
+
+                    interface L extends B {
+                        #[Override]
+                        public function m(int $x): void;
+                    }
+
+                    interface R extends B {
+                        #[Override]
+                        public function m(int $x): void;
+                    }
+
+                    interface B extends A {
+                        /**
+                         * @template T of int<1, 5>
+                         * @return void
+                         */
+                        #[Override]
+                        public function m(int $x): void;
+                    }
+
+                    interface A {
+                        /**
+                         * @template T of int
+                         * @param T $x
+                         */
+                        public function m(int $x): void;
+                    }
+
+                    (new C())->m(0);',
+                'error_message' => 'Argument 1 of C::m expects int<1, 5>, but 0 provided',
+                'error_levels' => ['MoreSpecificImplementedParamType'],
+                'php_version' => '8.3',
+            ],
+            'aParameterOfAStubbedMethodInCallMapInheritsTheTypeOfTheInterfaceItImplements' => [
+                'code' => '<?php
+                    function f(DOMDocument $document): void {
+                        $document->append(new stdClass());
+                    }',
+                'error_message' => 'Argument 1 of DOMDocument::append expects DOMNode|string',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'aReturnTypeIsInheritedThroughTheTemplateOfAnOverrideWhoseDocblockOnlyDocumentsOtherParameters' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    interface P {
+                        /**
+                         * @template T of object
+                         * @return T
+                         */
+                        public function make();
+                    }
+
+                    final class Q implements P {
+                        /**
+                         * @template T of object
+                         * @param int $n
+                         */
+                        #[Override]
+                        public function make(int $n = 0) {
+                            return new Foo();
+                        }
+                    }',
+                'error_message' => "The inferred type 'Foo' does not match the declared return type 'T:fn-q::make as object' for Q::make",
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'aParameterInheritsTheTypeItsDocumentingMethodInheritsWhateverTheOrderOfTheClasses' => [
+                'code' => '<?php
+                    final class C extends B {
+                        #[Override]
+                        public function m(int $x): void {}
+                    }
+
+                    class B extends A {
+                        /**
+                         * @template T of int<1, 5>
+                         * @return void
+                         */
+                        #[Override]
+                        public function m(int $x): void {}
+                    }
+
+                    abstract class A {
+                        /**
+                         * @template T of int
+                         * @param T $x
+                         */
+                        public function m(int $x): void {}
+                    }
+
+                    (new C())->m(0);',
+                'error_message' => 'Argument 1 of C::m expects int<1, 5>, but 0 provided',
+                'error_levels' => ['MoreSpecificImplementedParamType'],
+                'php_version' => '8.3',
             ],
         ];
     }

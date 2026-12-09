@@ -42,6 +42,13 @@ final class MethodSignatureInheritor
      */
     private array $visited = [];
 
+    /**
+     * The class-likes declaring an overridden method that inherit() has already gone through
+     *
+     * @var array<string, true>
+     */
+    private array $inherited_from = [];
+
     public function __construct(private readonly Codebase $codebase)
     {
     }
@@ -94,8 +101,14 @@ final class MethodSignatureInheritor
         foreach ($class_storage->overridden_method_ids as $method_name => $overridden_method_ids) {
             // an overridden method has what it inherits first
             foreach ($overridden_method_ids as $overridden_method_id) {
-                if ($storage_provider->has($overridden_method_id->fq_class_name)) {
-                    $this->inherit($storage_provider->get($overridden_method_id->fq_class_name));
+                $fq_class_name = $overridden_method_id->fq_class_name;
+
+                if (!isset($this->inherited_from[$fq_class_name])) {
+                    $this->inherited_from[$fq_class_name] = true;
+
+                    if ($storage_provider->has($fq_class_name)) {
+                        $this->inherit($storage_provider->get($fq_class_name));
+                    }
                 }
             }
 
@@ -132,10 +145,7 @@ final class MethodSignatureInheritor
         string $method_name,
         MethodStorage $storage,
     ): void {
-        if ($storage->own_signature !== null
-            || (InternalCallMapHandler::inCallMap((string) new MethodIdentifier($class_storage->name, $method_name))
-                && (!$class_storage->stubbed || !$storage->stubbed))
-        ) {
+        if ($storage->own_signature !== null) {
             return;
         }
 
@@ -159,6 +169,20 @@ final class MethodSignatureInheritor
 
         if ($documenting_method_id !== null && !$methods->hasStorage($documenting_method_id)) {
             $documenting_method_id = null;
+        }
+
+        // nothing to inherit: no documented parameter, and no return type through templates of the method
+        if ($overridden_method_ids === []
+            && $documenting_method_id === null
+            && ($storage->has_docblock_return_type || ($storage->template_types ?? []) === [])
+        ) {
+            return;
+        }
+
+        if (InternalCallMapHandler::inCallMap((string) new MethodIdentifier($class_storage->name, $method_name))
+            && (!$class_storage->stubbed || !$storage->stubbed)
+        ) {
+            return;
         }
 
         $own_signature = clone $storage;
