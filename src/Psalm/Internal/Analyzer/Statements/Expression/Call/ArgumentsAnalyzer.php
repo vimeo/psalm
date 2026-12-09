@@ -1205,6 +1205,19 @@ final class ArgumentsAnalyzer
             }
 
             if ($newly_inferred_type) {
+                // a closure may also be called without the argument elsewhere: a parameter defaulting to null keeps it
+                if ($param_storage->default_type instanceof Union
+                    && $param_storage->default_type->isNull()
+                    && !$newly_inferred_type->isNullable()
+                    && !$newly_inferred_type->hasMixed()
+                ) {
+                    $newly_inferred_type = Type::combineUnionTypes(
+                        $newly_inferred_type,
+                        Type::getNull(),
+                        $codebase,
+                    );
+                }
+
                 $param_storage->type = $newly_inferred_type;
                 $param_storage->type_inferred = true;
             }
@@ -3225,11 +3238,6 @@ final class ArgumentsAnalyzer
             $statements_analyzer,
         );
 
-        $builtin_array_functions = [
-            'ksort', 'asort', 'krsort', 'arsort', 'natcasesort', 'natsort',
-            'reset', 'end', 'next', 'prev', 'array_pop', 'array_shift', 'extract',
-        ];
-
         if ($arg->value instanceof PhpParser\Node\Expr\PropertyFetch
             && $arg->value->name instanceof PhpParser\Node\Identifier) {
             $prop_name = $arg->value->name->name;
@@ -3280,6 +3288,11 @@ final class ArgumentsAnalyzer
             && VariableFetchAnalyzer::isReadAsSetSuperGlobal($var_id);
 
         try {
+            $builtin_array_functions = [
+                'ksort', 'asort', 'krsort', 'arsort', 'natcasesort', 'natsort',
+                'reset', 'end', 'next', 'prev', 'array_pop', 'array_shift', 'extract',
+            ];
+
             // passing a variable by reference defines it, as null when it was not set (a superglobal is read as set)
             if ($var_id !== null
                 && !$read_as_set_superglobal

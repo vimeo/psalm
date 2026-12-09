@@ -467,7 +467,6 @@ final class AssertionReconciler extends Reconciler
         }
 
         $template_key_or_value_of_bounds = [];
-        $expanded_var_type = $existing_var_type->getBuilder();
 
         foreach ($existing_var_type->getAtomicTypes() as $atomic_key => $existing_atomic) {
             if (!$existing_atomic instanceof TTemplateKeyOf && !$existing_atomic instanceof TTemplateValueOf) {
@@ -483,14 +482,19 @@ final class AssertionReconciler extends Reconciler
             }
 
             $template_key_or_value_of_bounds[$atomic_key] = [$existing_atomic, $bound];
-            $expanded_var_type->removeType($atomic_key);
-
-            foreach ($bound->getAtomicTypes() as $bound_atomic) {
-                $expanded_var_type->addType($bound_atomic);
-            }
         }
 
         if ($template_key_or_value_of_bounds) {
+            $expanded_var_type = $existing_var_type->getBuilder();
+
+            foreach ($template_key_or_value_of_bounds as $atomic_key => [, $bound]) {
+                $expanded_var_type->removeType($atomic_key);
+
+                foreach ($bound->getAtomicTypes() as $bound_atomic) {
+                    $expanded_var_type->addType($bound_atomic);
+                }
+            }
+
             $expanded_var_type = $expanded_var_type->freeze();
 
             $reconciled_type = self::reconcile(
@@ -615,7 +619,8 @@ final class AssertionReconciler extends Reconciler
             }
 
             if ($assertion instanceof IsClassEqual) {
-                $new_type_part = Atomic::create($assertion->type, null, $template_type_map);
+                // a class name, even one that reads as a type (`numeric`, `scalar`)
+                $new_type_part = TNamedObject::createFromName($assertion->type);
             } elseif ($assertion_type = $assertion->getAtomicType()) {
                 $new_type_part = $assertion_type;
             } else {
@@ -1112,8 +1117,6 @@ final class AssertionReconciler extends Reconciler
 
         $codebase = $statements_analyzer->getCodebase();
 
-        $old_var_type_string = $existing_var_type->getId();
-
         if ($new_type_part instanceof TMixed) {
             return $existing_var_type;
         }
@@ -1248,7 +1251,7 @@ final class AssertionReconciler extends Reconciler
             ) {
                 self::triggerIssueForImpossible(
                     $existing_var_type,
-                    $old_var_type_string,
+                    $existing_var_type->getId(),
                     $key,
                     $assertion,
                     true,
@@ -2882,6 +2885,15 @@ final class AssertionReconciler extends Reconciler
             if ($inferred instanceof TGenericObject) {
                 return $inferred;
             }
+        }
+
+        // an enum case narrowed to its enum is still that case
+        if ($type_1_atomic instanceof TEnumCase
+            && $type_2_atomic::class === TNamedObject::class
+            && strtolower($type_1_atomic->value) === strtolower($type_2_atomic->value)
+            && !$type_2_atomic->extra_types
+        ) {
+            return $type_1_atomic;
         }
 
         if ($type_coerced

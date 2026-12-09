@@ -3024,6 +3024,12 @@ final class MagicPropertyTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock',
             ],
+            'propertyTypeWithLoneBackslash' => [
+                'code' => '<?php
+                    /** @property \ $foo */
+                    class A {}',
+                'error_message' => 'InvalidDocblock',
+            ],
             'sealedWithNoProperties' => [
                 'code' => '<?php
                     /**
