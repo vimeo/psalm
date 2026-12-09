@@ -2453,7 +2453,7 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     $d = array_reverse(["a", "b", 1, "d" => 4]);',
                 'assertions' => [
-                    '$d' => 'non-empty-array<int|string, int|string>',
+                    '$d' => 'non-empty-array<int<0, max>|string, int|string>',
                 ],
             ],
             'arrayReverseListDontPreserveKey' => [
@@ -2485,7 +2485,7 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     $d = array_reverse(["a", "b", 1, "d" => 4], false);',
                 'assertions' => [
-                    '$d' => 'non-empty-array<int|string, int|string>',
+                    '$d' => 'non-empty-array<int<0, max>|string, int|string>',
                 ],
             ],
             'arrayReversePreserveKey' => [
@@ -2493,6 +2493,52 @@ final class ArrayFunctionCallTest extends TestCase
                     $d = array_reverse(["a", "b", 1], true);',
                 'assertions' => [
                     '$d' => 'array{0: string, 1: string, 2: int}',
+                ],
+            ],
+            'arrayReverseNonListIntKeysDontPreserveKey' => [
+                'code' => '<?php
+                    $a = ["a", "b", "c"];
+                    unset($a[0]);
+                    $r = array_reverse($a);
+                    $first = $r[0];
+
+                    $months = [1 => "jan", 2 => "feb", 3 => "mar"];
+                    $reversed_months = array_reverse($months);
+                    $first_month = $reversed_months[0];',
+                'assertions' => [
+                    '$r===' => "non-empty-list<'b'|'c'>",
+                    '$first===' => "'b'|'c'",
+                    '$reversed_months===' => "non-empty-list<'feb'|'jan'|'mar'>",
+                    '$first_month===' => "'feb'|'jan'|'mar'",
+                ],
+            ],
+            'arrayReverseGenericIntKeysDontPreserveKey' => [
+                'code' => '<?php
+                    /** @var array<1|2, string> $a */
+                    $r1 = array_reverse($a);
+                    /** @var non-empty-array<1|2, string> $b */
+                    $r2 = array_reverse($b);
+                    $r3 = array_reverse($a, true);',
+                'assertions' => [
+                    '$r1===' => 'list<string>',
+                    '$r2===' => 'non-empty-list<string>',
+                    '$r3===' => 'array<1|2, string>',
+                ],
+            ],
+            'arrayReverseMixedIntAndStringKeysDontPreserveKey' => [
+                'code' => '<?php
+                    /** @var array{a: int, 5: string} $a */
+                    $r = array_reverse($a);',
+                'assertions' => [
+                    '$r===' => "non-empty-array<'a'|int<0, max>, int|string>",
+                ],
+            ],
+            'arrayReverseUnknownPreserveKey' => [
+                'code' => '<?php
+                    /** @var bool $p */
+                    $r = array_reverse([1, "a"], $p);',
+                'assertions' => [
+                    '$r===' => "array{0: 1, 1: 'a'}|list{'a', 1}",
                 ],
             ],
             'arrayDiff' => [
