@@ -1485,6 +1485,17 @@ abstract class Type
             return $array_iterable_intersection;
         }
 
+        if ($type_1_atomic instanceof TString
+            && $type_2_atomic instanceof TString
+            && StringRefinement::get($type_1_atomic) !== null
+            && StringRefinement::get($type_2_atomic) !== null
+        ) {
+            // e.g. literal-string and lowercase-string are literal-string, as Psalm has no type for both
+            return $type_2_atomic instanceof TNonspecificLiteralString
+                ? StringRefinement::intersectAsserted($type_2_atomic, $type_1_atomic)
+                : StringRefinement::intersectAsserted($type_1_atomic, $type_2_atomic);
+        }
+
         if (($type_1_atomic instanceof TNonspecificLiteralString
                 && $type_2_atomic instanceof TNonEmptyString)
             || ($type_1_atomic instanceof TNonEmptyString

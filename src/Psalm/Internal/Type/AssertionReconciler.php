@@ -76,8 +76,8 @@ use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyMixed;
-use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TObject;
@@ -2716,6 +2716,11 @@ final class AssertionReconciler extends Reconciler
 
         if ($new_range !== null) {
             $matching_atomic_type = $new_range;
+        } elseif (($type_1_atomic instanceof TNonspecificLiteralInt && $type_2_atomic instanceof TIntRange)
+            || ($type_1_atomic instanceof TIntRange && $type_2_atomic instanceof TNonspecificLiteralInt)
+        ) {
+            // literal-int and int<0, 10> are compatible, but Psalm has no type for a literal int of a range
+            $matching_atomic_type = $type_1_atomic;
         }
 
         $refined_string = StringRefinement::intersectAsserted($type_1_atomic, $type_2_atomic);
@@ -2727,14 +2732,6 @@ final class AssertionReconciler extends Reconciler
             ($type_2_atomic instanceof TNonEmptyString && $type_1_atomic instanceof TLowercaseString)
         ) {
             // Lowercase-string and non-empty-string are compatible but none is contained into the other completely
-            $matching_atomic_type = new TNonEmptyLowercaseString();
-        }
-
-        // Lowercase-string and non-empty-string are compatible but none is contained into the other completely
-        if (($type_2_atomic instanceof TLowercaseString
-            && $type_1_atomic instanceof TNonEmptyNonspecificLiteralString) ||
-            ($type_2_atomic instanceof TNonEmptyNonspecificLiteralString && $type_1_atomic instanceof TLowercaseString)
-        ) {
             $matching_atomic_type = new TNonEmptyLowercaseString();
         }
 
