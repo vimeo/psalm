@@ -2912,6 +2912,18 @@ final class ConstantTest extends TestCase
                     '$by_key===' => 'array{smm_key: 1}',
                 ],
             ],
+            'itemAfterAKeyOfUnknownValueHasAnIntKey' => [
+                'code' => '<?php
+                    final class B {
+                        const ITEMS = ["" . UNKNOWN_KEY => 1, "b"];
+                    }
+                    $items = B::ITEMS;
+                ',
+                'assertions' => [
+                    '$items===' => 'non-empty-array<int|string, \'b\'|1>',
+                ],
+                'ignored_issues' => ['UndefinedConstant'],
+            ],
             'nestedConcatOfAnUnknownConstantIsNonEmpty' => [
                 'code' => '<?php
                     final class B {

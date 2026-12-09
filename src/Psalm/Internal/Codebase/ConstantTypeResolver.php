@@ -254,10 +254,8 @@ final class ConstantTypeResolver
                 continue;
             }
 
-            if (!$key_type instanceof TString) {
-                $auto_key = null;
-            }
-
+            // a string key may be a decimal int, which moves the next int key
+            $auto_key = null;
             $generic_key_types[] = new Union([
                 $key_type instanceof TInt || $key_type instanceof TString ? $key_type : new TArrayKey(),
             ]);
