@@ -89,7 +89,7 @@ use const PHP_INT_MAX;
  *      mixed_member_names: array<string, array<string, bool>>,
  *      file_manipulations: array<string, FileManipulation[]>,
  *      method_dependencies: array<string, array<string,bool>>,
- *      method_param_uses: array<string, array<int, array<string, bool>>>,
+ *      method_param_uses: array<string, array<int, array<string, string>>>,
  *      analyzed_methods: array<string, array<string, int>>,
  *      file_maps: array<string, FileMapType>,
  *      possible_method_param_types: array<string, array<int, Union>>,
@@ -828,6 +828,30 @@ final class Analyzer
                         && isset($newly_invalidated_methods[$correct_method_ids[1]]))
                 ) {
                     unset($this->analyzed_methods[$file_path][$trait_safe_method_id]);
+                }
+            }
+        }
+
+        // the analysis records again the parameter uses of the methods it doesn't skip, and those of a deleted file
+        // are gone
+        $skipped_methods = [];
+        foreach (array_intersect_key($this->analyzed_methods, $this->files_to_analyze) as $file_path => $methods) {
+            foreach ($methods as $trait_safe_method_id => $_) {
+                $skipped_methods[$file_path][explode('&', $trait_safe_method_id)[0]] = true;
+            }
+        }
+
+        $deleted_files = [];
+        foreach ($method_param_uses as $method_id => $offsets) {
+            foreach ($offsets as $offset => $referencing_methods) {
+                foreach ($referencing_methods as $referencing_method_id => $file_path) {
+                    $deleted_files[$file_path] ??= !$this->file_provider->fileExists($file_path);
+                    if ($deleted_files[$file_path]
+                        || (isset($this->files_to_analyze[$file_path])
+                            && !isset($skipped_methods[$file_path][$referencing_method_id]))
+                    ) {
+                        unset($method_param_uses[$method_id][$offset][$referencing_method_id]);
+                    }
                 }
             }
         }

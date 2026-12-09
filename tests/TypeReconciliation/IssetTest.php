@@ -1957,6 +1957,26 @@ final class IssetTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'issetArithmeticOffset' => [
+                'code' => '<?php
+                    /** @param list<array{int, string, int}> $tokens */
+                    function previousToken(array $tokens): void {
+                        foreach ($tokens as $offset => $token) {
+                            if (isset($tokens[$offset - 1])) {
+                                echo $tokens[$offset - 1][0];
+                            }
+                        }
+                    }',
+            ],
+            'nullCoalesceArithmeticOffset' => [
+                'code' => '<?php
+                    /** @param list<array{int, string, int}> $tokens */
+                    function previousLine(array $tokens): void {
+                        foreach ($tokens as $offset => $token) {
+                            $previous = ($tokens[$offset - 1][0] ?? null);
+                        }
+                    }',
+            ],
             'noRedundantConditionOnMixed' => [
                 'code' => '<?php
                     function testarray(array $data): void {

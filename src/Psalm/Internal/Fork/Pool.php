@@ -23,6 +23,7 @@ use Amp\Serialization\Serializer;
 use Amp\Sync\ChannelException;
 use AssertionError;
 use Closure;
+use Generator;
 use Override;
 use Psalm\Config;
 use Psalm\Internal\Crash\CrashContext;
@@ -40,14 +41,9 @@ use function array_map;
 use function array_values;
 use function count;
 use function extension_loaded;
-use function file_get_contents;
 use function gc_collect_cycles;
 use function in_array;
-use function is_file;
 use function strlen;
-use function sys_get_temp_dir;
-use function tempnam;
-use function unlink;
 
 use const PHP_EOL;
 
@@ -198,8 +194,6 @@ final class Pool
         $next = 0;
         $done = 0;
         $failed = false;
-        // the result files the final tasks write, until they are read
-        $paths = [];
 
         $loops = [];
         foreach ($workers as $worker) {
@@ -215,7 +209,6 @@ final class Pool
                 &$next,
                 &$done,
                 &$failed,
-                &$paths,
             ): void {
                 try {
                     while (!$failed && $next < $total) {
@@ -235,19 +228,14 @@ final class Pool
                         return;
                     }
 
-                    $path = tempnam(sys_get_temp_dir(), 'psalm-worker-');
-                    if ($path === false) {
-                        throw new RuntimeException('Could not create a temporary file for the worker result');
-                    }
-
-                    $paths[$path] = true;
-                    $worker->submit(new FileResultTask($final_task, $path))->getFuture()->await();
+                    $serialized = self::receive($worker->submit(new ChunkedResultTask($final_task)));
                     // its whole analysis state goes before the parent unpacks the result
                     $worker->kill();
-                    unset($paths[$path]);
 
+                    Perf\Collector::collectStart();
                     /** @var TFinal $result */
-                    $result = self::readResult($path);
+                    $result = self::unserialize($serialized);
+                    unset($serialized);
                     $consume($result);
                 } catch (Throwable $e) {
                     // no worker starts another task
@@ -273,12 +261,6 @@ final class Pool
             if ($failed || $final_task !== null) {
                 $this->pool->kill();
                 $this->resumeCallbacks();
-
-                foreach ($paths as $path => $_) {
-                    if (is_file($path)) {
-                        unlink($path);
-                    }
-                }
             }
 
             EventLoop::setErrorHandler($previous_error_handler);
@@ -366,6 +348,14 @@ final class Pool
      */
     public function runAll(Task $task): array
     {
+        return array_map(fn(Worker $w): Future => $w->submit($task)->getFuture(), $this->getAllWorkers());
+    }
+
+    /**
+     * @return list<Worker>
+     */
+    private function getAllWorkers(): array
+    {
         if ($this->pool->getIdleWorkerCount() !== $this->pool->getWorkerCount()) {
             throw new AssertionError("Some workers are busy!");
         }
@@ -375,7 +365,7 @@ final class Pool
         for ($x = 0; $x < $this->threads; $x++) {
             $workers []= $this->pool->getWorker();
         }
-        return array_map(fn(Worker $w): Future => $w->submit($task)->getFuture(), $workers);
+        return $workers;
     }
 
     public function __destruct()
@@ -407,17 +397,75 @@ final class Pool
     }
 
     /**
-     * Reads and removes the file a FileResultTask wrote
+     * Runs a task on every worker and hands back the results as they arrive.
+     *
+     * Each worker holds its whole analysis state until it is killed, so a worker is killed as soon as its result is
+     * received, before the result is unpacked. The pool cannot be used again afterwards.
+     *
+     * @template T
+     * @param Task<T, void, void> $task
+     * @return Generator<int, T, mixed, void>
      */
-    private static function readResult(string $path): mixed
+    public function runAllThenKill(Task $task): Generator
     {
-        Perf\Collector::collectStart();
-        $serialized = file_get_contents($path);
-        unlink($path);
-        if ($serialized === false) {
-            throw new RuntimeException("Could not read the worker result from $path");
+        /**
+         * A generator, as Future::iterate() keeps the futures of an array, results included, until it ends
+         *
+         * @param list<Worker> $workers
+         * @return Generator<int, Future<string>, mixed, void>
+         */
+        $submit = static function (array $workers) use ($task): Generator {
+            foreach ($workers as $worker) {
+                $execution = $worker->submit(new ChunkedResultTask($task));
+                $future = async(self::receive(...), $execution)->finally($worker->kill(...));
+                // a failure is thrown when the loop below reaches it, or not at all if the caller stops first
+                $future->ignore();
+                yield $future;
+            }
+        };
+
+        try {
+            foreach (Future::iterate($submit($this->getAllWorkers())) as $future) {
+                $serialized = $future->await();
+                unset($future);
+
+                /** @var T */
+                $result = self::unserialize($serialized);
+                unset($serialized);
+                yield $result;
+            }
+        } finally {
+            $this->pool->kill();
+            $this->resumeCallbacks();
+        }
+    }
+
+    /**
+     * The result a ChunkedResultTask sends
+     *
+     * @param Execution<int, void, string> $execution
+     */
+    private static function receive(Execution $execution): string
+    {
+        $channel = $execution->getChannel();
+        $serialized = '';
+        try {
+            while (true) {
+                $serialized .= $channel->receive();
+            }
+        } catch (ChannelException) {
+            // the task has ended, and its failure is thrown below
         }
 
+        if ($execution->await() !== strlen($serialized)) {
+            throw new RuntimeException('The result of a worker was cut short');
+        }
+
+        return $serialized;
+    }
+
+    private static function unserialize(string $serialized): mixed
+    {
         Perf\Collector::payload(strlen($serialized));
 
         return self::createSerializer()->unserialize($serialized);

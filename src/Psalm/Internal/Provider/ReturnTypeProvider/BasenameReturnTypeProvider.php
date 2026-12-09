@@ -12,7 +12,6 @@ use Psalm\Type;
 use Psalm\Type\Union;
 
 use function basename;
-use function count;
 
 /**
  * @internal
@@ -32,15 +31,38 @@ final class BasenameReturnTypeProvider implements FunctionReturnTypeProviderInte
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
-        $call_args = $event->getCallArgs();
-        if (count($call_args) === 0) {
+        $path_arg = null;
+        $suffix_arg = null;
+        foreach ($event->getCallArgs() as $i => $call_arg) {
+            if ($call_arg->unpack) {
+                return null;
+            }
+
+            $name = $call_arg->name->name ?? ($i === 0 ? 'path' : 'suffix');
+            if ($name === 'path') {
+                $path_arg = $call_arg;
+            } elseif ($name === 'suffix') {
+                $suffix_arg = $call_arg;
+            }
+        }
+
+        if ($path_arg === null) {
             return null;
         }
 
         $statements_source = $event->getStatementsSource();
 
+        // null when the suffix is not known
+        $suffix = '';
+        if ($suffix_arg !== null) {
+            $suffix_type = $statements_source->getNodeTypeProvider()->getType($suffix_arg->value);
+            $suffix = $suffix_type !== null && $suffix_type->isSingleStringLiteral()
+                ? $suffix_type->getSingleStringLiteral()->value
+                : null;
+        }
+
         $evaled_path = IncludeAnalyzer::getPathTo(
-            $call_args[0]->value,
+            $path_arg->value,
             null,
             null,
             $statements_source->getFileName(),
@@ -48,7 +70,7 @@ final class BasenameReturnTypeProvider implements FunctionReturnTypeProviderInte
         );
 
         if ($evaled_path === null) {
-            $union = $statements_source->getNodeTypeProvider()->getType($call_args[0]->value);
+            $union = $statements_source->getNodeTypeProvider()->getType($path_arg->value);
             $generic = false;
             $non_empty = false;
             if ($union !== null) {
@@ -85,15 +107,18 @@ final class BasenameReturnTypeProvider implements FunctionReturnTypeProviderInte
                 return Type::getString();
             }
 
-            if ($non_empty) {
+            // removing a suffix can leave '0'
+            if ($non_empty || $suffix !== '') {
                 return Type::getNonEmptyString();
             }
 
             return Type::getNonFalsyString();
         }
 
-        $basename = basename($evaled_path);
+        if ($suffix === null) {
+            return basename($evaled_path) === '' ? Type::getString('') : Type::getNonEmptyString();
+        }
 
-        return Type::getString($basename);
+        return Type::getString(basename($evaled_path, $suffix));
     }
 }

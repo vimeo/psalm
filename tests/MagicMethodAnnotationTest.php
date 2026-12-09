@@ -3044,6 +3044,24 @@ final class MagicMethodAnnotationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'methodParamOfACallableWithASpreadFirstKeepsTheSpreadInTheCallable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @method void register(callable(...$args) $callback)
+                     */
+                    final class A {
+                        public function __call(string $n, array $a): void {}
+                    }
+
+                    function f(A $o): void {
+                        $o->register(1);
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:18 - Argument 1 of register expects callable[impure](mixed...), but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'overloadWithAStaticParamReportsTheCoercionForAnObjectOfANonFinalReceiver' => [
                 'code' => '<?php
                     /**
