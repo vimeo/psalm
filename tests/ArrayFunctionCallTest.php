@@ -588,6 +588,24 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyUndefinedIntArrayOffset'],
             ],
+            'arrayMapOfSeveralArraysMayPassNullToANullableCallbackParam' => [
+                'code' => '<?php
+                    final class Mode {}
+
+                    /**
+                     * @param list<string> $names
+                     * @param array<int, Mode> $modes
+                     * @return list<string>
+                     */
+                    function describeAll(array $names, array $modes): array
+                    {
+                        return array_map(
+                            static fn(string $name, ?Mode $mode): string => $mode === null ? $name : $name . "!",
+                            $names,
+                            $modes,
+                        );
+                    }',
+            ],
             'arrayMapOfSeveralArraysKeepsTheNullOfANullableCallbackParam' => [ // #14263
                 'code' => '<?php
                     final class Mode {}
