@@ -290,10 +290,12 @@ final class ExpressionAnalyzer
         if (count($atomic_types) > 1
             && !(isset($atomic_types['mixed']) && $atomic_types['mixed']::class === TMixed::class)
         ) {
-            // the ints of a union are compared like one int type: only 0 is falsy in each of them
+            // when one of the ints of a union may be 0 or not, all of them are: they are compared like one int type
             $ints = array_filter($atomic_types, static fn(Atomic $atomic): bool => $atomic instanceof TInt);
-            $ints_are_exclusive = array_all($ints, static fn(Atomic $int): bool => $int->isTruthy())
-                || array_all($ints, static fn(Atomic $int): bool => $int->isFalsy());
+            $ints_are_exclusive = array_all(
+                $ints,
+                static fn(Atomic $int): bool => $int->isTruthy() || $int->isFalsy(),
+            );
 
             $has_truthy_or_falsy_exclusive_type = false;
             $both_types = $type->getBuilder();

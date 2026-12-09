@@ -163,16 +163,8 @@ final class ArithmeticOpAnalyzer
                 $left_type_parts = self::getLiteralIntsAsRange($left_type_parts);
             }
 
-            // what a loop changes is not computed literal by literal: its literals and ranges are the range they span
-            if ($context !== null && $context->inside_loop) {
-                if (self::isChangeableByLoop($left, $context)) {
-                    $left_type_parts = self::getIntRangesAndLiteralsAsRange($left_type_parts);
-                }
-
-                if (self::isChangeableByLoop($right, $context)) {
-                    $right_type_parts = self::getIntRangesAndLiteralsAsRange($right_type_parts);
-                }
-            }
+            $left_type_parts = self::getIntRangesAndLiteralsAsRange($left_type_parts, $left, $context);
+            $right_type_parts = self::getIntRangesAndLiteralsAsRange($right_type_parts, $right, $context);
 
             $config = Config::getInstance();
             $literal_results = [];
@@ -351,12 +343,20 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
+     * What a loop changes is not computed literal by literal: its literals and ranges are the range they span.
+     *
      * @param list<Atomic> $parts
      * @return list<Atomic>
-     * @psalm-pure
      */
-    private static function getIntRangesAndLiteralsAsRange(array $parts): array
-    {
+    private static function getIntRangesAndLiteralsAsRange(
+        array $parts,
+        PhpParser\Node\Expr $operand,
+        ?Context $context,
+    ): array {
+        if ($context === null || !$context->inside_loop || !self::isChangeableByLoop($operand, $context)) {
+            return $parts;
+        }
+
         $other_parts = [];
         $ints = [];
         $has_range = false;

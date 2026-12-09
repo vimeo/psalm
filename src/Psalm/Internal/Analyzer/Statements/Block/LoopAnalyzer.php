@@ -2721,7 +2721,7 @@ final class LoopAnalyzer
                 $widen_max = true;
             }
 
-            if (!$fill_gaps && !IntegerRangeComparator::isContainedByUnion($atomic, $start_type)) {
+            if (!$fill_gaps && !self::isInOneIntOf($atomic, $start_type)) {
                 $fill_gaps = true;
             }
         }
@@ -2752,6 +2752,24 @@ final class LoopAnalyzer
             ->setFromTypeVariable($end_type->isFromTypeVariable());
 
         return $end_type->setTypes($types);
+    }
+
+    /**
+     * The ints of a combined type have gaps between them, so a range in their union is in one of them
+     *
+     * @psalm-pure
+     */
+    private static function isInOneIntOf(TIntRange $range, Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TInt
+                && IntegerRangeComparator::isContainedBy($range, TIntRange::convertToIntRange($atomic))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

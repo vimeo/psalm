@@ -2885,7 +2885,7 @@ final class ArrayFetchAnalyzer
 
                 // an offset range that only partly lies within the keys is possibly valid, and reads a value of the
                 // array where it is
-                if (self::offsetRangeOverlapsKeys($offset_type->freeze(), $key_type)) {
+                if (self::offsetIntsOverlapKeys($offset_type->freeze(), $key_type)) {
                     $has_valid_offset = true;
 
                     $array_access_type = Type::combineUnionTypes(
@@ -2922,14 +2922,16 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * Whether an int range among the offset types has an int in common with the int keys
+     * Whether an int range or int literal among the offset types has an int in common with the int keys
      *
      * @psalm-pure
      */
-    private static function offsetRangeOverlapsKeys(Union $offset_type, Union $key_type): bool
+    private static function offsetIntsOverlapKeys(Union $offset_type, Union $key_type): bool
     {
         foreach ($offset_type->getAtomicTypes() as $offset_atomic) {
-            if (!$offset_atomic instanceof TIntRange) {
+            if ($offset_atomic instanceof TLiteralInt) {
+                $offset_atomic = TIntRange::convertToIntRange($offset_atomic);
+            } elseif (!$offset_atomic instanceof TIntRange) {
                 continue;
             }
 

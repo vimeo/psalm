@@ -247,6 +247,13 @@ final class IntRangeTest extends TestCase
                         $o += 6 + rand(0, 10);
                     }',
             ],
+            'truthinessOfIntLiteralsAndNullIsNotRisky' => [
+                'code' => '<?php
+                    /** @param 0|5|null $a */
+                    function f(?int $a): void {
+                        if ($a) {}
+                    }',
+            ],
             'orOfBoundsOnABoolKeepsWhatTheOtherOperandSays' => [
                 'code' => '<?php
                     /** @param int|bool $x */
@@ -2088,6 +2095,14 @@ final class IntRangeTest extends TestCase
                     /** @param int<0, 5>|int<10, 20>|null $limit */
                     function f(?int $limit): void {
                         if (!$limit) {}
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'truthinessOfIntLiteralsAndStringIsRisky' => [
+                'code' => '<?php
+                    /** @param 0|1|string $a */
+                    function f($a): void {
+                        if ($a) {}
                     }',
                 'error_message' => 'RiskyTruthyFalsyComparison',
             ],
