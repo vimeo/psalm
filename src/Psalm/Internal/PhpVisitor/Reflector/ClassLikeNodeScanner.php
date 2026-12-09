@@ -1921,12 +1921,8 @@ final class ClassLikeNodeScanner
                 }
             }
             $unresolved_node = null;
-            // a concat with a part the scanner can't infer, like a constant of another class, is a string that isn't
-            // a literal here, also nested in another concat or in an array: it's resolved once the constants it uses
-            // are known
             if ($inferred_type
-                && !(!$inferred_type->isSingleStringLiteral()
-                    && (new NodeFinder())->findFirstInstanceOf($const->value, Concat::class) !== null)
+                && !$this->hasConcatOfUnknownParts($const->value, $existing_constants, $fq_classlike_name)
             ) {
                 $exists = true;
             } else {
@@ -2015,6 +2011,36 @@ final class ClassLikeNodeScanner
                 $existing_constants[$const->name->name] = $constant_storage;
             }
         }
+    }
+
+    /**
+     * Whether a concat in the expression has a part the scanner can't infer, like a constant of another class: it's a
+     * string that isn't a literal here, but may be once the constants it uses are known
+     *
+     * @param array<string, ClassConstantStorage> $existing_constants
+     */
+    private function hasConcatOfUnknownParts(
+        PhpParser\Node\Expr $expr,
+        array $existing_constants,
+        string $fq_classlike_name,
+    ): bool {
+        foreach ((new NodeFinder())->findInstanceOf($expr, Concat::class) as $concat) {
+            $concat_type = SimpleTypeInferer::infer(
+                $this->codebase,
+                new NodeDataProvider(),
+                $concat,
+                $this->aliases,
+                null,
+                $existing_constants,
+                $fq_classlike_name,
+            );
+
+            if (!$concat_type || !$concat_type->isSingleStringLiteral()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function visitEnumDeclaration(
