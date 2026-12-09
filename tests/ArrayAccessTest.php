@@ -382,6 +382,74 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testNoIssueForAnOffsetArrayKeyExistsFindsInAnArrayOfLiteralKeys(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Columns {
+                    /** @var array<"a"|"b", int>|array{} */
+                    private array $columns = [];
+
+                    public function get(string $key): int {
+                        if (!array_key_exists($key, $this->columns)) {
+                            return 0;
+                        }
+
+                        return $this->columns[$key];
+                    }
+
+                    /** @param "a"|"b" $key */
+                    public function getLiteral(string $key): int {
+                        if (array_key_exists($key, $this->columns)) {
+                            return $this->columns[$key];
+                        }
+
+                        return 0;
+                    }
+                }
+
+                /**
+                 * @param array<1|2, string> $input
+                 * @param 1|2 $index
+                 */
+                function show(array $input, int $index): string {
+                    return array_key_exists($index, $input) ? $input[$index] : "";
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testComplainAboutAnOffsetOfAnArrayOfLiteralKeysArrayKeyExistsDoesNotFind(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedStringArrayOffset - somefile.php:8');
+
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array<"a"|"b", int> $input
+                 * @param "a"|"b" $key
+                 */
+                function show(array $input, string $key): int {
+                    if (!array_key_exists($key, $input)) {
+                        return $input[$key];
+                    }
+
+                    return 0;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testEnsureArrayIntOffsetsExist(): void
     {
         $this->expectException(CodeException::class);
