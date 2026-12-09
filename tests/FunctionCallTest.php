@@ -24,6 +24,55 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'filterVarOfAnArrayKeyATemplateOrAStringableObject' => [
+                'code' => '<?php
+                    /** @param array<array-key, string> $hosts */
+                    function firstIp(array $hosts): ?string {
+                        foreach ($hosts as $ip => $_) {
+                            $valid = filter_var($ip, FILTER_VALIDATE_IP);
+                            /** @psalm-check-type-exact $valid = false|non-falsy-string */;
+                            $default = filter_var($ip);
+                            /** @psalm-check-type-exact $default = string */;
+                            $float = filter_var($ip, FILTER_VALIDATE_FLOAT);
+                            /** @psalm-check-type-exact $float = false|float */;
+                            if ($valid !== false) {
+                                return $valid;
+                            }
+                        }
+
+                        return null;
+                    }
+
+                    function isValidUrl(Stringable $uri): bool {
+                        $valid = filter_var($uri, FILTER_VALIDATE_URL);
+                        /** @psalm-check-type-exact $valid = false|non-falsy-string */;
+
+                        return $valid !== false;
+                    }
+
+                    final class NotAString {}
+
+                    function ofAnObject(NotAString $o): void {
+                        $valid = filter_var($o, FILTER_VALIDATE_URL);
+                        /** @psalm-check-type-exact $valid = false */;
+                    }
+
+                    /**
+                     * @template T of string|int
+                     * @param T $value
+                     */
+                    function toInt($value): int {
+                        $int = filter_var($value, FILTER_VALIDATE_INT);
+                        if ($int === false) {
+                            throw new InvalidArgumentException("not an int");
+                        }
+
+                        return $int;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayIsListOfAnArrayKeyedByATemplateIsAListOfItsValues' => [
                 'code' => '<?php
                     /**
