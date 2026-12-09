@@ -198,19 +198,22 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
         $flippable = null;
         foreach ($value_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TTemplateParam) {
+                if (self::allValuesFlippable($atomic->as)) {
+                    // every value of the template can flip, so the result keys
+                    // keep the template type; the array key casts apply to it
+                    // the same way they apply to the values at runtime
+                    $flippable = $flippable === null
+                        ? new Union([$atomic])
+                        : Type::combineUnionTypes($flippable, new Union([$atomic]));
+                    continue;
+                }
                 $bound_flippable = self::getFlippableKeys($atomic->as, $array_key, $codebase);
                 if ($bound_flippable === null) {
                     continue;
                 }
-                if ($bound_flippable->equals($atomic->as)) {
-                    $flippable = $flippable === null
-                        ? new Union([$atomic])
-                        : Type::combineUnionTypes($flippable, new Union([$atomic]));
-                } else {
-                    $flippable = $flippable === null
-                        ? $bound_flippable
-                        : Type::combineUnionTypes($flippable, $bound_flippable);
-                }
+                $flippable = $flippable === null
+                    ? $bound_flippable
+                    : Type::combineUnionTypes($flippable, $bound_flippable);
                 continue;
             }
             if ($atomic instanceof TNumeric) {

@@ -5296,7 +5296,7 @@ final class ArrayFunctionCallTest extends TestCase
                      */
                     function flipTOfArrayKey(array $a): void {
                         $x = array_flip($a);
-                        /** @psalm-check-type-exact $x = non-empty-array<array-key, int<0, max>> */;
+                        /** @psalm-check-type-exact $x = non-empty-array<T, int<0, max>> */;
                     }',
             ],
             'arrayFlipOptionalDuplicateKeysCombine' => [
