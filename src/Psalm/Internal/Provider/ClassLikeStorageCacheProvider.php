@@ -12,8 +12,8 @@ use UnexpectedValueException;
 
 use function dirname;
 use function file_exists;
-use function filemtime;
 use function hash;
+use function hash_file;
 use function strtolower;
 
 use const DIRECTORY_SEPARATOR;
@@ -28,6 +28,11 @@ final class ClassLikeStorageCacheProvider
 
     public function __construct(Config $config, string $composerLock, CacheMode $mode = CacheMode::Persistent)
     {
+        if ($mode === CacheMode::Memory) {
+            $this->cache = new Cache($config, 'classlike_cache', mode: $mode);
+            return;
+        }
+
         $storage_dir = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Storage' . DIRECTORY_SEPARATOR;
 
         $dependent_files = [
@@ -48,7 +53,12 @@ final class ClassLikeStorageCacheProvider
                 throw new UnexpectedValueException($dependent_file_path . ' must exist');
             }
 
-            $dependencies []= filemtime($dependent_file_path);
+            $source_hash = hash_file('xxh128', $dependent_file_path);
+            if ($source_hash === false) {
+                throw new UnexpectedValueException($dependent_file_path . ' must be readable');
+            }
+
+            $dependencies[] = $source_hash;
         }
 
         $this->cache = new Cache($config, 'classlike_cache', $dependencies, $mode);

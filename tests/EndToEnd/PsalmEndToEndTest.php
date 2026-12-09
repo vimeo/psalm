@@ -861,6 +861,109 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(0, substr_count($result['STDOUT'], 'ParseError'));
     }
 
+    public function testCacheUsesThePluginConfigurationOfANestedXInclude(): void
+    {
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(
+            self::$tmpDir . '/src/Contract.php',
+            '<?php interface Contract { public function value(): string; }',
+        );
+        file_put_contents(
+            self::$tmpDir . '/src/Consumer.php',
+            '<?php function consume(Contract $contract): int { return $contract->value(); }',
+        );
+        // a scan hook that makes Contract::value() return int when enableScanHook is true
+        file_put_contents(self::$tmpDir . '/src/ScanHookPlugin.php', <<<'PHP'
+            <?php
+            namespace Acme\SampleProject;
+
+            use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
+            use Psalm\Plugin\PluginEntryPointInterface;
+            use Psalm\PluginRegistrationSocket;
+            use Psalm\Type;
+            use SimpleXMLElement;
+
+            final class ScanHookPlugin implements PluginEntryPointInterface, AfterClassLikeVisitInterface
+            {
+                public function __invoke(PluginRegistrationSocket $registration, ?SimpleXMLElement $config = null): void
+                {
+                    if ((string) $config?->enableScanHook === 'true') {
+                        $registration->registerHooksFromClass(self::class);
+                    }
+                }
+
+                public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+                {
+                    $storage = $event->getStorage();
+                    if ($storage->name === 'Contract') {
+                        $storage->methods['value']->return_type = Type::getInt();
+                    }
+                }
+            }
+            PHP);
+        file_put_contents(self::$tmpDir . '/psalm.xml', <<<'XML'
+            <psalm xmlns="https://getpsalm.org/schema/config" xmlns:xi="http://www.w3.org/2001/XInclude"
+                cacheDirectory="cache" errorLevel="1" findUnusedCode="false" runTaintAnalysis="false">
+                <projectFiles>
+                    <file name="src/Contract.php"/>
+                    <file name="src/Consumer.php"/>
+                </projectFiles>
+                <xi:include href="plugins/plugins.xml"/>
+            </psalm>
+            XML);
+        mkdir(self::$tmpDir . '/plugins/nested', 0777, true);
+        // the nested href is relative to plugins/plugins.xml
+        file_put_contents(
+            self::$tmpDir . '/plugins/plugins.xml',
+            '<plugins xmlns="https://getpsalm.org/schema/config" xmlns:xi="http://www.w3.org/2001/XInclude">'
+                . '<xi:include href="nested/plugin.xml"/></plugins>',
+        );
+        $nested_config = self::$tmpDir . '/plugins/nested/plugin.xml';
+        $plugin_config = '<pluginClass xmlns="https://getpsalm.org/schema/config"'
+            . ' class="Acme\SampleProject\ScanHookPlugin"><enableScanHook>true</enableScanHook></pluginClass>';
+        file_put_contents($nested_config, $plugin_config);
+
+        $this->assertSame(['MismatchingDocblockReturnType'], $this->issueTypesOfARun([]));
+
+        $profile_path = self::$tmpDir . '/profile.json';
+        $this->assertSame(
+            ['MismatchingDocblockReturnType'],
+            $this->issueTypesOfARun(['--debug-performance=' . $profile_path]),
+        );
+        /** @var array{files: list<array{op: string, path: string, storage?: string}>} $profile */
+        $profile = json_decode((string) file_get_contents($profile_path), true, 512, JSON_THROW_ON_ERROR);
+        $contract_storage = null;
+        foreach ($profile['files'] as $record) {
+            if ($record['op'] === 'scan' && basename($record['path']) === 'Contract.php') {
+                $contract_storage = $record['storage'] ?? null;
+            }
+        }
+        $this->assertSame('reused', $contract_storage);
+
+        // psalm.xml, plugins/plugins.xml and the plugin are unchanged
+        file_put_contents($nested_config, str_replace('>true<', '>false<', $plugin_config));
+        $cold = $this->issueTypesOfARun(['--no-cache']);
+        $this->assertSame(['InvalidReturnStatement', 'InvalidReturnType'], $cold);
+        $this->assertSame($cold, $this->issueTypesOfARun([]));
+    }
+
+    /**
+     * @param list<string> $args
+     * @return list<string>
+     */
+    private function issueTypesOfARun(array $args): array
+    {
+        $process = $this->runPsalmInTheProject(['--threads=1', '--output-format=json', ...$args]);
+        $this->assertSame(2, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        /** @var list<array{type: string}> $issues */
+        $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $types = array_column($issues, 'type');
+        sort($types);
+
+        return $types;
+    }
+
     public function testTruncatedEllipsisInDocblockReportsInvalidDocblock(): void
     {
         $this->runPsalmInit(1);
