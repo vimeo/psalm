@@ -1124,9 +1124,57 @@ final class TypeParseTest extends TestCase
         $this->assertSame('object{a:int, b:string}', (string) Type::parseString('object{a:int, b:string}'));
     }
 
-    public function testObjectWithDollarArgs(): void
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function malformedTypeProvider(): iterable
     {
-        $this->assertSame('object{a:int, $b:string}', (string) Type::parseString('object{a:int, $b:string}'));
+        yield 'union without a right side' => ['int|', 'Missing type after |'];
+        yield 'intersection without a right side' => ['A&', 'Missing type after &'];
+        yield 'union without a right side in parentheses' => ['(A|)', 'Missing type after |'];
+        yield 'doubled intersection operator' => ['A&&B', 'Missing type after &'];
+        yield 'nullable marker after a type' => ['int?[]', 'Unexpected token ? after a type'];
+        yield 'second string literal' => ["'a''b'", "Unexpected 'b' after 'a'"];
+        yield 'trailing namespace separator' => ['Foo\\', 'Invalid type'];
+        yield 'doubled namespace separator' => ['Foo\\\\Bar', 'Invalid type'];
+        yield '::class after a constant' => ['Foo::BAR::class', 'Unexpected token ::'];
+        yield '::class after parentheses' => ['(Foo)::class', 'Unexpected token ::'];
+        yield 'variable as a shape key' => ['array{a: int, $b?: int}', 'Invalid array shape key $b'];
+        yield 'wildcard as a shape key' => ['array{PHP_*: int}', 'Invalid array shape key PHP_*'];
+    }
+
+    #[DataProvider('malformedTypeProvider')]
+    public function testMalformedTypeIsInvalid(string $type, string $message): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage($message);
+        Type::parseString($type);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function wellFormedTypeProvider(): iterable
+    {
+        yield 'intersection before a union' => ['A&B|C', 'A&B|C'];
+        yield 'nullable after a union operator' => ['A|?B', 'A|B|null'];
+        yield 'nullable callable param' => ['callable(...?int): void', 'callable[impure](int|null...):void'];
+        yield 'nullable type argument variance' => ['Foo<covariant ?A>', 'Foo<covariant A|null>'];
+        yield 'by-reference callable param' => ['callable(int&): void', 'callable[impure](int &$_):void'];
+        yield 'fully qualified name' => ['\\Foo\\Bar', 'Foo\\Bar'];
+        yield 'class name constant' => ['Foo::class', 'Foo::class'];
+        yield 'quoted variable and wildcard shape keys' => [
+            'array{"$a": int, \'PHP_*\': int}',
+            "array{'\$a': int, 'PHP_*': int}",
+        ];
+    }
+
+    #[DataProvider('wellFormedTypeProvider')]
+    public function testWellFormedType(string $type, string $id): void
+    {
+        $this->assertSame($id, Type::parseString($type)->getId());
     }
 
     public function testTKeyedArrayWithUnionArgs(): void

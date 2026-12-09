@@ -4045,6 +4045,27 @@ final class AnnotationTest extends TestCase
                      */',
                 'error_message' => 'InvalidDocblock',
             ],
+            'docblockUnionWithoutRightSide' => [
+                'code' => '<?php
+                    /** @return int| */
+                    function f() {}',
+                'error_message' => 'Missing type after | in docblock for f',
+            ],
+            'docblockTrailingNamespaceSeparator' => [
+                'code' => '<?php
+                    /** @return Foo\\ */
+                    function f() {}',
+                'error_message' => 'Invalid type \'Foo\\\' in docblock for f',
+            ],
+            'docblockParamNameAsAShapeKey' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $a
+                     * @return array{$a: int}
+                     */
+                    function f($a) {}',
+                'error_message' => 'Invalid array shape key $a, quote a key that is not a name in docblock for f',
+            ],
             'mismatchingDocblockParamName' => [
                 'code' => '<?php
                     /** @param string[] $bar */

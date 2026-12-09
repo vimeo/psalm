@@ -145,6 +145,12 @@ use const PHP_INT_MAX;
 final class TypeParser
 {
     /**
+     * A class name, or `$this`: the namespace separators of a name are single, and none ends it
+     */
+    private const NAME_PATTERN = '@^(\$this|\\\\?[a-zA-Z_\x7f-\xff][\-0-9a-zA-Z_\x7f-\xff]*'
+        . '(?:\\\\[\-0-9a-zA-Z_\x7f-\xff]+)*)$@';
+
+    /**
      * Parses a string type representation
      *
      * @param  list<array{0: string, 1: int, 2?: string}> $type_tokens
@@ -165,7 +171,7 @@ final class TypeParser
             $only_token = $type_tokens[0];
 
             // Note: valid identifiers can include class names or $this
-            if (preg_match('@^(\$this|\\\\?[a-zA-Z_\x7f-\xff][\\\\\-0-9a-zA-Z_\x7f-\xff]*)$@', $only_token[0])) {
+            if (preg_match(self::NAME_PATTERN, $only_token[0])) {
                 $only_token[0] = TypeTokenizer::fixScalarTerms($only_token[0], $analysis_php_version_id);
 
                 $atomic = Atomic::create(
@@ -610,7 +616,7 @@ final class TypeParser
             );
         }
 
-        if (!preg_match('@^(\$this|\\\\?[a-zA-Z_\x7f-\xff][\\\\\-0-9a-zA-Z_\x7f-\xff]*)$@', $parse_tree->value)) {
+        if (!preg_match(self::NAME_PATTERN, $parse_tree->value)) {
             throw new TypeParseTreeException('Invalid type \'' . $parse_tree->value . '\'');
         }
 
@@ -3238,6 +3244,10 @@ final class TypeParser
                             ':: in array key is only allowed for ::class',
                         );
                     }
+                } elseif (preg_match('/^(?![\'"]).*[$*]/', $property_branch->value)) {
+                    throw new TypeParseTreeException(
+                        'Invalid array shape key ' . $property_branch->value . ', quote a key that is not a name',
+                    );
                 } else {
                     $property_key = $property_branch->value;
                 }

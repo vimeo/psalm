@@ -126,6 +126,13 @@ Optional keys can be denoted by a trailing `?`, e.g.:
 /** @return array{optional?: string, bar: int} */
 ```
 
+A key is a name or an integer. Quote any other key:
+
+```php
+/** @return array{foo: int, 0: int, '$a': int, 'PHP_*': int} */
+/** @return array{$a: int} */ // InvalidDocblock
+```
+
 You can use "one-line" comments (similar to PHP), e.g:
 
 ```php
