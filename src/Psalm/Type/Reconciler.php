@@ -1766,7 +1766,7 @@ class Reconciler
         }
 
         // narrowed by another offset of it (`$a['k'] > 0`), the value may still be anything
-        if ($after->hasMixed()) {
+        if ($after->hasMixed() && !$after->isMixed()) {
             return true;
         }
 
