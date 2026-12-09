@@ -849,13 +849,7 @@ final class MissingMethodCallHandler
             return;
         }
 
-        if (ArgumentsAnalyzer::analyze(
-            $statements_analyzer,
-            $stmt->getArgs(),
-            null,
-            null,
-            $context,
-        ) === false) {
+        if (!AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result)) {
             return;
         }
 

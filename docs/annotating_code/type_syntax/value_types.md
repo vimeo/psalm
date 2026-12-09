@@ -14,6 +14,24 @@ Use of `true` and `false` is also PHPDoc-compatible
 
 Psalm also allows you specify literal values in types, e.g. `@return "good"|"bad"`
 
+Integers and floats are written as in PHP code:
+
+```
++1                     // 1
+1_000                  // 1000
+0x1F                   // 31
+-0b101                 // -5
+0o17                   // 15
+017                    // 15
+.5                     // 0.5
+1.e3                   // 1000.0
+08                     // invalid
+1__000                 // invalid
+9223372036854775808    // float, outside the range of int
+-9223372036854775808   // int
+0x8000000000000000     // invalid, outside the range of int
+```
+
 ## Regular class constants
 
 Psalm allows you to include class constants in types, e.g. `@return Foo::GOOD|Foo::BAD`. You can also specify explicit class strings e.g. `Foo::class|Bar::class`

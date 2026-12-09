@@ -271,6 +271,12 @@ final class IssueBuffer
             return;
         }
 
+        // Suppressing TaintedInput stops taint tracking in the code it covers, so no issue is raised there for it to
+        // be observed as used. Unless it can't stop it, because some taint issue is unsuppressible.
+        if ($issue_type === 'TaintedInput' && Config::getInstance()->isSuppressible($issue_type)) {
+            return;
+        }
+
         if (isset(self::$used_suppressions[$file_path][$offset])) {
             return;
         }
@@ -746,11 +752,17 @@ final class IssueBuffer
 
     /**
      * @param array<string, array<int, int>> $unused_suppressions
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function addUnusedSuppressions(array $unused_suppressions): void
     {
-        self::$unused_suppressions += $unused_suppressions;
+        foreach ($unused_suppressions as $file => $offsets) {
+            if (!isset(self::$unused_suppressions[$file])) {
+                self::$unused_suppressions[$file] = $offsets;
+            } else {
+                self::$unused_suppressions[$file] += $offsets;
+            }
+        }
     }
 
     /**
