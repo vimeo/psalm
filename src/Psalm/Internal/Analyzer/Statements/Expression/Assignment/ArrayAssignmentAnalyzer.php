@@ -1205,7 +1205,12 @@ final class ArrayAssignmentAnalyzer
                             $codebase,
                             $properties[$key_value->value],
                             ($write_below && $has_several_keys
-                                ? $write_below($properties[$key_value->value]->setPossiblyUndefined(false))
+                                // a key the shape lacks holds an item of its rest, if any
+                                ? $write_below(
+                                    $properties[$key_value->value]->isNever() && $type->fallback_params !== null
+                                        ? $type->fallback_params[1]
+                                        : $properties[$key_value->value]->setPossiblyUndefined(false),
+                                )
                                 : null) ?? $current_type,
                             $has_several_keys,
                             $type->fallback_params[1] ?? null,
@@ -2759,35 +2764,35 @@ final class ArrayAssignmentAnalyzer
             ]);
         }
 
-            $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
-            $child_shape = $current_dim && !$written_key_type
-                ? null
-                : self::writeUnknownKeyOfTheRootShape(
-                    $child_stmt_type,
-                    $written_key_type
-                        ? ($written_key_type->hasMixed()
-                            ? Type::getArrayKey()
-                            : ArrayFetchAnalyzer::castOffsetTypeOfAWrite(
-                                ArrayFetchAnalyzer::replaceOffsetTypeWithInts($written_key_type),
-                            ))
-                        : null,
-                    $current_type,
-                    false,
-                );
+        $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
+        $child_shape = $current_dim && !$written_key_type
+            ? null
+            : self::writeUnknownKeyOfTheRootShape(
+                $child_stmt_type,
+                $written_key_type
+                    ? ($written_key_type->hasMixed()
+                        ? Type::getArrayKey()
+                        : ArrayFetchAnalyzer::castOffsetTypeOfAWrite(
+                            ArrayFetchAnalyzer::replaceOffsetTypeWithInts($written_key_type),
+                        ))
+                    : null,
+                $current_type,
+                false,
+            );
 
-            return $child_shape
-                ? $child_stmt_type->setTypes([$child_shape])
-                // the deepest array holds the written value, as the root of a write that is not nested does
-                : self::withoutDisjointShapesOfAWrite(
-                    Type::combineArrayWithWrite(
-                        $child_stmt_type,
-                        $array_assignment_type,
-                        $codebase,
-                        $is_nested,
-                    ),
+        return $child_shape
+            ? $child_stmt_type->setTypes([$child_shape])
+            // the deepest array holds the written value, as the root of a write that is not nested does
+            : self::withoutDisjointShapesOfAWrite(
+                Type::combineArrayWithWrite(
                     $child_stmt_type,
                     $array_assignment_type,
-                );
+                    $codebase,
+                    $is_nested,
+                ),
+                $child_stmt_type,
+                $array_assignment_type,
+            );
     }
 
     private static function markExternalReferenceAsUsed(
