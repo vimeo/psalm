@@ -81,6 +81,7 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_filter;
+use function array_find;
 use function array_keys;
 use function array_shift;
 use function array_values;
@@ -1063,14 +1064,22 @@ final class ArgumentAnalyzer
         $declared_bound = $template_result->template_types[$template_type->param_name][$template_type->defining_class]
             ?? null;
 
-        if ($declared_bound !== null
-            && $template_type->as->isSingleAtomic()
-            && $template_type->as->getSingleAtomic() instanceof TNamedObject
-            && count($declared_bound->getAtomicTypes()) > 1
-            && array_all(
-                $declared_bound->getAtomicTypes(),
-                static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject,
-            )
+        if ($declared_bound === null
+            || !$template_type->as->isSingleAtomic()
+            || count($declared_bound->getAtomicTypes()) < 2
+        ) {
+            return $template_type->as;
+        }
+
+        $kept_class = $template_type->as->getSingleAtomic();
+        $first_class = array_find(
+            $declared_bound->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject,
+        );
+
+        if ($kept_class instanceof TNamedObject
+            && $first_class !== null
+            && $first_class->getKey() === $kept_class->getKey()
         ) {
             return $declared_bound;
         }

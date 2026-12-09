@@ -1918,6 +1918,47 @@ final class ClassLikeStringTest extends TestCase
                     '$r' => 'class-string<A>',
                 ],
             ],
+            'templateOfAUnionBoundWithAMemberThatIsNotAClassTakesTheWholeBound' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @template T of A|B|null
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function nullable(string $id): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T of A|B|int
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function withInt(string $id): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function single(string $id): array {
+                        return [];
+                    }
+
+                    $nullable = nullable("foo");
+                    $with_int = withInt("foo");
+                    $single = single("foo");',
+                'assertions' => [
+                    '$nullable===' => 'list<A|B|null>',
+                    '$with_int===' => 'list<A|B|int>',
+                    '$single===' => 'list<A>',
+                ],
+            ],
             'templateOfAUnionBoundNotBoundByAClassStringTakesTheWholeBound' => [
                 'code' => '<?php
                     interface A {}
