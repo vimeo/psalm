@@ -155,14 +155,6 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     private array $types_at_exits_through_finally = [];
 
     /**
-     * While a catch of a try with a finally block is analysed, the finally scope of its context (the one around the
-     * try) and the scope of that finally block, which the catch leaves through
-     *
-     * @var array{?FinallyScope, FinallyScope}|null
-     */
-    private ?array $catch_finally_scopes = null;
-
-    /**
      * The variables captured by reference whose literals the closure body sees widened (and their offsets and
      * properties), with the types they have in the enclosing scope: what the code after the closure is made of, as the
      * body may leave them untouched.
@@ -191,25 +183,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        $closure->addTypesAtExit(
-            $types,
-            $closure->getFinallyScopeAtExit($context),
-            $statements_analyzer->getCodebase(),
-        );
-    }
-
-    /**
-     * The scope of the finally block that code leaving the closure from the context runs first
-     *
-     * @psalm-capabilities read-props
-     */
-    private function getFinallyScopeAtExit(Context $context): ?FinallyScope
-    {
-        if ($this->catch_finally_scopes !== null && $context->finally_scope === $this->catch_finally_scopes[0]) {
-            return $this->catch_finally_scopes[1];
-        }
-
-        return $context->finally_scope;
+        $closure->addTypesAtExit($types, $context->finally_scope, $statements_analyzer->getCodebase());
     }
 
     /**
@@ -236,44 +210,6 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     $codebase,
                 );
             }
-        }
-    }
-
-    /**
-     * A catch of a try with a finally block leaves through that block, which its context does not know: to call
-     * before the catch is analysed, with what it returns once it is
-     *
-     * @return array{?FinallyScope, FinallyScope}|null
-     */
-    public static function enterCatchWithFinally(
-        StatementsAnalyzer $statements_analyzer,
-        Context $catch_context,
-        ?FinallyScope $finally_scope,
-    ): ?array {
-        $closure = $statements_analyzer->getSource();
-
-        if (!$closure instanceof self) {
-            return null;
-        }
-
-        $outer = $closure->catch_finally_scopes;
-
-        if ($finally_scope !== null) {
-            $closure->catch_finally_scopes = [$catch_context->finally_scope, $finally_scope];
-        }
-
-        return $outer;
-    }
-
-    /**
-     * @param array{?FinallyScope, FinallyScope}|null $outer what enterCatchWithFinally() returned
-     */
-    public static function leaveCatchWithFinally(StatementsAnalyzer $statements_analyzer, ?array $outer): void
-    {
-        $closure = $statements_analyzer->getSource();
-
-        if ($closure instanceof self) {
-            $closure->catch_finally_scopes = $outer;
         }
     }
 
@@ -316,8 +252,6 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        $outer_finally_scope = $closure->getFinallyScopeAtExit($finally_context);
-
         foreach ($types_at_exits as $types) {
             foreach ($types as $var_id => $_) {
                 if (isset($assigned_root_var_ids[substr($var_id, 0, strcspn($var_id, '[-'))])) {
@@ -327,7 +261,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             $closure->addTypesAtExit(
                 $types + $types_after_finally,
-                $outer_finally_scope,
+                $finally_context->finally_scope,
                 $statements_analyzer->getCodebase(),
             );
         }

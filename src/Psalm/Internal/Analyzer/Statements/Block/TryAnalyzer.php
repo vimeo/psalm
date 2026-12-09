@@ -459,15 +459,7 @@ final class TryAnalyzer
 
             $catch_context->assigned_var_ids = [];
 
-            $outer_catch_finally_scopes = ClosureAnalyzer::enterCatchWithFinally(
-                $statements_analyzer,
-                $catch_context,
-                $try_context->finally_scope,
-            );
-
             $statements_analyzer->analyze($catch->stmts, $catch_context);
-
-            ClosureAnalyzer::leaveCatchWithFinally($statements_analyzer, $outer_catch_finally_scopes);
 
             // recalculate in case there's a no-return clause
             $catch_actions[$i] = ScopeAnalyzer::getControlActions(
