@@ -2811,6 +2811,85 @@ final class AnnotationTest extends TestCase
                     '$_a' => 'A|null',
                 ],
             ],
+            'spacesInsideATypeKeepItWhole' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class G {}
+
+                    interface R {
+                        /** @return G <int> */
+                        public function r1();
+
+                        /** @return int [] | null */
+                        public function r2();
+                    }
+
+                    /**
+                     * @param int [] $list the list
+                     * @return int[]
+                     */
+                    function f($list) { return $list; }
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r1 = $r->r1();
+                    $_r2 = $r->r2();
+                    $_f = f([1]);',
+                'assertions' => [
+                    '$_r1' => 'G<int>',
+                    '$_r2' => 'array<array-key, int>|null',
+                    '$_f' => 'array<array-key, int>',
+                ],
+            ],
+            'descriptionsStartingLikeTypeSyntaxStayDescriptions' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    interface R {
+                        /** @return string <code>$value</code> */
+                        public function r1();
+
+                        /** @return string <https://example.org> */
+                        public function r2();
+
+                        /** @return int [Optional] */
+                        public function r3();
+
+                        /** @return int [optional] the count */
+                        public function r4();
+
+                        /** @return Foo <int> the foo */
+                        public function r5();
+
+                        /** @return string  ::1 on IPv6 loopback */
+                        public function r6();
+                    }
+
+                    /** @var string <code>$value</code> as text */
+                    $_v = json_decode(\'1\');
+
+                    /** @var callable (PHP 8 only): converts the response to a string */
+                    $_c = json_decode(\'1\');
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r1 = $r->r1();
+                    $_r2 = $r->r2();
+                    $_r3 = $r->r3();
+                    $_r4 = $r->r4();
+                    $_r5 = $r->r5();
+                    $_r6 = $r->r6();',
+                'assertions' => [
+                    '$_v' => 'string',
+                    '$_c' => 'callable[impure]',
+                    '$_r1' => 'string',
+                    '$_r2' => 'string',
+                    '$_r3' => 'int',
+                    '$_r4' => 'int',
+                    '$_r5' => 'Foo',
+                    '$_r6' => 'string',
+                ],
+            ],
             'thisUnionWithSpacesAroundPipe' => [
                 'code' => '<?php
                     class T {
