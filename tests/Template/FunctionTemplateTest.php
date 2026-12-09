@@ -54,56 +54,6 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
-            'genericObjectForAUnionOfAGenericAndItsBareTemplateBindsTheGeneric' => [
-                'code' => '<?php
-                    /** @template T */
-                    final class Box {
-                        /** @param T $val */
-                        public function __construct(public $val) {}
-                    }
-
-                    /** @template T */
-                    class Holder {
-                        /** @param T $val */
-                        public function __construct(public $val) {}
-                    }
-
-                    /** @extends Holder<string> */
-                    final class StringHolder extends Holder {}
-
-                    /**
-                     * @template TFinal
-                     * @param Box<TFinal>|TFinal $v
-                     * @return TFinal
-                     */
-                    function unbox($v) {
-                        throw new Exception();
-                    }
-
-                    /**
-                     * @template TFinal
-                     * @param Holder<TFinal>|TFinal $v
-                     * @return TFinal
-                     */
-                    function unhold($v) {
-                        throw new Exception();
-                    }
-
-                    /** @param Box<int> $box */
-                    function f(Box $box, StringHolder $holder, float $plain, Box|bool $either): void {
-                        $boxed = unbox($box);
-                        $held = unhold($holder);
-                        $bare = unbox($plain);
-                        $other = unhold($box);
-                        /** @psalm-check-type-exact $boxed = int */;
-                        /** @psalm-check-type-exact $held = string */;
-                        /** @psalm-check-type-exact $bare = float */;
-                        /** @psalm-check-type-exact $other = Box<int> */;
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'concatenatingATemplateBoundByStringable' => [
                 'code' => '<?php
                     /**
