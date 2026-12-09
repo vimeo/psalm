@@ -1365,6 +1365,17 @@ final class CallableTypeComparator
 
         [$lhs, $rhs] = $input_type_part->properties;
 
+        // the first item is an object or the name of a class
+        if (!$lhs->hasMixed()
+            && !$lhs->hasObjectType()
+            && !$lhs->hasString()
+            && !$lhs->hasScalar()
+            && !$lhs->hasArrayKey()
+            && !$lhs->hasTemplate()
+        ) {
+            return 'not-callable';
+        }
+
         $rhs_low_info = $rhs->hasMixed() || $rhs->hasScalar();
 
         if ($rhs_low_info || !$rhs->isSingleStringLiteral()) {

@@ -155,6 +155,25 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'pairWhoseFirstItemMayBeAnObjectOrAClassNameMayBeCallable' => [
+                'code' => '<?php
+                    function takesCallable(callable $c): void {}
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param class-string|object $class_or_object
+                     * @param array-key $key
+                     * @param scalar $scalar
+                     */
+                    function f(object $object, $class_or_object, $key, $scalar, string $string): void {
+                        takesCallable([$object, "foo"]);
+                        takesCallable([$class_or_object, "foo"]);
+                        takesCallable([$key, "foo"]);
+                        takesCallable([$scalar, "foo"]);
+                        takesCallable([$string, "foo"]);
+                    }',
+            ],
             'nonStaticMethodNamedByItsClassIsCallableFromAnInstanceMethodOfTheClass' => [
                 'code' => '<?php
                     abstract class Base {
@@ -6284,6 +6303,27 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'pairWhoseFirstItemIsAnIntIsNotCallable' => [
+                'code' => '<?php
+                    function takesCallable(callable $c): void {}
+
+                    takesCallable([1, "foo"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'pairWhoseFirstItemIsNullIsNotCallable' => [
+                'code' => '<?php
+                    function takesCallable(callable $c): void {}
+
+                    takesCallable([null, "foo"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'pairWhoseFirstItemIsAFloatReturnedAsACallable' => [
+                'code' => '<?php
+                    function handler(): callable {
+                        return [1.5, "foo"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'nonStaticMethodPairReturnedAsCallableFromAFunction' => [
                 'code' => '<?php
                     final class Mailer {
