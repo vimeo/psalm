@@ -301,11 +301,10 @@ final class ElseIfAnalyzer
                         )
                             && !array_key_exists($var_id, $newly_reconciled_var_ids)
                             && !array_key_exists($var_id, $cond_referenced_var_ids)
-                            // an asserted offset keeps its type, unless the narrowed var is its index or may be mixed
+                            // an asserted offset keeps its type, unless the narrowed var is its index or it is mixed
                             && (!isset($reconcilable_elseif_types[$var_id])
                                 || str_contains($var_id, '[' . $changed_var_id . ']')
-                                || (isset($elseif_context->vars_in_scope[$changed_var_id])
-                                    && $elseif_context->vars_in_scope[$changed_var_id]->hasMixed()))
+                                || $elseif_context->vars_in_scope[$var_id]->isMixed())
                             && !Reconciler::narrowingKeepsDescendant(
                                 $statements_analyzer->getCodebase(),
                                 $types_before[$changed_var_id] ?? null,
