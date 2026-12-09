@@ -3987,6 +3987,16 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
             ],
+            'keyOfAnIncrementedArrayItemIsIncrementedOnce' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): array {
+                        $i = 0;
+                        $a[$i++]++;
+                        return $a;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:28',
+            ],
             'counterChangedInTheSecondPassOfALoopButNeverReadIsStillUnused' => [
                 'code' => '<?php
                     /** @param list<bool> $flags */

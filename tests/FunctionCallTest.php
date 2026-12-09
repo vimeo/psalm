@@ -443,6 +443,18 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'quoteStringReturnsANonEmptyString' => [
+                'code' => '<?php
+                    $m = new mysqli();
+                    $method = $m->quote_string("");
+                    $function = mysqli_quote_string($m, "");',
+                'assertions' => [
+                    '$method===' => 'non-empty-string',
+                    '$function===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
             'functionImportedWithAnAliasIsCalledWithoutAWrongCaseIssue' => [
                 'code' => '<?php
                     namespace App;
@@ -5413,6 +5425,7 @@ final class FunctionCallTest extends TestCase
             ],
             'rememberedCallKeepsWhatTheFunctionAssertsOfItsArguments' => [
                 'code' => '<?php
+                    /** @param non-empty-string $needle */
                     function check(string $haystack, string $needle): void {
                         if (strpos($haystack, $needle)) {
                             /** @psalm-check-type-exact $haystack = non-empty-string */
