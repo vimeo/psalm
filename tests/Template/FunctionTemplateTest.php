@@ -3023,6 +3023,48 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOrContainerOfItBindsTheItemsOfAnUnparameterisedArrayAndTheOtherPart' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param array<TKey, TValue>|TValue|null $value
+                     * @return array<TKey, TValue>
+                     */
+                    function wrap($value): array {
+                        if ($value === null) {
+                            return [];
+                        }
+
+                        /** @var array<TKey, TValue> */
+                        return is_array($value) ? $value : [$value];
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|list<T> $value
+                     * @return T
+                     */
+                    function first($value) {
+                        /** @var T */
+                        return is_array($value) ? $value[0] : $value;
+                    }
+
+                    /**
+                     * @param array|string $class
+                     * @param list<int>|null $ids
+                     */
+                    function test($class, $ids): void {
+                        $wrapped = wrap($class);
+                        /** @psalm-check-type-exact $wrapped = array<array-key, mixed|string> */;
+
+                        $first = first($ids);
+                        /** @psalm-check-type-exact $first = int|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess', 'MixedReturnStatement', 'PossiblyUndefinedIntArrayOffset'],
+                'php_version' => '8.0',
+            ],
             'templateOrContainerOfItBindsEachPartOfAUnionArgument' => [
                 'code' => '<?php
                     /**
