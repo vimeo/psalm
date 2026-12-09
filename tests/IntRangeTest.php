@@ -1352,6 +1352,100 @@ final class IntRangeTest extends TestCase
                         }
                     }',
             ],
+            'intRangeBoundComparisonNarrowsBothOperandsWhenFalse' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max> $a
+                     * @param int<min, 20> $b
+                     */
+                    function greater(int $a, int $b): void {
+                        if ($a > $b) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = int<5, 20> */;
+                        /** @psalm-check-type-exact $b = int<5, 20> */;
+                    }
+
+                    /**
+                     * @param int<5, max> $a
+                     * @param int<min, 20> $b
+                     */
+                    function greaterOrEqual(int $a, int $b): void {
+                        if ($a >= $b) {
+                        } else {
+                            /** @psalm-check-type-exact $a = int<5, 19> */;
+                            /** @psalm-check-type-exact $b = int<6, 20> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<5, max> $a
+                     * @param int<min, 20> $b
+                     */
+                    function less(int $a, int $b): void {
+                        if ($b < $a) {
+                        } else {
+                            /** @psalm-check-type-exact $a = int<5, 20> */;
+                            /** @psalm-check-type-exact $b = int<5, 20> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<5, max> $a
+                     * @param int<min, 20> $b
+                     */
+                    function lessOrEqual(int $a, int $b): void {
+                        if (!($b <= $a)) {
+                            /** @psalm-check-type-exact $a = int<5, 19> */;
+                            /** @psalm-check-type-exact $b = int<6, 20> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<0, max> $min
+                     */
+                    function rightSideOfOr(int $min, int $max): void {
+                        if ($min > $max || $max === 0) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $max = int<1, max> */;
+                    }
+
+                    /**
+                     * @param int<1, 10> $n
+                     */
+                    function afterLoop(int $n): void {
+                        $i = 0;
+                        while ($i < $n) {
+                            $i++;
+                        }
+                        /** @psalm-check-type-exact $i = int<1, 10> */;
+                    }',
+            ],
+            'intRangeBoundComparisonWhenFalseKeepsWhatTheBoundCannotFilter' => [
+                'code' => '<?php
+                    /**
+                     * @param int<min, -5> $b
+                     */
+                    function nullOperand(?int $a, int $b): void {
+                        // null <= -5 is true
+                        if ($a > $b) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = int<min, -5>|null */;
+                    }
+
+                    /**
+                     * @param int<0, 5> $b
+                     */
+                    function floatOperand(float $a, int $b): void {
+                        // NAN > $b is false, but so is NAN <= $b
+                        if ($a > $b) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = float */;
+                    }',
+            ],
             'intRangeBoundComparisonUsesTheWidestBoundOfAUnion' => [
                 'code' => '<?php
                     /**
@@ -2543,6 +2637,22 @@ final class IntRangeTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'intRangeBoundComparisonImpossibleWhenFalse' => [
+                'code' => '<?php
+                    function between(int $min, int $max): int {
+                        if ($min < 0) {
+                            return 0;
+                        }
+                        if ($min > $max) {
+                            return 2;
+                        }
+                        if ($max < 0) {
+                            return 4;
+                        }
+                        return 5;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Type int<0, max> for $max is never < 0',
             ],
             'greaterThanPhpIntMaxIsImpossibleForInt' => [
                 'code' => '<?php
