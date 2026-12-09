@@ -1713,6 +1713,16 @@ final class PurityTemplateTest extends TestCase
                      */
                     function f(Wrapper $w, IteratorIterator $i): void {}',
             ],
+            'bareWrapperIteratorParamTakesANewWrapper' => [
+                'code' => '<?php
+                    function takesIteratorIterator(IteratorIterator $it): void {}
+                    function takesFilter(CallbackFilterIterator $it): void {}
+                    function takesLimit(LimitIterator $it): void {}
+
+                    takesIteratorIterator(new IteratorIterator(new ArrayIterator(["a"])));
+                    takesFilter(new CallbackFilterIterator(new ArrayIterator(["a"]), fn(string $s): bool => $s !== ""));
+                    takesLimit(new LimitIterator(new ArrayIterator(["a"]), 0, 1));',
+            ],
             'forwardedClassPurityTemplateOverrideUsesTheTemplate' => [
                 'code' => '<?php
                     /** @psalm-purity-template P */

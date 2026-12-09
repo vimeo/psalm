@@ -1292,10 +1292,11 @@ final class SwitchCaseAnalyzer
                 }
             }
 
-            $context_new_vars = array_diff_key($case_context->vars_in_scope, $context->vars_in_scope);
-
             if ($switch_scope->new_vars_in_scope === null) {
-                $switch_scope->new_vars_in_scope = $context_new_vars;
+                $switch_scope->new_vars_in_scope = array_diff_key(
+                    $case_context->vars_in_scope,
+                    $context->vars_in_scope,
+                );
                 $switch_scope->new_vars_possibly_in_scope = array_diff_key(
                     $case_context->vars_possibly_in_scope,
                     $context->vars_possibly_in_scope,

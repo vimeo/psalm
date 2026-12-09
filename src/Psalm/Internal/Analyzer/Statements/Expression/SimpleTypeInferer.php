@@ -634,14 +634,15 @@ final class SimpleTypeInferer
         }
 
         if ($array_creation_info->all_list) {
-            return Type::getNonEmptyList($item_value_type);
+            return $array_creation_info->can_be_empty
+                ? Type::getList($item_value_type)
+                : Type::getNonEmptyList($item_value_type);
         }
 
+        $array_args = [$item_key_type, $item_value_type];
+
         return new Union([
-            new TNonEmptyArray([
-                $item_key_type,
-                $item_value_type,
-            ]),
+            $array_creation_info->can_be_empty ? new TArray($array_args) : new TNonEmptyArray($array_args),
         ]);
     }
 
@@ -675,6 +676,8 @@ final class SimpleTypeInferer
 
             return self::handleUnpackedArray($array_creation_info, $unpacked_array_type);
         }
+
+        $array_creation_info->can_be_empty = false;
 
         $single_item_key_type = null;
         $item_is_list_item = false;
@@ -727,8 +730,13 @@ final class SimpleTypeInferer
             }
             $item_is_list_item = true;
             $array_creation_info->int_key_seen = true;
-            $item_key_value = ++$array_creation_info->int_offset;
-            $array_creation_info->item_key_atomic_types[] = new TLiteralInt($item_key_value);
+            if ($array_creation_info->int_offset_known) {
+                $item_key_value = ++$array_creation_info->int_offset;
+                $array_creation_info->item_key_atomic_types[] = new TLiteralInt($item_key_value);
+            } else {
+                // appended after an unpacked array of unknown length, so at an unknown index
+                $array_creation_info->item_key_atomic_types[] = $array_creation_info->getAppendedIntKeyType();
+            }
         }
 
         $single_item_value_type = self::infer(
@@ -808,17 +816,38 @@ final class SimpleTypeInferer
         ArrayCreationInfo $array_creation_info,
         Union $unpacked_array_type,
     ): bool {
+        $all_non_empty = true;
+
         foreach ($unpacked_array_type->getAtomicTypes() as $unpacked_atomic_type) {
             if ($unpacked_atomic_type instanceof TKeyedArray) {
+                if (!$unpacked_atomic_type->isNonEmpty()) {
+                    $all_non_empty = false;
+                }
+
                 foreach ($unpacked_atomic_type->properties as $key => $property_value) {
                     if (is_string($key)) {
                         $new_offset = $key;
                         $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($new_offset);
+                        $array_creation_info->all_list = false;
                     } else {
                         if ($array_creation_info->int_offset === PHP_INT_MAX) {
                             return false;
                         }
                         $array_creation_info->int_key_seen = true;
+
+                        // an optional item may be missing, so the length is unknown
+                        if ($property_value->possibly_undefined) {
+                            $array_creation_info->int_offset_known = false;
+                            $array_creation_info->can_create_objectlike = false;
+                        }
+
+                        if (!$array_creation_info->int_offset_known) {
+                            $array_creation_info->item_key_atomic_types[] =
+                                $array_creation_info->getAppendedIntKeyType();
+                            $array_creation_info->addItemValueTypes($property_value);
+                            continue;
+                        }
+
                         $new_offset = ++$array_creation_info->int_offset;
                         $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
                     }
@@ -829,20 +858,25 @@ final class SimpleTypeInferer
                     $array_creation_info->property_types[$new_offset] = $property_value;
                 }
                 if ($unpacked_atomic_type->fallback_params !== null) {
-                    // Not sure if this is needed
-                    //$array_creation_info->can_create_objectlike = false;
+                    $array_creation_info->can_create_objectlike = false;
 
                     if ($unpacked_atomic_type->fallback_params[0]->hasString()) {
                         $array_creation_info->item_key_atomic_types[] = new TString();
+                        $array_creation_info->all_list = false;
                     }
 
                     if ($unpacked_atomic_type->fallback_params[0]->hasInt()) {
                         $array_creation_info->item_key_atomic_types[] = new TInt();
+                        $array_creation_info->int_offset_known = false;
+                        $array_creation_info->int_key_seen = true;
                     }
 
                     $array_creation_info->addItemValueTypes($unpacked_atomic_type->fallback_params[1]);
                 }
             } elseif ($unpacked_atomic_type instanceof TArray) {
+                if (!$unpacked_atomic_type instanceof TNonEmptyArray) {
+                    $all_non_empty = false;
+                }
                 if ($unpacked_atomic_type->isEmptyArray()) {
                     continue;
                 }
@@ -850,10 +884,13 @@ final class SimpleTypeInferer
 
                 if ($unpacked_atomic_type->type_params[0]->hasString()) {
                     $array_creation_info->item_key_atomic_types[] = new TString();
+                    $array_creation_info->all_list = false;
                 }
 
                 if ($unpacked_atomic_type->type_params[0]->hasInt()) {
                     $array_creation_info->item_key_atomic_types[] = new TInt();
+                    $array_creation_info->int_offset_known = false;
+                    $array_creation_info->int_key_seen = true;
                 }
 
                 if (isset($unpacked_atomic_type->type_params[1])) {
@@ -863,6 +900,11 @@ final class SimpleTypeInferer
                 }
             }
         }
+
+        if ($all_non_empty) {
+            $array_creation_info->can_be_empty = false;
+        }
+
         return true;
     }
 
