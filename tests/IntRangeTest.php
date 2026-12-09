@@ -1446,6 +1446,49 @@ final class IntRangeTest extends TestCase
                         /** @psalm-check-type-exact $a = float */;
                     }',
             ],
+            'comparisonOfVariablesWithoutBoundsIsUnknownAfterBothBranches' => [
+                'code' => '<?php
+                    function f(float $a, float $b): void {
+                        while (rand(0, 1)) {
+                            if ($a > $b) {
+                                echo "greater";
+                            } else {
+                                echo "not greater";
+                            }
+                        }
+                    }
+
+                    function nestedLoops(float $a, float $b): void {
+                        while (rand(0, 1)) {
+                            while ($a > $b) {
+                                $b = (float) rand(0, 10);
+                            }
+                            if (!($a > $b)) {
+                                echo "not greater";
+                            }
+                            $c = $a > $b ? 1 : 2;
+                            echo $c;
+                        }
+                    }
+
+                    function orWithContinue(float $a, float $b, bool $c): void {
+                        while (rand(0, 1)) {
+                            if ($a > $b || $c) {
+                                continue;
+                            }
+                            echo "neither";
+                        }
+                    }
+
+                    function orWithReturn(float $a, float $b, bool $c): void {
+                        if ($a > $b || $c) {
+                            return;
+                        }
+                        if ($a > $b) {
+                            echo "never, but not known";
+                        }
+                    }',
+            ],
             'intRangeBoundComparisonUsesTheWidestBoundOfAUnion' => [
                 'code' => '<?php
                     /**
