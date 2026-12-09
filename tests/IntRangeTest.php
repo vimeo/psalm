@@ -146,7 +146,7 @@ final class IntRangeTest extends TestCase
                             || $cp >= 130 && $cp <= 135 || $cp >= 140 && $cp <= 145 || $cp >= 150 && $cp <= 155
                             || $cp >= 160 && $cp <= 165 || $cp >= 170 && $cp <= 175
                         ) {
-                            /** @psalm-check-type-exact $cp = int<10, 175> */;
+                            /** @psalm-check-type-exact $cp = int<10, 15>|int<20, 25>|int<30, 35>|int<40, 45>|int<50, 55>|int<60, 65>|int<70, 75>|int<80, 175> */;
                         }
                     }',
             ],
@@ -155,17 +155,77 @@ final class IntRangeTest extends TestCase
                     /** @param int|string $c */
                     function scope(int $a, int $b, $c, int $d): void {
                         if ($a >= 50 && $a <= 60 || $a >= 10 && $a <= 20 || $a > 29 && $a < 41) {
-                            /** @psalm-check-type-exact $a = int<10, 60> */;
+                            /** @psalm-check-type-exact $a = int<10, 20>|int<30, 40>|int<50, 60> */;
                         }
                         if ($b < 10 || $b > 20 && $b < 30 || $b > 40) {
                             return;
                         }
-                        /** @psalm-check-type-exact $b = int<10, 40> */;
+                        /** @psalm-check-type-exact $b = int<10, 20>|int<30, 40> */;
                         if ($c >= 10 && $c <= 20 || $c >= 30 && $c <= 40) {
-                            /** @psalm-check-type-exact $c = int<10, 40>|string */;
+                            /** @psalm-check-type-exact $c = int<10, 20>|int<30, 40>|string */;
                         }
                         if ($d >= 10 && $d <= 20 || $d >= 21 && $d <= 30) {
                             /** @psalm-check-type-exact $d = int<10, 30> */;
+                        }
+                    }',
+            ],
+            'disjointIntRangesOfADocblockAreKept' => [
+                'code' => '<?php
+                    /** @return int<0, 5>|int<10, 20> */
+                    function getA(): int {
+                        return 0;
+                    }
+                    /** @return -1|positive-int */
+                    function getB(): int {
+                        return -1;
+                    }
+                    $a = getA();
+                    $b = getB();',
+                'assertions' => [
+                    '$a===' => 'int<0, 5>|int<10, 20>',
+                    '$b===' => '-1|int<1, max>',
+                ],
+            ],
+            'gapsOfIntRangesAreKeptWhenBranchesMerge' => [
+                'code' => '<?php
+                    /** @return int<0, 10> */
+                    function getA(): int {
+                        return 0;
+                    }
+                    /** @return int<-5, 5> */
+                    function getB(): int {
+                        return 0;
+                    }
+                    $a = getA();
+                    if ($a === 5) {
+                        $a = 0;
+                    }
+                    $b = getB();
+                    if (!$b) {
+                        $b = 1;
+                    }',
+                'assertions' => [
+                    '$a===' => 'int<0, 4>|int<6, 10>',
+                    '$b===' => 'int<-5, -1>|int<1, 5>',
+                ],
+            ],
+            'literalRemovedFromALiteralBesideAnIntRange' => [
+                'code' => '<?php
+                    /** @return -1|positive-int */
+                    function getInt(): int {
+                        return rand(0, 1) ? 234 : -1;
+                    }
+
+                    final class C {
+                        /** @var positive-int|null */
+                        private ?int $p = null;
+
+                        public function doFoo(): void {
+                            $i = getInt();
+                            if ($i === -1) {
+                                $i = null;
+                            }
+                            $this->p = $i;
                         }
                     }',
             ],

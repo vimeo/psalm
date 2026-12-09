@@ -23,6 +23,14 @@ Examples:
 * `int<PHP_INT_MIN, PHP_INT_MAX>` (equivalent to `int`)
 * `int<0, PHP_INT_MAX>` (equivalent to `non-negative-int`)
 
+A union of ranges and integer literals keeps the gaps between them, and merges the ranges that overlap or touch.
+Past 8 ranges and literals, Psalm closes the smallest gaps:
+
+* `int<0, 5>|int<10, 20>` (6 to 9 excluded)
+* `-1|positive-int` (0 excluded)
+* `int<0, 4>|int<5, 9>` (same as `int<0, 9>`)
+* `int<0, 4>|5` (same as `int<0, 5>`)
+
 ## int-mask&lt;1, 2, 4&gt;
 
 Represents the type that is the result of a bitmask combination of its parameters.  
