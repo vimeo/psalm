@@ -697,42 +697,36 @@ class DateInterval
     /**
      * Number of years
      * @var int
-     * @readonly
      */
     public $y;
 
     /**
      * Number of months
      * @var int
-     * @readonly
      */
     public $m;
 
     /**
      * Number of days
      * @var int
-     * @readonly
      */
     public $d;
 
     /**
      * Number of hours
      * @var int
-     * @readonly
      */
     public $h;
 
     /**
      * Number of minutes
      * @var int
-     * @readonly
      */
     public $i;
 
     /**
      * Number of seconds
      * @var int
-     * @readonly
      */
     public $s;
 
@@ -740,7 +734,6 @@ class DateInterval
      * Number of microseconds
      * @since 7.1.0
      * @var float
-     * @readonly
      */
     public $f;
 

@@ -1211,6 +1211,9 @@ final class PropertyTypeTest extends TestCase
             'declaredPropertiesOfDomAndDateIntervalAreWritableAndStdClassTakesAnyProperty' => [
                 'code' => '<?php
                     function f(DateInterval $i, DOMDocument $d, DOMNode $n, DOMElement $e, stdClass $s): void {
+                        $i->d = 3;
+                        $i->f = 0.5;
+                        $i->invert = 1;
                         $d->formatOutput = true;
                         $n->nodeValue = "x";
                         $e->nodeValue = "y";
@@ -6654,6 +6657,13 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'daysOfDateIntervalAreNotWritable' => [
+                'code' => '<?php
+                    function f(DateInterval $o): void {
+                        $o->days = 3;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - DateInterval::$days is marked readonly',
+            ],
             'undefinedPropertyIsNotWritableOnDateInterval' => [
                 'code' => '<?php
                     function f(DateInterval $o): void {
