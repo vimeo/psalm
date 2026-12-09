@@ -7,7 +7,6 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -59,50 +58,48 @@ final class NullsafeAnalyzer
             return false;
         }
 
-        return self::callsKeepMemoizedResults($expr) !== false
-            && ExpressionIdentifier::getExtendedVarId(
-                $expr,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            ) !== null;
+        return ExpressionIdentifier::getExtendedVarId(
+            $expr,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        ) !== null;
     }
 
     /**
-     * Whether every method call in a chain of properties and items, once analysed, keeps the memoized results of its
-     * receiver, or null if there is none. With `memoizeMethodCallResults`, a chain has an id even if a call in it
-     * may change the object. Reading such a chain twice calls it twice, and the second call forgets what the first
-     * narrowed.
+     * The method calls that a chain of properties and items runs, in its offsets too. With `memoizeMethodCallResults`
+     * (or for a call that is memoizable anyway) such a chain has an id, so it is analysed as it stands, which reads it
+     * twice. PHP runs its calls once: their second analysis keeps what the first gave instead of forgetting, after a
+     * call that may change the object, what the first narrowed.
+     *
+     * @psalm-capabilities read-props
+     * @return list<PhpParser\Node\Expr\MethodCall>
      */
-    private static function callsKeepMemoizedResults(PhpParser\Node\Expr $expr): ?bool
+    private static function getCallsOfChain(PhpParser\Node\Expr $expr): array
     {
-        $memoizable = null;
+        $calls = [];
 
         while ($expr instanceof PhpParser\Node\Expr\PropertyFetch
             || $expr instanceof PhpParser\Node\Expr\ArrayDimFetch
             || $expr instanceof PhpParser\Node\Expr\MethodCall
         ) {
-            $part = $expr instanceof PhpParser\Node\Expr\MethodCall
-                ? $expr->getAttribute(MethodCallPurityAnalyzer::KEEPS_MEMOIZED_RESULTS, false) === true
-                : ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch
-                    && $expr->dim instanceof PhpParser\Node\Expr\PropertyFetch
-                    ? self::callsKeepMemoizedResults($expr->dim)
-                    : null);
-
-            if ($part !== null) {
-                $memoizable = ($memoizable ?? true) && $part;
+            if ($expr instanceof PhpParser\Node\Expr\MethodCall) {
+                $calls[] = $expr;
+            } elseif ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch && $expr->dim !== null) {
+                $calls = [...$calls, ...self::getCallsOfChain($expr->dim)];
             }
 
             $expr = $expr->var;
         }
 
-        return $memoizable;
+        return $calls;
     }
 
     /**
      * Analyzes a call that a nullsafe operator before it in the chain can short-circuit (`$a?->b->c($a->d)`): PHP
      * skips the whole chain, the arguments of the call included, when the receiver of the nullsafe operator is null,
      * so the chain is analyzed as `$a === null ? null : $a->b->c($a->d)`. Only a receiver that is a variable or a
-     * property, which reading twice doesn't change, is handled. Returns null when the call is no such chain.
+     * chain of properties, which reading twice doesn't change once its calls are analysed once, is handled. Returns
+     * null when the call is no such chain.
      *
      * @param PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\NullsafeMethodCall $stmt
      */
@@ -151,8 +148,10 @@ final class NullsafeAnalyzer
 
         $receiver_type = $context->vars_in_scope[$receiver_id] ?? null;
 
-        // a property not read yet is analysed to get its type, and a call to know whether it is memoizable
-        if (($receiver_type === null || self::callsKeepMemoizedResults($nullsafe->var) !== null)
+        $calls = self::getCallsOfChain($nullsafe->var);
+
+        // a property not read yet is analysed to get its type, and a chain that runs a call to get what the call leaves
+        if (($receiver_type === null || $calls !== [])
             && !$nullsafe->var instanceof PhpParser\Node\Expr\Variable
         ) {
             $was_inside_general_use = $context->inside_general_use;
@@ -161,21 +160,7 @@ final class NullsafeAnalyzer
             ExpressionAnalyzer::analyze($statements_analyzer, $nullsafe->var, $context);
             $context->inside_general_use = $was_inside_general_use;
 
-            $receiver_type ??= $statements_analyzer->node_data->getType($nullsafe->var);
-        }
-
-        $receiver = $nullsafe->var;
-
-        // a call that may change the object runs once: the chain reads what it left from a temporary variable, and
-        // the arguments of the later call still run only where it is not null
-        if (self::callsKeepMemoizedResults($nullsafe->var) === false) {
             $receiver_type = $statements_analyzer->node_data->getType($nullsafe->var);
-
-            if ($receiver_type?->isNullable()) {
-                $tmp_name = '__tmp_nullsafe__' . (int) $nullsafe->var->getAttribute('startFilePos');
-                $context->vars_in_scope['$' . $tmp_name] = $receiver_type;
-                $receiver = new VirtualVariable($tmp_name, $nullsafe->var->getAttributes());
-            }
         }
 
         if (!$receiver_type?->isNullable()) {
@@ -184,17 +169,23 @@ final class NullsafeAnalyzer
 
         $ternary = new VirtualTernary(
             new VirtualIdentical(
-                $receiver,
+                $nullsafe->var,
                 new VirtualConstFetch(new VirtualName('null'), $nullsafe->var->getAttributes()),
                 $nullsafe->var->getAttributes(),
             ),
             new VirtualConstFetch(new VirtualName('null'), $nullsafe->var->getAttributes()),
-            self::replaceLink($stmt, $nullsafe, $receiver),
+            self::replaceLink($stmt, $nullsafe),
             $stmt->getAttributes(),
         );
 
-        if (!ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $context)) {
-            return false;
+        $statements_analyzer->node_data->markEvaluated($calls);
+
+        try {
+            if (!ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $context)) {
+                return false;
+            }
+        } finally {
+            $statements_analyzer->node_data->unmarkEvaluated($calls);
         }
 
         $statements_analyzer->node_data->setType(
@@ -218,19 +209,16 @@ final class NullsafeAnalyzer
     }
 
     /**
-     * The chain with the nullsafe operator replaced by a plain one on the given receiver
+     * The chain with the nullsafe operator replaced by a plain one
      *
      * @param PhpParser\Node\Expr\NullsafeMethodCall|PhpParser\Node\Expr\NullsafePropertyFetch $nullsafe
      */
-    private static function replaceLink(
-        PhpParser\Node\Expr $link,
-        PhpParser\Node\Expr $nullsafe,
-        PhpParser\Node\Expr $receiver,
-    ): PhpParser\Node\Expr {
+    private static function replaceLink(PhpParser\Node\Expr $link, PhpParser\Node\Expr $nullsafe): PhpParser\Node\Expr
+    {
         if ($link === $nullsafe) {
             return $nullsafe instanceof PhpParser\Node\Expr\NullsafeMethodCall
-                ? new VirtualMethodCall($receiver, $nullsafe->name, $nullsafe->args, $nullsafe->getAttributes())
-                : new VirtualPropertyFetch($receiver, $nullsafe->name, $nullsafe->getAttributes());
+                ? new VirtualMethodCall($nullsafe->var, $nullsafe->name, $nullsafe->args, $nullsafe->getAttributes())
+                : new VirtualPropertyFetch($nullsafe->var, $nullsafe->name, $nullsafe->getAttributes());
         }
 
         $new_link = clone $link;
@@ -241,7 +229,7 @@ final class NullsafeAnalyzer
             || $new_link instanceof PhpParser\Node\Expr\NullsafePropertyFetch
             || $new_link instanceof PhpParser\Node\Expr\ArrayDimFetch
         ) {
-            $new_link->var = self::replaceLink($new_link->var, $nullsafe, $receiver);
+            $new_link->var = self::replaceLink($new_link->var, $nullsafe);
         }
 
         return $new_link;
@@ -305,23 +293,17 @@ final class NullsafeAnalyzer
 
         $var_type = $receiver_id !== null ? $context->vars_in_scope[$receiver_id] ?? null : null;
 
-        // a receiver the context has no type for (a call, or a property not read yet) is analysed to get its type
-        // (a call also, to know whether it is memoizable)
-        if (($var_type === null || self::callsKeepMemoizedResults($stmt->var) !== null)
-            && !$stmt->var instanceof PhpParser\Node\Expr\Variable
-        ) {
+        $calls = self::getCallsOfChain($stmt->var);
+
+        // a receiver the context has no type for (a call, or a property not read yet) is analysed to get its type, and
+        // a chain that runs a call to get what the call leaves
+        if (($var_type === null || $calls !== []) && !$stmt->var instanceof PhpParser\Node\Expr\Variable) {
             $was_inside_general_use = $context->inside_general_use;
 
             $context->inside_general_use = true;
             ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context);
             $context->inside_general_use = $was_inside_general_use;
 
-            $var_type ??= $statements_analyzer->node_data->getType($stmt->var);
-        }
-
-        // what the call left of the receiver, not what was known before it
-        if (self::callsKeepMemoizedResults($stmt->var) === false) {
-            $receiver_id = null;
             $var_type = $statements_analyzer->node_data->getType($stmt->var);
         }
 
@@ -391,18 +373,28 @@ final class NullsafeAnalyzer
 
         // checking a known receiver against null is reported, but must not make the context forget what it knows
         // of the receiver's properties
-        ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $receiver_is_known ? clone $context : $context);
+        $statements_analyzer->node_data->markEvaluated($calls);
 
-        $ternary_type = $statements_analyzer->node_data->getType($ternary);
+        try {
+            ExpressionAnalyzer::analyze(
+                $statements_analyzer,
+                $ternary,
+                $receiver_is_known ? clone $context : $context,
+            );
 
-        $call_type = $statements_analyzer->node_data->getType($ternary->else);
+            $ternary_type = $statements_analyzer->node_data->getType($ternary);
 
-        if ($receiver_is_known) {
-            $fetch = new VirtualPropertyFetch($tmp_var, $stmt->name, $stmt->getAttributes());
+            $call_type = $statements_analyzer->node_data->getType($ternary->else);
 
-            ExpressionAnalyzer::analyze($statements_analyzer, $fetch, $context);
+            if ($receiver_is_known) {
+                $fetch = new VirtualPropertyFetch($tmp_var, $stmt->name, $stmt->getAttributes());
 
-            $call_type = $statements_analyzer->node_data->getType($fetch);
+                ExpressionAnalyzer::analyze($statements_analyzer, $fetch, $context);
+
+                $call_type = $statements_analyzer->node_data->getType($fetch);
+            }
+        } finally {
+            $statements_analyzer->node_data->unmarkEvaluated($calls);
         }
 
         // what the method asserts when it returns true holds where the nullsafe call is truthy (not where it is falsy:

@@ -80,7 +80,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $context->inside_call = true;
 
         NullsafeChainState::reset($stmt);
-        MethodCallPurityAnalyzer::resetKeepsMemoizedResults($stmt);
 
         $existing_stmt_var_type = null;
 

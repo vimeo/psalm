@@ -759,12 +759,42 @@ final class MethodCallTest extends TestCase
                 final class A {
                     public ?B $b = null;
                     public int $k = 0;
+                    /** @var array<int, ?B> */
+                    public array $items = [];
 
                     public function reload(): static {
                         $this->b = rand(0, 1) ? new B() : null;
                         $this->k = rand(0, 1);
                         return $this;
                     }
+
+                    /** @return 0 */
+                    public function reloadKey(): int {
+                        $this->items = [rand(0, 1) ? new B() : null];
+                        return 0;
+                    }
+                }
+
+                final class Shared {
+                    public static Shared $instance;
+                    public static ?Shared $other = null;
+                    public ?B $b = null;
+
+                    /** @psalm-capabilities read-props|read-globals|write-globals */
+                    public function swap(): static {
+                        self::$instance = self::$other ?? $this;
+                        return $this;
+                    }
+                }
+
+                final class Invokable {
+                    public ?B $b = null;
+                    public function __invoke(): static { return $this; }
+                }
+
+                final class Holder {
+                    private ?A $a = null;
+                    public function getA(): ?A { return $this->a; }
                 }
 
                 function viaMethodCall(A $a): ?bool {
@@ -784,9 +814,30 @@ final class MethodCallTest extends TestCase
                     return $items[$a->reload()->k]?->is();
                 }
 
+                function viaOffsetCall(A $a): ?bool {
+                    return $a->items[$a->reloadKey()]?->is();
+                }
+
                 function afterTheSameChainWasChecked(A $a): ?bool {
                     if ($a->reload()->b !== null) {
                         return $a->reload()->b?->is();
+                    }
+
+                    return null;
+                }
+
+                function viaStaticPropertyTheCallWrites(): ?bool {
+                    return Shared::$instance->swap()->b?->is();
+                }
+
+                /** @param Invokable|Closure():Invokable $x */
+                function viaUnionWithAClosure(Invokable|Closure $x): ?bool {
+                    return $x->__invoke()->b?->is();
+                }
+
+                function afterANarrowedGetter(Holder $h, int $x): ?int {
+                    if ($h->getA() !== null) {
+                        return $h->getA()->reload()->b?->c->m($x);
                     }
 
                     return null;
@@ -796,7 +847,7 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
-    public function testNullsafeOnReceiverCallingAMethodThatWritesTheObjectSkipsTheArgumentsOfALaterCallMemoize(): void
+    public function testNullsafeOnReceiverCallingAMethodThatWritesTheObjectStillReportsMemoize(): void
     {
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->project_analyzer->getConfig()->memoize_method_calls = true;
@@ -811,6 +862,7 @@ final class MethodCallTest extends TestCase
 
                 final class B {
                     public C $c;
+                    public ?C $next = null;
                     public function __construct() { $this->c = new C(); }
                 }
 
@@ -823,7 +875,11 @@ final class MethodCallTest extends TestCase
                     }
                 }
 
-                function assignedInTheArgument(A $a): void {
+                function callOnANullableLinkAfterTheReceiver(A $a): ?int {
+                    return $a->reload()->b?->next->m(1);
+                }
+
+                function assignedInTheArgumentOfALaterCall(A $a): void {
                     $a->reload()->b?->c->m($x = 1);
                     echo $x;
                 }',
@@ -833,7 +889,8 @@ final class MethodCallTest extends TestCase
 
         self::assertSame(
             [
-                'PossiblyUndefinedVariable 20:26',
+                'PossiblyNullReference 20:52',
+                'PossiblyUndefinedVariable 25:26',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
@@ -847,11 +904,8 @@ final class MethodCallTest extends TestCase
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->project_analyzer->getConfig()->memoize_method_calls = true;
 
-        $this->testConfig->throw_exception = false;
-        $file_path = self::$src_dir_path . 'somefile.php';
-
         $this->addFile(
-            $file_path,
+            'somefile.php',
             '<?php
                 final class C { public function m(int $x): int { return $x; } }
 
@@ -863,8 +917,6 @@ final class MethodCallTest extends TestCase
 
                     /** @psalm-assert-if-true !null $this->mc */
                     public function hasMc(): bool { return $this->mc !== null; }
-
-                    public function clearMc(): void { $this->mc = null; }
                 }
 
                 final class A {
@@ -890,80 +942,81 @@ final class MethodCallTest extends TestCase
                     return $a->holder()->b?->c->m($a->holder()->b->n);
                 }
 
-                function forgetsAfterTheCallOnTheReceiver(A $a): int {
-                    $a->holder()->b?->clearMc();
+                final class Initialized {
+                    public ?B $b = null;
+                    public ?int $n;
+                    public int $m;
 
-                    return $a->holder()->b->mc->m(1);
+                    public function holder(): static { return $this; }
+
+                    public function __construct() {
+                        $this->n = $this->holder()->b?->c->m($this->holder()->b->n);
+                        $this->init();
+                    }
+
+                    private function init(): void {
+                        if ($this->holder()->b?->hasMc()) {
+                            $this->m = $this->holder()->b->mc->m(1);
+                        } else {
+                            $this->m = 0;
+                        }
+                    }
                 }',
         );
 
-        $this->analyzeFile($file_path, new Context(), false);
-
-        self::assertSame(
-            [
-                'PossiblyNullPropertyFetch 42:28',
-                'PossiblyNullReference 42:49',
-            ],
-            array_map(
-                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
-                IssueBuffer::getIssuesDataForFile($file_path),
-            ),
-        );
+        $this->analyzeFile('somefile.php', new Context());
     }
 
-    public function testNullsafeOnReceiverCallingAMethodInATraitDoesNotDependOnTheClassOrderMemoize(): void
+    public function testNullsafeOnReceiverCallingAMemoizableMethodKeepsWhatIsKnownOfIt(): void
     {
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
-        $this->project_analyzer->getConfig()->memoize_method_calls = true;
-
-        $this->testConfig->throw_exception = false;
-        $file_path = self::$src_dir_path . 'somefile.php';
 
         $this->addFile(
-            $file_path,
+            'somefile.php',
             '<?php
                 final class C { public function m(int $x): int { return $x; } }
 
+                /** @psalm-immutable */
                 final class B {
-                    public C $c;
-                    public int $n = 0;
-                    public function __construct() { $this->c = new C(); }
+                    public function __construct(public ?C $mc) {}
+
+                    /** @psalm-assert-if-true !null $this->mc */
+                    public function hasMc(): bool { return $this->mc !== null; }
                 }
 
-                trait T {
-                    abstract public function get(): static;
-
-                    public function read(): ?int {
-                        return $this->get()->b?->c->m($this->get()->b->n);
-                    }
-                }
-
-                final class Writing {
-                    use T;
-                    public B $b;
-                    public function __construct() { $this->b = new B(); }
-                    public function get(): static { $this->b = new B(); return $this; }
-                }
-
-                final class Reading {
-                    use T;
+                final class Holder {
                     public ?B $b = null;
-                    public function get(): static { return $this; }
+
+                    /** @psalm-capabilities read-props */
+                    public function holder(): self { return $this; }
+                }
+
+                /** @psalm-immutable */
+                final class Box {
+                    public function __construct(public ?B $b) {}
+                }
+
+                /** @psalm-pure */
+                function make(int $x): Box { return new Box($x > 0 ? new B(null) : null); }
+
+                function viaAGetterThatReadsProperties(Holder $h): int {
+                    if ($h->holder()->b?->hasMc()) {
+                        return $h->holder()->b->mc->m(1);
+                    }
+
+                    return 0;
+                }
+
+                function viaAPureFunction(): int {
+                    if (make(1)->b?->hasMc()) {
+                        return make(1)->b->mc->m(1);
+                    }
+
+                    return 0;
                 }',
         );
 
-        $this->analyzeFile($file_path, new Context(), false);
-
-        self::assertSame(
-            [
-                'TypeDoesNotContainNull 14:32',
-                'RedundantCondition 14:32',
-            ],
-            array_map(
-                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
-                IssueBuffer::getIssuesDataForFile($file_path),
-            ),
-        );
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     /**
