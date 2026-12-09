@@ -2267,6 +2267,7 @@ class Reconciler
                             $reads_fallback = false;
                             // a read of the first offset of a list<T> doesn't report it possibly undefined either
                             $reads_first_list_offset_as_fallback = !isset($new_assertions[$new_base_key])
+                                && !$codebase->config->ensure_array_int_offsets_exist
                                 && AtomicTypeComparator::isLegacyTListLike($existing_key_type_part);
 
                             foreach ($lookup_keys as $lookup_key) {

@@ -2677,19 +2677,24 @@ final class ArrayAssignmentAnalyzer
             foreach ($written_offsets as $written_offset) {
                 if ($written_offset === null) {
                     $key = self::getKeyAt($var_id, $position);
-                    $offset_id = $key !== null ? substr($var_id, 0, $position + strlen($key)) : null;
 
-                    // an offset known not to be set may be the appended one, unless its key is a string (an append
-                    // writes an int key) or it was assigned (its null is then a value)
-                    if ($key !== null
-                        && $offset_id !== null
-                        && ($vars_in_scope[$offset_id] ?? null)?->isNull() === true
-                        && !is_string(self::getLiteralKeyOfOffset(substr($key, 1, -1)))
-                        && !isset($context->assigned_var_ids[$offset_id])
-                    ) {
-                        $is_written_path = false;
+                    if ($key !== null) {
+                        $offset_type = $vars_in_scope[substr($var_id, 0, $position + strlen($key))] ?? null;
+                        $key_types[$key] ??= self::getArrayKeysOfOffsetType(
+                            self::getTypeOfOffset($context, substr($key, 1, -1)),
+                        );
 
-                        break;
+                        // the appended int key may be an offset known not to be set: its null is not a value when
+                        // !isset() left it possibly undefined or the array can't hold null
+                        if ($offset_type?->isNull() === true
+                            && $key_types[$key]->hasInt()
+                            && ($offset_type->possibly_undefined
+                                || !self::mayHoldNull($vars_in_scope[substr($var_id, 0, $position)] ?? null))
+                        ) {
+                            $is_written_path = false;
+
+                            break;
+                        }
                     }
 
                     if ($is_written_path || $position < strlen($var_id)) {
@@ -2882,6 +2887,30 @@ final class ArrayAssignmentAnalyzer
         }
 
         return new Union($atomic_types);
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function mayHoldNull(?Union $array_type): bool
+    {
+        if ($array_type === null) {
+            return true;
+        }
+
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+            $value_type = match (true) {
+                $atomic_type instanceof TArray => $atomic_type->type_params[1],
+                $atomic_type instanceof TKeyedArray => $atomic_type->getGenericValueType(),
+                default => null,
+            };
+
+            if ($value_type === null || $value_type->isNullable() || $value_type->hasMixed()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

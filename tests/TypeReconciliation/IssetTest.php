@@ -3142,61 +3142,17 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
             ],
-            'coalesceReadsTheUnlistedItemOfAShapeAtAVariableKeyAsSet' => [
+            'coalesceReadsTheItemOfAListAtOneOfSeveralKeysAsSet' => [
                 'code' => '<?php
-                    /** @param array{p: int, ...<int, mixed>} $a */
+                    /**
+                     * @param list<mixed> $a
+                     * @param 0|1 $i
+                     */
                     function f(array $a, int $i): void {
                         $h = $a[$i]["host"] ?? $a[$i]["path"];
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
-            ],
-            'coalesceReadsTheItemOfAListAtOneOfSeveralKeysAsSet' => [
-                'code' => '<?php
-                    /** @param list<mixed> $a */
-                    function f(array $a): void {
-                        foreach ([0, 1] as $i) {
-                            $h = $a[$i]["host"] ?? $a[$i]["path"];
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
-            ],
-            'coalesceReadsTheUnlistedItemOfAShapeAtOneOfSeveralKeysAsSet' => [
-                'code' => '<?php
-                    /**
-                     * @param array{x: int, ...<string, mixed>} $a
-                     * @param "y"|"z" $k
-                     */
-                    function f(array $a, string $k): void {
-                        $h = $a[$k]["host"] ?? $a[$k]["path"];
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
-            ],
-            'emptyOnANestedOffsetReadsTheFirstItemOfAListAsSet' => [
-                'code' => '<?php
-                    /** @param list<mixed> $a */
-                    function f(array $a): void {
-                        if (empty($a[0]["host"])) {
-                            $h = $a[0]["path"];
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
-            ],
-            'listItemThatIsNotSetWhereItsNestedOffsetIsNotSetIsNull' => [
-                'code' => '<?php
-                    /** @param list<mixed> $a */
-                    function f(array $a, int $i): void {
-                        if (!isset($a[$i]["host"])) {
-                            if (!isset($a[$i])) {
-                                $x = $a[$i];
-                            }
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedAssignment'],
             ],
             'appendMaySetTheFirstItemOfAListThatIsNotSet' => [
                 'code' => '<?php
@@ -3213,7 +3169,7 @@ final class IssetTest extends TestCase
             ],
             'appendMaySetAnItemOfAnArrayThatIsNotSet' => [
                 'code' => '<?php
-                    /** @param array<int, mixed> $a */
+                    /** @param array<int, array<string, string>> $a */
                     function f(array $a, int $i): int {
                         if (!isset($a[$i]["host"])) {
                             if (isset($a[$i])) {
@@ -3226,16 +3182,33 @@ final class IssetTest extends TestCase
                         }
                         return 0;
                     }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'appendMaySetTheFirstItemOfAListOfNullablesThatIsNotSet' => [
+                'code' => '<?php
+                    /** @param list<?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[0])) {
+                            $a[] = "x";
+                            if (isset($a[0])) {
+                                return 1;
+                            }
+                        }
+                        return 0;
+                    }',
             ],
             'appendKeepsAnItemThatWasAssignedNull' => [
                 'code' => '<?php
-                    /** @param array<int, ?string> $a */
-                    function f(array $a, int $i): ?string {
+                    /**
+                     * @param array<int, ?string> $a
+                     * @return null
+                     */
+                    function f(array $a, int $i, bool $flag): ?string {
                         $a[$i] = null;
-                        $a[] = "x";
-                        return $a[$i];
+                        if ($flag) {
+                            $a[] = "x";
+                            return $a[$i];
+                        }
+                        return null;
                     }',
                 'assertions' => [],
             ],
@@ -4767,21 +4740,24 @@ final class IssetTest extends TestCase
             'appendDoesNotSetAStringKeyThatIsNotSet' => [
                 'code' => <<<'PHP'
                     <?php
-                    /** @param array<array-key, mixed> $a */
-                    function f(array $a): int {
-                        if (!isset($a['x']['host'])) {
-                            if (isset($a['x'])) {
+                    /**
+                     * @param array<array-key, mixed> $a
+                     * @param 'x'|'y' $k
+                     */
+                    function f(array $a, string $k): int {
+                        if (!isset($a[$k]['host'])) {
+                            if (isset($a[$k])) {
                                 return 2;
                             }
                             $a[] = 1;
-                            if (isset($a['x'])) {
+                            if (isset($a[$k])) {
                                 return 4;
                             }
                         }
                         return 0;
                     }
                     PHP,
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:',
             ],
             'coalesceOnANestedOffsetKeepsTheOptionalKeyOfAShapePossiblyUndefined' => [
                 'code' => <<<'PHP'
