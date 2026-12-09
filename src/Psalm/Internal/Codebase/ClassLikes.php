@@ -1543,7 +1543,6 @@ final class ClassLikes
             [$source_fq_class_name] = explode('::$', $source);
             [$destination_fq_class_name, $destination_name] = explode('::$', $destination);
 
-            $source_classlike_storage = $this->classlike_storage_provider->get($source_fq_class_name);
             $destination_classlike_storage = $this->classlike_storage_provider->get($destination_fq_class_name);
 
             if ($destination_classlike_storage->stmt_location
@@ -1556,6 +1555,7 @@ final class ClassLikes
                     && $source_property_storage->type_location
                     && $source_property_storage->type_location !== $source_property_storage->signature_type_location
                 ) {
+                    $source_classlike_storage = $this->classlike_storage_provider->get($source_fq_class_name);
                     $bounds = $source_property_storage->type_location->getSelectionBounds();
 
                     $replace_type = TypeExpander::expandUnion(

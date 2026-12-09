@@ -145,10 +145,12 @@ final class ElseAnalyzer
                         $else_context->vars_in_scope,
                     )
                         && !array_key_exists($var_id, $changed_var_ids)
-                        // an asserted offset keeps its type, unless the narrowed var is its index
+                        // an asserted offset keeps its type, unless the narrowed var is its index or may be mixed
                         && (!isset($else_types[$var_id])
-                            || str_contains($var_id, '[' . $changed_var_id . ']'))
-                        && !Reconciler::narrowingKeepsProperty(
+                            || str_contains($var_id, '[' . $changed_var_id . ']')
+                            || (isset($else_context->vars_in_scope[$changed_var_id])
+                                && $else_context->vars_in_scope[$changed_var_id]->hasMixed()))
+                        && !Reconciler::narrowingKeepsDescendant(
                             $codebase,
                             $original_context->vars_in_scope[$changed_var_id] ?? null,
                             $else_context->vars_in_scope[$changed_var_id] ?? null,

@@ -1044,7 +1044,6 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        $data_flow_graph = $statements_analyzer->data_flow_graph;
         $property_id = InheritedMethodTaints::getPropertyIdInBody(
             $statements_analyzer->getCodebase(),
             $context,
@@ -1141,7 +1140,7 @@ final class AtomicPropertyFetchAnalyzer
 
         if ($var_type && $var_type->parent_nodes) {
             foreach ($var_type->parent_nodes as $parent_node) {
-                $data_flow_graph->addPath(
+                $graph->addPath(
                     $parent_node,
                     $var_node,
                     '=',
