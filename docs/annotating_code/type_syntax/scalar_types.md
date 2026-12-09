@@ -9,7 +9,7 @@ The type `scalar` is the supertype of all scalar types.
 
 Integer ranges indicate an integer within a range, specified using generic syntax: `int<x, y>`.  
 `x` and `y` must be integer numbers.  
-`x` can also be `min` to indicate PHP_INT_MIN, and `y` can be `max` to indicate PHP_INT_MAX.
+`x` can also be `min` to indicate PHP_INT_MIN, and `y` can be `max` to indicate PHP_INT_MAX. `PHP_INT_MIN` and `PHP_INT_MAX` work as bounds too, with or without a leading backslash. Other constants do not.
 
 Examples:
 
@@ -20,6 +20,8 @@ Examples:
 * `int<min, -1>` (equivalent to `negative-int`)
 * `int<min, 0>` (equivalent to `non-positive-int`)
 * `int<min, max>` (equivalent to `int`)
+* `int<PHP_INT_MIN, PHP_INT_MAX>` (equivalent to `int`)
+* `int<0, PHP_INT_MAX>` (equivalent to `non-negative-int`)
 
 ## int-mask&lt;1, 2, 4&gt;
 

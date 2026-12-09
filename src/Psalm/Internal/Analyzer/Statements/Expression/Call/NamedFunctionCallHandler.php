@@ -913,7 +913,11 @@ final class NamedFunctionCallHandler
         }
 
         foreach ($context->vars_in_scope as $var_id => $_) {
-            if ($var_id === '$this' || strpos($var_id, '[') || strpos($var_id, '>')) {
+            if ($var_id === '$this'
+                || strpos($var_id, '[')
+                || strpos($var_id, '>')
+                || ExpressionIdentifier::isFunctionCallId($var_id)
+            ) {
                 continue;
             }
 

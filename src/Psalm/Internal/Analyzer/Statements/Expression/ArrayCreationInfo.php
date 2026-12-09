@@ -6,6 +6,8 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Union;
 
 /**
@@ -54,6 +56,12 @@ final class ArrayCreationInfo
     public bool $int_offset_known = true;
 
     /**
+     * Whether $int_offset is a lower bound when it isn't exact: an item whose key may be the first integer key, of
+     * any negative value, leaves the keys after it unbounded (see $int_key_seen)
+     */
+    public bool $int_offset_bounded = true;
+
+    /**
      * Whether an item with an integer key has been added: before that, $int_offset is no offset yet. From PHP 8.0,
      * the first of them being negative gives the next implicit key after it, as `[-42 => 'a', 'b']` is `[-42, -41]`.
      */
@@ -73,7 +81,10 @@ final class ArrayCreationInfo
     {
         $follows = false;
 
-        if ($key > $this->int_offset) {
+        if (!$this->int_offset_bounded) {
+            $this->int_offset = $key;
+            $this->int_offset_bounded = true;
+        } elseif ($key > $this->int_offset) {
             $follows = $key >= 0 && $key - 1 === $this->int_offset;
             $this->int_offset = $key;
         } elseif ($negative_keys_count && !$this->int_key_seen) {
@@ -83,6 +94,16 @@ final class ArrayCreationInfo
         $this->int_key_seen = true;
 
         return $follows;
+    }
+
+    /**
+     * The key of an item appended once $int_offset isn't exact
+     *
+     * @psalm-capabilities read-props
+     */
+    public function getAppendedIntKeyType(): TInt|TIntRange
+    {
+        return $this->int_offset_bounded ? new TIntRange($this->int_offset + 1, null) : new TInt();
     }
 
     /**
