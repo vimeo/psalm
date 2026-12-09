@@ -686,7 +686,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         && count($types_at_return) === count($this->captured_by_ref_types_at_return[$root_var_id] ?? [])
                     ) {
                         $context->vars_in_scope[$var_id] = self::combineByRefPathTypes(
-                            $ref_context->vars_in_scope[$var_id],
+                            Type::combineUnionTypes(
+                                $context->vars_in_scope[$var_id],
+                                $ref_context->vars_in_scope[$var_id],
+                                $codebase,
+                            ),
                             $types_at_return,
                             $codebase,
                         );

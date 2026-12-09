@@ -61,6 +61,53 @@ final class ClosureTest extends TestCase
         );
     }
 
+    public function testAnOffsetOfACapturedByReferenceVariableWrittenByACallIsReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param callable|array $listener
+                 */
+                function f($listener): Closure {
+                    if (is_array($listener) && isset($listener[0]) && $listener[0] instanceof Closure) {
+                        return static function () use (&$listener): void {
+                            if ($listener[0] instanceof Closure) {
+                                $listener[0] = $listener[0]();
+                            }
+                            $listener(...);
+                        };
+                    }
+
+                    return static function (): void {};
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // the body starts with what the passes over its calls started with: one report for `$listener`
+        self::assertSame(
+            ['InvalidFunctionCall'],
+            array_column(
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->line_from === 11,
+                ),
+                'type',
+            ),
+        );
+        self::assertCount(
+            0,
+            array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type === 'RedundantCondition',
+            ),
+        );
+    }
+
     /**
      * @param list<string> $expected_issue_types
      */
