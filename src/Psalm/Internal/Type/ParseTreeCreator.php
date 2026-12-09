@@ -575,6 +575,7 @@ final class ParseTreeCreator
             $this->parse_tree = $new_parent_leaf;
         }
 
+        $new_parent_leaf->terminated = true;
         $this->current_leaf = $new_parent_leaf;
         ++$this->t;
     }
@@ -1303,6 +1304,7 @@ final class ParseTreeCreator
                         && $this->current_leaf->terminated)
                     || ($this->current_leaf instanceof CallableTree
                         && $this->current_leaf->terminated)
+                    || $this->current_leaf instanceof CallableWithReturnTypeTree
                     || $this->current_leaf instanceof IntersectionTree)
                 && $this->current_leaf->parent
             ) {

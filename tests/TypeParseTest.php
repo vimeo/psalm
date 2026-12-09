@@ -1354,6 +1354,20 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    public function testCallableWithAnArrayShorthandByReferenceParam(): void
+    {
+        $this->assertSame(
+            (string) Type::parseString('callable(array<int> &$x):void'),
+            (string) Type::parseString('callable(int[] &$x):void'),
+        );
+    }
+
+    public function testArrayShorthandIsNotCalled(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('int[](string $x)');
+    }
+
     public function testCallableParamWithAByReferenceMarkerInAnUnclosedGeneric(): void
     {
         $this->expectException(TypeParseTreeException::class);
@@ -1602,6 +1616,230 @@ final class TypeParseTest extends TestCase
         $this->assertSame(
             '(T is int|null ? A : B)',
             Type::parseString('(T is ?int ? A : B)', null, ['T' => ['' => Type::getArray()]])->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithArrayShorthandTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, int> ? A : B)',
+            Type::parseString('(T is int[] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (int[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is int[] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithNegatedArrayShorthandTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, int> ? B : A)',
+            Type::parseString('(T is not int[] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is not (int[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is not int[] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithNestedArrayShorthandTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, array<array-key, int>> ? A : B)',
+            Type::parseString('(T is int[][] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is ((int[])[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is int[][] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithGenericArrayShorthandTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, array<array-key, int>> ? A : B)',
+            Type::parseString('(T is array<int>[] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (array<int>[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is array<int>[] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithArrayShorthandInUnionTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, string>|int ? A : B)',
+            Type::parseString('(T is int|string[] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (int|string[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is int|string[] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithNullableArrayShorthandTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, int>|null ? A : B)',
+            Type::parseString('(T is ?int[] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (?int[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is ?int[] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithArrayShorthandWithoutSpacesTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, int> ? A : B)',
+            Type::parseString('(T is int[]?A:B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (int[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is int[]?A:B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithCallableTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is callable[impure](int):void ? A : B)',
+            Type::parseString('(T is callable(int): void ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (callable(int): void) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is callable(int): void ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithClosureTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is Closure[impure](int):string ? A : B)',
+            Type::parseString('(T is Closure(int): string ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (Closure(int): string) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is Closure(int): string ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithCallableWithNullableReturnTypeTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is callable[impure]():(int|null) ? A : B)',
+            Type::parseString('(T is callable(): ?int ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (callable(): ?int) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is callable(): ?int ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithCallableWithArrayShorthandReturnTypeTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is callable[impure]():array<array-key, int> ? A : B)',
+            Type::parseString('(T is callable(): int[] ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (callable(): int[]) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is callable(): int[] ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithCallableReturningCallableTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is callable[impure]():callable[impure]():int ? A : B)',
+            Type::parseString('(T is callable(): callable(): int ? A : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (callable(): callable(): int) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is callable(): callable(): int ? A : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithCallableWithoutSpacesTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is callable[impure]():void ? A : B)',
+            Type::parseString('(T is callable():void?A:B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (callable():void) ? A : B)', null, $templates)->getId(false),
+            Type::parseString('(T is callable():void?A:B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithCallableInBranchesTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is callable[impure](int):void ? callable[impure]():int : B)',
+            Type::parseString('(T is callable(int): void ? callable(): int : B)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (callable(int): void) ? (callable(): int) : B)', null, $templates)->getId(false),
+            Type::parseString('(T is callable(int): void ? callable(): int : B)', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithNestedConditionalWithArrayShorthandAndCallableTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, int> ? A : (U is callable[impure]():void ? B : C))',
+            Type::parseString('(T is int[] ? A : (U is callable(): void ? B : C))', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (int[]) ? A : (U is (callable(): void) ? B : C))', null, $templates)->getId(false),
+            Type::parseString('(T is int[] ? A : (U is callable(): void ? B : C))', null, $templates)->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithUnionOfConditionalsWithArrayShorthandTarget(): void
+    {
+        $templates = ['T' => ['' => Type::getArray()], 'U' => ['' => Type::getArray()]];
+
+        $this->assertSame(
+            '(T is array<array-key, int> ? A : B)|(U is callable[impure]():void ? C : D)',
+            Type::parseString('(T is int[] ? A : B)|(U is callable(): void ? C : D)', null, $templates)->getId(false),
+        );
+        $this->assertSame(
+            Type::parseString('(T is (int[]) ? A : B)|(U is (callable(): void) ? C : D)', null, $templates)->getId(false),
+            Type::parseString('(T is int[] ? A : B)|(U is callable(): void ? C : D)', null, $templates)->getId(false),
         );
     }
 
