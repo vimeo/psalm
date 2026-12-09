@@ -905,6 +905,99 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame([6, 12], $lines);
     }
 
+    public function testAParameterAMethodStopsUsingIsReportedWithAWarmCache(): void
+    {
+        $this->initUnusedCodeProject();
+        $file = self::$tmpDir . '/src/Counter.php';
+        $write = static fn(string $returned): int|false => file_put_contents($file, <<<PHP
+            <?php
+            final class Counter
+            {
+                public function next(int \$step): int
+                {
+                    return $returned;
+                }
+            }
+
+            echo (new Counter())->next(1);
+
+            PHP);
+
+        $write('$step');
+        $this->assertSame([], $this->unusedParamLines());
+
+        $write('1');
+        $this->assertSame([4], $this->unusedParamLines());
+    }
+
+    public function testAParameterOnlyADeletedOverrideUsedIsReportedWithAWarmCache(): void
+    {
+        $this->initUnusedCodeProject();
+        file_put_contents(self::$tmpDir . '/src/Shape.php', <<<'PHP'
+            <?php
+            class Shape
+            {
+                public function draw(int $size): void
+                {
+                    echo 'shape';
+                }
+            }
+
+            (new Shape())->draw(1);
+
+            PHP);
+        $square = self::$tmpDir . '/src/Square.php';
+        file_put_contents($square, <<<'PHP'
+            <?php
+            final class Square extends Shape
+            {
+                #[Override]
+                public function draw(int $size): void
+                {
+                    echo $size;
+                }
+            }
+
+            PHP);
+        $this->assertSame([], $this->unusedParamLines());
+
+        unlink($square);
+        $this->assertSame([4], $this->unusedParamLines());
+    }
+
+    private function initUnusedCodeProject(): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm runTaintAnalysis="false"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+    }
+
+    /**
+     * The lines of the parameters reported as unused, by a run reusing the cache of the previous one
+     *
+     * @return list<int>
+     */
+    private function unusedParamLines(): array
+    {
+        $process = $this->runPsalmInTheProject(['--threads=1', '--output-format=json']);
+
+        $this->assertContains($process->getExitCode(), [0, 2], $process->getOutput() . $process->getErrorOutput());
+        /** @var list<array{type: string, line_from: int}> $issues */
+        $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $lines = [];
+        foreach ($issues as $issue) {
+            if ($issue['type'] === 'UnusedParam' || $issue['type'] === 'PossiblyUnusedParam') {
+                $lines[] = $issue['line_from'];
+            }
+        }
+
+        return $lines;
+    }
+
     public function testTruncatedEllipsisInDocblockReportsInvalidDocblock(): void
     {
         $this->runPsalmInit(1);
