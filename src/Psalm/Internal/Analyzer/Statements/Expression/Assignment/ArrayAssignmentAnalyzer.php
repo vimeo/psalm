@@ -241,6 +241,7 @@ final class ArrayAssignmentAnalyzer
                 $key_values,
                 $root_was_possibly_undefined,
                 $write_below,
+                $context->inside_loop,
             );
         } elseif (!$root_is_string) {
             $new_child_type = self::updateArrayAssignmentChildType(
@@ -1094,9 +1095,10 @@ final class ArrayAssignmentAnalyzer
         bool $has_several_keys,
         ?Union $rest_type,
         bool $is_list = false,
+        bool $writes_each_rest_key = false,
     ): Union {
-        if (!$has_several_keys) {
-            return $written_type;
+        if (!$has_several_keys || ($writes_each_rest_key && $item_type->isNever())) {
+            return $written_type->setPossiblyUndefined(false);
         }
 
         if ($item_type->possibly_undefined && !$item_type->isNever()) {
@@ -1127,6 +1129,7 @@ final class ArrayAssignmentAnalyzer
         array $key_values,
         bool $created_if_undefined = false,
         ?Closure $write_below = null,
+        bool $in_loop = false,
     ): Union {
         foreach ($key_values as $key_value) {
             // the key written may be another one, and so may be what is there
@@ -1165,6 +1168,9 @@ final class ArrayAssignmentAnalyzer
                     $type->as,
                     $current_type,
                     $key_values,
+                    false,
+                    null,
+                    $in_loop,
                 ));
                 $has_matching_objectlike_property = true;
             } elseif ($type instanceof TKeyedArray && $type->disjoint_shapes !== null) {
@@ -1204,6 +1210,8 @@ final class ArrayAssignmentAnalyzer
                             $has_several_keys,
                             $type->fallback_params[1] ?? null,
                             $type->is_list,
+                            // a loop over the keys writes each of them, and the rest takes back a key a pass added
+                            $in_loop && !$type->is_list && $type->fallback_params !== null,
                         );
                     }
                 }
@@ -2549,6 +2557,7 @@ final class ArrayAssignmentAnalyzer
                 $previous_child_stmt !== null,
                 $previous_child_stmt !== null && ($existing_offsets[spl_object_id($previous_child_stmt)] ?? false),
                 $write_below,
+                $context->inside_loop,
             );
 
             // the same write, for the item of one key when the array is written under one of several keys
@@ -2556,6 +2565,7 @@ final class ArrayAssignmentAnalyzer
             $written_dim = $current_dim;
             $is_nested = $previous_child_stmt !== null;
             $offset_existed = $is_nested && ($existing_offsets[spl_object_id($previous_child_stmt)] ?? false);
+            $in_loop = $context->inside_loop;
             $write_below = static function (Union $item_type) use (
                 $statements_analyzer,
                 $codebase,
@@ -2563,6 +2573,7 @@ final class ArrayAssignmentAnalyzer
                 $written_dim,
                 $is_nested,
                 $offset_existed,
+                $in_loop,
             ): ?Union {
                 $item_type = self::getItemTakingTheKeys(
                     $item_type,
@@ -2582,6 +2593,7 @@ final class ArrayAssignmentAnalyzer
                     $is_nested,
                     $offset_existed,
                     null,
+                    $in_loop,
                 );
 
                 if (!$written_item_type->hasNull() && !$written_item_type->possibly_undefined) {
@@ -2705,6 +2717,7 @@ final class ArrayAssignmentAnalyzer
         bool $is_nested,
         bool $offset_existed,
         ?Closure $write_below,
+        bool $in_loop,
     ): Union {
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
 
@@ -2716,6 +2729,7 @@ final class ArrayAssignmentAnalyzer
                 $key_values,
                 false,
                 $write_below,
+                $in_loop,
             );
         }
 
