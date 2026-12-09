@@ -3219,6 +3219,28 @@ final class AnnotationTest extends TestCase
                     '$value===' => 'int|string',
                 ],
             ],
+            'parentConstantInReturnDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        /** @var string */
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /** @return parent::KIND */
+                        public function kind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    $k = (new Child())->kind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
         ];
     }
 
