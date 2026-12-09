@@ -2181,7 +2181,6 @@
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[strpos($parse_tree->value, '::')]]></code>
-      <code><![CDATA[strpos($property_branch->value, '::')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Type/TypeTokenizer.php">

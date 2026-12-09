@@ -133,6 +133,23 @@ An unquoted key is a name, an integer or a `$name`, which is the string key `'$n
 /** @return array{PHP_*: int} */ // InvalidDocblock
 ```
 
+A key can also be a class constant holding a single int or string literal, e.g. `self::ID` in a class or `Field::ID` anywhere. The key is the constant's value:
+
+```php
+final class Field {
+    public const ID = 'id';
+    public const NAME = 'name';
+    public const RATIO = 1.5;
+}
+
+/** @return array{Field::ID: int, Field::NAME?: string} */ // array{id: int, name?: string}
+/** @return array{Field::ID: int, id: string} */ // InvalidDocblock: duplicate key
+/** @return array{Field::RATIO: int} */ // InvalidDocblock: not an int or string
+/** @return array{Field::MISSING: int} */ // UndefinedConstant
+/** @return array{Field::*: int} */ // InvalidDocblock
+/** @return list{Field::ID: int} */ // InvalidDocblock
+```
+
 You can use "one-line" comments (similar to PHP), e.g:
 
 ```php
