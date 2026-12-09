@@ -739,6 +739,187 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testNullsafeOnReceiverCallingAMethodThatWritesTheObjectEvaluatesItOnceMemoize(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->getConfig()->memoize_method_calls = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class C { public function m(int $x): int { return $x; } }
+
+                final class B {
+                    public C $c;
+                    public int $n = 0;
+                    public function __construct() { $this->c = new C(); }
+                    public function is(): bool { return true; }
+                }
+
+                final class A {
+                    public ?B $b = null;
+                    public int $k = 0;
+
+                    public function reload(): static {
+                        $this->b = rand(0, 1) ? new B() : null;
+                        $this->k = rand(0, 1);
+                        return $this;
+                    }
+                }
+
+                function viaMethodCall(A $a): ?bool {
+                    return $a->reload()->b?->is();
+                }
+
+                function viaPropertyFetch(A $a): ?int {
+                    return $a->reload()->b?->n;
+                }
+
+                function viaShortCircuitedCall(A $a, int $x): ?int {
+                    return $a->reload()->b?->c->m($x);
+                }
+
+                /** @param array<int, ?B> $items */
+                function viaItem(A $a, array $items): ?bool {
+                    return $items[$a->reload()->k]?->is();
+                }
+
+                function afterTheSameChainWasChecked(A $a): ?bool {
+                    if ($a->reload()->b !== null) {
+                        return $a->reload()->b?->is();
+                    }
+
+                    return null;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testNullsafeOnReceiverCallingAGetterKeepsWhatIsKnownOfItMemoize(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->getConfig()->memoize_method_calls = true;
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class C { public function m(int $x): int { return $x; } }
+
+                final class B {
+                    public C $c;
+                    public ?C $mc = null;
+                    public int $n = 0;
+                    public function __construct() { $this->c = new C(); }
+
+                    /** @psalm-assert-if-true !null $this->mc */
+                    public function hasMc(): bool { return $this->mc !== null; }
+
+                    public function clearMc(): void { $this->mc = null; }
+                }
+
+                final class A {
+                    public ?B $b = null;
+                    public function holder(): static { return $this; }
+                }
+
+                function readsTheReceiverAgain(A $a): ?int {
+                    return $a->holder()->b?->c->m($a->holder()->b->n);
+                }
+
+                function assertsOnTheReceiver(A $a): int {
+                    if ($a->holder()->b?->hasMc()) {
+                        return $a->holder()->b->mc->m(1);
+                    }
+
+                    return 0;
+                }
+
+                function readsTheReceiverBefore(A $a): ?int {
+                    echo (int) $a->holder()->b?->n;
+
+                    return $a->holder()->b?->c->m($a->holder()->b->n);
+                }
+
+                function forgetsAfterTheCallOnTheReceiver(A $a): int {
+                    $a->holder()->b?->clearMc();
+
+                    return $a->holder()->b->mc->m(1);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'PossiblyNullPropertyFetch 42:28',
+                'PossiblyNullReference 42:49',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testNullsafeOnReceiverCallingAMethodInATraitDoesNotDependOnTheClassOrderMemoize(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->getConfig()->memoize_method_calls = true;
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class C { public function m(int $x): int { return $x; } }
+
+                final class B {
+                    public C $c;
+                    public int $n = 0;
+                    public function __construct() { $this->c = new C(); }
+                }
+
+                trait T {
+                    abstract public function get(): static;
+
+                    public function read(): ?int {
+                        return $this->get()->b?->c->m($this->get()->b->n);
+                    }
+                }
+
+                final class Writing {
+                    use T;
+                    public B $b;
+                    public function __construct() { $this->b = new B(); }
+                    public function get(): static { $this->b = new B(); return $this; }
+                }
+
+                final class Reading {
+                    use T;
+                    public ?B $b = null;
+                    public function get(): static { return $this; }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'TypeDoesNotContainNull 14:32',
+                'RedundantCondition 14:32',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */

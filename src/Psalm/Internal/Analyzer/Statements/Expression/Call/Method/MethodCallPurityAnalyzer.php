@@ -87,6 +87,11 @@ final class MethodCallPurityAnalyzer
      */
     public const RETURNS_THIS_MEMBER = 'returns_this_member';
 
+    /**
+     * Set on a method call: whether what is known of its receiver's memoized results is still true after the call
+     */
+    public const KEEPS_MEMOIZED_RESULTS = 'keeps_memoized_results';
+
     /** Stands in for a template that a conditional return type gives back as it is */
     private const RETURNED_TEMPLATE = 'returned ';
 
@@ -599,6 +604,18 @@ final class MethodCallPurityAnalyzer
     /**
      * The nodes of a trait are analyzed once per class that uses it: forget what an earlier analysis recorded
      */
+    public static function resetKeepsMemoizedResults(Expr\MethodCall $stmt): void
+    {
+        if ($stmt->hasAttribute(self::KEEPS_MEMOIZED_RESULTS)) {
+            $attributes = $stmt->getAttributes();
+            unset($attributes[self::KEEPS_MEMOIZED_RESULTS]);
+            $stmt->setAttributes($attributes);
+        }
+    }
+
+    /**
+     * The nodes of a trait are analyzed once per class that uses it: forget what an earlier analysis recorded
+     */
     public static function resetReturnsThis(Expr\StaticCall $stmt): void
     {
         $attributes = $stmt->getAttributes();
@@ -946,11 +963,16 @@ final class MethodCallPurityAnalyzer
         $this_property_mutations = $method_storage->this_property_mutations
             ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities);
 
+        $keeps_memoized_results = true;
+
         if (!$config->remember_property_assignments_after_call
             && Capabilities::mayWriteProperties($method_capabilities)
         ) {
+            $keeps_memoized_results = false;
             $context->removeMutableObjectVars(false, $method_capabilities);
         } elseif ($this_property_mutations !== null && $this_property_mutations !== []) {
+            $keeps_memoized_results = false;
+
             if (!$config->remember_property_assignments_after_call) {
                 // the method cannot write properties here, but may still write static ones
                 $context->removeMutableObjectVars(false, $method_capabilities);
@@ -1001,9 +1023,16 @@ final class MethodCallPurityAnalyzer
                 // by reference, or a method that may do anything), or moves engine state (the position
                 // of an iterator): what its receiver's methods returned before may have changed, even
                 // when the receiver is fresh and the caller is not charged
+                $keeps_memoized_results = false;
                 $context->removeMutableObjectVars(true);
             }
         }
+
+        // a call on several receiver types keeps them only if it does for each
+        $stmt->setAttribute(
+            self::KEEPS_MEMOIZED_RESULTS,
+            $keeps_memoized_results && $stmt->getAttribute(self::KEEPS_MEMOIZED_RESULTS, true) === true,
+        );
 
         if ($context->inside_conditional && $lhs_var_id !== null) {
             foreach ($this_property_mutations ?? [] as $name => $_) {

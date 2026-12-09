@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -58,11 +59,43 @@ final class NullsafeAnalyzer
             return false;
         }
 
-        return ExpressionIdentifier::getExtendedVarId(
-            $expr,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        ) !== null;
+        return self::callsKeepMemoizedResults($expr) !== false
+            && ExpressionIdentifier::getExtendedVarId(
+                $expr,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            ) !== null;
+    }
+
+    /**
+     * Whether every method call in a chain of properties and items, once analysed, keeps the memoized results of its
+     * receiver, or null if there is none. With `memoizeMethodCallResults`, a chain has an id even if a call in it
+     * may change the object. Reading such a chain twice calls it twice, and the second call forgets what the first
+     * narrowed.
+     */
+    private static function callsKeepMemoizedResults(PhpParser\Node\Expr $expr): ?bool
+    {
+        $memoizable = null;
+
+        while ($expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $expr instanceof PhpParser\Node\Expr\MethodCall
+        ) {
+            $part = $expr instanceof PhpParser\Node\Expr\MethodCall
+                ? $expr->getAttribute(MethodCallPurityAnalyzer::KEEPS_MEMOIZED_RESULTS, false) === true
+                : ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+                    && $expr->dim instanceof PhpParser\Node\Expr\PropertyFetch
+                    ? self::callsKeepMemoizedResults($expr->dim)
+                    : null);
+
+            if ($part !== null) {
+                $memoizable = ($memoizable ?? true) && $part;
+            }
+
+            $expr = $expr->var;
+        }
+
+        return $memoizable;
     }
 
     /**
@@ -118,15 +151,21 @@ final class NullsafeAnalyzer
 
         $receiver_type = $context->vars_in_scope[$receiver_id] ?? null;
 
-        // a property not read yet is analysed to get its type
-        if ($receiver_type === null && !$nullsafe->var instanceof PhpParser\Node\Expr\Variable) {
+        // a property not read yet is analysed to get its type, and a call to know whether it is memoizable
+        if (($receiver_type === null || self::callsKeepMemoizedResults($nullsafe->var) !== null)
+            && !$nullsafe->var instanceof PhpParser\Node\Expr\Variable
+        ) {
             $was_inside_general_use = $context->inside_general_use;
 
             $context->inside_general_use = true;
             ExpressionAnalyzer::analyze($statements_analyzer, $nullsafe->var, $context);
             $context->inside_general_use = $was_inside_general_use;
 
-            $receiver_type = $statements_analyzer->node_data->getType($nullsafe->var);
+            $receiver_type ??= $statements_analyzer->node_data->getType($nullsafe->var);
+        }
+
+        if (self::callsKeepMemoizedResults($nullsafe->var) === false) {
+            return null;
         }
 
         if (!$receiver_type?->isNullable()) {
@@ -254,13 +293,22 @@ final class NullsafeAnalyzer
         $var_type = $receiver_id !== null ? $context->vars_in_scope[$receiver_id] ?? null : null;
 
         // a receiver the context has no type for (a call, or a property not read yet) is analysed to get its type
-        if ($var_type === null && !$stmt->var instanceof PhpParser\Node\Expr\Variable) {
+        // (a call also, to know whether it is memoizable)
+        if (($var_type === null || self::callsKeepMemoizedResults($stmt->var) !== null)
+            && !$stmt->var instanceof PhpParser\Node\Expr\Variable
+        ) {
             $was_inside_general_use = $context->inside_general_use;
 
             $context->inside_general_use = true;
             ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context);
             $context->inside_general_use = $was_inside_general_use;
 
+            $var_type ??= $statements_analyzer->node_data->getType($stmt->var);
+        }
+
+        // what the call left of the receiver, not what was known before it
+        if (self::callsKeepMemoizedResults($stmt->var) === false) {
+            $receiver_id = null;
             $var_type = $statements_analyzer->node_data->getType($stmt->var);
         }
 
