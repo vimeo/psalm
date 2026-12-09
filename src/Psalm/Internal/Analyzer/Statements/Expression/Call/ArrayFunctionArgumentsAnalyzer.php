@@ -61,9 +61,9 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_filter;
+use function array_merge;
 use function array_pop;
 use function array_shift;
-use function array_unshift;
 use function array_values;
 use function assert;
 use function count;
@@ -437,7 +437,12 @@ final class ArrayFunctionArgumentsAnalyzer
                 }
             }
 
+            $is_empty_array = $array_type instanceof TArray && $array_type->isEmptyArray();
+
             $by_ref_type = new Union([$array_type]);
+
+            // single values added so far, in argument order
+            $prepended_types = [];
 
             foreach ($args as $argument_offset => $arg) {
                 if ($argument_offset === 0) {
@@ -461,7 +466,7 @@ final class ArrayFunctionArgumentsAnalyzer
                 // a value of unknown type still goes to the front of a list, which stays a list
                 if ((!($arg_value_type = $statements_analyzer->node_data->getType($arg->value))
                         || $arg_value_type->hasMixed())
-                    && !($objectlike_list && !$arg->unpack)
+                    && !(($objectlike_list || ($is_empty_array && !$unpacked_args)) && !$arg->unpack)
                 ) {
                     $by_ref_type = Type::combineUnionTypes(
                         $by_ref_type,
@@ -512,14 +517,15 @@ final class ArrayFunctionArgumentsAnalyzer
                     );
                 } else {
                     if ($objectlike_list) {
-                        $properties = $objectlike_list->properties;
-                        array_unshift($properties, $arg_value_type ?? Type::getMixed());
+                        $prepended_types[] = $arg_value_type ?? Type::getMixed();
 
-                        $by_ref_type = new Union([$objectlike_list->setProperties($properties)]);
-                    } elseif ($array_type instanceof TArray && $array_type->isEmptyArray()) {
-                        $by_ref_type = new Union([TKeyedArray::make([
-                            $arg_value_type,
-                        ], null, null, true)]);
+                        $by_ref_type = new Union([$objectlike_list->setProperties(
+                            array_merge($prepended_types, $objectlike_list->properties),
+                        )]);
+                    } elseif ($is_empty_array) {
+                        $prepended_types[] = $arg_value_type ?? Type::getMixed();
+
+                        $by_ref_type = new Union([TKeyedArray::make($prepended_types, null, null, true)]);
                     } else {
                         $by_ref_type = Type::combineUnionTypes(
                             $by_ref_type,
