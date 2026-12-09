@@ -90,6 +90,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         ) {
             // every type of a union bound has to have the method
             if (!$lhs_type_part->as->isSingleAtomic()) {
+                // a type of the bound that finds no method waits for the others, as for a union receiver
+                $defer_arguments_analysis = $result->defer_arguments_analysis;
+                $result->defer_arguments_analysis = true;
+
                 foreach ($lhs_type_part->as->getAtomicTypes() as $bound_atomic_type) {
                     self::analyze(
                         $statements_analyzer,
@@ -105,6 +109,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         $inferred_template_result,
                     );
                 }
+
+                $result->defer_arguments_analysis = $defer_arguments_analysis;
 
                 return;
             }
@@ -1058,6 +1064,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             $template_result = $inferred_template_result ?? new TemplateResult([], []);
+
+            $result->arguments_analyzed = true;
 
             ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
