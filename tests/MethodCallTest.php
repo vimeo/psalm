@@ -739,6 +739,63 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testNullsafeReceiverThroughCallWritingTheObjectEvaluatedOnceMemoize(): void
+    {
+        $this->project_analyzer->getConfig()->memoize_method_calls = true;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class B {
+                    public ?B $next = null;
+                    public function is(): bool { return true; }
+                    public function take(int $n): int { return $n; }
+                }
+
+                final class A {
+                    public ?B $b = null;
+                    private int $loads = 0;
+
+                    public function reload(): self {
+                        $this->loads++;
+                        return $this;
+                    }
+                }
+
+                function methodOnProperty(A $a): ?bool {
+                    return $a->reload()->b?->is();
+                }
+
+                function propertyOnProperty(A $a): ?B {
+                    return $a->reload()->b?->next;
+                }
+
+                function callAfterTheNullsafeLink(A $a): ?int {
+                    return $a->reload()->b?->next?->take(1);
+                }
+
+                function nullablePropertyAfterTheNullsafeLink(A $a): ?int {
+                    return $a->reload()->b?->next->take(1);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'PossiblyNullReference 31:52',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */

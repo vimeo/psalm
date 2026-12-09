@@ -36,8 +36,8 @@ final class NullsafeAnalyzer
 
     /**
      * Whether the receiver is a place that keeps its value: a property, a static property or an item of an array.
-     * Other receivers (an assignment, a call, an item of an ArrayAccess object) are evaluated once into the
-     * temporary variable.
+     * Other receivers (an assignment, a call, a chain through a call, an item of an ArrayAccess object) are
+     * evaluated once into the temporary variable.
      */
     private static function isStoredInPlace(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): bool
     {
@@ -58,11 +58,33 @@ final class NullsafeAnalyzer
             return false;
         }
 
-        return ExpressionIdentifier::getExtendedVarId(
-            $expr,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        ) !== null;
+        return !self::runsACall($expr)
+            && ExpressionIdentifier::getExtendedVarId(
+                $expr,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            ) !== null;
+    }
+
+    /**
+     * Whether evaluating the chain runs a call. With memoizeMethodCallResults, getExtendedVarId() names a chain
+     * through a call, but evaluating it again runs the call again, which may change what the chain reads.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function runsACall(PhpParser\Node\Expr $expr): bool
+    {
+        while ($expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+        ) {
+            $expr = $expr->var;
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\MethodCall
+            || $expr instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            || $expr instanceof PhpParser\Node\Expr\StaticCall
+            || $expr instanceof PhpParser\Node\Expr\FuncCall;
     }
 
     /**
@@ -102,7 +124,7 @@ final class NullsafeAnalyzer
             $link = $link->var;
         }
 
-        if ($nullsafe === null) {
+        if ($nullsafe === null || self::runsACall($nullsafe->var)) {
             return null;
         }
 
@@ -243,7 +265,7 @@ final class NullsafeAnalyzer
         PhpParser\Node\Expr $stmt,
         Context $context,
     ): bool {
-        $receiver_id = $stmt->var instanceof PhpParser\Node\Expr\PropertyFetch
+        $receiver_id = $stmt->var instanceof PhpParser\Node\Expr\PropertyFetch && !self::runsACall($stmt->var)
             ? ExpressionIdentifier::getExtendedVarId(
                 $stmt->var,
                 $statements_analyzer->getFQCLN(),
