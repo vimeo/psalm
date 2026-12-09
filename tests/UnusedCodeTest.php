@@ -484,7 +484,7 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
-    public function testAMethodOfAnInterfaceOutsideACircularInheritanceIsReferencedThroughTheCycle(): void
+    public function testACallThroughACircularInheritanceReferencesTheMethodOfEveryParent(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
