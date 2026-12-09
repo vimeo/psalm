@@ -1032,6 +1032,15 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
                 $context,
             );
+        } elseif (!$stmt->isFirstClassCallable()) {
+            // without a signature, the arguments are still evaluated, as for `$o(...)`
+            ArgumentsAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                null,
+                null,
+                $context,
+            );
         }
 
         if ($stmt->isFirstClassCallable()) {
