@@ -1461,6 +1461,15 @@ final class FunctionLikeDocblockScanner
                 if ($docblock_return_type === '$this' && !$fake_method && !$storage->is_static) {
                     $storage->returns_this = true;
                 }
+
+                // a docblock declaring the result replaces the one of an earlier declaration, as in a stub
+                $storage->this_member_return_type = $docblock_return_type !== '$this'
+                    && !$fake_method
+                    && !$storage->is_static
+                    && str_contains($docblock_return_type, '$this')
+                    && TypeParser::hasThisUnionMember(array_values($fixed_type_tokens))
+                        ? $docblock_return_type
+                        : null;
             }
 
             if ($storage->signature_return_type) {

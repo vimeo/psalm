@@ -2311,6 +2311,19 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$staticNone===' => 'int',
                 ],
             ],
+            'staticAfterIsInAConditionalReturnTypeIsAllowed' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @return (T is static ? string : bool) */
+                        public function get(): string|bool {
+                            return true;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'paramConditionalOnTypedCallableOfStaticOnSubclassReceiver' => [
                 'code' => '<?php
                     class Base {
@@ -3932,6 +3945,44 @@ final class ConditionalReturnTypeTest extends TestCase
                 'error_message' => 'InvalidTemplateParam',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'thisAsTheSubjectOfAConditionalReturnTypeIsReported' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @return ($this is int ? string : bool) */
+                        public function get(): string|bool {
+                            return true;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - $this cannot be used in a conditional type in docblock for Box::get',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'thisAfterIsInAConditionalReturnTypeIsReported' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @return (T is $this ? string : bool) */
+                        public function get(): string|bool {
+                            return true;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25 - $this cannot be used in a conditional type in docblock for Box::get',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullableThisAfterIsInAConditionalReturnTypeIsReported' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @return (T is ?$this ? string : bool) */
+                        public function get(): string|bool {
+                            return true;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25 - $this cannot be used in a conditional type in docblock for Box::get',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'conditionalReturnTypeWithoutIsTypeIsReportedInsteadOfCrashing' => [
                 'code' => '<?php

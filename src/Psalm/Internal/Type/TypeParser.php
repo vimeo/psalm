@@ -102,6 +102,7 @@ use function array_key_exists;
 use function array_key_first;
 use function array_keys;
 use function array_map;
+use function array_merge;
 use function array_pop;
 use function array_shift;
 use function array_unique;
@@ -226,6 +227,39 @@ final class TypeParser
     }
 
     /**
+     * Whether `$this` is one member of the top-level union of the type, as in `?$this` or `$this|null`, not a type
+     * argument or a callable's return type, and no other member is `static`, which would accept what `$this` does
+     *
+     * @param list<array{0: string, 1: int, 2?: string}> $type_tokens
+     * @throws TypeParseTreeException
+     */
+    public static function hasThisUnionMember(array $type_tokens): bool
+    {
+        $members = self::getUnionMembers((new ParseTreeCreator($type_tokens))->create());
+
+        return array_any($members, static fn(Value $member): bool => $member->is_this)
+            && !array_any($members, static fn(Value $member): bool => $member->value === 'static' && !$member->is_this);
+    }
+
+    /**
+     * @return list<Value>
+     * @psalm-mutation-free
+     */
+    private static function getUnionMembers(ParseTree $parse_tree): array
+    {
+        return match (true) {
+            $parse_tree instanceof Value => [$parse_tree],
+            $parse_tree instanceof UnionTree,
+            $parse_tree instanceof NullableTree,
+            $parse_tree instanceof EncapsulationTree => array_merge(
+                [],
+                ...array_map(self::getUnionMembers(...), $parse_tree->children),
+            ),
+            default => [],
+        };
+    }
+
+    /**
      * @param  array<string, array<string, Union>> $template_type_map
      * @param  array<string, TypeAlias>            $type_aliases
      * @throws TypeParseTreeException
@@ -238,6 +272,14 @@ final class TypeParser
         bool $from_docblock,
     ): TConditional {
         $subject_type = null;
+
+        $condition_child = $parse_tree->condition->children[0] ?? null;
+
+        if ($condition_child !== null
+            && array_any(self::getUnionMembers($condition_child), static fn(Value $member): bool => $member->is_this)
+        ) {
+            throw new TypeParseTreeException('$this cannot be used in a conditional type');
+        }
 
         if ($parse_tree->condition->subject !== null) {
             $template_param_name = self::findTemplateName(

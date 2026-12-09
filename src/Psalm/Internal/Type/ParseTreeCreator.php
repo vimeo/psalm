@@ -1613,6 +1613,10 @@ final class ParseTreeCreator
                 $current_parent->children[] = $this->current_leaf;
                 ++$this->t;
             } elseif ($this->current_leaf instanceof Value) {
+                if ($this->current_leaf->is_this) {
+                    throw new TypeParseTreeException('$this cannot be used in a conditional type');
+                }
+
                 $this->current_leaf = new TemplateIsTree(
                     $this->current_leaf->value,
                     $current_parent,
@@ -1821,7 +1825,9 @@ final class ParseTreeCreator
                 break;
 
             default:
-                if ($type_token[0] === '$this') {
+                $is_this = $type_token[0] === '$this';
+
+                if ($is_this) {
                     $type_token[0] = 'static';
                 }
 
@@ -1832,6 +1838,7 @@ final class ParseTreeCreator
                     $type_token[2] ?? null,
                     $new_parent,
                 );
+                $new_leaf->is_this = $is_this;
                 break;
         }
 
