@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
+use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassStringMap;
@@ -18,12 +19,57 @@ use Psalm\Type\Union;
 
 use function assert;
 use function count;
+use function is_int;
 
 /**
  * @internal
  */
 final class ArrayTypeComparator
 {
+    /**
+     * Whether an array that is not a list could be the list: it may have int keys, and its values are those of the
+     * list or coerce to them
+     *
+     * @internal
+     */
+    public static function canBeList(
+        Codebase $codebase,
+        TArray|TKeyedArray $input_type_part,
+        TKeyedArray $list,
+        bool $allow_interface_equality,
+    ): bool {
+        if ($input_type_part instanceof TKeyedArray) {
+            foreach ($input_type_part->properties as $key => $_) {
+                if (!is_int($key)) {
+                    return false;
+                }
+            }
+
+            $key_type = $input_type_part->fallback_params[0] ?? null;
+            $value_type = $input_type_part->getGenericValueType();
+        } else {
+            [$key_type, $value_type] = $input_type_part->type_params;
+        }
+
+        if ($key_type !== null
+            && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $key_type, Type::getInt())
+        ) {
+            return false;
+        }
+
+        $comparison_result = new TypeComparisonResult();
+
+        return UnionTypeComparator::isContainedBy(
+            $codebase,
+            $value_type,
+            $list->getGenericValueType(),
+            false,
+            false,
+            $comparison_result,
+            $allow_interface_equality,
+        ) || $comparison_result->type_coerced === true;
+    }
+
     /**
      * @param TArray|TKeyedArray|TClassStringMap $input_type_part
      * @param TArray|TKeyedArray|TClassStringMap $container_type_part
@@ -95,7 +141,9 @@ final class ArrayTypeComparator
                 || $input_type_part instanceof TArray
             )
         ) {
-            if ($atomic_comparison_result) {
+            if ($atomic_comparison_result
+                && self::canBeList($codebase, $input_type_part, $container_type_part, $allow_interface_equality)
+            ) {
                 $atomic_comparison_result->type_coerced = true;
             }
             return false;
