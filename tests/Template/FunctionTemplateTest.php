@@ -4507,6 +4507,59 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'templateTheCallDoesNotInferIsItsBoundWhenTheBoundUsesInferredTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template A of object
+                     * @template B of A
+                     * @param A $a
+                     * @return list<B>
+                     */
+                    function subtypes(object $a): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template TVal of value-of<TArr>
+                     * @template TArr of array<string, int>
+                     * @param TArr $arr
+                     * @return list<TVal>
+                     */
+                    function values(array $arr): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TKey of key-of<TArr>
+                     * @template TOut = list<TKey>
+                     * @param TArr $arr
+                     * @return TOut
+                     */
+                    function defaultUsingBound(array $arr) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of object = stdClass
+                     * @template U of T
+                     * @return list<U>
+                     */
+                    function boundUsingUninferredDefault(): array {
+                        return [];
+                    }
+
+                    $subtypes = subtypes(new stdClass());
+                    $values = values(["a" => 1, "b" => 2]);
+                    $default_using_bound = defaultUsingBound(["a" => 1]);
+                    $bound_using_uninferred_default = boundUsingUninferredDefault();',
+                'assertions' => [
+                    '$subtypes===' => 'list<stdClass>',
+                    '$values===' => 'list<1|2>',
+                    '$default_using_bound===' => "list<'a'>",
+                    '$bound_using_uninferred_default===' => 'array<never, never>',
+                ],
+            ],
             'functionTemplateBoundUsingTemplateDeclaredWithAnotherTagPrefix' => [
                 'code' => '<?php
                     final class Foo {}
