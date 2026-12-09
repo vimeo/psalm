@@ -104,7 +104,6 @@ use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
-use function mt_rand;
 use function preg_match;
 use function preg_replace;
 use function spl_object_id;
@@ -140,10 +139,8 @@ abstract class CallAnalyzer
         string $method_name,
         Context $context,
     ): void {
-        $method_name_lc = strtolower($method_name);
         $fq_class_name = (string)$source->getFQCLN();
 
-        $project_analyzer = $source->getFileAnalyzer()->project_analyzer;
         $codebase = $source->getCodebase();
 
         // code of a trait is analysed as part of each class using it
@@ -166,6 +163,7 @@ abstract class CallAnalyzer
             ) &&
             $source->getMethodName() !== $method_name
         ) {
+            $method_name_lc = strtolower($method_name);
             $method_id = new MethodIdentifier($fq_class_name, $method_name_lc);
 
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
@@ -303,6 +301,7 @@ abstract class CallAnalyzer
                 if ($method_class_name === $source->getFQCLN()) {
                     $class_analyzer->getMethodMutations($method_name_lc, $context);
                 } else {
+                    $project_analyzer = $source->getFileAnalyzer()->project_analyzer;
                     $old_self = $context->self;
                     $context->self = $method_class_name;
                     $project_analyzer->getMethodMutations(
@@ -1349,10 +1348,22 @@ abstract class CallAnalyzer
         $assertions_on_args = [];
 
         foreach ($assertions as $assertion) {
-            if (!is_int($assertion->var_id)) {
+            if (is_int($assertion->var_id)) {
+                if (isset($arg_offsets[$assertion->var_id])) {
+                    $assertions_on_args[] = new Possibilities($arg_offsets[$assertion->var_id], $assertion->rule);
+                }
+            } elseif (preg_match('/^(\d+)(->[^(]+)$/', $assertion->var_id, $matches) === 1
+                && isset($matches[1], $matches[2])
+            ) {
+                // `1->name` is a property of the argument passed for the parameter at position 1
+                if (isset($arg_offsets[(int) $matches[1]])) {
+                    $assertions_on_args[] = new Possibilities(
+                        $arg_offsets[(int) $matches[1]] . $matches[2],
+                        $assertion->rule,
+                    );
+                }
+            } else {
                 $assertions_on_args[] = $assertion;
-            } elseif (isset($arg_offsets[$assertion->var_id])) {
-                $assertions_on_args[] = new Possibilities($arg_offsets[$assertion->var_id], $assertion->rule);
             }
         }
 
@@ -1661,11 +1672,17 @@ abstract class CallAnalyzer
         $codebase = $statements_analyzer->getCodebase();
         $assertions_resolver = new AssertionsFromInheritanceResolver($codebase);
 
+        $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
+        $if_true_assertions = $assertions_resolver->resolveIfTrue($method_storage, $class_storage);
+        $if_false_assertions = $assertions_resolver->resolveIfFalse($method_storage, $class_storage);
+
+        if (!$assertions && !$if_true_assertions && !$if_false_assertions) {
+            return;
+        }
+
         // `self` in the assertions of a method of a trait is the class using the trait, where it appears
         $trait_self_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
             ?? $class_storage->name;
-
-        $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
 
         if ($assertions) {
             $var_assertions = self::resolveStaticPropertyAssertionClasses(
@@ -1717,9 +1734,9 @@ abstract class CallAnalyzer
 
         self::setConditionalAssertions(
             $stmt,
-            $assertions_resolver,
+            $if_true_assertions,
+            $if_false_assertions,
             $method_storage,
-            $class_storage,
             $args,
             $template_result,
             $this_var_id,
@@ -1735,6 +1752,8 @@ abstract class CallAnalyzer
     /**
      * Records what a method call asserts when it returns true and when it returns false
      *
+     * @param array<int, Possibilities> $if_true_assertions
+     * @param array<int, Possibilities> $if_false_assertions
      * @param list<PhpParser\Node\Arg> $args
      * @param ?string $this_var_id the object the method is called on, null when the call has none
      * @param ?string $static_class the class `static` is in the called method, as for
@@ -1742,9 +1761,9 @@ abstract class CallAnalyzer
      */
     public static function setConditionalAssertions(
         PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
-        AssertionsFromInheritanceResolver $assertions_resolver,
+        array $if_true_assertions,
+        array $if_false_assertions,
         MethodStorage $method_storage,
-        ClassLikeStorage $class_storage,
         array $args,
         TemplateResult $template_result,
         ?string $this_var_id,
@@ -1758,9 +1777,7 @@ abstract class CallAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         foreach ([true, false] as $if_true) {
-            $assertions = $if_true
-                ? $assertions_resolver->resolveIfTrue($method_storage, $class_storage)
-                : $assertions_resolver->resolveIfFalse($method_storage, $class_storage);
+            $assertions = $if_true ? $if_true_assertions : $if_false_assertions;
 
             if ($this_var_id === null) {
                 $assertions = self::removeThisAssertions($assertions);
@@ -2050,8 +2067,8 @@ abstract class CallAnalyzer
                     );
 
                     $assert_clauses = FormulaGenerator::getFormula(
-                        mt_rand(0, 1_000_000),
-                        mt_rand(0, 1_000_000),
+                        spl_object_id($arg_value),
+                        spl_object_id($arg_value),
                         $conditional,
                         $context->self,
                         $statements_analyzer,
@@ -2071,14 +2088,13 @@ abstract class CallAnalyzer
             }
         }
 
-        $changed_var_ids = [];
-
         foreach ($type_assertions as $var_id => $_) {
             $asserted_keys[$var_id] = true;
         }
 
         if ($type_assertions) {
             $template_type_map = [];
+            $changed_var_ids = [];
 
             IssueBuffer::startRecording();
 

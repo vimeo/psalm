@@ -209,13 +209,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         ) {
             $result->return_type = Type::getMixed();
 
-            ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                null,
-                null,
-                $context,
-            );
+            self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
 
             return;
         }
@@ -258,13 +252,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 return;
             }
 
-            ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                null,
-                null,
-                $context,
-            );
+            self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
 
             $unknown_method_capabilities = MethodCallPurityAnalyzer::getUnknownMethodCapabilities(
                 $statements_analyzer,
@@ -510,9 +498,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        $intersection_method_id = $intersection_types
-            ? '(' . $lhs_type_part->getId() . ')'  . '::' . $stmt->name->name
-            : null;
         $cased_method_id = $fq_class_name . '::' . $stmt->name->name;
 
         // in the body of an inherited method analyzed for a class inheriting it, `$this` is an object of that class
@@ -547,6 +532,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             || ($codebase->config->use_phpdoc_method_without_magic_or_parent
                 && isset($class_storage->pseudo_methods[$method_name_lc]))
         ) {
+            $intersection_method_id = $intersection_types
+                ? '(' . $lhs_type_part->getId() . ')'  . '::' . $stmt->name->name
+                : null;
+
             MissingMethodCallHandler::handleMissingOrMagicMethod(
                 $statements_analyzer,
                 $codebase,
@@ -568,14 +557,17 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $name_location = new CodeLocation($source, $stmt->name);
 
-        MethodAnalyzer::checkMethodAvailability(
-            $codebase,
-            $method_id,
-            $name_location,
-            $statements_analyzer->getSuppressedIssues(),
-            false,
-            $context,
-        );
+        // PHP iterates a native Traversable without the methods foreach is analysed as calling
+        if (!$context->inside_type_only_call) {
+            MethodAnalyzer::checkMethodAvailability(
+                $codebase,
+                $method_id,
+                $name_location,
+                $statements_analyzer->getSuppressedIssues(),
+                false,
+                $context,
+            );
+        }
 
         $return_type_candidate = ExistingAtomicMethodCallAnalyzer::analyze(
             $statements_analyzer,
@@ -869,13 +861,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 if ($stmt->isFirstClassCallable()) {
                     $result->return_type = Type::getClosure();
                 } else {
-                    if (ArgumentsAnalyzer::analyze(
-                        $statements_analyzer,
-                        $stmt->getArgs(),
-                        null,
-                        null,
-                        $context,
-                    ) === false) {
+                    if (!self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result)) {
                         return;
                     }
 
@@ -891,6 +877,32 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $result->invalid_method_call_types[] = (string)$lhs_type_part;
                 return;
         }
+    }
+
+    /**
+     * Analyses the arguments of a call that finds no method, unless another type of the receiver already did
+     *
+     * @return bool false if the analysis of the arguments failed
+     */
+    public static function analyzeArgumentsOnce(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        AtomicMethodCallAnalysisResult $result,
+    ): bool {
+        if (!$result->arguments_analyzed) {
+            $result->arguments_analyzed = true;
+
+            $result->arguments_analysis_failed = ArgumentsAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                null,
+                null,
+                $context,
+            ) === false;
+        }
+
+        return !$result->arguments_analysis_failed;
     }
 
     /**

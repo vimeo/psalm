@@ -921,8 +921,6 @@ final class AtomicPropertyFetchAnalyzer
             $property_class_storage->template_types ?: [],
         );
 
-        $extended_types = $property_class_storage->template_extended_params;
-
         if ($template_types) {
             if ($property_class_storage->template_types) {
                 foreach ($lhs_type_part->type_params as $param_offset => $lhs_param_type) {
@@ -952,6 +950,8 @@ final class AtomicPropertyFetchAnalyzer
 
                 $param_offset++;
             }
+
+            $extended_types = $property_class_storage->template_extended_params;
 
             // a template of a class in between (`@extends Two<string, W>`) is what the class passes to it
             $extended_template_types = [];
@@ -1044,7 +1044,6 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        $data_flow_graph = $statements_analyzer->data_flow_graph;
         $property_id = InheritedMethodTaints::getPropertyIdInBody(
             $statements_analyzer->getCodebase(),
             $context,
@@ -1141,7 +1140,7 @@ final class AtomicPropertyFetchAnalyzer
 
         if ($var_type && $var_type->parent_nodes) {
             foreach ($var_type->parent_nodes as $parent_node) {
-                $data_flow_graph->addPath(
+                $graph->addPath(
                     $parent_node,
                     $var_node,
                     '=',

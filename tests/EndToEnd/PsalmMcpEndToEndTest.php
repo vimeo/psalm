@@ -26,6 +26,7 @@ use function count;
 use function define;
 use function defined;
 use function dirname;
+use function end;
 use function exec;
 use function extension_loaded;
 use function fclose;
@@ -1777,6 +1778,58 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertNull($this->readLine(), 'the check was answered');
     }
 
+    public function testACrashedAnalysisLeavesNoIssuesBehind(): void
+    {
+        $this->initPsalm();
+        $dir = self::$tmpDir;
+        file_put_contents($dir . '/CrashPlugin.php', <<<'PHP'
+            <?php
+            use Psalm\Plugin\EventHandler\AfterFileAnalysisInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
+
+            final class CrashPlugin implements AfterFileAnalysisInterface
+            {
+                public static function afterAnalyzeFile(AfterFileAnalysisEvent $event): void
+                {
+                    if (basename($event->getStatementsSource()->getFilePath()) !== 'FileWithErrors.php') {
+                        return;
+                    }
+
+                    file_put_contents(__DIR__ . '/pids.txt', getmypid() . "\n", FILE_APPEND);
+                    if (is_file(__DIR__ . '/crash.txt')) {
+                        throw new RuntimeException('test analysis crash');
+                    }
+                }
+            }
+            PHP);
+        // a server loads the project again if one of these was written in the second it started
+        touch($dir . '/CrashPlugin.php', time() - 60);
+        $config = (string) file_get_contents($dir . '/psalm.xml');
+        file_put_contents($dir . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="CrashPlugin.php" /></plugins></psalm>',
+            $config,
+        ));
+        $this->startServer([__DIR__ . '/../../psalm-mcp', '--threads=1']);
+
+        $check = ['paths' => ['src/FileWithErrors.php']];
+        $this->assertStringContainsString('InvalidReturnType', $this->callTool('psalm_check', $check));
+        $this->callFailingTool('psalm_check', ['paths' => ['no-such-file.php']]);
+        $this->assertStringContainsString('InvalidReturnType', $this->callTool('psalm_check', $check));
+        $this->assertCount(1, array_unique(self::readLines($dir . '/pids.txt')), 'an error kept the worker');
+
+        touch($dir . '/crash.txt');
+        $this->assertStringContainsString('test analysis crash', $this->callFailingTool('psalm_check', $check));
+        $pids = self::readLines($dir . '/pids.txt');
+        $crashed = end($pids);
+
+        unlink($dir . '/crash.txt');
+        file_put_contents($dir . '/src/FileWithErrors.php', '<?php function nowFixed(): int { return 1; }');
+        $this->assertStringContainsString('No issues found in 1 file.', $this->callTool('psalm_check', $check));
+        $pids = self::readLines($dir . '/pids.txt');
+        $this->assertNotSame($crashed, end($pids), 'a crash stopped the worker');
+    }
+
     public function testWithoutAConfigTheToolsSayHowToCreateOne(): void
     {
         $this->startServer();
@@ -1857,6 +1910,17 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
         // the separator in paths depends on how Psalm found the file, not only on the system
         return str_replace(['src\\', 'vendor\\'], ['src/', 'vendor/'], $text);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function readLines(string $path): array
+    {
+        $lines = file($path, FILE_IGNORE_NEW_LINES);
+        self::assertIsArray($lines);
+
+        return $lines;
     }
 
     /**

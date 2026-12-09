@@ -204,12 +204,12 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
                 $method_analyzer->analyze($interface_context, $type_provider);
 
-                $actual_method_id = $method_analyzer->getMethodId();
-
                 if ($stmt->name->name !== '__construct'
                     && $stmt->name->name !== '__destruct'
                     && $config->reportIssueInFile('InvalidReturnType', $this->getFilePath())
                 ) {
+                    $actual_method_id = $method_analyzer->getMethodId();
+
                     ClassAnalyzer::analyzeClassMethodReturnType(
                         $stmt,
                         $method_analyzer,
