@@ -25,6 +25,7 @@ use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\MixedMethodCall;
 use Psalm\IssueBuffer;
@@ -66,6 +67,60 @@ use function strtolower;
  */
 final class AtomicMethodCallAnalyzer extends CallAnalyzer
 {
+    /**
+     * The generic bound of a template of the trait a method is declared in, with the type arguments the type the
+     * `@use` of the class gives the template has for it: the receiver still has only the methods of the bound
+     */
+    private static function bindBoundOfTraitTemplateToUse(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        TTemplateParam $template,
+        TGenericObject $bound,
+    ): TGenericObject {
+        $source = $statements_analyzer->getSource();
+
+        if (!$source instanceof FunctionLikeAnalyzer) {
+            return $bound;
+        }
+
+        if (!$codebase->classlike_storage_provider->has($template->defining_class)) {
+            return $bound;
+        }
+
+        $declared_bound = $codebase->classlike_storage_provider->get($template->defining_class)
+            ->template_types[$template->param_name][$template->defining_class] ?? null;
+
+        if ($declared_bound === null) {
+            return $bound;
+        }
+
+        $use_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
+            $codebase,
+            $source->getFunctionLikeStorage($statements_analyzer),
+            $context,
+            new Union([$template->replaceAs($declared_bound)]),
+        );
+
+        if (!$use_type->isSingleAtomic()) {
+            return $bound;
+        }
+
+        $use_atomic_type = $use_type->getSingleAtomic();
+
+        if (!$use_atomic_type instanceof TNamedObject
+            || !$codebase->classOrInterfaceExists($use_atomic_type->value)
+            || (strtolower($use_atomic_type->value) !== strtolower($bound->value)
+                && !$codebase->classExtendsOrImplements($use_atomic_type->value, $bound->value))
+        ) {
+            return $bound;
+        }
+
+        $type_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams($codebase, $use_atomic_type, $bound);
+
+        return $type_params === [] ? $bound : $bound->setTypeParams($type_params);
+    }
+
     /**
      * @param  TNamedObject|TTemplateParam|null $static_type
      * @param  list<Atomic> $intersection_siblings the other members of the intersection the receiver is a member of
@@ -110,10 +165,21 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             $extra_types = $lhs_type_part->extra_types;
+            $template = $lhs_type_part;
 
             $lhs_type_part = array_values(
                 $lhs_type_part->as->getAtomicTypes(),
             )[0];
+
+            if ($lhs_type_part instanceof TGenericObject) {
+                $lhs_type_part = self::bindBoundOfTraitTemplateToUse(
+                    $statements_analyzer,
+                    $codebase,
+                    $context,
+                    $template,
+                    $lhs_type_part,
+                );
+            }
 
             // a template bounded by another template is bounded by that one's bound, and by what the outer one was
             // narrowed to
