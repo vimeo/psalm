@@ -1222,7 +1222,7 @@ final class ClosureTest extends TestCase
                         return 1;
                     };',
                 'assertions' => [
-                    '$count===' => 'int<0, max>',
+                    '$count===' => '0|int<4, max>',
                 ],
             ],
             'useByReferenceOfAPossiblyUndefinedVariableDefinesIt' => [
