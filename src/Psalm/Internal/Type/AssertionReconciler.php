@@ -2066,7 +2066,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         $type_1_properties = $keyed_array->properties;
-        foreach ($type_1_properties as &$type_1_param) {
+        foreach ($type_1_properties as $key => $type_1_param) {
             $filtered_param = self::filterTypeWithAnother(
                 $codebase,
                 $type_1_param,
@@ -2075,14 +2075,20 @@ final class AssertionReconciler extends Reconciler
             );
 
             if ($filtered_param === null) {
-                return null;
-            }
+                if (!$type_1_param->possibly_undefined) {
+                    return null;
+                }
 
-            if ($type_1_param->getId() !== $filtered_param->getId()) {
-                $type_1_param = $filtered_param->setPossiblyUndefined($type_1_param->possibly_undefined);
+                // an item no value fits is not there
+                unset($type_1_properties[$key]);
+            } elseif ($type_1_param->getId() !== $filtered_param->getId()) {
+                $type_1_properties[$key] = $filtered_param->setPossiblyUndefined($type_1_param->possibly_undefined);
             }
         }
-        unset($type_1_param);
+
+        if ($type_1_properties === []) {
+            return null;
+        }
 
         if ($keyed_array->fallback_params === null) {
             $fallback_types = null;
