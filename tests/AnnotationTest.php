@@ -2468,6 +2468,74 @@ final class AnnotationTest extends TestCase
                     takesFlags(0);
                 ',
             ],
+            'intMaskOfInUnionWithLiteralInt' => [
+                'code' => '<?php
+                    final class FileFlag {
+                        public const OPEN = 1;
+                        public const MODIFIED = 2;
+
+                        /** @param int-mask-of<self::*>|-1 $flags */
+                        public static function literalLast(int $flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param -1|int-mask-of<self::*> $flags */
+                        public static function literalFirst(int $flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param int-mask<self::OPEN, self::MODIFIED>|8 $flags */
+                        public static function maskLiteralLast(int $flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param 8|int-mask<self::OPEN, self::MODIFIED> $flags */
+                        public static function maskLiteralFirst(int $flags): void {
+                            echo $flags;
+                        }
+                    }
+
+                    FileFlag::literalLast(-1);
+                    FileFlag::literalLast(FileFlag::OPEN | FileFlag::MODIFIED);
+                    FileFlag::literalFirst(-1);
+                    FileFlag::literalFirst(0);
+                    FileFlag::maskLiteralLast(8);
+                    FileFlag::maskLiteralLast(3);
+                    FileFlag::maskLiteralFirst(8);
+                    FileFlag::maskLiteralFirst(1);
+                ',
+            ],
+            'intMaskOfInUnionWithIntRangeOrString' => [
+                'code' => '<?php
+                    final class FileFlag {
+                        public const OPEN = 1;
+                        public const MODIFIED = 2;
+
+                        /** @param int<10, 20>|int-mask-of<self::*> $flags */
+                        public static function orRange(int $flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param \'all\'|int-mask-of<self::*>|-1 $flags */
+                        public static function orLiterals($flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param int-mask-of<self::*>|int-mask<4, 8> $flags */
+                        public static function twoMasks(int $flags): void {
+                            echo $flags;
+                        }
+                    }
+
+                    FileFlag::orRange(15);
+                    FileFlag::orRange(3);
+                    FileFlag::orLiterals("all");
+                    FileFlag::orLiterals(-1);
+                    FileFlag::orLiterals(3);
+                    FileFlag::twoMasks(12);
+                    FileFlag::twoMasks(3);
+                ',
+            ],
             'emptyStringFirst' => [
                 'code' => '<?php
                     /**
@@ -3248,6 +3316,21 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'intMaskOfInUnionWithLiteralIntStillChecksTheArgument' => [
+                'code' => '<?php
+                    final class FileFlag {
+                        public const OPEN = 1;
+                        public const MODIFIED = 2;
+
+                        /** @param int-mask-of<self::*>|-1 $flags */
+                        public static function a(int $flags): void {
+                            echo $flags;
+                        }
+                    }
+
+                    FileFlag::a(-2);',
+                'error_message' => 'InvalidArgument',
             ],
             'intMaskOfClassWildcardMatchingAStringConstantStillChecksTheArgument' => [
                 'code' => '<?php
