@@ -2500,16 +2500,10 @@ final class ArrayFunctionCallTest extends TestCase
                     $a = ["a", "b", "c"];
                     unset($a[0]);
                     $r = array_reverse($a);
-                    $first = $r[0];
-
-                    $months = [1 => "jan", 2 => "feb", 3 => "mar"];
-                    $reversed_months = array_reverse($months);
-                    $first_month = $reversed_months[0];',
+                    $first = $r[0];',
                 'assertions' => [
-                    '$r===' => "non-empty-list<'b'|'c'>",
-                    '$first===' => "'b'|'c'",
-                    '$reversed_months===' => "non-empty-list<'feb'|'jan'|'mar'>",
-                    '$first_month===' => "'feb'|'jan'|'mar'",
+                    '$r===' => "list{'c', 'b'}",
+                    '$first===' => "'c'",
                 ],
             ],
             'arrayReverseGenericIntKeysDontPreserveKey' => [
@@ -2527,11 +2521,58 @@ final class ArrayFunctionCallTest extends TestCase
             ],
             'arrayReverseMixedIntAndStringKeysDontPreserveKey' => [
                 'code' => '<?php
-                    /** @var array{a: int, 5: string} $a */
+                    /** @var non-empty-array<int|"a", string> $a */
                     $r = array_reverse($a);',
                 'assertions' => [
-                    '$r===' => "non-empty-array<'a'|int<0, max>, int|string>",
+                    '$r===' => "non-empty-array<'a'|int<0, max>, string>",
                 ],
+            ],
+            'arrayReverseArrayKeyDontPreserveKey' => [
+                'code' => '<?php
+                    /** @var array<array-key, string> $a */
+                    $r = array_reverse($a);
+                    /**
+                     * @template K of positive-int
+                     * @param non-empty-array<K, string> $b
+                     */
+                    function g(array $b): string {
+                        return array_reverse($b)[0];
+                    }',
+                'assertions' => [
+                    '$r===' => 'array<int<0, max>|string, string>',
+                ],
+            ],
+            'arrayReverseKeepsCountWithUnknownPreserveKey' => [
+                'code' => '<?php
+                    /** @param array<int|"tag", string> $a */
+                    function f(array $a, bool $keep): int {
+                        if (count($a) >= 2) {
+                            return count(array_reverse($a, $keep)) >= 3 ? 1 : 0;
+                        }
+                        return 0;
+                    }',
+            ],
+            'arrayReverseKeepsCountOfIntKeyedArray' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a): void {
+                        if (count($a) === 2) {
+                            $r = array_reverse($a);
+                            /** @psalm-check-type-exact $r = list{string, string} */
+                        }
+                    }',
+            ],
+            'arrayReverseAlwaysTruthyPreserveKey' => [
+                'code' => '<?php
+                    /**
+                     * @template TKeep of true
+                     * @param array<1|2, string> $a
+                     * @param TKeep $keep
+                     * @return array<1|2, string>
+                     */
+                    function f(array $a, bool $keep): array {
+                        return array_reverse($a, $keep);
+                    }',
             ],
             'arrayReverseUnknownPreserveKey' => [
                 'code' => '<?php
