@@ -264,6 +264,10 @@ final class ParseTreeCreator
                         $this->handleAmpersand();
                         break;
 
+                    case '::':
+                        // a `::` that follows a name is read with it, see handleValue()
+                        throw new TypeParseTreeException('Unexpected token ::');
+
                     case 'is':
                     case 'is not':
                     case 'as':
@@ -1137,6 +1141,42 @@ final class ParseTreeCreator
         return null;
     }
 
+    /**
+     * Whether a type follows the current `|` or `&`
+     *
+     * @psalm-capabilities read-props
+     */
+    private function hasOperandAfter(): bool
+    {
+        $next = $this->nextSignificantToken();
+
+        return $next !== null && !in_array($next[0], ['|', '&', ',', ')', '>', '}', ']'], true);
+    }
+
+    /**
+     * Whether the token at `$i` is the key of an array shape, as the `$a` of `array{$a: int}`
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @psalm-pure
+     */
+    public static function isShapeKeyAt(array $type_tokens, int $i): bool
+    {
+        $before = $i - 1;
+
+        while (($type_tokens[$before][0] ?? null) === ' ') {
+            --$before;
+        }
+
+        $after = $i + 1;
+
+        while (in_array($type_tokens[$after][0] ?? null, [' ', '?'], true)) {
+            ++$after;
+        }
+
+        return in_array($type_tokens[$before][0] ?? null, ['{', ','], true)
+            && ($type_tokens[$after][0] ?? null) === ':';
+    }
+
     private function handleColon(): void
     {
         if ($this->current_leaf instanceof Root) {
@@ -1277,8 +1317,10 @@ final class ParseTreeCreator
             $prev--;
         }
 
-        return $prev < 0
-            || in_array($this->type_tokens[$prev][0], ['|', '&', '(', '<', ',', '{', ':', 'is', 'is not', '?'], true);
+        return $prev < 0 || in_array($this->type_tokens[$prev][0], [
+            '|', '&', '(', '<', ',', '{', ':', '?', '...', 'is', 'is not', 'as', 'of', 'super', 'covariant',
+            'contravariant',
+        ], true);
     }
 
     private function handleQuestionMark(): void
@@ -1332,6 +1374,11 @@ final class ParseTreeCreator
                     throw new TypeParseTreeException('Unexpected token ?');
                 }
 
+                // `?` after a type is a condition, as in `T is int ? A : B`
+                if (!$is_nullable_prefix) {
+                    throw new TypeParseTreeException('Unexpected token ? after a type, a nullable type is ?T');
+                }
+
                 $new_leaf = new NullableTree(
                     $new_parent,
                 );
@@ -1357,6 +1404,10 @@ final class ParseTreeCreator
         }
 
         $current_parent = $this->current_leaf->parent;
+
+        if (!$this->hasOperandAfter()) {
+            throw new TypeParseTreeException('Missing type after |');
+        }
 
         // `|` ends the return type of a callable: `callable(): ?A|B`, `callable(): A&B|C` and
         // `callable(): callable(): A|B` are unions of `callable(): ?A`, `callable(): A&B` and
@@ -1477,6 +1528,10 @@ final class ParseTreeCreator
             }
         }
 
+        if (!$this->hasOperandAfter()) {
+            throw new TypeParseTreeException('Missing type after &');
+        }
+
         if ($current_parent instanceof IntersectionTree) {
             $this->current_leaf = $current_parent;
             return;
@@ -1578,6 +1633,12 @@ final class ParseTreeCreator
     private function handleValue(array $type_token): void
     {
         $new_parent = !$this->current_leaf instanceof Root ? $this->current_leaf : null;
+
+        if ($this->current_leaf instanceof Value) {
+            throw new TypeParseTreeException(
+                'Unexpected ' . $type_token[0] . ' after ' . $this->current_leaf->value . ', an operator is missing',
+            );
+        }
 
         if ($this->current_leaf instanceof MethodTree && $type_token[0][0] === '$') {
             $this->createMethodParam($type_token, $this->current_leaf);
