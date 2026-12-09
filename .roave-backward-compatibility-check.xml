@@ -18,6 +18,8 @@
         <ignored-regex>#^\[BC\] CHANGED: Property Psalm\\Codebase\#\$taint_count changed default value from #</ignored-regex>
         <!-- The CWEs an issue reports, which reports print, move to an issue added for some of them (CWE-601 to TaintedRedirect). -->
         <ignored-regex>#^\[BC\] CHANGED: Value of constant Psalm\\Issue\\[A-Za-z]+::CWE_IDS changed from #</ignored-regex>
+        <!-- The destructor only nulled a property the engine releases anyway; nothing can rely on calling it. -->
+        <ignored-regex>#^\[BC\] REMOVED: Method Psalm\\Context\#__destruct\(\) was removed$#</ignored-regex>
         <!-- A property no release has: it was added after 7.24.1. -->
         <ignored-regex>#^\[BC\] REMOVED: Property Psalm\\Storage\\FileStorage\#\$builtin_param_classlikes was removed$#</ignored-regex>
     </baseline>

@@ -1158,7 +1158,9 @@ final class SwitchCaseAnalyzer
         bool $reaches_its_end,
     ): void {
         foreach ($original_context->vars_in_scope as $var_id => $type) {
-            if ((!str_contains($var_id, '[') && !str_contains($var_id, '->'))
+            if ((!str_contains($var_id, '[')
+                    && !str_contains($var_id, '->')
+                    && !ExpressionIdentifier::isFunctionCallId($var_id))
                 || isset($switch_scope->forgotten_vars[$var_id])
             ) {
                 continue;
@@ -1290,10 +1292,11 @@ final class SwitchCaseAnalyzer
                 }
             }
 
-            $context_new_vars = array_diff_key($case_context->vars_in_scope, $context->vars_in_scope);
-
             if ($switch_scope->new_vars_in_scope === null) {
-                $switch_scope->new_vars_in_scope = $context_new_vars;
+                $switch_scope->new_vars_in_scope = array_diff_key(
+                    $case_context->vars_in_scope,
+                    $context->vars_in_scope,
+                );
                 $switch_scope->new_vars_possibly_in_scope = array_diff_key(
                     $case_context->vars_possibly_in_scope,
                     $context->vars_possibly_in_scope,

@@ -98,6 +98,7 @@ final class MethodCallReturnTypeFetcher
     /**
      * @param  TNamedObject|TTemplateParam|null  $static_type
      * @param list<PhpParser\Node\Arg> $args
+     * @param ?non-empty-list<Union> $premixin_type_params the template params of the class of `$premixin_method_id`
      */
     public static function fetch(
         StatementsAnalyzer $statements_analyzer,
@@ -114,6 +115,7 @@ final class MethodCallReturnTypeFetcher
         AtomicMethodCallAnalysisResult $result,
         TemplateResult $template_result,
         ?FunctionLikeStorage $overload = null,
+        ?array $premixin_type_params = null,
     ): Union {
         $call_map_id = $declaring_method_id ?? $method_id;
 
@@ -171,7 +173,7 @@ final class MethodCallReturnTypeFetcher
                 $stmt,
                 $context,
                 new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
+                $premixin_type_params,
             );
 
             if ($return_type_candidate) {
@@ -189,49 +191,40 @@ final class MethodCallReturnTypeFetcher
             }
         }
 
-        if ($premixin_method_id->method_name === 'getcode'
-            && $premixin_method_id->fq_class_name !== Exception::class
-            && $premixin_method_id->fq_class_name !== RuntimeException::class
-            && $premixin_method_id->fq_class_name !== PDOException::class
-            && (
-                $codebase->classImplements($premixin_method_id->fq_class_name, Throwable::class)
-                || $codebase->interfaceExtends($premixin_method_id->fq_class_name, Throwable::class)
-            )
-        ) {
+        // the code of an exception is an int, unless a provider of its class says otherwise: through a `@mixin`, also
+        // a provider of the mixin or of the class declaring the method
+        $get_code_is_an_int = $method_name === 'getcode' && self::hasIntCode($codebase, $fq_class_name);
+
+        if ($get_code_is_an_int && $premixin_method_id === $method_id) {
             return Type::getInt();
         }
 
-        if ($declaring_method_id && $declaring_method_id !== $method_id) {
-            $declaring_fq_class_name = $declaring_method_id->fq_class_name;
-            $declaring_method_name = $declaring_method_id->method_name;
+        $return_type_candidate = self::getReturnTypeOfMixinOrDeclaringClass(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $method_id,
+            $declaring_method_id,
+            $premixin_method_id,
+            $lhs_type_part,
+        );
 
-            if ($codebase->methods->return_type_provider->has($declaring_fq_class_name)) {
-                $return_type_candidate = $codebase->methods->return_type_provider->getReturnType(
-                    $statements_analyzer,
-                    $declaring_fq_class_name,
-                    $declaring_method_name,
-                    $stmt,
-                    $context,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                    $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
-                    $fq_class_name,
-                    $method_name,
-                );
+        if ($return_type_candidate) {
+            return self::taintReturnType(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $method_id,
+                $declaring_method_id,
+                $cased_method_id,
+                $args,
+                $template_result,
+                $return_type_candidate,
+            );
+        }
 
-                if ($return_type_candidate) {
-                    return self::taintReturnType(
-                        $statements_analyzer,
-                        $stmt,
-                        $context,
-                        $method_id,
-                        $declaring_method_id,
-                        $cased_method_id,
-                        $args,
-                        $template_result,
-                        $return_type_candidate,
-                    );
-                }
-            }
+        if ($get_code_is_an_int) {
+            return Type::getInt();
         }
 
         // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
@@ -358,6 +351,80 @@ final class MethodCallReturnTypeFetcher
             $args,
             $template_result,
             $return_type_candidate,
+        );
+    }
+
+    /**
+     * Whether the exceptions of a class have an int code: those of `Exception`, `RuntimeException` and
+     * `PDOException` themselves can have another
+     *
+     * @psalm-pure
+     */
+    private static function hasIntCode(Codebase $codebase, string $fq_class_name): bool
+    {
+        return $fq_class_name !== Exception::class
+            && $fq_class_name !== RuntimeException::class
+            && $fq_class_name !== PDOException::class
+            && (
+                $codebase->classImplements($fq_class_name, Throwable::class)
+                || $codebase->interfaceExtends($fq_class_name, Throwable::class)
+            );
+    }
+
+    /**
+     * What the provider of the mixin the method was found on gives the call, or else the provider of the class
+     * declaring the method
+     */
+    private static function getReturnTypeOfMixinOrDeclaringClass(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        ?MethodIdentifier $declaring_method_id,
+        MethodIdentifier $premixin_method_id,
+        Atomic $lhs_type_part,
+    ): ?Union {
+        $return_type_provider = $statements_analyzer->getCodebase()->methods->return_type_provider;
+        $fq_class_name = $method_id->fq_class_name;
+        $type_params = $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null;
+
+        // a mixin that declares the method is left to the provider of the declaring class
+        if (strtolower($fq_class_name) !== strtolower($premixin_method_id->fq_class_name)
+            && strtolower($fq_class_name) !== strtolower($declaring_method_id->fq_class_name ?? '')
+            && $return_type_provider->has($fq_class_name)
+        ) {
+            $return_type_candidate = $return_type_provider->getReturnType(
+                $statements_analyzer,
+                $fq_class_name,
+                $method_id->method_name,
+                $stmt,
+                $context,
+                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                $type_params,
+            );
+
+            if ($return_type_candidate) {
+                return $return_type_candidate;
+            }
+        }
+
+        if (!$declaring_method_id
+            || $declaring_method_id === $method_id
+            || !$return_type_provider->has($declaring_method_id->fq_class_name)
+        ) {
+            return null;
+        }
+
+        return $return_type_provider->getReturnType(
+            $statements_analyzer,
+            $declaring_method_id->fq_class_name,
+            $declaring_method_id->method_name,
+            $stmt,
+            $context,
+            new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+            $type_params,
+            $fq_class_name,
+            $method_id->method_name,
         );
     }
 
@@ -778,8 +845,6 @@ final class MethodCallReturnTypeFetcher
                 : ($var_id === null ? $statements_analyzer->node_data->getType($var_expr) : null);
 
             if ($method_storage->specialize_call && $receiver_type !== null) {
-                $parent_nodes = $receiver_type->parent_nodes;
-
                 $var_node = $var_id !== null
                     ? DataFlowNode::getForAssignment($var_id, new CodeLocation($statements_analyzer, $var_expr))
                     : null;
@@ -815,7 +880,7 @@ final class MethodCallReturnTypeFetcher
 
                     $taint_flow_graph->addNode($this_parent_node);
 
-                    foreach ($parent_nodes as $parent_node) {
+                    foreach ($receiver_type->parent_nodes as $parent_node) {
                         $taint_flow_graph->addPath(
                             $parent_node,
                             $this_parent_node,

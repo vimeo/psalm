@@ -191,12 +191,6 @@ final class FilterUtils
         }
 
         if ($options_arg_type->isArray()) {
-            $return_null = false;
-            $defaults = array(
-                'flags_int_used' => FILTER_FLAG_NONE,
-                'options' => null,
-            );
-
             $atomic_type = $options_arg_type->getArray();
             if ($atomic_type instanceof TKeyedArray) {
                 $redundant_keys = array_diff(array_keys($atomic_type->properties), array('flags', 'options'));
@@ -212,6 +206,12 @@ final class FilterUtils
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
+
+                $return_null = false;
+                $defaults = array(
+                    'flags_int_used' => FILTER_FLAG_NONE,
+                    'options' => null,
+                );
 
                 if (isset($atomic_type->properties['options'])) {
                     $options_type = $atomic_type->properties['options'];
@@ -259,7 +259,10 @@ final class FilterUtils
                         );
                     }
 
-                    if (! $options_type->isArray()) {
+                    if ($options_type->possibly_undefined && $options_type->isArray()) {
+                        // the key may be absent, cannot infer a 100% correct specific return type
+                        $return_null = true;
+                    } elseif (! $options_type->isArray()) {
                         // silently ignored by the function, but this usually indicates a bug
                         IssueBuffer::maybeAdd(
                             new InvalidArgument(
@@ -278,7 +281,12 @@ final class FilterUtils
                 }
 
                 if (isset($atomic_type->properties['flags'])) {
-                    if ($atomic_type->properties['flags']->isSingleIntLiteral()) {
+                    if ($atomic_type->properties['flags']->possibly_undefined
+                        && $atomic_type->properties['flags']->isInt()
+                    ) {
+                        // the key may be absent, cannot infer a 100% correct specific return type
+                        $return_null = true;
+                    } elseif ($atomic_type->properties['flags']->isSingleIntLiteral()) {
                         $defaults['flags_int_used'] = $atomic_type->properties['flags']->getSingleIntLiteral()->value;
                     } elseif ($atomic_type->properties['flags']->isInt()) {
                         // cannot infer a 100% correct specific return type
@@ -415,6 +423,39 @@ final class FilterUtils
             $not_set_type,
             $fails_or_not_set_type,
         );
+    }
+
+    /**
+     * The types of getFailsNotSetType(), taking the "default" option into account
+     *
+     * @return array{Union, Union, Union}
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function getFailsNotSetTypeWithDefault(
+        int $flags_int_used,
+        bool $throws_on_failure,
+        ?Union $default,
+        bool $default_possibly_undefined,
+    ): array {
+        [$fails_type, $not_set_type, $fails_or_not_set_type] = self::getFailsNotSetType(
+            $flags_int_used,
+            $throws_on_failure,
+        );
+
+        if (!$default || $throws_on_failure) {
+            return [$fails_type, $not_set_type, $fails_or_not_set_type];
+        }
+
+        if (!$default_possibly_undefined) {
+            return [$default, $default, $default];
+        }
+
+        // when the key is absent, the value without a default is returned instead
+        return [
+            Type::combineUnionTypes($default, $fails_type),
+            Type::combineUnionTypes($default, $not_set_type),
+            Type::combineUnionTypes($default, $fails_or_not_set_type),
+        ];
     }
 
     /**
@@ -555,7 +596,11 @@ final class FilterUtils
         return null;
     }
 
-    /** @return array{Union|null, float|int|null, float|int|null, bool, non-falsy-string|true|null} */
+    /**
+     * The last element tells whether the "default" key may be absent
+     *
+     * @return array{Union|null, float|int|null, float|int|null, bool, non-falsy-string|true|null, bool}
+     */
     public static function getOptions(
         int $filter_int_used,
         int $flags_int_used,
@@ -566,18 +611,22 @@ final class FilterUtils
         string $function_id,
     ): array {
         $default = null;
+        $default_possibly_undefined = false;
         $min_range = null;
         $max_range = null;
         $has_range = false;
-        $has_unrepresentable_bound = false;
+        $has_unknown_bound = false;
         $regexp = null;
 
         if (!$options) {
-            return [$default, $min_range, $max_range, $has_range, $regexp];
+            return [$default, $min_range, $max_range, $has_range, $regexp, $default_possibly_undefined];
         }
 
         $all_filters = self::getFilters($codebase);
         foreach ($options->properties as $option => $option_value) {
+            $option_possibly_undefined = $option_value->possibly_undefined;
+            $option_value = $option_value->setPossiblyUndefined(false);
+
             if (! isset($all_filters[ $filter_int_used ]['options'][ $option ])) {
                 IssueBuffer::maybeAdd(
                     new RedundantFlag(
@@ -614,8 +663,9 @@ final class FilterUtils
 
             if ($option === 'default') {
                 $default = $option_value;
+                $default_possibly_undefined = $option_possibly_undefined;
 
-                if (self::hasFlag($flags_int_used, FILTER_NULL_ON_FAILURE)) {
+                if (!$option_possibly_undefined && self::hasFlag($flags_int_used, FILTER_NULL_ON_FAILURE)) {
                     IssueBuffer::maybeAdd(
                         new RedundantFlag(
                             'Redundant flag FILTER_NULL_ON_FAILURE when using the "default" option',
@@ -633,7 +683,7 @@ final class FilterUtils
             if ($option === 'min_range' && $option_value->isSingleLiteral()) {
                 if ($filter_int_used === FILTER_VALIDATE_INT) {
                     $min_range = LiteralCast::toInt($option_value->getSingleLiteral()->value);
-                    $has_unrepresentable_bound = $has_unrepresentable_bound || $min_range === null;
+                    $has_unknown_bound = $has_unknown_bound || $min_range === null;
                 } elseif ($filter_int_used === FILTER_VALIDATE_FLOAT) {
                     $min_range = (float) $option_value->getSingleLiteral()->value;
                 }
@@ -642,7 +692,7 @@ final class FilterUtils
             if ($option === 'max_range' && $option_value->isSingleLiteral()) {
                 if ($filter_int_used === FILTER_VALIDATE_INT) {
                     $max_range = LiteralCast::toInt($option_value->getSingleLiteral()->value);
-                    $has_unrepresentable_bound = $has_unrepresentable_bound || $max_range === null;
+                    $has_unknown_bound = $has_unknown_bound || $max_range === null;
                 } elseif ($filter_int_used === FILTER_VALIDATE_FLOAT) {
                     $max_range = (float) $option_value->getSingleLiteral()->value;
                 }
@@ -652,6 +702,7 @@ final class FilterUtils
                 && ($option === 'min_range' || $option === 'max_range')
             ) {
                 $has_range = true;
+                $has_unknown_bound = $has_unknown_bound || $option_possibly_undefined;
             }
 
             if ($filter_int_used === FILTER_VALIDATE_REGEXP
@@ -669,13 +720,13 @@ final class FilterUtils
             }
         }
 
-        if ($has_unrepresentable_bound) {
-            // what PHP makes of a bound that is not an int's value is undefined,
+        if ($has_unknown_bound) {
+            // the bound may be absent, or is not an int's value (what PHP makes of it is undefined),
             // so any value might be out of the range
-            return [$default, null, null, true, $regexp];
+            return [$default, null, null, true, $regexp, $default_possibly_undefined];
         }
 
-        return [$default, $min_range, $max_range, $has_range, $regexp];
+        return [$default, $min_range, $max_range, $has_range, $regexp, $default_possibly_undefined];
     }
 
     protected static function isRangeValid(
