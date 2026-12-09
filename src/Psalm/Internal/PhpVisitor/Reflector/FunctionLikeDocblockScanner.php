@@ -287,19 +287,21 @@ final class FunctionLikeDocblockScanner
             $storage->inheritdoc = true;
         }
 
-        $template_types = $classlike_storage && $classlike_storage->template_types
-            ? $classlike_storage->template_types
-            : null;
-
         $function_template_types = $existing_function_template_types;
         $class_template_types = $classlike_storage ? ($classlike_storage->template_types ?: []) : [];
 
         if ($docblock_info->templates) {
-            $function_template_types = self::handleTemplates(
+            // a closure declaring templates still sees those of the function-like it is in, and declares none of
+            // their names; a named function or a method declares its own
+            $outer_template_types = $stmt instanceof PhpParser\Node\Expr\Closure
+                || $stmt instanceof PhpParser\Node\Expr\ArrowFunction
+                ? $existing_function_template_types
+                : [];
+            $function_template_types = array_merge($outer_template_types, self::handleTemplates(
                 $storage,
                 $docblock_info,
                 $aliases,
-                $template_types,
+                $outer_template_types + $class_template_types,
                 $type_aliases,
                 $file_scanner,
                 $stmt,
@@ -307,7 +309,7 @@ final class FunctionLikeDocblockScanner
                 $codebase,
                 $file_storage,
                 $classlike_storage,
-            );
+            ));
 
             foreach ($docblock_info->purity_templates as $purity_template) {
                 foreach ($storage->template_types[$purity_template] ?? [] as $bound) {
@@ -908,8 +910,12 @@ final class FunctionLikeDocblockScanner
         foreach ($fixed_type_tokens as $i => $type_token) {
             $token_body = $type_token[0];
 
-            // the name of a parameter of a callable type is not a reference to a parameter of the function
-            if ($token_body[0] === '$' && !ParseTreeCreator::isCallableParamName($fixed_type_tokens, $i)) {
+            // the name of a parameter of a callable type and the key of a shape are no references to a parameter of
+            // the function
+            if ($token_body[0] === '$'
+                && !ParseTreeCreator::isCallableParamName($fixed_type_tokens, $i)
+                && !ParseTreeCreator::isShapeKeyAt($fixed_type_tokens, $i)
+            ) {
                 foreach ($storage->params as $j => $param_storage) {
                     if ('$' . $param_storage->name === $token_body) {
                         if (!isset($param_type_mapping[$token_body])) {
@@ -1455,6 +1461,15 @@ final class FunctionLikeDocblockScanner
                 if ($docblock_return_type === '$this' && !$fake_method && !$storage->is_static) {
                     $storage->returns_this = true;
                 }
+
+                // a docblock declaring the result replaces the one of an earlier declaration, as in a stub
+                $storage->this_member_return_type = $docblock_return_type !== '$this'
+                    && !$fake_method
+                    && !$storage->is_static
+                    && str_contains($docblock_return_type, '$this')
+                    && TypeParser::hasThisUnionMember(array_values($fixed_type_tokens))
+                        ? $docblock_return_type
+                        : null;
             }
 
             if ($storage->signature_return_type) {

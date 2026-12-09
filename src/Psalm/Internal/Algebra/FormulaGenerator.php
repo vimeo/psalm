@@ -57,9 +57,8 @@ use function array_reverse;
 use function array_values;
 use function count;
 use function in_array;
+use function is_array;
 use function is_string;
-use function preg_match;
-use function preg_quote;
 use function spl_object_id;
 use function str_starts_with;
 use function strcspn;
@@ -1067,24 +1066,13 @@ final class FormulaGenerator
             }
 
             foreach ($var_ids as $var_id => $_) {
-                if (self::namesVarInAnOffsetOrProperty($var, $var_id)) {
+                if (ExpressionIdentifier::dependsOnVar($var, $var_id)) {
                     return true;
                 }
             }
         }
 
         return false;
-    }
-
-    /**
-     * Whether a variable id names the variable in an offset or a property name, as `$a[$k]` and `$o->{$k}` do `$k`,
-     * which assigning `$k` makes stale (as in Context::filterClauses())
-     *
-     * @psalm-pure
-     */
-    public static function namesVarInAnOffsetOrProperty(string $var, string $var_id): bool
-    {
-        return preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-}]/', $var) === 1;
     }
 
     /**
@@ -1179,7 +1167,8 @@ final class FormulaGenerator
         }
 
         return array_map(
-            static fn(Clause $clause): Clause => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id),
+            static fn(Clause $clause): Clause
+                => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id, []),
             $clauses,
         );
     }
@@ -1282,6 +1271,7 @@ final class FormulaGenerator
             $set_clause = $clause->forgetItemsOfMixedVars(
                 array_diff_key($mixed_vars, $clause->possibilities),
                 $conditional_object_id,
+                [],
             );
 
             if ($set_clause !== $clause && !$set_clause->wedge) {
@@ -1605,19 +1595,44 @@ final class FormulaGenerator
         return true;
     }
 
+    /**
+     * Whether an && or || anywhere in the node, closures included, assigns on its right side
+     */
     private static function hasAssigningRightSide(
-        PhpParser\Node\Expr $conditional,
+        PhpParser\Node $node,
         ?string $this_class_name,
         ?NodeDataProvider $node_data,
     ): bool {
-        return (new PhpParser\NodeFinder())->findFirst(
-            $conditional,
-            static fn(PhpParser\Node $node): bool => ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
-                    || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
-                    || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
-                && self::getAssignedVarIds($node->right, $this_class_name, $node_data) !== [],
-        ) !== null;
+        if (($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+            && self::getAssignedVarIds($node->right, $this_class_name, $node_data) !== []
+        ) {
+            return true;
+        }
+
+        foreach ($node->getSubNodeNames() as $name) {
+            /** @var mixed $sub_node */
+            $sub_node = $node->$name;
+
+            if ($sub_node instanceof PhpParser\Node) {
+                if (self::hasAssigningRightSide($sub_node, $this_class_name, $node_data)) {
+                    return true;
+                }
+            } elseif (is_array($sub_node)) {
+                /** @var mixed $item */
+                foreach ($sub_node as $item) {
+                    if ($item instanceof PhpParser\Node
+                        && self::hasAssigningRightSide($item, $this_class_name, $node_data)
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1659,7 +1674,7 @@ final class FormulaGenerator
                     || str_starts_with($var, $assigned_id . '[')
                     || str_starts_with($var, $assigned_id . '->')
                     || str_starts_with($assigned_id, $var . '[')
-                    || self::namesVarInAnOffsetOrProperty($var, $assigned_id)
+                    || ExpressionIdentifier::dependsOnVar($var, $assigned_id)
                 ) {
                     return true;
                 }

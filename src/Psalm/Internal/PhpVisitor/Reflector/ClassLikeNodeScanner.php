@@ -167,6 +167,7 @@ final class ClassLikeNodeScanner
         $name_location = null;
 
         $storage = null;
+        $replaced_storage = null;
 
         $class_name = null;
 
@@ -196,7 +197,9 @@ final class ClassLikeNodeScanner
             }
 
             if ($this->codebase->classlike_storage_provider->has($fq_classlike_name_lc)) {
-                $duplicate_storage = $this->codebase->classlike_storage_provider->get($fq_classlike_name_lc);
+                $duplicate_storage = $replaced_storage = $this->codebase->classlike_storage_provider->get(
+                    $fq_classlike_name_lc,
+                );
 
                 // don't override data from files that are getting analyzed with data from stubs
                 // if the stubs contain the same class
@@ -267,15 +270,7 @@ final class ClassLikeNodeScanner
                     $storage->stubbed = true;
                     $storage->aliases = $this->aliases;
 
-                    foreach ($storage->dependent_classlikes as $dependent_name_lc => $_) {
-                        try {
-                            $dependent_storage = $this->codebase->classlike_storage_provider->get($dependent_name_lc);
-                        } catch (InvalidArgumentException) {
-                            continue;
-                        }
-                        $dependent_storage->populated = false;
-                        $this->codebase->classlike_storage_provider->makeNew($dependent_name_lc);
-                    }
+                    $this->repopulateDescendants($storage);
                 }
             }
         }
@@ -286,6 +281,12 @@ final class ClassLikeNodeScanner
 
         if (!$storage) {
             $this->storage = $storage = $this->codebase->classlike_storage_provider->create($fq_classlike_name);
+
+            // the class-likes populated from the storage this one replaces recorded themselves on it (has_children,
+            // dependent_classlikes)
+            if ($replaced_storage?->populated) {
+                $this->repopulateDescendants($replaced_storage);
+            }
         }
 
         if ($class_name
@@ -919,16 +920,16 @@ final class ClassLikeNodeScanner
 
             if ($docblock_info->properties) {
                 foreach ($docblock_info->properties as $property) {
-                    $pseudo_property_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
-                        $property['type'],
-                        $this->aliases,
-                        $this->class_template_types,
-                        $this->type_aliases,
-                        $fq_classlike_name,
-                        $storage->parent_class,
-                    );
-
                     try {
+                        $pseudo_property_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
+                            $property['type'],
+                            $this->aliases,
+                            $this->class_template_types,
+                            $this->type_aliases,
+                            $fq_classlike_name,
+                            $storage->parent_class,
+                        );
+
                         $pseudo_property_type = TypeParser::parseTokens(
                             $pseudo_property_type_tokens,
                             null,
@@ -2562,6 +2563,34 @@ final class ClassLikeNodeScanner
         }
 
         return false;
+    }
+
+    /**
+     * Makes the descendants of the class-like populated again, from the storage of the class-like as scanned now
+     */
+    private function repopulateDescendants(ClassLikeStorage $storage): void
+    {
+        // without the taint analysis, dependent_classlikes only lists the direct ones
+        $descendants = $storage->dependent_classlikes;
+        $level = $descendants;
+
+        while ($level !== []) {
+            $next_level = [];
+
+            foreach ($level as $descendant_name_lc => $_) {
+                try {
+                    $descendant_storage = $this->codebase->classlike_storage_provider->get($descendant_name_lc);
+                } catch (InvalidArgumentException) {
+                    continue;
+                }
+                $descendant_storage->populated = false;
+                $this->codebase->classlike_storage_provider->makeNew($descendant_name_lc);
+                $next_level += $descendant_storage->dependent_classlikes;
+            }
+
+            $level = array_diff_key($next_level, $descendants);
+            $descendants += $level;
+        }
     }
 
     /**

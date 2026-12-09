@@ -57,6 +57,7 @@ use function array_map;
 use function array_search;
 use function array_slice;
 use function array_values;
+use function assert;
 use function count;
 use function in_array;
 use function reset;
@@ -172,6 +173,10 @@ final class TemplateStandinTypeReplacer
         ?string $bound_equality_classlike = null,
         int $depth = 1,
     ): Union {
+        if (LeafTypes::isLeafUnion($union_type)) {
+            return $union_type;
+        }
+
         $atomic_types = [];
 
         $original_atomic_types = $union_type->getAtomicTypes();
@@ -554,48 +559,11 @@ final class TemplateStandinTypeReplacer
         }
 
         if ($atomic_type instanceof TTemplateIndexedAccess) {
-            if ($replace) {
-                $atomic_types = [];
+            $replacement_type = $replace
+                ? TemplateInferredTypeReplacer::resolveIndexedAccess($atomic_type, $template_result, $codebase)
+                : null;
 
-                $include_first = true;
-
-                if (isset($template_result->lower_bounds[$atomic_type->array_param_name][$atomic_type->defining_class])
-                    && !empty($template_result->lower_bounds[$atomic_type->offset_param_name])
-                ) {
-                    $array_template_type
-                        = self::getReadTypeFromBounds(
-                            $template_result->lower_bounds[$atomic_type->array_param_name][$atomic_type->defining_class],
-                            $codebase,
-                        );
-                    $offset_template_type
-                        = self::getReadTypeFromBounds(
-                            array_values($template_result->lower_bounds[$atomic_type->offset_param_name])[0],
-                            $codebase,
-                        );
-
-                    $replacement_type = TemplateInferredTypeReplacer::getIndexedAccessType(
-                        $array_template_type,
-                        $offset_template_type,
-                        $codebase,
-                    );
-
-                    if ($replacement_type !== null) {
-                        $include_first = false;
-
-                        foreach ($replacement_type->getAtomicTypes() as $replacement_atomic_type) {
-                            $atomic_types[] = $replacement_atomic_type;
-                        }
-                    }
-                }
-
-                if ($include_first) {
-                    $atomic_types[] = $atomic_type;
-                }
-
-                return $atomic_types;
-            }
-
-            return [$atomic_type];
+            return $replacement_type !== null ? array_values($replacement_type->getAtomicTypes()) : [$atomic_type];
         }
 
         if ($atomic_type instanceof TTemplateKeyOf
@@ -1087,6 +1055,44 @@ final class TemplateStandinTypeReplacer
                 $template_result,
             );
 
+            // the bounds of the templates a generic callable declares take what the call inferred of its templates
+            if (($atomic_type instanceof TCallable || $atomic_type instanceof TClosure)
+                && $atomic_type->templates !== null
+                && $template_result->lower_bounds
+            ) {
+                $atomic_type = CallableTemplates::withInferredBounds($codebase, $atomic_type, $template_result);
+            }
+
+            $template_result_before = null;
+            $rigid_names = [];
+            $is_generic_callable = ($matching_atomic_type instanceof TCallable
+                    || $matching_atomic_type instanceof TClosure)
+                && $matching_atomic_type->templates !== null
+                && ($atomic_type instanceof TCallable || $atomic_type instanceof TClosure);
+
+            // a generic callable is given as the instance the parameter calls, which infers no template of its own:
+            // the templates of a generic parameter are rigid for it
+            if ($is_generic_callable) {
+                $rigid_params = CallableTemplates::rigid($codebase, $atomic_type, $matching_atomic_type)->params;
+
+                foreach ($rigid_params ?? [] as $rigid_param) {
+                    foreach ($rigid_param->type?->getTemplateTypes() ?? [] as $template) {
+                        if ($template->defining_class === CallableTemplates::RIGID_OWNER) {
+                            $rigid_names[$template->param_name] = true;
+                        }
+                    }
+                }
+
+                $template_result_before = clone $template_result;
+                // a callable that can't take the parameters is reported where it is compared
+                $matching_atomic_type = CallableTemplates::instantiateFor(
+                    $codebase,
+                    $matching_atomic_type,
+                    $rigid_params,
+                    $template_result,
+                ) ?? CallableTemplates::atBounds($codebase, $matching_atomic_type);
+            }
+
             $replaced_atomic_type = $atomic_type->replaceTemplateTypesWithStandins(
                 $template_result,
                 $codebase,
@@ -1102,6 +1108,10 @@ final class TemplateStandinTypeReplacer
 
             if ($upper_bounds_before !== []) {
                 $template_result->restoreUpperBounds($upper_bounds_before);
+            }
+
+            if ($template_result_before && $rigid_names) {
+                self::forgetRigidBounds($template_result, $template_result_before, $rigid_names);
             }
 
             // not where another alternative stays in the union: what it holds is not given by the inferred template
@@ -1138,6 +1148,69 @@ final class TemplateStandinTypeReplacer
         }
 
         return $atomic_types;
+    }
+
+    /**
+     * Forgets the bounds that a generic callable given for one records in terms of the rigid templates
+     * `$rigid_names` of the generic callable it is given for: what the call infers can't name them. The bounds
+     * recorded before stay, as those in terms of the rigid templates of a comparison around this one.
+     *
+     * @param array<string, true> $rigid_names
+     */
+    private static function forgetRigidBounds(
+        TemplateResult $template_result,
+        TemplateResult $before,
+        array $rigid_names,
+    ): void {
+        foreach ($template_result->lower_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $bounds) {
+                $bounds_before = $before->lower_bounds[$template_name][$defining_class] ?? [];
+                $kept = array_values(array_filter(
+                    $bounds,
+                    static fn(TemplateBound $bound): bool => in_array($bound, $bounds_before, true)
+                        || !self::namesRigidTemplate($bound->type, $rigid_names),
+                ));
+
+                if ($kept) {
+                    $template_result->lower_bounds[$template_name][$defining_class] = $kept;
+                } else {
+                    unset($template_result->lower_bounds[$template_name][$defining_class]);
+                }
+            }
+
+            if (!$template_result->lower_bounds[$template_name]) {
+                unset($template_result->lower_bounds[$template_name]);
+            }
+        }
+
+        foreach ($template_result->upper_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $bound) {
+                if ($bound !== ($before->upper_bounds[$template_name][$defining_class] ?? null)
+                    && self::namesRigidTemplate($bound->type, $rigid_names)
+                ) {
+                    unset($template_result->upper_bounds[$template_name][$defining_class]);
+                }
+            }
+
+            if (!$template_result->upper_bounds[$template_name]) {
+                unset($template_result->upper_bounds[$template_name]);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, true> $rigid_names
+     * @psalm-pure
+     */
+    private static function namesRigidTemplate(Union $type, array $rigid_names): bool
+    {
+        foreach ($type->getTemplateTypes() as $template) {
+            if ($template->defining_class === CallableTemplates::RIGID_OWNER && isset($rigid_names[$template->param_name])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1270,13 +1343,17 @@ final class TemplateStandinTypeReplacer
             }
         }
 
-        if ($base_type instanceof TCallable) {
-            $matching_atomic_type = CallableTypeComparator::getCallableFromAtomic(
-                $codebase,
-                $atomic_input_type,
-                null,
-                $statements_analyzer,
-            );
+        if ($base_type instanceof TCallable
+            || ($base_type instanceof TCallableObject && $base_type->callable !== null)
+        ) {
+            $matching_atomic_type = $atomic_input_type instanceof TCallableObject
+                ? $atomic_input_type->callable
+                : CallableTypeComparator::getCallableFromAtomic(
+                    $codebase,
+                    $atomic_input_type,
+                    null,
+                    $statements_analyzer,
+                );
 
             if ($matching_atomic_type) {
                 $matching_atomic_types[$matching_atomic_type->getId()] = $matching_atomic_type;
@@ -1414,7 +1491,7 @@ final class TemplateStandinTypeReplacer
             // a trait method is analysed as a method of the using class,
             // so its own templates don't match the `fn-` id of the calling function
             && !isset(
-                ($statements_analyzer?->getTemplateTypeMap() ?? [])[$template->param_name][$template->defining_class],
+                ($statements_analyzer?->getTemplateTypeMapInScope() ?? [])[$template->param_name][$template->defining_class],
             );
     }
 
@@ -2071,10 +2148,8 @@ final class TemplateStandinTypeReplacer
             );
         }
 
-        $class_string = new TClassString($atomic_type->as, $as_type);
-
         if (!$atomic_types) {
-            $atomic_types[] = $class_string;
+            $atomic_types[] = new TClassString($atomic_type->as, $as_type);
         }
 
         return $atomic_types;
@@ -2393,8 +2468,11 @@ final class TemplateStandinTypeReplacer
     private static function replaceStatic(Union $type, TNamedObject $object): Union
     {
         $atomic_types = [];
+        $changed = false;
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
+            $original = $atomic_type;
+
             if ($atomic_type instanceof TNamedObject && ($atomic_type->is_static || $atomic_type->value === 'static')) {
                 $atomic_type = $object;
             } elseif ($atomic_type instanceof TClosure || $atomic_type instanceof TCallable) {
@@ -2435,25 +2513,60 @@ final class TemplateStandinTypeReplacer
                     self::replaceStatic($atomic_type->type_params[1], $object),
                 ]);
             } elseif ($atomic_type instanceof TKeyedArray && !$atomic_type->is_callable) {
-                $atomic_type = TKeyedArray::make(
-                    array_map(
-                        static fn(Union $property): Union => self::replaceStatic($property, $object),
-                        $atomic_type->properties,
-                    ),
-                    $atomic_type->class_strings,
-                    $atomic_type->fallback_params === null ? null : [
-                        $atomic_type->fallback_params[0],
-                        self::replaceStatic($atomic_type->fallback_params[1], $object),
-                    ],
-                    $atomic_type->is_list,
-                    $atomic_type->from_docblock,
-                );
+                $atomic_type = self::replaceStaticInShape($atomic_type, $object);
+            }
+
+            if ($atomic_type !== $original) {
+                $changed = true;
             }
 
             $atomic_types[] = $atomic_type;
         }
 
-        return $type->setTypes($atomic_types);
+        return $changed ? $type->setTypes($atomic_types) : $type;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function replaceStaticInShape(TKeyedArray $shape, TNamedObject $object): TKeyedArray
+    {
+        $properties = array_map(
+            static fn(Union $property): Union => self::replaceStatic($property, $object),
+            $shape->properties,
+        );
+        $fallback_params = $shape->fallback_params === null ? null : [
+            $shape->fallback_params[0],
+            self::replaceStatic($shape->fallback_params[1], $object),
+        ];
+
+        // rebuilding the shape would lose what its keys don't say, like the shapes it is a union of
+        if ($properties === $shape->properties && $fallback_params === $shape->fallback_params) {
+            return $shape;
+        }
+
+        $replaced = TKeyedArray::make(
+            $properties,
+            $shape->class_strings,
+            $fallback_params,
+            $shape->is_list,
+            $shape->from_docblock,
+        );
+        // make() only gives a TArray for a lone `never`, which has no `static` to replace
+        assert($replaced instanceof TKeyedArray);
+        $replace_shape = static fn(TKeyedArray $member): TKeyedArray => self::replaceStaticInShape($member, $object);
+
+        if ($shape->disjoint_shapes !== null) {
+            return $replaced->setDisjointShapes(array_map($replace_shape, $shape->disjoint_shapes));
+        }
+
+        if ($shape->disjoint_shapes_beside_empty !== null) {
+            return $replaced->setDisjointShapesBesideEmpty(
+                array_map($replace_shape, $shape->disjoint_shapes_beside_empty),
+            );
+        }
+
+        return $replaced;
     }
 
     /**
