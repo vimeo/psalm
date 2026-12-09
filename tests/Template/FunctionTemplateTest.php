@@ -96,6 +96,34 @@ final class FunctionTemplateTest extends TestCase
                     }
 
                     /**
+                     * @template U of array
+                     * @template T of U
+                     * @param T $a
+                     * @return U
+                     */
+                    function ofATemplate(array $a): array {
+                        if (array_is_list($a)) {
+                            return $a;
+                        }
+
+                        return $a;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return T
+                     */
+                    function countable($t) {
+                        if (is_countable($t)) {
+                            echo count($t);
+                            return $t;
+                        }
+
+                        return $t;
+                    }
+
+                    /**
                      * @template T
                      * @param T $a
                      * @param T|string $u

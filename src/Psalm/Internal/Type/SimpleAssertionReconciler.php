@@ -3847,10 +3847,22 @@ final class SimpleAssertionReconciler extends Reconciler
         $array_types = [];
 
         foreach ($existing_var_type->getAtomicTypes() as $type) {
+            $part = $type instanceof TTemplateParam ? $type->as : new Union([$type]);
             $part_failed_reconciliation = Reconciler::RECONCILIATION_OK;
-            $lists = self::reconcileList(
+            // the bound of a template may be another template
+            $lists = self::reconcileListOfTemplates(
                 $assertion,
-                $type instanceof TTemplateParam ? $type->as : new Union([$type]),
+                $part,
+                null,
+                $negated,
+                null,
+                $suppressed_issues,
+                $part_failed_reconciliation,
+                $is_equality,
+                $is_non_empty,
+            ) ?? self::reconcileList(
+                $assertion,
+                $part,
                 null,
                 $negated,
                 null,
