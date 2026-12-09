@@ -28,6 +28,13 @@ final class CallTargetsVars
     /** @var list<array<string, Union>> */
     private array $targets_vars = [];
 
+    /**
+     * What the first target leaves, for a call no target of which returns: the arguments are evaluated once
+     *
+     * @var array<string, Union>|null
+     */
+    private ?array $first_target_vars = null;
+
     private int $target_count = 0;
 
     /**
@@ -70,6 +77,8 @@ final class CallTargetsVars
         if ($returns && (!$this->intersection || $context->vars_in_scope !== $this->call_vars)) {
             $this->targets_vars[] = $context->vars_in_scope;
         }
+
+        $this->first_target_vars ??= $context->vars_in_scope;
     }
 
     public function endCall(Context $context, Codebase $codebase): void
@@ -78,6 +87,8 @@ final class CallTargetsVars
             $context->vars_in_scope = $this->intersection
                 ? self::intersect($this->targets_vars, $codebase)
                 : self::combine($this->targets_vars, $codebase);
+        } elseif ($this->first_target_vars !== null && !$this->intersection) {
+            $context->vars_in_scope = $this->first_target_vars;
         }
     }
 
