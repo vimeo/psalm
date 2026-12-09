@@ -31,8 +31,11 @@ use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntMask;
+use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -75,7 +78,10 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_shift;
+use function array_slice;
 use function array_values;
+use function arsort;
 use function assert;
 use function count;
 use function is_int;
@@ -84,6 +90,7 @@ use function min;
 use function strcspn;
 use function strtolower;
 use function substr;
+use function usort;
 
 use const ARRAY_FILTER_USE_BOTH;
 
@@ -93,6 +100,11 @@ use const ARRAY_FILTER_USE_BOTH;
 final class TypeCombiner
 {
     public const MAX_DISJOINT_SHAPES = 8;
+
+    /**
+     * Any greater number of int ranges and literals with gaps between them is merged across the smallest gaps
+     */
+    public const MAX_DISJOINT_INT_RANGES = 8;
 
     /**
      * Any greater number of literals of one kind is merged to their scalar type. 512 keeps every set of a 9-bit
@@ -809,6 +821,17 @@ final class TypeCombiner
                 continue;
             }
 
+            if ($type instanceof TIntRange && $combination->int_ranges !== []) {
+                foreach (self::getIntRanges($combination, $type) as $range) {
+                    $new_types[] = ($range->min_bound !== null && $range->min_bound === $range->max_bound
+                        ? new TLiteralInt($range->min_bound)
+                        : $range
+                    )->setFromDocblock($from_docblock);
+                }
+
+                continue;
+            }
+
             $new_types[] = $type->setFromDocblock($from_docblock);
         }
 
@@ -1507,12 +1530,12 @@ final class TypeCombiner
             }
 
             if ($combination->array_min_counts !== null) {
-                $min_prop_count = count(
-                    array_filter(
-                        $type->properties,
-                        static fn(Union $p): bool => !$p->possibly_undefined,
-                    ),
-                );
+                $min_prop_count = 0;
+                foreach ($type->properties as $property) {
+                    if (!$property->possibly_undefined) {
+                        $min_prop_count++;
+                    }
+                }
                 $combination->array_min_counts[$min_prop_count] = true;
             }
 
@@ -1754,6 +1777,15 @@ final class TypeCombiner
 
         if ($type instanceof Scalar && isset($combination->value_types['scalar'])) {
             self::addToScalar($type, $combination);
+
+            return null;
+        }
+
+        if ($type instanceof TKeyOf) {
+            // unresolved: the keys it stands for aren't known yet, so it can't hold the strings and ints
+            if (!isset($combination->value_types['array-key'])) {
+                $combination->value_types[$type_key] = $type;
+            }
 
             return null;
         }
@@ -2474,6 +2506,17 @@ final class TypeCombiner
         }
 
         if ($type instanceof TLiteralInt) {
+            $current_int_type = $combination->value_types['int'] ?? null;
+
+            if ($combination->ints === null && $current_int_type instanceof TIntRange) {
+                self::setIntRanges($combination, self::mergeIntRanges([
+                    ...self::getIntRanges($combination, $current_int_type),
+                    new TIntRange($type->value, $type->value),
+                ]));
+
+                return;
+            }
+
             // a literal already combined adds nothing
             $is_below_limit = $combination->ints !== null
                 && (isset($combination->ints[$type_key]) || count($combination->ints) < $literal_limit);
@@ -2489,42 +2532,20 @@ final class TypeCombiner
                     static fn($int): bool => $int->value < 0,
                 );
 
-                if (isset($combination->value_types['int'])) {
-                    $current_int_type = $combination->value_types['int'];
-                    if ($current_int_type instanceof TIntRange) {
-                        $min_bound = $current_int_type->min_bound;
-                        $max_bound = $current_int_type->max_bound;
-                        foreach ($combination->ints as $int) {
-                            if (!$current_int_type->contains($int->value)) {
-                                $min_bound = TIntRange::getNewLowestBound(
-                                    $min_bound,
-                                    $int->value,
-                                );
-                                $max_bound = TIntRange::getNewHighestBound(
-                                    $max_bound,
-                                    $int->value,
-                                );
-                            }
-                        }
-                        if ($min_bound !== $current_int_type->min_bound
-                            || $max_bound !== $current_int_type->max_bound
-                        ) {
-                            $combination->value_types['int'] = new TIntRange(
-                                $min_bound,
-                                $max_bound,
-                            );
-                        }
-                    }
-                }
-
                 $combination->ints = null;
 
                 if (!isset($combination->value_types['int'])) {
-                    $combination->value_types['int'] = $all_nonnegative
-                        ? new TIntRange(0, null) // improvement: use min and max literals to bound
-                        : new TNonspecificLiteralInt();
+                    if ($all_nonnegative) {
+                        // improvement: use min and max literals to bound
+                        self::setIntRanges($combination, [new TIntRange(0, null)]);
+                    } else {
+                        $combination->value_types['int'] = new TNonspecificLiteralInt();
+                    }
                 }
             }
+        } elseif ($type instanceof TIntMask || $type instanceof TIntMaskOf) {
+            // unresolved: the ints it stands for aren't known yet, so it can't hold the other ints
+            $combination->value_types[$type_key] = $type;
         } else {
             if ($type instanceof TNonspecificLiteralInt) {
                 if ($combination->ints || !isset($combination->value_types['int'])) {
@@ -2536,30 +2557,23 @@ final class TypeCombiner
                     $combination->value_types['int'] = new TInt();
                 }
             } elseif ($type instanceof TIntRange) {
-                $min_bound = $type->min_bound;
-                $max_bound = $type->max_bound;
-                if ($combination->ints) {
-                    foreach ($combination->ints as $int) {
-                        if (!$type->contains($int->value)) {
-                            $min_bound = TIntRange::getNewLowestBound($min_bound, $int->value);
-                            $max_bound = TIntRange::getNewHighestBound($max_bound, $int->value);
-                        }
-                    }
-                    $type = new TIntRange($min_bound, $max_bound);
+                $old_type = $combination->value_types['int'] ?? null;
 
-                    $combination->value_types['int'] = $type;
-                } elseif (!isset($combination->value_types['int'])) {
-                    $combination->value_types['int'] = $type;
-                } else {
-                    $old_type = $combination->value_types['int'];
-                    if ($old_type instanceof TIntRange) {
-                        $min_bound = TIntRange::getNewLowestBound($old_type->min_bound, $min_bound);
-                        $max_bound = TIntRange::getNewHighestBound($old_type->max_bound, $max_bound);
-                        $type = new TIntRange($min_bound, $max_bound);
-                    } else {
-                        $type = new TInt();
+                if ($combination->ints) {
+                    $ranges = [$type];
+                    foreach ($combination->ints as $int) {
+                        $ranges[] = new TIntRange($int->value, $int->value);
                     }
-                    $combination->value_types['int'] = $type;
+                    self::setIntRanges($combination, self::mergeIntRanges($ranges));
+                } elseif ($old_type === null) {
+                    self::setIntRanges($combination, [$type]);
+                } elseif ($old_type instanceof TIntRange) {
+                    self::setIntRanges($combination, self::mergeIntRanges([
+                        ...self::getIntRanges($combination, $old_type),
+                        $type,
+                    ]));
+                } else {
+                    $combination->value_types['int'] = new TInt();
                 }
             } else {
                 $combination->value_types['int'] = $type;
@@ -2567,6 +2581,115 @@ final class TypeCombiner
 
             $combination->ints = null;
         }
+    }
+
+    /**
+     * @return non-empty-list<TIntRange>
+     * @psalm-mutation-free
+     */
+    private static function getIntRanges(TypeCombination $combination, TIntRange $int_type): array
+    {
+        $ranges = $combination->int_ranges;
+
+        if ($ranges !== []
+            && $ranges[0]->min_bound === $int_type->min_bound
+            && $ranges[count($ranges) - 1]->max_bound === $int_type->max_bound
+        ) {
+            return $ranges;
+        }
+
+        return [$int_type];
+    }
+
+    /**
+     * @param non-empty-list<TIntRange> $ranges sorted, with gaps between them
+     */
+    private static function setIntRanges(TypeCombination $combination, array $ranges): void
+    {
+        if (count($ranges) > self::MAX_DISJOINT_INT_RANGES) {
+            Perf\Collector::cap('int_ranges.disjoint');
+            $ranges = self::closeSmallestIntRangeGaps($ranges);
+        }
+
+        if (count($ranges) === 1) {
+            $combination->value_types['int'] = $ranges[0];
+            $combination->int_ranges = [];
+
+            return;
+        }
+
+        $combination->value_types['int'] = new TIntRange($ranges[0]->min_bound, $ranges[count($ranges) - 1]->max_bound);
+        $combination->int_ranges = $ranges;
+    }
+
+    /**
+     * Sorts ranges and merges those that overlap or touch
+     *
+     * @param non-empty-list<TIntRange> $ranges
+     * @return non-empty-list<TIntRange>
+     * @psalm-pure
+     */
+    private static function mergeIntRanges(array $ranges): array
+    {
+        usort(
+            $ranges,
+            static fn(TIntRange $a, TIntRange $b): int => $a->min_bound === null || $b->min_bound === null
+                ? ($b->min_bound === null) <=> ($a->min_bound === null)
+                : $a->min_bound <=> $b->min_bound,
+        );
+
+        $merged = [];
+        $last = array_shift($ranges);
+
+        foreach ($ranges as $range) {
+            if ($last->max_bound !== null
+                && $range->min_bound !== null
+                && $range->min_bound > $last->max_bound
+                && $range->min_bound - $last->max_bound !== 1
+            ) {
+                $merged[] = $last;
+                $last = $range;
+            } elseif ($last->max_bound !== null
+                && ($range->max_bound === null || $range->max_bound > $last->max_bound)
+            ) {
+                $last = new TIntRange($last->min_bound, $range->max_bound);
+            }
+        }
+
+        $merged[] = $last;
+
+        return $merged;
+    }
+
+    /**
+     * Merges the ranges across their smallest gaps until MAX_DISJOINT_INT_RANGES are left
+     *
+     * @param non-empty-list<TIntRange> $ranges sorted, with gaps between them
+     * @return non-empty-list<TIntRange>
+     * @psalm-pure
+     */
+    private static function closeSmallestIntRangeGaps(array $ranges): array
+    {
+        $gaps = [];
+        for ($i = 1, $count = count($ranges); $i < $count; $i++) {
+            // only the first range can start at min, and only the last can end at max
+            $gaps[$i] = (int) $ranges[$i]->min_bound - (int) $ranges[$i - 1]->max_bound;
+        }
+
+        arsort($gaps);
+        $kept_gaps = array_slice($gaps, 0, self::MAX_DISJOINT_INT_RANGES - 1, true);
+
+        $closed = [];
+        $start = $ranges[0];
+        for ($i = 1; $i < $count; $i++) {
+            if (isset($kept_gaps[$i])) {
+                $closed[] = new TIntRange($start->min_bound, $ranges[$i - 1]->max_bound);
+                $start = $ranges[$i];
+            }
+        }
+        $closed[] = new TIntRange($start->min_bound, $ranges[$count - 1]->max_bound);
+
+        return $closed;
     }
 
     /**

@@ -1569,6 +1569,11 @@ final class ArrayFetchAnalyzer
         $all_set = $extended_var_id !== null;
 
         foreach ($offset_type->getAtomicTypes() as $offset_type_part) {
+            // like a non-literal int, a range beside the literals isn't checked
+            if ($offset_type_part instanceof TInt && !$offset_type_part instanceof TLiteralInt) {
+                return false;
+            }
+
             if ($all_set
                 && $offset_type_part instanceof TLiteralInt
                 && !(isset($context->vars_in_scope[$extended_var_id . '[' . $offset_type_part->value . ']'])
@@ -2084,7 +2089,7 @@ final class ArrayFetchAnalyzer
                             new Union([
                                 new TTemplateIndexedAccess(
                                     $offset_as->param_name,
-                                    $templated_offset_type->param_name,
+                                    new Union([$templated_offset_type]),
                                     $offset_as->defining_class,
                                 ),
                             ]),
@@ -2880,7 +2885,7 @@ final class ArrayFetchAnalyzer
 
                 // an offset range that only partly lies within the keys is possibly valid, and reads a value of the
                 // array where it is
-                if (self::offsetRangeOverlapsKeys($offset_type->freeze(), $key_type)) {
+                if (self::offsetIntsOverlapKeys($offset_type->freeze(), $key_type)) {
                     $has_valid_offset = true;
 
                     $array_access_type = Type::combineUnionTypes(
@@ -2917,14 +2922,16 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * Whether an int range among the offset types has an int in common with the int keys
+     * Whether an int range or int literal among the offset types has an int in common with the int keys
      *
      * @psalm-pure
      */
-    private static function offsetRangeOverlapsKeys(Union $offset_type, Union $key_type): bool
+    private static function offsetIntsOverlapKeys(Union $offset_type, Union $key_type): bool
     {
         foreach ($offset_type->getAtomicTypes() as $offset_atomic) {
-            if (!$offset_atomic instanceof TIntRange) {
+            if ($offset_atomic instanceof TLiteralInt) {
+                $offset_atomic = TIntRange::convertToIntRange($offset_atomic);
+            } elseif (!$offset_atomic instanceof TIntRange) {
                 continue;
             }
 
