@@ -796,6 +796,52 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testNullsafeOnReceiverCallingAMethodThatWritesTheObjectSkipsTheArgumentsOfALaterCallMemoize(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->getConfig()->memoize_method_calls = true;
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class C { public function m(int $x): int { return $x; } }
+
+                final class B {
+                    public C $c;
+                    public function __construct() { $this->c = new C(); }
+                }
+
+                final class A {
+                    public ?B $b = null;
+
+                    public function reload(): static {
+                        $this->b = rand(0, 1) ? new B() : null;
+                        return $this;
+                    }
+                }
+
+                function assignedInTheArgument(A $a): void {
+                    $a->reload()->b?->c->m($x = 1);
+                    echo $x;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'PossiblyUndefinedVariable 20:26',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testNullsafeOnReceiverCallingAGetterKeepsWhatIsKnownOfItMemoize(): void
     {
         $this->project_analyzer->setPhpVersion('8.0', 'tests');

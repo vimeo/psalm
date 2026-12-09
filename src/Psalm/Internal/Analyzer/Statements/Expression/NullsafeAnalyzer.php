@@ -164,8 +164,18 @@ final class NullsafeAnalyzer
             $receiver_type ??= $statements_analyzer->node_data->getType($nullsafe->var);
         }
 
+        $receiver = $nullsafe->var;
+
+        // a call that may change the object runs once: the chain reads what it left from a temporary variable, and
+        // the arguments of the later call still run only where it is not null
         if (self::callsKeepMemoizedResults($nullsafe->var) === false) {
-            return null;
+            $receiver_type = $statements_analyzer->node_data->getType($nullsafe->var);
+
+            if ($receiver_type?->isNullable()) {
+                $tmp_name = '__tmp_nullsafe__' . (int) $nullsafe->var->getAttribute('startFilePos');
+                $context->vars_in_scope['$' . $tmp_name] = $receiver_type;
+                $receiver = new VirtualVariable($tmp_name, $nullsafe->var->getAttributes());
+            }
         }
 
         if (!$receiver_type?->isNullable()) {
@@ -174,12 +184,12 @@ final class NullsafeAnalyzer
 
         $ternary = new VirtualTernary(
             new VirtualIdentical(
-                $nullsafe->var,
+                $receiver,
                 new VirtualConstFetch(new VirtualName('null'), $nullsafe->var->getAttributes()),
                 $nullsafe->var->getAttributes(),
             ),
             new VirtualConstFetch(new VirtualName('null'), $nullsafe->var->getAttributes()),
-            self::replaceLink($stmt, $nullsafe),
+            self::replaceLink($stmt, $nullsafe, $receiver),
             $stmt->getAttributes(),
         );
 
@@ -208,16 +218,19 @@ final class NullsafeAnalyzer
     }
 
     /**
-     * The chain with the nullsafe operator replaced by a plain one
+     * The chain with the nullsafe operator replaced by a plain one on the given receiver
      *
      * @param PhpParser\Node\Expr\NullsafeMethodCall|PhpParser\Node\Expr\NullsafePropertyFetch $nullsafe
      */
-    private static function replaceLink(PhpParser\Node\Expr $link, PhpParser\Node\Expr $nullsafe): PhpParser\Node\Expr
-    {
+    private static function replaceLink(
+        PhpParser\Node\Expr $link,
+        PhpParser\Node\Expr $nullsafe,
+        PhpParser\Node\Expr $receiver,
+    ): PhpParser\Node\Expr {
         if ($link === $nullsafe) {
             return $nullsafe instanceof PhpParser\Node\Expr\NullsafeMethodCall
-                ? new VirtualMethodCall($nullsafe->var, $nullsafe->name, $nullsafe->args, $nullsafe->getAttributes())
-                : new VirtualPropertyFetch($nullsafe->var, $nullsafe->name, $nullsafe->getAttributes());
+                ? new VirtualMethodCall($receiver, $nullsafe->name, $nullsafe->args, $nullsafe->getAttributes())
+                : new VirtualPropertyFetch($receiver, $nullsafe->name, $nullsafe->getAttributes());
         }
 
         $new_link = clone $link;
@@ -228,7 +241,7 @@ final class NullsafeAnalyzer
             || $new_link instanceof PhpParser\Node\Expr\NullsafePropertyFetch
             || $new_link instanceof PhpParser\Node\Expr\ArrayDimFetch
         ) {
-            $new_link->var = self::replaceLink($new_link->var, $nullsafe);
+            $new_link->var = self::replaceLink($new_link->var, $nullsafe, $receiver);
         }
 
         return $new_link;
