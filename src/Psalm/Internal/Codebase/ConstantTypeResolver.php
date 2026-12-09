@@ -104,8 +104,30 @@ final class ConstantTypeResolver
     }
 
     /**
+     * A concat is a string whatever its operands are, also ones the resolver can't tell
+     */
+    private static function resolveConcat(Atomic $left, Atomic $right): Atomic
+    {
+        if (($left instanceof TLiteralString || $left instanceof TLiteralFloat || $left instanceof TLiteralInt)
+            && ($right instanceof TLiteralString || $right instanceof TLiteralFloat || $right instanceof TLiteralInt)
+        ) {
+            return Type::getAtomicStringFromLiteral(
+                LiteralCast::toString($left->value) . LiteralCast::toString($right->value),
+            );
+        }
+
+        if (self::isNonEmptyConcatOperand($left) || self::isNonEmptyConcatOperand($right)) {
+            return new TNonEmptyString();
+        }
+
+        return new TString();
+    }
+
+    /**
      * Whether a concat with this operand can't be empty: a non-empty string, or a literal int or float, which is
      * never cast to ''
+     *
+     * @psalm-pure
      */
     private static function isNonEmptyConcatOperand(Atomic $operand): bool
     {
@@ -113,6 +135,42 @@ final class ConstantTypeResolver
             || ($operand instanceof TLiteralString && $operand->value !== '')
             || $operand instanceof TLiteralInt
             || $operand instanceof TLiteralFloat;
+    }
+
+    private static function resolveArithmeticOp(UnresolvedBinaryOp $c, Atomic $left, Atomic $right): Atomic
+    {
+        if (($left instanceof TLiteralFloat || $left instanceof TLiteralInt)
+            && ($right instanceof TLiteralFloat || $right instanceof TLiteralInt)
+        ) {
+            if ($c instanceof UnresolvedAdditionOp) {
+                return self::getLiteralTypeFromScalarValue($left->value + $right->value);
+            }
+
+            if ($c instanceof UnresolvedSubtractionOp) {
+                return self::getLiteralTypeFromScalarValue($left->value - $right->value);
+            }
+
+            if ($c instanceof UnresolvedDivisionOp) {
+                // a division by zero throws, so the constant has no value
+                if ($right->value == 0) {
+                    return new TNever();
+                }
+
+                return self::getLiteralTypeFromScalarValue($left->value / $right->value);
+            }
+
+            return self::getLiteralTypeFromScalarValue($left->value * $right->value);
+        }
+
+        if ($left instanceof TKeyedArray && $right instanceof TKeyedArray) {
+            $type = TKeyedArray::make(
+                $left->properties + $right->properties,
+                null,
+            );
+            return $type;
+        }
+
+        return new TMixed;
     }
 
     private static function resolveShift(UnresolvedShift $c, Atomic $left, Atomic $right): Atomic
@@ -164,25 +222,8 @@ final class ConstantTypeResolver
                 $visited_constant_ids,
             );
 
-            // a concat is a string whatever its operands are, also ones the resolver can't tell
             if ($c instanceof UnresolvedConcatOp) {
-                if (($left instanceof TLiteralString
-                        || $left instanceof TLiteralFloat
-                        || $left instanceof TLiteralInt)
-                    && ($right instanceof TLiteralString
-                        || $right instanceof TLiteralFloat
-                        || $right instanceof TLiteralInt)
-                ) {
-                    return Type::getAtomicStringFromLiteral(
-                        LiteralCast::toString($left->value) . LiteralCast::toString($right->value),
-                    );
-                }
-
-                if (self::isNonEmptyConcatOperand($left) || self::isNonEmptyConcatOperand($right)) {
-                    return new TNonEmptyString();
-                }
-
-                return new TString();
+                return self::resolveConcat($left, $right);
             }
 
             if ($left instanceof TMixed || $right instanceof TMixed) {
@@ -205,38 +246,7 @@ final class ConstantTypeResolver
                 || $c instanceof UnresolvedDivisionOp
                 || $c instanceof UnresolvedMultiplicationOp
             ) {
-                if (($left instanceof TLiteralFloat || $left instanceof TLiteralInt)
-                    && ($right instanceof TLiteralFloat || $right instanceof TLiteralInt)
-                ) {
-                    if ($c instanceof UnresolvedAdditionOp) {
-                        return self::getLiteralTypeFromScalarValue($left->value + $right->value);
-                    }
-
-                    if ($c instanceof UnresolvedSubtractionOp) {
-                        return self::getLiteralTypeFromScalarValue($left->value - $right->value);
-                    }
-
-                    if ($c instanceof UnresolvedDivisionOp) {
-                        // a division by zero throws, so the constant has no value
-                        if ($right->value == 0) {
-                            return new TNever();
-                        }
-
-                        return self::getLiteralTypeFromScalarValue($left->value / $right->value);
-                    }
-
-                    return self::getLiteralTypeFromScalarValue($left->value * $right->value);
-                }
-
-                if ($left instanceof TKeyedArray && $right instanceof TKeyedArray) {
-                    $type = TKeyedArray::make(
-                        $left->properties + $right->properties,
-                        null,
-                    );
-                    return $type;
-                }
-
-                return new TMixed;
+                return self::resolveArithmeticOp($c, $left, $right);
             }
 
             return new TMixed;

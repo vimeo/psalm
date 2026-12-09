@@ -14,6 +14,7 @@ use PhpParser\Node\IntersectionType;
 use PhpParser\Node\Name;
 use PhpParser\Node\NullableType;
 use PhpParser\Node\UnionType;
+use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\DocblockTypeLocation;
@@ -1921,9 +1922,11 @@ final class ClassLikeNodeScanner
             }
             $unresolved_node = null;
             // a concat with a part the scanner can't infer, like a constant of another class, is a string that isn't
-            // a literal here, at any depth of nesting: it's resolved once the constants it uses are known
+            // a literal here, also nested in another concat or in an array: it's resolved once the constants it uses
+            // are known
             if ($inferred_type
-                && !($const->value instanceof Concat && !$inferred_type->isSingleStringLiteral())
+                && !(!$inferred_type->isSingleStringLiteral()
+                    && (new NodeFinder())->findFirstInstanceOf($const->value, Concat::class) !== null)
             ) {
                 $exists = true;
             } else {
