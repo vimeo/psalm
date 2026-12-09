@@ -1320,6 +1320,27 @@ final class IntRangeTest extends TestCase
                         }
                     }',
             ],
+            'intRangeBoundComparisonStrictNarrowsBothOperands' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max> $a
+                     * @param int<min, 20> $b
+                     */
+                    function f(int $a, int $b): void {
+                        if ($b > $a) {
+                            /** @psalm-check-type-exact $a = int<5, 19> */;
+                            /** @psalm-check-type-exact $b = int<6, 20> */;
+                        }
+                    }',
+            ],
+            'intRangeBoundComparisonUsesBoundSetEarlierInCondition' => [
+                'code' => '<?php
+                    function f(int $a, int $b): void {
+                        if ($b > 5 && $a >= $b) {
+                            /** @psalm-check-type-exact $a = int<6, max> */;
+                        }
+                    }',
+            ],
             'intRangeBoundComparisonIsNotAppliedToElseBranch' => [
                 'code' => '<?php
                     /**
@@ -1382,6 +1403,38 @@ final class IntRangeTest extends TestCase
                         // null < -1 is true
                         if ($a < $b) {
                             /** @psalm-check-type-exact $a = int<min, -1>|null */;
+                        }
+                    }',
+            ],
+            'intRangeBoundComparisonFiltersNullWhenTheOtherOperandIsNeverZero' => [
+                'code' => '<?php
+                    /**
+                     * @param int<5, max> $b
+                     */
+                    function greater(?int $a, int $b): void {
+                        // null > $b is false for any int
+                        if ($a > $b) {
+                            /** @psalm-check-type-exact $a = int<6, max> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<1, max> $b
+                     */
+                    function greaterOrEqual(?int $a, int $b): void {
+                        // null >= $b is true only for $b = 0
+                        if ($a >= $b) {
+                            /** @psalm-check-type-exact $a = int<1, max> */;
+                        }
+                    }
+
+                    /**
+                     * @param int<0, max> $b
+                     */
+                    function greaterOrEqualToZero(?int $a, int $b): void {
+                        // null >= 0 is true
+                        if ($a >= $b) {
+                            /** @psalm-check-type-exact $a = int<0, max>|null */;
                         }
                     }',
             ],
@@ -2225,6 +2278,24 @@ final class IntRangeTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Type int<10, 175> for $cp is never > 175',
+            ],
+            'checkInsideAnOrOfManyRangesWithABoundFromAVariableIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @param int<10, 15> $lo
+                     */
+                    function f(int $cp, int $lo): void {
+                        if ($cp >= $lo && $cp <= 15 || $cp >= 20 && $cp <= 25 || $cp >= 30 && $cp <= 35
+                            || $cp >= 40 && $cp <= 45 || $cp >= 50 && $cp <= 55 || $cp >= 60 && $cp <= 65
+                            || $cp >= 70 && $cp <= 75 || $cp >= 80 && $cp <= 85 || $cp >= 90 && $cp <= 95
+                            || $cp >= 100 && $cp <= 105 || $cp >= 110 && $cp <= 115 || $cp >= 120 && $cp <= 125
+                            || $cp >= 130 && $cp <= 135 || $cp >= 140 && $cp <= 145 || $cp >= 150 && $cp <= 155
+                            || $cp >= 160 && $cp <= 165 || $cp >= 170 && $cp <= 175
+                        ) {
+                            if ($cp > 175) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33 - Type int<10, 175> for $cp is never > 175',
             ],
             'additionOfBoundedRangesCannotOverflowToFloat' => [
                 'code' => '<?php

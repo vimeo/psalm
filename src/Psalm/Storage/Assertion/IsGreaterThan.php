@@ -51,12 +51,11 @@ final class IsGreaterThan extends Assertion
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public function doesFilterNullOrFalse(): bool
     {
-        // null and false compare as bools, so a bound taken from another operand cannot filter them
-        // (e.g. `null < $b` is true for $b = -1 even though `null < 0` is false)
-        return $this->is_negatable;
+        // null and false compare as bools, and false is greater than nothing, whatever the other operand is
+        return true;
     }
 }

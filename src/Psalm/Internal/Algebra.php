@@ -942,9 +942,10 @@ final class Algebra
 
         foreach ($var_possibilities as $assertion) {
             if ($assertion instanceof IsGreaterThan || $assertion instanceof IsGreaterThanOrEqualTo) {
-                // a bound only implied by the condition (not equivalent to it) doesn't make the clause a tautology
+                // a bound only implied by the condition (not equivalent to it) may be false for any value,
+                // so only the other bounds can make the clause a tautology
                 if (!$assertion->is_negatable) {
-                    return false;
+                    continue;
                 }
 
                 $inclusive = $assertion instanceof IsGreaterThanOrEqualTo;
@@ -960,7 +961,7 @@ final class Algebra
                 }
             } elseif ($assertion instanceof IsLessThan || $assertion instanceof IsLessThanOrEqualTo) {
                 if (!$assertion->is_negatable) {
-                    return false;
+                    continue;
                 }
 
                 $inclusive = $assertion instanceof IsLessThanOrEqualTo;

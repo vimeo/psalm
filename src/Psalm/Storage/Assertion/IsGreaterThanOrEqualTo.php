@@ -61,8 +61,8 @@ final class IsGreaterThanOrEqualTo extends Assertion
 
     public function doesFilterNullOrFalse(): bool
     {
-        // null and false compare as bools, so a bound taken from another operand cannot filter them
-        // (e.g. `null < $b` is true for $b = -1 even though `null < 0` is false)
-        return $this->is_negatable && $this->value !== 0;
+        // null and false compare as bools: `null >= $b` holds only for $b = 0,
+        // so a bound taken from another operand filters them only when it leaves out 0
+        return $this->is_negatable ? $this->value !== 0 : $this->value > 0;
     }
 }
