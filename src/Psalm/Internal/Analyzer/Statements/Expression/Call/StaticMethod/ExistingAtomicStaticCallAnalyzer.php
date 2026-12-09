@@ -159,7 +159,11 @@ final class ExistingAtomicStaticCallAnalyzer
                 }
             }
 
-            $template_result->template_types += $method_template_types;
+            // a template of the method may have the name of one of the class
+            foreach ($method_template_types as $template_name => $type_map) {
+                $template_result->template_types[$template_name]
+                    = ($template_result->template_types[$template_name] ?? []) + $type_map;
+            }
         }
 
         $method_storage = $codebase->methods->getUserMethodStorage($method_id);

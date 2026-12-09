@@ -3598,6 +3598,43 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'templateOfAStaticMethodNamedAsATemplateOfTheClassIsBoundByTheArgument' => [
+                'code' => '<?php
+                    trait Factory {
+                        /**
+                         * @template T of Type
+                         * @param T $type
+                         * @return T|Nullable<T>
+                         */
+                        public static function nullable(Type $type): Type {
+                            return $type;
+                        }
+                    }
+
+                    /** @template-covariant T */
+                    abstract class Type {
+                        use Factory;
+                    }
+
+                    /**
+                     * @template T of Type
+                     * @extends Type<T>
+                     */
+                    final class Nullable extends Type {
+                        public function inside(Str $s): Type {
+                            return Type::nullable($s);
+                        }
+                    }
+
+                    /** @extends Type<int> */
+                    final class Str extends Type {}
+
+                    $outside = Type::nullable(new Str());
+                    $inside = (new Nullable())->inside(new Str());',
+                'assertions' => [
+                    '$outside===' => 'Nullable<Str>|Str',
+                ],
+            ],
             'classTemplateInAssertionOfStaticMethod' => [
                 'code' => '<?php
                     /** @template T */
