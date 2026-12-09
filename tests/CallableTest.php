@@ -6130,6 +6130,64 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableParamsWithoutATypeNamedLikeFunctionParams' => [
+                'code' => '<?php
+                    /**
+                     * @return Closure($name, &$names, ...$rest): void
+                     */
+                    function makeGreeter(string $name, array $names, int $rest): Closure {
+                        return function (mixed $name, mixed &$names, mixed ...$rest): void {};
+                    }
+
+                    $greet = makeGreeter("Ann", [], 1);',
+                'assertions' => [
+                    '$greet===' => 'Closure[impure](mixed, mixed &$_, mixed...):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionParamReferenceAsTheTypeOfACallableParam' => [
+                'code' => '<?php
+                    /**
+                     * @return Closure($value is null ? int : string): void
+                     */
+                    function makeConditional(?string $value): Closure {
+                        return function (int|string $v): void {};
+                    }
+
+                    /**
+                     * @return Closure($value $arg): void
+                     */
+                    function makeNamed(string $value): Closure {
+                        return function (string $arg): void {};
+                    }
+
+                    $conditional = makeConditional(null);
+                    $named = makeNamed("Ann");',
+                'assertions' => [
+                    '$conditional===' => 'Closure[impure](int):void',
+                    '$named===' => 'Closure[impure](\'Ann\'):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableParamWithoutATypeAfterPurityWithBrackets' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int>|int $tag
+                     * @return Closure[($tag is list<int[]> ? pure : io)]($value): void
+                     */
+                    function makeHandler($tag, int $value): Closure {
+                        throw new RuntimeException();
+                    }
+
+                    $handler = makeHandler(1, 2);',
+                'assertions' => [
+                    '$handler===' => 'Closure[io](mixed):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -6300,6 +6358,22 @@ final class CallableTest extends TestCase
                         return function (int $count = 0): void {};
                     }',
                 'error_message' => 'MissingParamType',
+            ],
+            'byReferenceCallableParamWithoutANameTakesAVariable' => [
+                'code' => '<?php
+                    /** @param callable(int&): void $f */
+                    function run(callable $f): void {
+                        $f(1);
+                    }',
+                'error_message' => 'InvalidPassByReference',
+            ],
+            'byReferenceCallableParamWithoutATypeTakesAVariable' => [
+                'code' => '<?php
+                    /** @param callable(&$count): void $f */
+                    function run(callable $f): void {
+                        $f(1);
+                    }',
+                'error_message' => 'InvalidPassByReference',
             ],
             'callableObjectWithUndefinedParamClass' => [
                 'code' => '<?php
