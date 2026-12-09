@@ -2024,7 +2024,7 @@ final class Config
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     public static function getInstance(): Config
     {

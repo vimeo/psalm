@@ -24,10 +24,14 @@ final class DisjointArrayShapesTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
 
     private const TEN_TAGGED_SHAPES = '<?php
-        /** @param array{type: 1, value: int}|array{type: 2, value: string}|array{type: 3, value: int}|array{type: 4, value: string}|array{type: 5, value: int}|array{type: 6, value: string}|array{type: 7, value: int}|array{type: 8, value: string}|array{type: 9, value: int}|array{type: 10, value: string} $x */
+        /**
+         * @param array{type: 1, a: int}|array{type: 2, b: int}|array{type: 3, c: int}|array{type: 4, d: int}
+         *     |array{type: 5, e: int}|array{type: 6, f: int}|array{type: 7, g: int}|array{type: 8, h: int}
+         *     |array{type: 9, i: int}|array{type: 10, j: int} $x
+         */
         function f(array $x): int {
             if ($x["type"] === 1) {
-                return $x["value"];
+                return $x["a"];
             }
             return 0;
         }';
@@ -76,9 +80,88 @@ final class DisjointArrayShapesTest extends TestCase
         $this->addFile('somefile.php', self::TEN_TAGGED_SHAPES);
 
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessage('InvalidReturnStatement');
+        $this->expectExceptionMessage('PossiblyUndefinedArrayOffset');
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testShapesOfAFunctionTemplateAreKeptApartUpToMaxDisjointShapes(): void
+    {
+        $this->testConfig->max_disjoint_shapes = 9;
+        $this->addFile('somefile.php', '<?php
+            /**
+             * @template T
+             * @param T $v
+             * @return array{a: T}|array{b: T}|array{c: T}|array{d: T}|array{e: T}|array{f: T}|array{g: T}
+             *     |array{h: T}|array{i: T}
+             */
+            function wrap($v): array {
+                return ["a" => $v];
+            }
+
+            $r = wrap(5);');
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame(
+            'array{a: 5}|array{b: 5}|array{c: 5}|array{d: 5}|array{e: 5}|array{f: 5}|array{g: 5}|array{h: 5}'
+                . '|array{i: 5}',
+            $context->vars_in_scope['$r']->getId(),
+        );
+    }
+
+    public function testExactCountKeepsTheKeySetsApartUpToMaxDisjointShapes(): void
+    {
+        $this->testConfig->max_disjoint_shapes = 10;
+        $this->addFile('somefile.php', '<?php
+            /** @return array{a?: int, b?: int, c?: int, d?: int, e?: int} */
+            function f(): array {
+                return [];
+            }
+
+            $x = f();
+            $y = null;
+            if (count($x) === 2) {
+                $y = $x;
+            }');
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame(
+            'array{a: int, b: int}|array{a: int, c: int}|array{a: int, d: int}|array{a: int, e: int}'
+                . '|array{b: int, c: int}|array{b: int, d: int}|array{b: int, e: int}|array{c: int, d: int}'
+                . '|array{c: int, e: int}|array{d: int, e: int}|null',
+            $context->vars_in_scope['$y']->getId(),
+        );
+    }
+
+    public function testTruthyShapeKeepsTheShapesOfOneKeyApartUpToMaxDisjointShapes(): void
+    {
+        $this->testConfig->max_disjoint_shapes = 9;
+        $this->addFile('somefile.php', '<?php
+            /** @return array{a?: int, b?: int, c?: int, d?: int, e?: int, f?: int, g?: int, h?: int, i?: int} */
+            function f(): array {
+                return [];
+            }
+
+            $x = f();
+            $y = null;
+            if ($x) {
+                $y = $x;
+            }');
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $keys = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'];
+        $shapes = [];
+        foreach ($keys as $set_key) {
+            $properties = [];
+            foreach ($keys as $key) {
+                $properties[] = $key . ($key === $set_key ? '' : '?') . ': int';
+            }
+            $shapes[] = 'array{' . implode(', ', $properties) . '}';
+        }
+        $this->assertSame(implode('|', $shapes) . '|null', $context->vars_in_scope['$y']->getId());
     }
 
     /**
