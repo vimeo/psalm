@@ -2255,8 +2255,8 @@ class Reconciler
                                 return null;
                             }
 
-                            // as for a read of it, an offset no assertion is about (the array of a nested offset)
-                            // isn't possibly undefined: an offset of a generic array isn't either
+                            // the offset is possibly undefined only if an assertion is about it: as the array of a
+                            // nested offset, it is what a read of it gives, like the offset of a generic array
                             $new_base_type_candidate = $existing_key_type_part->getValueTypeOfUnknownKey(
                                 isset($new_assertions[$new_base_key]),
                             );
@@ -2304,7 +2304,7 @@ class Reconciler
                                     'different' => true,
                                     // the shape may have none of the keys
                                     'possibly_undefined' => $new_base_type_candidate->possibly_undefined
-                                        || count($lookup_keys) > 1,
+                                        || (count($lookup_keys) > 1 && isset($new_assertions[$new_base_key])),
                                 ]);
                             }
 

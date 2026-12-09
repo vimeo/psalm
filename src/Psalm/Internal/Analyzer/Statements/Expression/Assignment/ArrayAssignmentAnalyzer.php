@@ -2663,8 +2663,9 @@ final class ArrayAssignmentAnalyzer
         array $written_offsets,
     ): void {
         $key_types = [];
+        $vars_in_scope = $context->vars_in_scope;
 
-        foreach ($context->vars_in_scope as $var_id => $_) {
+        foreach ($vars_in_scope as $var_id => $_) {
             if (!str_starts_with($var_id, $root_var_id . '[')) {
                 continue;
             }
@@ -2675,6 +2676,22 @@ final class ArrayAssignmentAnalyzer
 
             foreach ($written_offsets as $written_offset) {
                 if ($written_offset === null) {
+                    $key = self::getKeyAt($var_id, $position);
+                    $offset_id = $key !== null ? substr($var_id, 0, $position + strlen($key)) : null;
+
+                    // an offset known not to be set may be the appended one, unless its key is a string (an append
+                    // writes an int key) or it was assigned (its null is then a value)
+                    if ($key !== null
+                        && $offset_id !== null
+                        && ($vars_in_scope[$offset_id] ?? null)?->isNull() === true
+                        && !is_string(self::getLiteralKeyOfOffset(substr($key, 1, -1)))
+                        && !isset($context->assigned_var_ids[$offset_id])
+                    ) {
+                        $is_written_path = false;
+
+                        break;
+                    }
+
                     if ($is_written_path || $position < strlen($var_id)) {
                         continue 2;
                     }
