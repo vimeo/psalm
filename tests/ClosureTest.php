@@ -129,6 +129,59 @@ final class ClosureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nullableClosureParamDefaultWhereTheExpectedCallablePassesNonNull' => [
+                'code' => '<?php
+                    set_error_handler(static fn(int $t, string $m, ?string $f = null, int $l = 0): bool => false);
+
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = null): void {});',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedClosureParam'],
+            ],
+            'closureParamDefaultingToNullKeepsNullWhereTheExpectedCallablePassesNonNull' => [
+                'code' => '<?php
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = null): void {
+                        echo strlen($s ?? "");
+                    });
+
+                    take(static function ($s = null): void {
+                        echo strlen($s ?? "");
+                    });
+
+                    /** @param list<int> $list */
+                    function sum(array $list): void {
+                        array_map(static fn(?int $x = null): int => $x ?? 0, $list);
+                    }',
+            ],
+            'closureParamDefaultingToNullStaysMixedWhereTheExpectedCallablePassesMixed' => [
+                'code' => '<?php
+                    /** @param callable(mixed): void $c */
+                    function takeMixed(callable $c): void {}
+
+                    takeMixed(static function ($s = null): void {
+                        /** @psalm-check-type-exact $s = mixed */
+                        echo $s->foo();
+                        echo strlen($s);
+                    });',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'MixedArgument'],
+            ],
+            'closureParamDefaultingToNullStaysMixedInAnArrayMapOverMixed' => [
+                'code' => '<?php
+                    /** @param list<mixed> $arrayOfMixed */
+                    function names(array $arrayOfMixed): void {
+                        array_map(static function ($x = null): string {
+                            return $x->name;
+                        }, $arrayOfMixed);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedReturnStatement'],
+            ],
             'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
@@ -1169,7 +1222,7 @@ final class ClosureTest extends TestCase
                         return 1;
                     };',
                 'assertions' => [
-                    '$count===' => 'int<0, max>',
+                    '$count===' => '0|int<4, max>',
                 ],
             ],
             'useByReferenceOfAPossiblyUndefinedVariableDefinesIt' => [
@@ -3828,6 +3881,16 @@ final class ClosureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'closureParamDefaultOutsideTheDeclaredTypeWhereACallableIsExpected' => [
+                'code' => '<?php
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = 5): void {
+                        echo $s ?? "";
+                    });',
+                'error_message' => 'InvalidParamDefault',
+            ],
             'closureWritingAByRefCaptureThroughAByRefArgumentDropsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {

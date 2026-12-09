@@ -99,6 +99,11 @@ final class TemplateResult
     public bool $star_input = false;
 
     /**
+     * Whether only the templates bound to a `*` are replaced, the others being bound after it (see getStarInputs())
+     */
+    public bool $star_marks_only = false;
+
+    /**
      * Whether the types are replaced for a receiver (a bound mixin) rather than for what is read from one: a covariant
      * argument filled by a template bound to a `*` stays a `*`, as the methods of the receiver take arguments too
      */
@@ -233,6 +238,7 @@ final class TemplateResult
         $instance = new self([], []);
         $instance->markStarBindings($this->star_bindings, $this->star_input_bounds);
         $instance->star_input = true;
+        $instance->star_marks_only = true;
 
         return $instance;
     }

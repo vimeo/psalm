@@ -36,8 +36,6 @@ final class MagicConstAnalyzer
         if ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Line) {
             $statements_analyzer->node_data->setType($stmt, Type::getIntRange(1, null));
         } elseif ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Class_) {
-            $codebase = $statements_analyzer->getCodebase();
-
             if (!$context->self) {
                 IssueBuffer::maybeAdd(
                     new UndefinedConstant(
@@ -49,6 +47,8 @@ final class MagicConstAnalyzer
 
                 $statements_analyzer->node_data->setType($stmt, Type::getClassString());
             } else {
+                $codebase = $statements_analyzer->getCodebase();
+
                 if ($codebase->alter_code) {
                     $codebase->classlikes->handleClassLikeReferenceInMigration(
                         $codebase,

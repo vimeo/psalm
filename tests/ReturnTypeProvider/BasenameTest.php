@@ -31,6 +31,41 @@ final class BasenameTest extends TestCase
             ],
         ];
 
+        yield 'basenameRemovesALiteralSuffix' => [
+            'code' => '<?php
+                $file = basename(__FILE__, ".php");
+                $base = basename("' . $input . '.log", ".log");
+                $named = basename(suffix: ".log", path: "' . $input . '.log");
+                $whole = basename("' . $input . '.log", "c.log");
+                $zero = basename("0x", "x");
+            ',
+            'assertions' => [
+                '$file===' => "'somefile'",
+                '$base===' => "'c'",
+                '$named===' => "'c'",
+                '$whole===' => "'c.log'",
+                '$zero===' => "'0'",
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'basenameWithAnUnknownSuffixIsNotALiteral' => [
+            'code' => '<?php
+                /** @var string $suffix */
+                $suffix = ".log";
+                $foo = rand(0, 1) ? "hello" : "world";
+                $literal = basename("' . $input . '.log", $suffix);
+                $nonFalsy = basename($foo, ".log");
+                $noSuffix = basename($foo, "");
+            ',
+            'assertions' => [
+                '$literal===' => 'non-empty-string',
+                '$nonFalsy===' => 'non-empty-string',
+                '$noSuffix===' => 'non-falsy-string',
+            ],
+        ];
+
         yield 'basenameOfStringPathReturnsString' => [
             'code' => '<?php
                 $base = basename(implode("", range("a", "c")));
