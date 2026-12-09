@@ -23,6 +23,46 @@ final class TraitTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'traitMethodPassesThisToAMethodOfItsParamOfTheTraitTemplate' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void {
+                            $foo->accept($this);
+                        }
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<FooClass> */
+                        use BarTrait;
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class OtherBar implements BarInterface {
+                        public function test(FooInterface $foo): void {}
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @implements FooInterface<BarClass> */
+                    final class FooClass implements FooInterface {
+                        public function accept(BarInterface $bar): void {}
+
+                        public function reset(): void {}
+                    }',
+            ],
             'traitMethodPassesItsCallableOfTheTraitTemplateToATemplatedFunction' => [
                 'code' => '<?php
                     /**
@@ -1395,6 +1435,88 @@ final class TraitTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'traitMethodPassesAnotherObjectToAMethodOfItsParamOfTheTraitTemplate' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void {
+                            $foo->accept(new OtherBar());
+                        }
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<FooClass> */
+                        use BarTrait;
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class OtherBar implements BarInterface {
+                        public function test(FooInterface $foo): void {}
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @implements FooInterface<BarClass> */
+                    final class FooClass implements FooInterface {
+                        public function accept(BarInterface $bar): void {}
+
+                        public function reset(): void {}
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:42 - Argument 1 of FooInterface::accept expects BarClass, but OtherBar provided',
+            ],
+            'traitMethodCallsAMethodOnlyTheUseTypeOfItsTemplateHas' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void {
+                            $foo->reset();
+                        }
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<FooClass> */
+                        use BarTrait;
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class OtherBar implements BarInterface {
+                        public function test(FooInterface $foo): void {}
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @implements FooInterface<BarClass> */
+                    final class FooClass implements FooInterface {
+                        public function accept(BarInterface $bar): void {}
+
+                        public function reset(): void {}
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:35 - Method FooInterface::reset does not exist',
+            ],
             'traitMethodPassesItsCallableOfAnotherUseTypeToATemplatedFunction' => [
                 'code' => '<?php
                     /**
