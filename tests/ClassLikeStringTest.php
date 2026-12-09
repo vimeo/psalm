@@ -568,6 +568,43 @@ final class ClassLikeStringTest extends TestCase
                     '$h===' => 'class-string<A>',
                 ],
             ],
+            'plainClassStringAbsorbsTheIntersectionsOfItsClassAndTheirKind' => [
+                'code' => '<?php
+                    interface I {}
+                    interface J {}
+                    /** @template T */
+                    class A {}
+
+                    /** @return enum-string<I> */
+                    function enumOfI(): string { throw new RuntimeException(); }
+                    /** @return class-string<I&J> */
+                    function classOfIAndJ(): string { throw new RuntimeException(); }
+                    /** @return enum-string<I&J> */
+                    function enumOfIAndJ(): string { throw new RuntimeException(); }
+                    /** @return class-string<A<int>&I> */
+                    function classOfAAndI(): string { throw new RuntimeException(); }
+                    /** @return class-string<A<int>&J> */
+                    function classOfAAndJ(): string { throw new RuntimeException(); }
+                    /** @return class-string<A> */
+                    function classOfA(): string { throw new RuntimeException(); }
+
+                    $plain_after = rand(0, 1) ? classOfIAndJ() : enumOfI();
+                    $plain_before = rand(0, 1) ? enumOfI() : classOfIAndJ();
+                    $enum_after = rand(0, 1) ? enumOfIAndJ() : enumOfI();
+                    $enum_before = rand(0, 1) ? enumOfI() : enumOfIAndJ();
+                    $generic_after = rand(0, 1) ? classOfAAndI() : (rand(0, 1) ? classOfAAndJ() : classOfA());
+                    $generic_before = rand(0, 1) ? classOfA() : (rand(0, 1) ? classOfAAndJ() : classOfAAndI());
+                    $literal = rand(0, 1) ? classOfAAndI() : (rand(0, 1) ? classOfAAndJ() : A::class);',
+                'assertions' => [
+                    '$plain_after===' => 'class-string<I>',
+                    '$plain_before===' => 'class-string<I>',
+                    '$enum_after===' => 'enum-string<I>',
+                    '$enum_before===' => 'enum-string<I>',
+                    '$generic_after===' => 'class-string<A>',
+                    '$generic_before===' => 'class-string<A>',
+                    '$literal===' => 'class-string<A>',
+                ],
+            ],
             'enumStringsOfIntersectionsSharingTheirFirstClassKeepTheirKind' => [
                 'code' => '<?php
                     interface I {}

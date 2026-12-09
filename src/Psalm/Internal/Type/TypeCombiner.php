@@ -78,7 +78,6 @@ use function array_merge;
 use function array_values;
 use function assert;
 use function count;
-use function explode;
 use function is_int;
 use function is_numeric;
 use function min;
@@ -395,8 +394,9 @@ final class TypeCombiner
                     if ($string instanceof TLiteralClassString) {
                         $combination->class_string_types = self::addPlainClassStringBound(
                             $combination->class_string_types,
+                            $combination->class_string_kinds,
                             new TNamedObject($string->value),
-                        );
+                        )[0];
                         unset($combination->class_string_kinds[$string->value]);
                         unset($combination->strings[$k]);
                     }
@@ -1941,16 +1941,6 @@ final class TypeCombiner
     }
 
     /**
-     * Bounds of class-strings of intersections are keyed by the whole intersection
-     *
-     * @psalm-pure
-     */
-    private static function getFirstClassOfBound(string $key): string
-    {
-        return explode('&', $key, 2)[0];
-    }
-
-    /**
      * The key of a class-string bound in TypeCombination::$class_string_types and $class_string_kinds: the class, or
      * the whole intersection
      *
@@ -1962,23 +1952,44 @@ final class TypeCombiner
     }
 
     /**
-     * A plain class-string of a class is wider than the class-strings of its intersections
+     * A plain class-string of a class is wider than the class-strings of its intersections, which keep their kind
+     * only if the plain one has it too
      *
      * @param array<string, TNamedObject|TObject> $class_string_types
-     * @return non-empty-array<string, TNamedObject|TObject>
+     * @param array<string, array{bool, bool}> $class_string_kinds
+     * @return array{non-empty-array<string, TNamedObject|TObject>, array<string, array{bool, bool}>}
      * @psalm-pure
      */
-    private static function addPlainClassStringBound(array $class_string_types, TNamedObject $bound): array
-    {
-        foreach ($class_string_types as $key => $_) {
-            if (self::getFirstClassOfBound($key) === $bound->value) {
-                unset($class_string_types[$key]);
+    private static function addPlainClassStringBound(
+        array $class_string_types,
+        array $class_string_kinds,
+        TNamedObject $bound,
+    ): array {
+        foreach ($class_string_types as $key => $existing) {
+            if ($key === $bound->value
+                || !$existing instanceof TNamedObject
+                || $existing->value !== $bound->value
+            ) {
+                continue;
+            }
+
+            $kind = $class_string_kinds[$key] ?? [false, false];
+            unset($class_string_types[$key], $class_string_kinds[$key]);
+
+            if (isset($class_string_kinds[$bound->value])) {
+                $plain_kind = $class_string_kinds[$bound->value];
+
+                if (($plain_kind[0] && $kind[0]) || ($plain_kind[1] && $kind[1])) {
+                    $class_string_kinds[$bound->value] = [$plain_kind[0] && $kind[0], $plain_kind[1] && $kind[1]];
+                } else {
+                    unset($class_string_kinds[$bound->value]);
+                }
             }
         }
 
         $class_string_types[$bound->value] = $bound;
 
-        return $class_string_types;
+        return [$class_string_types, $class_string_kinds];
     }
 
     private static function scrapeStringProperties(
@@ -2023,6 +2034,11 @@ final class TypeCombiner
         } elseif ($type instanceof TClassString) {
             $kind_key = $type->as_type ? self::getClassStringBoundKey($type->as_type) : 'object';
 
+            // a plain class-string of the first class is wider than its intersections, which it absorbs
+            if ($type->as_type && isset($combination->class_string_types[$type->as_type->value])) {
+                $kind_key = $type->as_type->value;
+            }
+
             // only non-plain kinds are recorded; an absent key is a plain class-string
             if (!$type->is_interface && !$type->is_enum) {
                 if (isset($combination->class_string_kinds[$kind_key])) {
@@ -2045,13 +2061,15 @@ final class TypeCombiner
 
             if (!$type->as_type) {
                 $combination->class_string_types['object'] = new TObject();
-            } elseif (isset($combination->class_string_types[$type->as_type->value])) {
-                // a plain class-string of the first class is wider than its intersections
-            } elseif ($type->as_type->extra_types === []) {
-                $combination->class_string_types = self::addPlainClassStringBound(
-                    $combination->class_string_types ?? [],
-                    $type->as_type,
-                );
+            } elseif ($kind_key === $type->as_type->value) {
+                if (!isset($combination->class_string_types[$kind_key])) {
+                    [$combination->class_string_types, $combination->class_string_kinds]
+                        = self::addPlainClassStringBound(
+                            $combination->class_string_types ?? [],
+                            $combination->class_string_kinds,
+                            $type->as_type,
+                        );
+                }
             } else {
                 // intersections that differ in their other types are kept apart
                 $combination->class_string_types[$kind_key] = $type->as_type;
@@ -2128,10 +2146,12 @@ final class TypeCombiner
                     if ($mutual) {
                         $first_class = array_keys($mutual)[0];
 
-                        $combination->class_string_types = self::addPlainClassStringBound(
-                            $combination->class_string_types ?? [],
-                            new TNamedObject($first_class),
-                        );
+                        [$combination->class_string_types, $combination->class_string_kinds]
+                            = self::addPlainClassStringBound(
+                                $combination->class_string_types ?? [],
+                                $combination->class_string_kinds,
+                                new TNamedObject($first_class),
+                            );
                         unset($combination->class_string_kinds[$first_class]);
                     } else {
                         $combination->class_string_types['object'] = new TObject();
