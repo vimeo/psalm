@@ -146,17 +146,8 @@ final class ArithmeticOpAnalyzer
             $has_valid_right_operand = false;
             $string_increment_message = null;
 
-            $right_type_parts = self::expandNumericTemplates($right_type);
-            $left_type_parts = self::expandNumericTemplates($left_type);
-
-            // the shapes kept apart in an array are each added to each shape of the other
-            if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
-                $right_type_parts = self::expandDisjointShapes($right_type_parts);
-                $left_type_parts = self::expandDisjointShapes($left_type_parts);
-            }
-
-            $left_type_parts = self::getLoopOperandParts($left_type_parts, $left, $parent, true, $context);
-            $right_type_parts = self::getLoopOperandParts($right_type_parts, $right, $parent, false, $context);
+            $right_type_parts = self::getOperandParts($right_type, $right, $parent, false, $context);
+            $left_type_parts = self::getOperandParts($left_type, $left, $parent, true, $context);
 
             $config = Config::getInstance();
             $literal_results = [];
@@ -335,18 +326,25 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
-     * What a loop changes is not computed literal by literal: its literals and ranges are the range they span.
+     * The atomic types of an operand that are computed one by one with those of the other operand
      *
-     * @param list<Atomic> $parts
      * @return list<Atomic>
      */
-    private static function getLoopOperandParts(
-        array $parts,
+    private static function getOperandParts(
+        Union $type,
         PhpParser\Node\Expr $operand,
         PhpParser\Node $parent,
         bool $is_left,
         ?Context $context,
     ): array {
+        $parts = self::expandNumericTemplates($type);
+
+        // the shapes kept apart in an array are each added to each shape of the other
+        if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
+            $parts = self::expandDisjointShapes($parts);
+        }
+
+        // what a loop changes is not computed literal by literal: its literals and ranges are the range they span
         if ($context === null || !$context->inside_loop || !self::isChangeableByLoop($operand, $context)) {
             return $parts;
         }
