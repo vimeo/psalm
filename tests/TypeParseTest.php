@@ -1287,8 +1287,13 @@ final class TypeParseTest extends TestCase
 
     public function testTKeyedArrayWithClassConstantKey(): void
     {
-        $this->expectException(TypeParseTreeException::class);
-        Type::parseString('array{self::FOO: string}');
+        $this->assertSame('array{self::FOO: string}', Type::parseString('array{self::FOO: string}')->getId());
+        $this->assertSame(
+            'array{Foo::A: int, b?: string, ...<string, int>}',
+            Type::parseString('array{Foo::A: int, b?: string, ...<string, int>}')->getId(),
+        );
+        $this->assertSame('object{Foo::A?: int}', Type::parseString('object{Foo::A?: int}')->getId());
+        $this->assertCount(2, Type::parseString('array{Foo::A: int}|array{Foo::B: int}')->getAtomicTypes());
     }
 
     public function testTKeyedArrayWithQuotedClassConstantKey(): void
