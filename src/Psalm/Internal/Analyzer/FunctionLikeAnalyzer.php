@@ -680,20 +680,20 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         continue;
                     }
 
-                    $types_at_return = $this->captured_by_ref_types_at_return[$var_id] ?? [];
-
-                    if (isset($ref_context->vars_in_scope[$var_id])
-                        && count($types_at_return) === count($this->captured_by_ref_types_at_return[$root_var_id] ?? [])
-                    ) {
-                        $context->vars_in_scope[$var_id] = self::combineByRefPathTypes(
+                    $type = isset($ref_context->vars_in_scope[$var_id])
+                        ? $this->getTypeWithTypesAtExits(
                             Type::combineUnionTypes(
                                 $context->vars_in_scope[$var_id],
                                 $ref_context->vars_in_scope[$var_id],
                                 $codebase,
                             ),
-                            $types_at_return,
+                            $var_id,
                             $codebase,
-                        );
+                        )
+                        : null;
+
+                    if ($type !== null) {
+                        $context->vars_in_scope[$var_id] = $type;
                     } else {
                         $context->remove($var_id, false);
                     }

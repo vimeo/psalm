@@ -61,7 +61,7 @@ final class ClosureTest extends TestCase
         );
     }
 
-    public function testAnOffsetOfACapturedByReferenceVariableWrittenByACallIsReportedOnce(): void
+    public function testAnOffsetOfACapturedByReferenceVariableWrittenByACallIsNotCheckedRedundantly(): void
     {
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
@@ -88,17 +88,7 @@ final class ClosureTest extends TestCase
 
         $this->analyzeFile($file_path, new Context());
 
-        // the body starts with what the passes over its calls started with: one report for `$listener`
-        self::assertSame(
-            ['InvalidFunctionCall'],
-            array_column(
-                array_filter(
-                    IssueBuffer::getIssuesDataForFile($file_path),
-                    static fn(IssueData $issue): bool => $issue->line_from === 11,
-                ),
-                'type',
-            ),
-        );
+        // a call may leave anything in the offset: the next one does not start with the closure it was created with
         self::assertCount(
             0,
             array_filter(
@@ -4433,6 +4423,33 @@ final class ClosureTest extends TestCase
                         };
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
+            ],
+            'byRefClosureCapturedVariableDoesNotKeepWhatOnlyReachesAFinallyTheClosureLeavesThrough' => [
+                'code' => '<?php
+                    function f(): Closure
+                    {
+                        $error = null;
+                        return static function (bool $b) use (&$error): int {
+                            if ($error !== null) {
+                                return 2;
+                            }
+                            try {
+                                try {
+                                    if ($b) {
+                                        return 1;
+                                    }
+                                    $error = "failed";
+                                    throw new RuntimeException();
+                                } finally {
+                                    echo "done";
+                                }
+                            } catch (Exception $e) {
+                                $error = null;
+                            }
+                            return 0;
+                        };
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33',
             ],
             'closureFromAnAssertionIsCoercedToASpecificClosure' => [
                 'code' => '<?php

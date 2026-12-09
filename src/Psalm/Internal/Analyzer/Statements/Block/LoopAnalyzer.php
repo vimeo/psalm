@@ -2246,20 +2246,14 @@ final class LoopAnalyzer
                 continue;
             }
 
-            $types_at_return = $closure->captured_by_ref_types_at_return[$var_id] ?? [];
+            $type = $closure->getTypeWithTypesAtExits($type, $var_id, $statements_analyzer->getCodebase());
 
-            // an offset or a property that is not known everywhere a call ends
-            if (count($types_at_return) !== count($closure->captured_by_ref_types_at_return[$root_var_id])) {
+            if ($type === null) {
                 $continue_context->remove($var_id, false);
                 $has_changes = $has_changes || isset($pass_start_types[$var_id]);
-
-                continue;
+            } else {
+                $continue_context->vars_in_scope[$var_id] = $type;
             }
-
-            $continue_context->vars_in_scope[$var_id] = Type::combineUnionTypeArray(
-                [$type, ...$types_at_return],
-                $statements_analyzer->getCodebase(),
-            );
         }
 
         return $has_changes;

@@ -47,6 +47,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
+use function count;
 use function in_array;
 use function is_string;
 use function preg_match;
@@ -146,11 +147,12 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     public array $captured_by_ref_types_at_return = [];
 
     /**
-     * The finally blocks not analysed yet that a call of the closure ends through, by the object id of their scope
+     * What the variables captured by reference hold at each place where a call of the closure ends through a finally
+     * block not analysed yet, by the object id of the scope of that block
      *
-     * @var array<int, true>
+     * @var array<int, list<array<string, Union>>>
      */
-    private array $finally_scopes_at_exits = [];
+    private array $types_at_exits_through_finally = [];
 
     /**
      * While a catch of a try with a finally block is analysed, the finally scope of its context (the one around the
@@ -171,7 +173,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
     /**
      * Records what the variables captured by reference hold where a call of the closure the statements are in ends.
-     * Through a finally block, they hold what the block leaves: see addCapturedByRefTypesAfterFinally()
+     * Through a finally block, the ones the block assigns hold what it leaves: see addCapturedByRefTypesAfterFinally()
      */
     public static function addCapturedByRefTypesAtExit(StatementsAnalyzer $statements_analyzer, Context $context): void
     {
@@ -181,29 +183,57 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return;
         }
 
-        $finally_scope = $context->finally_scope;
-
-        if ($closure->catch_finally_scopes !== null && $finally_scope === $closure->catch_finally_scopes[0]) {
-            $finally_scope = $closure->catch_finally_scopes[1];
-        }
-
-        if ($finally_scope !== null) {
-            $closure->finally_scopes_at_exits[spl_object_id($finally_scope)] = true;
-        }
+        $types = [];
 
         foreach ($context->vars_in_scope as $var_id => $type) {
-            if (!isset($context->captured_by_ref[substr($var_id, 0, strcspn($var_id, '[-'))])) {
-                continue;
+            if (isset($context->captured_by_ref[substr($var_id, 0, strcspn($var_id, '[-'))])) {
+                $types[$var_id] = $type;
+            }
+        }
+
+        $closure->addTypesAtExit(
+            $types,
+            $closure->getFinallyScopeAtExit($context),
+            $statements_analyzer->getCodebase(),
+        );
+    }
+
+    /**
+     * The scope of the finally block that code leaving the closure from the context runs first
+     *
+     * @psalm-capabilities read-props
+     */
+    private function getFinallyScopeAtExit(Context $context): ?FinallyScope
+    {
+        if ($this->catch_finally_scopes !== null && $context->finally_scope === $this->catch_finally_scopes[0]) {
+            return $this->catch_finally_scopes[1];
+        }
+
+        return $context->finally_scope;
+    }
+
+    /**
+     * @param array<string, Union> $types
+     */
+    private function addTypesAtExit(array $types, ?FinallyScope $finally_scope, Codebase $codebase): void
+    {
+        if ($finally_scope === null) {
+            foreach ($types as $var_id => $type) {
+                $this->captured_by_ref_types_at_return[$var_id][] = $type;
             }
 
-            if ($finally_scope === null) {
-                $closure->captured_by_ref_types_at_return[$var_id][] = $type;
-            } elseif (isset($finally_scope->vars_in_scope[$var_id])) {
+            return;
+        }
+
+        $this->types_at_exits_through_finally[spl_object_id($finally_scope)][] = $types;
+
+        foreach ($types as $var_id => $type) {
+            if (isset($finally_scope->vars_in_scope[$var_id])) {
                 // the finally block runs with what they hold here
                 $finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
                     $finally_scope->vars_in_scope[$var_id],
                     $type,
-                    $statements_analyzer->getCodebase(),
+                    $codebase,
                 );
             }
         }
@@ -248,8 +278,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * Once a finally block is analysed, records what it leaves in the variables captured by reference, when a call
-     * of the closure ends through it
+     * Once a finally block is analysed, records what the variables captured by reference hold where a call of the
+     * closure ends through it: what they held where the call left for the block, which also runs from places that
+     * do not end the call, and for the ones the block assigns, what it leaves
      */
     public static function addCapturedByRefTypesAfterFinally(
         StatementsAnalyzer $statements_analyzer,
@@ -258,11 +289,67 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     ): void {
         $closure = $statements_analyzer->getSource();
 
-        if ($closure instanceof self && isset($closure->finally_scopes_at_exits[spl_object_id($finally_scope)])) {
-            unset($closure->finally_scopes_at_exits[spl_object_id($finally_scope)]);
-
-            self::addCapturedByRefTypesAtExit($statements_analyzer, $finally_context);
+        if (!$closure instanceof self) {
+            return;
         }
+
+        $types_at_exits = $closure->types_at_exits_through_finally[spl_object_id($finally_scope)] ?? [];
+        unset($closure->types_at_exits_through_finally[spl_object_id($finally_scope)]);
+
+        if ($types_at_exits === []) {
+            return;
+        }
+
+        $assigned_root_var_ids = [];
+
+        foreach ($finally_context->assigned_var_ids + $finally_context->possibly_assigned_var_ids as $var_id => $_) {
+            $assigned_root_var_ids[substr($var_id, 0, strcspn($var_id, '[-'))] = true;
+        }
+
+        $types_after_finally = [];
+
+        foreach ($finally_context->vars_in_scope as $var_id => $type) {
+            $root_var_id = substr($var_id, 0, strcspn($var_id, '[-'));
+
+            if (isset($assigned_root_var_ids[$root_var_id], $finally_context->captured_by_ref[$root_var_id])) {
+                $types_after_finally[$var_id] = $type;
+            }
+        }
+
+        $outer_finally_scope = $closure->getFinallyScopeAtExit($finally_context);
+
+        foreach ($types_at_exits as $types) {
+            foreach ($types as $var_id => $_) {
+                if (isset($assigned_root_var_ids[substr($var_id, 0, strcspn($var_id, '[-'))])) {
+                    unset($types[$var_id]);
+                }
+            }
+
+            $closure->addTypesAtExit(
+                $types + $types_after_finally,
+                $outer_finally_scope,
+                $statements_analyzer->getCodebase(),
+            );
+        }
+    }
+
+    /**
+     * What a variable captured by reference, or one of its offsets or properties, holds when a call of the closure
+     * starts: the type given, joined with what it held everywhere an earlier call ended. Null for an offset or a
+     * property that is not known everywhere a call ends
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function getTypeWithTypesAtExits(Union $type, string $var_id, Codebase $codebase): ?Union
+    {
+        $types_at_exits = $this->captured_by_ref_types_at_return[$var_id] ?? [];
+        $root_var_id = substr($var_id, 0, strcspn($var_id, '[-'));
+
+        if (count($types_at_exits) !== count($this->captured_by_ref_types_at_return[$root_var_id] ?? [])) {
+            return null;
+        }
+
+        return Type::combineUnionTypeArray([$type, ...$types_at_exits], $codebase);
     }
 
     /**
