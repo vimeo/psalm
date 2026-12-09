@@ -1614,11 +1614,13 @@ final class AtomicTypeComparator
             return self::canKeyedArraysBeIdentical($codebase, $first, $second);
         }
 
-        if ($first instanceof TKeyedArray && $second instanceof TArray) {
+        // a shape with a rest, as a generic list, is compared as the generic array it is
+        if ($first instanceof TKeyedArray && $first->fallback_params === null && $second instanceof TArray) {
             return self::canKeyedArrayBeIdenticalToArray($codebase, $first, $second);
         }
 
         return $second instanceof TKeyedArray
+            && $second->fallback_params === null
             && $first instanceof TArray
             && self::canKeyedArrayBeIdenticalToArray($codebase, $second, $first);
     }

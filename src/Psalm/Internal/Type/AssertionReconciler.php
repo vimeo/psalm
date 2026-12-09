@@ -2087,7 +2087,8 @@ final class AssertionReconciler extends Reconciler
         }
 
         if ($type_1_properties === []) {
-            return null;
+            // none of its optional items fits: the shape is the empty array, which the iterable has to allow
+            return $iterable instanceof TNonEmptyArray ? null : Type::getEmptyArrayAtomic();
         }
 
         if ($keyed_array->fallback_params === null) {
