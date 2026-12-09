@@ -1130,7 +1130,7 @@ final class AssertionFinder
                 );
                 if ($first_var_name_in_array_argument) {
                     $if_types[$first_var_name_in_array_argument] = [
-                        [new HasMethod($first_arg->value->items[1]->value->value)],
+                        [new HasMethod($first_arg->value->items[1]->value->value, true)],
                     ];
                 }
             }
