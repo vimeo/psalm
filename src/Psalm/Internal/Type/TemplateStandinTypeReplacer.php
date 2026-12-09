@@ -35,6 +35,7 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -1782,7 +1783,9 @@ final class TemplateStandinTypeReplacer
                     if ($extra_types) {
                         $t = $t->setIntersectionTypes([...$t->getIntersectionTypes(), ...$extra_types]);
                     }
-                } elseif ($t instanceof TObject && $extra_types) {
+                } elseif ($extra_types
+                    && ($t instanceof TObject || self::canOnlyBeIntersectedWithAnObject($t, $extra_types))
+                ) {
                     $t = reset($extra_types)->setIntersectionTypes(array_slice($extra_types, 1));
                 }
             }
@@ -2191,6 +2194,35 @@ final class TemplateStandinTypeReplacer
             self::getMostSpecificTypeFromBounds($lower_bounds, $codebase),
             $codebase,
         );
+    }
+
+    /**
+     * Whether the intersection of a type that is not an object with the given types leaves only them:
+     * `T&Countable` where `T` is `int` or `mixed` can only be a `Countable`
+     *
+     * @param array<Atomic> $extra_types
+     * @psalm-pure
+     */
+    public static function canOnlyBeIntersectedWithAnObject(Atomic $type, array $extra_types): bool
+    {
+        if ($type instanceof TNamedObject
+            || $type instanceof TObject
+            || $type instanceof TTemplateParam
+            || $type instanceof TIterable
+            || $type instanceof TObjectWithProperties
+            || $type instanceof TNever
+            || $type instanceof TTypeVariable
+        ) {
+            return false;
+        }
+
+        foreach ($extra_types as $extra_type) {
+            if (!$extra_type instanceof TNamedObject && !$extra_type instanceof TObjectWithProperties) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

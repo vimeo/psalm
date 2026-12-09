@@ -2025,6 +2025,34 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function templatedBar(I2 $b) : void {}',
             ],
+            'argumentOfTemplateIntersectedWithAnInterfaceOrIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T&Countable $x
+                     * @return T&Countable
+                     */
+                    function countable(mixed $x): mixed {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T&iterable<int> $x
+                     * @return T
+                     */
+                    function iterable(mixed $x): mixed {
+                        return $x;
+                    }
+
+                    $countable = countable(new ArrayObject([]));
+                    $_iterable = iterable([1, 2]);',
+                'assertions' => [
+                    '$countable' => 'Countable',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'matchMostSpecificTemplate' => [
                 'code' => '<?php
                     /**
@@ -8035,6 +8063,36 @@ final class FunctionTemplateTest extends TestCase
 
                     withId(["name" => "x"]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'scalarArgumentOfTemplateIntersectedWithAnInterface' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T&Countable $x
+                     */
+                    function countIt(mixed $x): int {
+                        return count($x);
+                    }
+
+                    countIt(1);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'objectArgumentOfTemplateIntersectedWithAnInterface' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T&Countable $x
+                     */
+                    function countIt(mixed $x): int {
+                        return count($x);
+                    }
+
+                    countIt(new stdClass());',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'objectTemplateIntersectedWithArrayShape' => [
                 'code' => '<?php
