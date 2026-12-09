@@ -314,6 +314,13 @@ final class TypeParseTest extends TestCase
         $this->assertSame('B<covariant int|string>', (string) Type::parseString('B<covariant int|string>'));
     }
 
+    public function testGenericWithInlineInvariantIsThePlainArgument(): void
+    {
+        $this->assertSame('B<int|string>', (string) Type::parseString('B<invariant int|string>'));
+        $this->assertSame('B<int, covariant string>', (string) Type::parseString('B<invariant int, covariant string>'));
+        $this->assertSame('list<int>', (string) Type::parseString('list<invariant int>'));
+    }
+
     public function testInlineVarianceIsPartOfTheType(): void
     {
         $covariant = Type::parseString('B<covariant int>');
@@ -1914,6 +1921,13 @@ final class TypeParseTest extends TestCase
         Type::parseString('??int');
     }
 
+    public function testInvariantAsAClassNameOrShapeKey(): void
+    {
+        $this->assertSame('array{a: int, invariant: int}', Type::parseString('array{a: int, invariant: int}')->getId());
+        $this->assertSame('B<int, invariant>', Type::parseString('B<int, invariant>')->getId());
+        $this->assertSame('B<int|invariant>', Type::parseString('B<invariant|int>')->getId());
+    }
+
     public function testVarianceKeywordsAsShapeKeys(): void
     {
         $this->assertSame('array{covariant: int}', Type::parseString('array{covariant: int}')->getId(false));
@@ -2660,6 +2674,25 @@ final class TypeParseTest extends TestCase
         $this->assertSame('10', Type::parseString('1_0')->getId());
     }
 
+    public function testIntRangeWithTheLargestIntConstants(): void
+    {
+        $this->assertSame('int', Type::parseString('int<PHP_INT_MIN, PHP_INT_MAX>')->getId());
+        $this->assertSame('int<min, 5>', Type::parseString('int<\\PHP_INT_MIN, 5>')->getId());
+        $this->assertSame('int<5, max>', Type::parseString('int<5, \\PHP_INT_MAX>')->getId());
+    }
+
+    public function testIntRangeWithAnotherConstantIsRejected(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Invalid type "PHP_INT_SIZE" as int min boundary');
+        Type::parseString('int<PHP_INT_SIZE, 5>');
+    }
+
+    public function testOpenResourceIsResource(): void
+    {
+        $this->assertSame('closed-resource|resource', Type::parseString('open-resource|closed-resource')->getId());
+    }
+
     public function testIntRangeWithSeparators(): void
     {
         $this->assertSame('int<10, 20>', Type::parseString('int<1_0, 2_0>')->getId());
@@ -3273,6 +3306,10 @@ final class TypeParseTest extends TestCase
         yield 'outside a generic' => ['covariant Dog'];
         yield 'callable parameter' => ['callable(covariant Dog): void'];
         yield 'keyed array value' => ['array{a: covariant Dog}'];
+        yield 'invariant repeated' => ['Box<invariant invariant int>'];
+        yield 'invariant then covariant' => ['Box<invariant covariant int>'];
+        yield 'covariant then invariant' => ['Box<covariant invariant int>'];
+        yield 'invariant union member' => ['Box<int|invariant Dog>'];
     }
 
     #[DataProvider('misplacedVarianceProvider')]
