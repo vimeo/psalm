@@ -123,8 +123,6 @@ final class LoopAnalyzer
 
         $pre_condition_clauses = [];
 
-        $original_protected_var_ids = $loop_parent_context->protected_var_ids;
-
         $codebase = $statements_analyzer->getCodebase();
 
         $inner_do_context = null;
@@ -242,6 +240,7 @@ final class LoopAnalyzer
             self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
         } else {
             $original_parent_context = clone $loop_parent_context;
+            $original_protected_var_ids = $loop_parent_context->protected_var_ids;
 
             $analyzer = $statements_analyzer->getCodebase()->analyzer;
 
@@ -2521,9 +2520,9 @@ final class LoopAnalyzer
             $active_while_types,
         );
 
-        $changed_var_ids = [];
-
         if ($reconcilable_while_types) {
+            $changed_var_ids = [];
+
             [$loop_context->vars_in_scope, $loop_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_while_types,
                 $active_while_types,

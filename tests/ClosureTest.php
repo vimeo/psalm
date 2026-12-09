@@ -140,6 +140,48 @@ final class ClosureTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnusedClosureParam'],
             ],
+            'closureParamDefaultingToNullKeepsNullWhereTheExpectedCallablePassesNonNull' => [
+                'code' => '<?php
+                    /** @param callable(string): void $c */
+                    function take(callable $c): void {}
+
+                    take(static function (?string $s = null): void {
+                        echo strlen($s ?? "");
+                    });
+
+                    take(static function ($s = null): void {
+                        echo strlen($s ?? "");
+                    });
+
+                    /** @param list<int> $list */
+                    function sum(array $list): void {
+                        array_map(static fn(?int $x = null): int => $x ?? 0, $list);
+                    }',
+            ],
+            'closureParamDefaultingToNullStaysMixedWhereTheExpectedCallablePassesMixed' => [
+                'code' => '<?php
+                    /** @param callable(mixed): void $c */
+                    function takeMixed(callable $c): void {}
+
+                    takeMixed(static function ($s = null): void {
+                        /** @psalm-check-type-exact $s = mixed */
+                        echo $s->foo();
+                        echo strlen($s);
+                    });',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'MixedArgument'],
+            ],
+            'closureParamDefaultingToNullStaysMixedInAnArrayMapOverMixed' => [
+                'code' => '<?php
+                    /** @param list<mixed> $arrayOfMixed */
+                    function names(array $arrayOfMixed): void {
+                        array_map(static function ($x = null): string {
+                            return $x->name;
+                        }, $arrayOfMixed);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedReturnStatement'],
+            ],
             'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {

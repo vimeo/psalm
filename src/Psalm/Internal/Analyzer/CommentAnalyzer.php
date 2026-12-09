@@ -170,16 +170,16 @@ final class CommentAnalyzer
         ?array $type_aliases = null,
         bool $last_only = false,
     ): array {
-        $var_type_tokens = null;
-        $original_type = null;
-
         $var_comments = [];
 
-        $comment_text = $comment->getText();
-
-        $var_line_number = $comment->getStartLine();
-
         if (isset($parsed_docblock->combined_tags['var'])) {
+            $var_type_tokens = null;
+            $original_type = null;
+
+            $comment_text = $comment->getText();
+
+            $var_line_number = $comment->getStartLine();
+
             foreach ($parsed_docblock->combined_tags['var'] as $offset => $var_line) {
                 $var_line = trim($var_line);
 
@@ -193,12 +193,6 @@ final class CommentAnalyzer
 
                 $line_parts = self::splitDocLine($var_line);
 
-                $line_number = $comment->getStartLine() + substr_count(
-                    $comment_text,
-                    "\n",
-                    0,
-                    $offset - $comment->getStartFilePos(),
-                );
                 $description = $parsed_docblock->description;
 
                 if ($line_parts[0]) {
@@ -229,6 +223,13 @@ final class CommentAnalyzer
                     }
 
                     $original_type = $line_parts[0];
+
+                    $line_number = $comment->getStartLine() + substr_count(
+                        $comment_text,
+                        "\n",
+                        0,
+                        $offset - $comment->getStartFilePos(),
+                    );
 
                     $var_line_number = $line_number;
 

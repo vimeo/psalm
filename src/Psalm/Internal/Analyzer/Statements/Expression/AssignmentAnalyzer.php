@@ -160,6 +160,31 @@ final class AssignmentAnalyzer
     public const CHANGED_BY_LOOP_ATTRIBUTE = 'changedByLoop';
 
     /**
+     * What a variable doesn't keep of the property its value was read from
+     */
+    private const NOT_FROM_A_PROPERTY = [
+        'from_property' => false,
+        'from_static_property' => false,
+        'ignore_isset' => false,
+    ];
+
+    /**
+     * Whether we don't know where the data assigned to a target goes: it isn't a variable, an item of one or a
+     * superglobal
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isGeneralUseTarget(PhpParser\Node\Expr $assign_var): bool
+    {
+        while ($assign_var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $assign_var = $assign_var->var;
+        }
+
+        return !$assign_var instanceof PhpParser\Node\Expr\Variable
+            || (is_string($assign_var->name) && VariableFetchAnalyzer::isSuperGlobal('$' . $assign_var->name));
+    }
+
+    /**
      * The type of a variable a closure calls itself through (`$f = function () use (&$f) { $f(); }`): its own signature
      */
     private static function getRecursiveClosureType(
@@ -455,15 +480,34 @@ final class AssignmentAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         $base_assign_value = $assign_value;
+        $value_goes_to_general_use = self::isGeneralUseTarget($assign_var);
 
         while ($base_assign_value instanceof PhpParser\Node\Expr\Assign) {
+            $value_goes_to_general_use = $value_goes_to_general_use
+                || self::isGeneralUseTarget($base_assign_value->var);
             $base_assign_value = $base_assign_value->expr;
         }
 
+        $evaluated_base_value = [];
+
         if ($base_assign_value !== null && $base_assign_value !== $assign_value) {
+            $was_inside_general_use = $context->inside_general_use;
+
+            // the value reaches every target of the chain, and one we don't know the data flow of is a dead-end usage
+            if ($value_goes_to_general_use) {
+                $context->inside_general_use = true;
+            }
+
             ExpressionAnalyzer::analyze($statements_analyzer, $base_assign_value, $context);
 
-            $assign_value_type = $statements_analyzer->node_data->getType($base_assign_value) ?? $assign_value_type;
+            $context->inside_general_use = $was_inside_general_use;
+
+            $assign_value_type = $statements_analyzer->node_data->getType($base_assign_value)
+                ?->setProperties(self::NOT_FROM_A_PROPERTY) ?? $assign_value_type;
+
+            // PHP evaluates it once: the assignments it is nested in don't analyse it again
+            $evaluated_base_value = [$base_assign_value];
+            $statements_analyzer->node_data->markEvaluated($evaluated_base_value);
         }
 
         $removed_taints = 0;
@@ -618,7 +662,11 @@ final class AssignmentAnalyzer
                 ? $was_in_assignment
                 : $context->inside_assignment;
 
-            $analyzed_value = ExpressionAnalyzer::analyze($statements_analyzer, $assign_value, $context);
+            try {
+                $analyzed_value = ExpressionAnalyzer::analyze($statements_analyzer, $assign_value, $context);
+            } finally {
+                $statements_analyzer->node_data->unmarkEvaluated($evaluated_base_value);
+            }
 
             $context->inside_assignment = true;
 
@@ -706,11 +754,7 @@ final class AssignmentAnalyzer
             }
 
             if ($assign_value_type) {
-                $assign_value_type = $assign_value_type->setProperties([
-                    'from_property' => false,
-                    'from_static_property' => false,
-                    'ignore_isset' => false,
-                ]);
+                $assign_value_type = $assign_value_type->setProperties(self::NOT_FROM_A_PROPERTY);
             } else {
                 $assign_value_type = Type::getMixed();
             }
@@ -2622,9 +2666,9 @@ final class AssignmentAnalyzer
             if (!$context->hasVariable($var_id)) {
                 $context->vars_possibly_in_scope[$var_id] = true;
 
-                $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-
                 if (!$statements_analyzer->hasVariable($var_id)) {
+                    $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+
                     if ($constrain_type
                         && $prevent_null
                         && !$by_ref_type->isMixed()

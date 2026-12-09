@@ -1317,13 +1317,13 @@ final class UnionTypeComparator
 
         foreach ($atomic_types as $atomic_type) {
             if ($atomic_type instanceof TConditional) {
-                $key = $atomic_type->param_name . ':' . $atomic_type->defining_class;
                 $if_bounds = $narrowed_bounds;
                 $else_bounds = $narrowed_bounds;
 
                 // a template the condition is on is within the conditional type in the if branch, outside it in the
                 // else branch
                 if ($atomic_type->subject_type === null) {
+                    $key = $atomic_type->param_name . ':' . $atomic_type->defining_class;
                     $as_type = $narrowed_bounds[$key] ?? $atomic_type->as_type;
 
                     if (self::isContainedBy($codebase, $atomic_type->conditional_type, $as_type)) {

@@ -191,12 +191,6 @@ final class FilterUtils
         }
 
         if ($options_arg_type->isArray()) {
-            $return_null = false;
-            $defaults = array(
-                'flags_int_used' => FILTER_FLAG_NONE,
-                'options' => null,
-            );
-
             $atomic_type = $options_arg_type->getArray();
             if ($atomic_type instanceof TKeyedArray) {
                 $redundant_keys = array_diff(array_keys($atomic_type->properties), array('flags', 'options'));
@@ -212,6 +206,12 @@ final class FilterUtils
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
+
+                $return_null = false;
+                $defaults = array(
+                    'flags_int_used' => FILTER_FLAG_NONE,
+                    'options' => null,
+                );
 
                 if (isset($atomic_type->properties['options'])) {
                     $options_type = $atomic_type->properties['options'];

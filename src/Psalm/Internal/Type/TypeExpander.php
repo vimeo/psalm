@@ -82,6 +82,7 @@ use function array_all;
 use function array_any;
 use function array_fill;
 use function array_filter;
+use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -755,8 +756,6 @@ final class TypeExpander
             $potential_ints = [];
 
             foreach ($return_type->values as $value_type) {
-                $is_global_constant = $value_type instanceof TGlobalConstant;
-
                 $new_value_type = self::expandAtomic(
                     $codebase,
                     $value_type,
@@ -776,13 +775,15 @@ final class TypeExpander
                 if (!$new_value_type instanceof TLiteralInt) {
                     // a global constant that is not defined or not an int stays in the type, for the checker to
                     // report it
-                    return $is_global_constant && !$new_value_type instanceof TInt ? [$return_type] : [new TInt()];
+                    return $value_type instanceof TGlobalConstant && !$new_value_type instanceof TInt
+                        ? [$return_type]
+                        : [new TInt()];
                 }
 
                 $potential_ints[] = $new_value_type->value;
             }
 
-            return TypeParser::getComputedIntsFromMask($potential_ints);
+            return TypeParser::getComputedIntsFromMask($potential_ints, $return_type->from_docblock);
         }
 
         if ($return_type instanceof TIntMaskOf) {
@@ -833,7 +834,7 @@ final class TypeExpander
                 return [new TInt()];
             }
 
-            return TypeParser::getComputedIntsFromMask($potential_ints);
+            return TypeParser::getComputedIntsFromMask($potential_ints, $return_type->from_docblock);
         }
 
         if ($return_type instanceof TIntersection) {
@@ -1269,14 +1270,31 @@ final class TypeExpander
                     static fn($type_map): bool => !reset($type_map)->hasMixed(),
                 )
             ) {
+                $omitted_arguments = [];
+
+                foreach ($container_class_storage->template_types as $template_name => $type_map) {
+                    $omitted_arguments[$template_name][array_key_first($type_map)]
+                        = PurityArguments::getOmittedArgument(reset($type_map));
+                }
+
+                $type_params = [];
+
+                // a bound naming the other templates of the class (`TIterator as Iterator[TPurity]<TKey, TValue>`)
+                // holds what they are left to
+                foreach ($omitted_arguments as $template_name => $omitted_argument) {
+                    $other_arguments = $omitted_arguments;
+                    unset($other_arguments[$template_name]);
+
+                    $type_params[] = TemplateDefaults::resolve(
+                        reset($omitted_argument),
+                        new TemplateResult([], $other_arguments),
+                        null,
+                    );
+                }
+
                 $return_type = (new TGenericObject(
                     $return_type->value,
-                    array_values(
-                        array_map(
-                            static fn($type_map) => PurityArguments::getOmittedArgument(reset($type_map)),
-                            $container_class_storage->template_types,
-                        ),
-                    ),
+                    $type_params,
                 ))->setProjections(array_fill(
                     0,
                     PurityArguments::countTypeTemplates($container_class_storage),

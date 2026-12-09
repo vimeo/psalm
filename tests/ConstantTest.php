@@ -2001,6 +2001,24 @@ final class ConstantTest extends TestCase
 
                     echo Clazz::cons2;',
             ],
+            'ternaryBranchNotTakenMayReferToTheConstant' => [
+                'code' => '<?php
+                    class A {
+                        const X = true ? 1 : self::X;
+                        const Y = false ? self::Y : 2;
+                        const Z = 0 ? self::Z : 3;
+                    }
+
+                    $x = A::X;
+                    $y = A::Y;
+                    $z = A::Z;',
+                'assertions' => [
+                    '$x===' => '1',
+                    '$y===' => '2',
+                    '$z===' => '3',
+                ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
             'classConstantClassReferencedLazily' => [
                 'code' => '<?php
                     /** @return array<string, int> */
@@ -4808,6 +4826,33 @@ final class ConstantTest extends TestCase
                     class C {
                         const FOO = A::FOO;
                     }',
+                'error_message' => 'CircularReference',
+            ],
+            'cyclicConstReferenceInTernaryBranchTaken' => [
+                'code' => '<?php
+                    class A {
+                        const X = true ? self::X : 1;
+                    }
+
+                    echo A::X;',
+                'error_message' => 'CircularReference',
+            ],
+            'cyclicConstReferenceInTernaryElseOfFalsyLiteral' => [
+                'code' => '<?php
+                    class A {
+                        const X = 0 ? 1 : self::X;
+                    }
+
+                    echo A::X;',
+                'error_message' => 'CircularReference',
+            ],
+            'cyclicConstReferenceInTernaryWithUnknownCondition' => [
+                'code' => '<?php
+                    class A {
+                        const X = PHP_OS ? self::X : 1;
+                    }
+
+                    echo A::X;',
                 'error_message' => 'CircularReference',
             ],
             'keyOfBadValue' => [

@@ -141,7 +141,6 @@ final class ReturnAnalyzer
     ): void {
         $doc_comment = $stmt->getDocComment();
 
-        $var_comments = [];
         $var_comment_type = null;
 
         $source = $statements_analyzer->getSource();
@@ -152,6 +151,8 @@ final class ReturnAnalyzer
             $file_storage_provider = $codebase->file_storage_provider;
 
             $file_storage = $file_storage_provider->get($statements_analyzer->getFilePath());
+
+            $var_comments = [];
 
             try {
                 $var_comments = $codebase->config->disable_var_parsing

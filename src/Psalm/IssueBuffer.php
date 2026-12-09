@@ -271,6 +271,12 @@ final class IssueBuffer
             return;
         }
 
+        // Suppressing TaintedInput stops taint tracking in the code it covers, so no issue is raised there for it to
+        // be observed as used. Unless it can't stop it, because some taint issue is unsuppressible.
+        if ($issue_type === 'TaintedInput' && Config::getInstance()->isSuppressible($issue_type)) {
+            return;
+        }
+
         if (isset(self::$used_suppressions[$file_path][$offset])) {
             return;
         }
@@ -1452,19 +1458,19 @@ final class IssueBuffer
         $messageWithPadding = str_repeat(' ', $leftPadding) . $message
             . str_repeat(' ', $blockSize - strlen($message) - $leftPadding);
 
-        // top and bottom sides of the color block
-        $paddingTop = $paddingBottom = str_repeat(' ', $blockSize);
-
-        // background color, 42 = green
-        $background = "42";
-
-        // foreground/text color, 30 = black
-        $foreground = "30";
-
-        // text style, 1 = bold
-        $style = "2";
-
         if ($use_color) {
+            // top and bottom sides of the color block
+            $paddingTop = $paddingBottom = str_repeat(' ', $blockSize);
+
+            // background color, 42 = green
+            $background = "42";
+
+            // foreground/text color, 30 = black
+            $foreground = "30";
+
+            // text style, 1 = bold
+            $style = "2";
+
             echo "\e[{$background};{$style}m{$paddingTop}\e[0m" . "\n";
             echo "\e[{$background};{$foreground};{$style}m{$messageWithPadding}\e[0m" . "\n";
             echo "\e[{$background};{$style}m{$paddingBottom}\e[0m" . "\n";

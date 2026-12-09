@@ -8,6 +8,23 @@ callable(Type1, OptionalType2=, SpreadType3...):ReturnType
 
 Adding `=` after the type implies it is optional, and suffixing with `...` implies the use of the spread operator.
 
+A parameter may have a name, `&` passes it by reference, and a parameter without a type is `mixed`:
+
+```php
+<?php
+/**
+ * @param callable(int&): void $inc        same as callable(int &$n): void
+ * @param callable($key, &$value): void $f same as callable(mixed, mixed &$value): void
+ */
+function run(callable $inc, callable $f): void {
+    $n = 1;
+    $inc($n); // no issue
+    $inc(1);  // InvalidPassByReference
+}
+```
+
+`|` ends the return type: `callable(): ?A|B` is `(callable(): ?A)|B`, and `callable(): (?A|B)` returns `?A|B`.
+
 Using this annotation you can specify that a given function return a `Closure` e.g.
 
 ```php

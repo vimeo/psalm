@@ -84,6 +84,54 @@ final class CoreStubsTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testReflectionClassLookupsOfAnUnknownMemberThatReturnFalseDoNotThrow(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param ReflectionClass<object> $r */
+                function hasName(ReflectionClass $r): bool {
+                    return $r->hasProperty("name");
+                }
+
+                /** @param ReflectionClass<object> $r */
+                function getC(ReflectionClass $r): mixed {
+                    return $r->getConstant("NAME");
+                }
+
+                /** @param ReflectionClass<object> $r */
+                function getRC(ReflectionClass $r): ReflectionClassConstant|false {
+                    return $r->getReflectionConstant("NAME");
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testReflectionClassGetMethodOfAnUnknownMethodThrows(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            'MissingThrowsDocblock - somefile.php:4:32 - ReflectionException is thrown',
+        );
+
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param ReflectionClass<object> $r */
+                function getM(ReflectionClass $r): ReflectionMethod {
+                    return $r->getMethod("name");
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     /**
      * @psalm-pure
      */
@@ -94,6 +142,21 @@ final class CoreStubsTest extends TestCase
             'code' => '<?php
 
             new RecursiveArrayIterator([], RecursiveArrayIterator::CHILD_ARRAYS_ONLY);',
+        ];
+        yield 'RegexIterator and RecursiveRegexIterator accept INVERT_MATCH as a flag' => [
+            'code' => '<?php
+            $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/", RegexIterator::GET_MATCH, RegexIterator::INVERT_MATCH);
+            $regex->setFlags(RegexIterator::USE_KEY | RegexIterator::INVERT_MATCH);
+            $flags = $regex->getFlags();
+            new RecursiveRegexIterator(
+                new RecursiveArrayIterator(["a"]),
+                "/a/",
+                RecursiveRegexIterator::GET_MATCH,
+                RecursiveRegexIterator::INVERT_MATCH,
+            );',
+            'assertions' => [
+                '$flags===' => '0|1|2|3',
+            ],
         ];
         yield 'SplPriorityQueue::compare() compares priorities' => [
             'code' => '<?php
@@ -718,6 +781,12 @@ final class CoreStubsTest extends TestCase
             function f(MultipleIterator $multiple): void {
                 takesIterator($multiple);
             }',
+            'error_message' => 'InvalidArgument',
+        ];
+        yield 'RegexIterator rejects a flag it does not have' => [
+            'code' => '<?php
+            $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/");
+            $regex->setFlags(4);',
             'error_message' => 'InvalidArgument',
         ];
         yield 'json_decode invalid depth' => [

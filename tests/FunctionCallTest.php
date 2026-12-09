@@ -443,6 +443,18 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'quoteStringReturnsANonEmptyString' => [
+                'code' => '<?php
+                    $m = new mysqli();
+                    $method = $m->quote_string("");
+                    $function = mysqli_quote_string($m, "");',
+                'assertions' => [
+                    '$method===' => 'non-empty-string',
+                    '$function===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
             'functionImportedWithAnAliasIsCalledWithoutAWrongCaseIssue' => [
                 'code' => '<?php
                     namespace App;
@@ -2713,6 +2725,62 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [
                     '$a' => 'list<string>',
                 ],
+            ],
+            'iteratorToArrayOfAnArrayOrAnIteratorTakesTheArrayToo' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $map_or_generator
+                     * @param array{x: int}|ArrayIterator<int, string> $shape_or_iterator
+                     * @param list<int> $list
+                     * @param array<string, int>|iterable<int, string> $map_or_iterable
+                     */
+                    function f($map_or_generator, $shape_or_iterator, $list, $map_or_iterable): void {
+                        $from_a_map_or_a_generator = iterator_to_array($map_or_generator);
+                        $renumbered = iterator_to_array($map_or_generator, false);
+                        $from_a_shape_or_an_iterator = iterator_to_array($shape_or_iterator);
+                        $from_a_list = iterator_to_array($list);
+                        $from_a_map_or_an_iterable = iterator_to_array($map_or_iterable);
+                        /** @psalm-check-type-exact $from_a_map_or_a_generator = array<string, int|string> */
+                        /** @psalm-check-type-exact $renumbered = list<int|string> */
+                        /** @psalm-check-type-exact $from_a_shape_or_an_iterator = array<"x"|int, int|string> */
+                        /** @psalm-check-type-exact $from_a_list = array<int<0, max>, int> */
+                        /** @psalm-check-type-exact $from_a_map_or_an_iterable = array<int|string, int|string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'iteratorToArrayOfAnArrayOrAnIteratorKeepsWhatTheIteratorGives' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Iterator<string, string> $map_or_iterator
+                     * @param array<string, int>|Iterator $map_or_untyped_iterator
+                     * @param Iterator<int, string>|IteratorAggregate<string, float> $two_iterators
+                     */
+                    function f($map_or_iterator, $map_or_untyped_iterator, $two_iterators): void {
+                        $from_a_map_or_an_iterator = iterator_to_array($map_or_iterator);
+                        $from_a_map_or_an_untyped_iterator = iterator_to_array($map_or_untyped_iterator);
+                        $from_two_iterators = iterator_to_array($two_iterators);
+                        /** @psalm-check-type-exact $from_a_map_or_an_iterator = array<string, int|string> */
+                        /** @psalm-check-type-exact $from_a_map_or_an_untyped_iterator = array<array-key, mixed> */
+                        /** @psalm-check-type-exact $from_two_iterators = array<int|string, float|string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'iteratorToArrayOfAnArrayOrAnIteratorBeforePhp82TakesOnlyTheIterator' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $map_or_generator
+                     */
+                    function f($map_or_generator): void {
+                        $from_the_generator = iterator_to_array($map_or_generator);
+                        /** @psalm-check-type-exact $from_the_generator = array<string, string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument'],
+                'php_version' => '8.1',
             ],
             'strtrWithPossiblyFalseFirstArg' => [
                 'code' => '<?php
@@ -5887,6 +5955,22 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'iteratorToArrayOfAnArrayOrAGeneratorKeepsTheValuesOfTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $a
+                     */
+                    function f($a): int {
+                        foreach (iterator_to_array($a) as $v) {
+                            return strlen($v);
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'filterVarPossiblyUndefinedOptionsKeyOfWrongType' => [
                 'code' => '<?php
                     /** @param array{options?: string} $options */

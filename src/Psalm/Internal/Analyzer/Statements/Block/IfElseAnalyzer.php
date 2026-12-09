@@ -107,8 +107,6 @@ final class IfElseAnalyzer
             }
         }
 
-        $branch_point = $context->branch_point ?: (int) $stmt->getAttribute('startFilePos');
-
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_clauses = $context->clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;
@@ -120,6 +118,8 @@ final class IfElseAnalyzer
                 : null;
 
         try {
+            $branch_point = $context->branch_point ?: (int) $stmt->getAttribute('startFilePos');
+
             $if_conditional_scope = self::analyzeCondition(
                 $statements_analyzer,
                 $stmt,

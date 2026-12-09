@@ -139,10 +139,8 @@ abstract class CallAnalyzer
         string $method_name,
         Context $context,
     ): void {
-        $method_name_lc = strtolower($method_name);
         $fq_class_name = (string)$source->getFQCLN();
 
-        $project_analyzer = $source->getFileAnalyzer()->project_analyzer;
         $codebase = $source->getCodebase();
 
         // code of a trait is analysed as part of each class using it
@@ -165,6 +163,7 @@ abstract class CallAnalyzer
             ) &&
             $source->getMethodName() !== $method_name
         ) {
+            $method_name_lc = strtolower($method_name);
             $method_id = new MethodIdentifier($fq_class_name, $method_name_lc);
 
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
@@ -302,6 +301,7 @@ abstract class CallAnalyzer
                 if ($method_class_name === $source->getFQCLN()) {
                     $class_analyzer->getMethodMutations($method_name_lc, $context);
                 } else {
+                    $project_analyzer = $source->getFileAnalyzer()->project_analyzer;
                     $old_self = $context->self;
                     $context->self = $method_class_name;
                     $project_analyzer->getMethodMutations(
@@ -2088,14 +2088,13 @@ abstract class CallAnalyzer
             }
         }
 
-        $changed_var_ids = [];
-
         foreach ($type_assertions as $var_id => $_) {
             $asserted_keys[$var_id] = true;
         }
 
         if ($type_assertions) {
             $template_type_map = [];
+            $changed_var_ids = [];
 
             IssueBuffer::startRecording();
 

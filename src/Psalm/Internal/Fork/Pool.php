@@ -168,8 +168,6 @@ final class Pool
         $total = count($process_task_data_iterator);
         $this->progress->debug("Processing ".$total." tasks...".PHP_EOL);
 
-        $cnt = 0;
-
         // Fork the missing workers before submitting anything. A worker forked while tasks run inherits the
         // parent's event loop, reads of the other workers' channels included, and can take their results.
         $workers = [];
@@ -188,6 +186,7 @@ final class Pool
 
         $submit_failure = null;
         $results = [];
+        $cnt = 0;
 
         try {
             foreach ($process_task_data_iterator as $file) {
