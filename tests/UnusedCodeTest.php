@@ -484,6 +484,43 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testACallThroughACircularInheritanceReferencesTheMethodOfEveryParent(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface K { public function k(): int; }
+                interface J2 extends I2 {}
+                interface I2 extends J2, K {}
+
+                final class Caller {
+                    public function f(J2 $j): int {
+                        return $j->k();
+                    }
+                }
+
+                /** @var J2 $j */
+                $j = null;
+                echo (new Caller())->f($j);',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            ['CircularReference'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+
+        $references = $this->project_analyzer->getCodebase()->code_use_graph->getAllReferences();
+
+        foreach (['j2', 'i2', 'k'] as $interface) {
+            $this->assertSame(['func caller::f' => true], $references['return ' . $interface . '::k'] ?? null);
+        }
+    }
+
     public function testDeadDirectCallDoesNotTriggerUnusedReturnOnLiveOverride(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -1085,6 +1122,38 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testReadInAClosureMakesConstructorReadPropertyUsed(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    private int $value = 1;
+
+                    public function __construct() {
+                        echo $this->value;
+                    }
+
+                    /** @return Closure(): int */
+                    public function reader(): Closure {
+                        return function (): int {
+                            return $this->value;
+                        };
+                    }
+                }
+
+                $reader = (new A())->reader();
+                echo $reader();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame([], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'));
+    }
+
     public function testParamsOfMethodWithUnanalysedBodyAreNotReportedUnused(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -1233,6 +1302,48 @@ final class UnusedCodeTest extends TestCase
                 }
 
                 (new Factory())->run();',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+    }
+
+    public function testMethodOfAGenericMixinAnExistenceProviderConfirmsIsUsedByAStaticCall(): void
+    {
+        $this->project_analyzer->getCodebase()->methods->existence_provider->registerClosure(
+            'Box',
+            static fn(MethodExistenceProviderEvent $event): ?bool => $event->getMethodNameLowercase() === 'read'
+                ? true
+                : null,
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T */
+                final class Box {
+                    public function read(): int {
+                        return 42;
+                    }
+                }
+
+                /** @mixin Box<int> */
+                final class Host {
+                    /** @param list<mixed> $args */
+                    public static function __callStatic(string $name, array $args): mixed {
+                        $callable = [new Box(), $name];
+                        if (is_callable($callable)) {
+                            return call_user_func_array($callable, $args);
+                        }
+                        throw new LogicException();
+                    }
+                }
+
+                Host::__callStatic("read", []);
+                echo Host::read();',
         );
 
         $this->analyzeFile($file_path, new Context(), false);
@@ -2433,6 +2544,23 @@ final class UnusedCodeTest extends TestCase
 
                     array_map(function($i) { echo $i;}, $a);',
             ],
+            'classOnlyInstantiatedInAClosureOfAnotherClass' => [
+                'code' => '<?php
+                    final class Item {
+                        public function name(): string {
+                            return "item";
+                        }
+                    }
+
+                    final class Factory {
+                        /** @return Closure(): Item */
+                        public function maker(): Closure {
+                            return fn (): Item => new Item();
+                        }
+                    }
+
+                    echo ((new Factory)->maker())()->name();',
+            ],
             'usedAssertFunction' => [
                 'code' => '<?php
                     /**
@@ -2646,6 +2774,67 @@ final class UnusedCodeTest extends TestCase
                     }
                     $methodRef = "\A::b";
                     $methodRef();',
+            ],
+            'privateMethodNamedByAReturnedCallableArray' => [
+                'code' => '<?php
+                    final class Command {
+                        public function handler(): callable {
+                            return [$this, "handle"];
+                        }
+
+                        private function handle(): void {}
+                    }
+
+                    $handler = (new Command)->handler();
+                    $handler();',
+            ],
+            'privateMethodNamedByACallableArrayStoredInAProperty' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @var list<callable> */
+                        public array $handlers = [];
+
+                        public function register(): void {
+                            $this->handlers[] = [$this, "handle"];
+                        }
+
+                        private function handle(): void {}
+                    }
+
+                    $command = new Command;
+                    $command->register();
+                    foreach ($command->handlers as $handler) {
+                        $handler();
+                    }',
+            ],
+            'privateMethodNamedByAReturnedCallableString' => [
+                'code' => '<?php
+                    final class Command {
+                        public static function handler(): string {
+                            return "Command::handle";
+                        }
+
+                        private static function handle(): void {}
+                    }
+
+                    $handler = Command::handler();
+                    $handler();',
+            ],
+            'privateMethodNamedByACallableStringForATemplatedCallableParam' => [
+                'code' => '<?php
+                    final class Sorter {
+                        /** @param ArrayObject<int, int> $items */
+                        public function sort(ArrayObject $items): void {
+                            $items->uasort("Sorter::compare");
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    (new Sorter)->sort(new ArrayObject([2, 1]));',
+                'ignored_issues' => ['UnusedReturnValue'],
             ],
             'arrayPushFunctionCall' => [
                 'code' => '<?php
@@ -3836,6 +4025,30 @@ final class UnusedCodeTest extends TestCase
                     }
                     echo (new Foo())->name;',
             ],
+            'returnValueOfAnInheritedMethodIsUsedThroughTheChild' => [
+                'code' => '<?php
+                    class P {
+                        public function foo(): int {
+                            return 1;
+                        }
+                    }
+                    final class C extends P {}
+
+                    echo (new C())->foo();',
+            ],
+            'traitMethodOfAParentClassCalledThroughTheChild' => [
+                'code' => '<?php
+                    trait T {
+                        public function foo(): void {}
+                    }
+                    class P {
+                        use T;
+                    }
+                    class C extends P {}
+                    final class D extends C {}
+
+                    (new D())->foo();',
+            ],
             'methodsNamedByCallablesGivenToAClosureParamAreUsed' => [
                 'code' => '<?php
                     final class Handler
@@ -4503,6 +4716,24 @@ final class UnusedCodeTest extends TestCase
                             }
 
                             return $this->count($id - 1) > 0 ? $id : 0;
+                        }
+                    }
+
+                    (new Counter)->run();',
+                'error_message' => 'UnusedReturnValue',
+            ],
+            'resultOfACallInAClosureIsUnused' => [
+                'code' => '<?php
+                    final class Counter {
+                        public function run(): void {
+                            $count = function (): void {
+                                $this->next();
+                            };
+                            $count();
+                        }
+
+                        private function next(): int {
+                            return 1;
                         }
                     }
 

@@ -407,6 +407,25 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testDontEnsureArrayIntOffsetsExistForALiteralBesideAnIntRange(): void
+    {
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array<int, string> $a
+                 * @param -1|positive-int $i
+                 */
+                function f(array $a, int $i): string {
+                    return $a[$i];
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testEnsureArrayIntOffsetsExistInADestructuringWithAVariableKey(): void
     {
         $this->expectException(CodeException::class);
@@ -3071,6 +3090,83 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'offsetWithAVariableKeyOfAShapeWhoseOtherKeysHoldAnyValueIsAnyValue' => [
+                'code' => '<?php
+                    function getData(): array {
+                        return [];
+                    }
+
+                    /** @return array{status: int, ...<string, string>} */
+                    function getTypedData(): array {
+                        return ["status" => 1];
+                    }
+
+                    function getField(): string {
+                        return "x";
+                    }
+
+                    $field = getField();
+
+                    $data = getData();
+                    if ($data["status"] !== "spam") {
+                        $data["status"] = 1;
+                    }
+                    if (!isset($data[$field])) {
+                        exit;
+                    }
+                    $afterConditionalWrite = $data[$field];
+
+                    $data = getData();
+                    $data["status"] = 1;
+                    $afterWrite = $data[$field];
+
+                    $typedData = getTypedData();
+                    $typedFallback = $typedData[$field];
+
+                    $listedField = rand(0, 1) ? "x" : "status";
+                    $oneOfTheKeysIsListed = $data[$listedField];',
+                'assertions' => [
+                    '$afterConditionalWrite===' => 'mixed',
+                    '$afterWrite===' => 'mixed',
+                    '$typedFallback===' => 'int|string',
+                    '$oneOfTheKeysIsListed===' => '1|mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'offsetWithARangeKeyPartlyOutsideTheKeysOfAShapeWhoseOtherKeysHoldAnyValueIsAnyValue' => [
+                'code' => '<?php
+                    /** @return array{0: int, ...<int<0, 5>, mixed>} */
+                    function getData(): array {
+                        return [1];
+                    }
+
+                    $data = getData();
+                    $i = rand(3, 10);
+                    $value = $data[$i];',
+                'assertions' => [
+                    '$value===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'PossiblyInvalidArrayOffset'],
+            ],
+            'offsetOfALiteralAndARangePartlyOutsideTheKeysOfAShapeIsAValueOfTheShape' => [
+                'code' => '<?php
+                    /** @return array{0: int, 1?: int} */
+                    function getData(): array {
+                        return [1];
+                    }
+
+                    /** @return 0|int<2, 3> */
+                    function getOffset(): int {
+                        return 0;
+                    }
+
+                    $data = getData();
+                    $value = $data[getOffset()];',
+                'assertions' => [
+                    '$value===' => 'int',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
             'offsetAssignedInElseKeepsItsTypeAfterTheIf' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $o */
@@ -5543,6 +5639,17 @@ final class ArrayAccessTest extends TestCase
                         if ($i > 1 && $i < 4) {
                             echo $array[$i];
                         }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'offsetOfALiteralAndARangePartlyInsideTheKeysOfAShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0: int, 1?: int} $a
+                     * @param 0|int<2, 3> $l
+                     */
+                    function f(array $a, int $l): int {
+                        return $a[$l];
                     }',
                 'error_message' => 'PossiblyInvalidArrayOffset',
             ],

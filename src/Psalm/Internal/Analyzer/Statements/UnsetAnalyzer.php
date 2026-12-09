@@ -184,6 +184,7 @@ final class UnsetAnalyzer
                     );
                     $context->possibly_assigned_var_ids[$root_var_id] = true;
 
+                    $context->forgetFunctionCallsDependingOn($root_var_id);
                     $context->releaseKeysBoundToList($root_var_id);
                     $context->removeVarFromConflictingClauses(
                         $root_var_id,

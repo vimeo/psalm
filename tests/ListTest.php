@@ -64,6 +64,18 @@ final class ListTest extends TestCase
                     '$by===' => 'int|null',
                 ],
             ],
+            'nestedSuppressionKeepsTheOuterSuppressionOfADestructuring' => [
+                'code' => '<?php
+                    /** @return array<int> */
+                    function f(): array { return []; }
+
+                    @[$a] = f();
+                    @[$b] = @f();',
+                'assertions' => [
+                    '$a===' => 'int|null',
+                    '$b===' => 'int|null',
+                ],
+            ],
             'destructuredNonNullListKeepsTheTypeOfTheOffsetsArray' => [
                 'code' => '<?php
                     /** @var list{int} $s */

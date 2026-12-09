@@ -85,10 +85,10 @@ final class BuiltinCallArguments
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Name $function_name,
     ): ?string {
-        $functions = $statements_analyzer->getCodebase()->functions;
         $function_id = strtolower($function_name->toString());
 
         if (!$function_name instanceof PhpParser\Node\Name\FullyQualified) {
+            $functions = $statements_analyzer->getCodebase()->functions;
             $qualified_id = strtolower(
                 $functions->getFullyQualifiedFunctionNameFromString($function_name->toString(), $statements_analyzer),
             );

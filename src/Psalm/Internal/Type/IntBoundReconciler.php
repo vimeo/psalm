@@ -249,7 +249,8 @@ final class IntBoundReconciler extends Reconciler
         ?CodeLocation $code_location,
         array $suppressed_issues,
     ): Union {
-        if (!$inside_loop && $redundant && $var_id !== null && $code_location) {
+        // a non-negatable assertion is only implied by the condition, so it being redundant says nothing
+        if (!$inside_loop && $redundant && $assertion->is_negatable && $var_id !== null && $code_location) {
             self::triggerIssueForImpossible(
                 $existing_var_type,
                 $old_var_type_string,

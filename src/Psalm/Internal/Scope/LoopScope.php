@@ -19,8 +19,9 @@ use function str_contains;
 final class LoopScope
 {
     /**
-     * Set on the loop that the calls of a closure capturing variables by reference are analysed as: a call that
-     * returns or throws ends an iteration, and the next call starts from there
+     * Set on the loop that the calls of a closure capturing variables by reference are analysed as, to the ids of
+     * those variables (array<string, true>): a call that returns or throws ends an iteration, and the next call
+     * starts from there
      */
     public const CLOSURE_CALLS_ATTRIBUTE = 'psalmClosureCalls';
 
@@ -30,6 +31,13 @@ final class LoopScope
      * Whether the iterations are the calls of a closure (see CLOSURE_CALLS_ATTRIBUTE)
      */
     public bool $iterations_are_closure_calls = false;
+
+    /**
+     * The variables the closure whose calls are the iterations captures by reference
+     *
+     * @var array<string, true>
+     */
+    public array $closure_by_ref_var_ids = [];
 
     /**
      * Where the code that runs before every run of the statements of the loop starts
@@ -280,14 +288,5 @@ final class LoopScope
      */
     public function __construct(public Context $loop_context, public Context $loop_parent_context)
     {
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function __destruct()
-    {
-        unset($this->loop_context);
-        unset($this->loop_parent_context);
     }
 }
