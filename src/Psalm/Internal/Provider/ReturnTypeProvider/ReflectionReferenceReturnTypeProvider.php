@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
-use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\StaticPropertyFetch;
 use PhpParser\Node\Expr\Variable;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
@@ -57,8 +57,8 @@ final class ReflectionReferenceReturnTypeProvider implements MethodReturnTypePro
         }
 
         $call_args = $event->getCallArgs();
-        $array_arg = self::getArg($call_args, 0, 'array');
-        $key_arg = self::getArg($call_args, 1, 'key');
+        $array_arg = ArgumentsAnalyzer::getArgByPositionOrName($call_args, 0, 'array');
+        $key_arg = ArgumentsAnalyzer::getArgByPositionOrName($call_args, 1, 'key');
         if ($array_arg === null || $key_arg === null || !$array_arg->value instanceof Array_) {
             return null;
         }
@@ -132,25 +132,6 @@ final class ReflectionReferenceReturnTypeProvider implements MethodReturnTypePro
         }
 
         return true;
-    }
-
-    /**
-     * @param list<Arg> $call_args
-     * @psalm-capabilities read-props
-     */
-    private static function getArg(array $call_args, int $position, string $name): ?Arg
-    {
-        foreach ($call_args as $i => $arg) {
-            if ($arg->unpack) {
-                return null;
-            }
-
-            if ($arg->name === null ? $i === $position : $arg->name->name === $name) {
-                return $arg;
-            }
-        }
-
-        return null;
     }
 
     /**
