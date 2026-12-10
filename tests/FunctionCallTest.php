@@ -24,6 +24,51 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'filterVarRegexpAppliesTheArrayFlags' => [
+                'code' => '<?php
+                    /** @return array<string> */
+                    function getArray(): array { return ["ab", "b"]; }
+                    /** @return array{x: string, y: int} */
+                    function getShape(): array { return ["x" => "ab", "y" => 1]; }
+                    function getString(): string { return "ab"; }
+
+                    $required_array = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_array_from_shape = filter_var(
+                        getShape(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_array_from_string = filter_var(
+                        getString(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $forced_array = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_FORCE_ARRAY],
+                    );
+                    $forced_array_from_string = filter_var(
+                        getString(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_FORCE_ARRAY],
+                    );
+                    $without_flags = filter_var(getArray(), FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => "/^a/"]]);',
+                'assertions' => [
+                    '$required_array===' => 'array<array-key, false|string>|false',
+                    '$required_array_from_shape===' => 'array{x: false|string, y: false|string}|false',
+                    '$required_array_from_string===' => 'false',
+                    '$forced_array===' => 'array<array-key, false|string>',
+                    '$forced_array_from_string===' => 'list{false|string}',
+                    '$without_flags===' => 'false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayIsListOfAnArrayKeyedByATemplateIsAListOfItsValues' => [
                 'code' => '<?php
                     /**

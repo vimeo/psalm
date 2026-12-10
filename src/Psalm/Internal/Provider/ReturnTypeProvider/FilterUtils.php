@@ -540,23 +540,6 @@ final class FilterUtils
             );
         }
 
-        if ($filter_int_used === FILTER_VALIDATE_REGEXP
-            && (
-                self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY)
-                || self::hasFlag($flags_int_used, FILTER_FORCE_ARRAY)
-                || self::hasFlag($flags_int_used, FILTER_REQUIRE_SCALAR))
-        ) {
-            IssueBuffer::maybeAdd(
-                new RedundantFlag(
-                    'FILTER_VALIDATE_REGEXP will ignore ' .
-                    'FILTER_REQUIRE_ARRAY/FILTER_FORCE_ARRAY/FILTER_REQUIRE_SCALAR ' .
-                    'as it only works on scalar types',
-                    $code_location,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
         if (self::hasFlag($flags_int_used, FILTER_FLAG_STRIP_LOW)
             && self::hasFlag($flags_int_used, FILTER_FLAG_ENCODE_LOW)) {
             IssueBuffer::maybeAdd(
@@ -805,9 +788,7 @@ final class FilterUtils
 
         $from_array = [];
         // will only handle arrays correctly if either flag is set, otherwise always error
-        // regexp doesn't work on arrays
         if ((self::hasFlag($flags_int_used, FILTER_FORCE_ARRAY) || self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY))
-            && $filter_int_used !== FILTER_VALIDATE_REGEXP
             && !self::hasFlag($flags_int_used, FILTER_REQUIRE_SCALAR)
         ) {
             foreach ($input_type->getAtomicTypes() as $key => $atomic_type) {
