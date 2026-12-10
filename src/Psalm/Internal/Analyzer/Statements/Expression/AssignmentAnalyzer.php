@@ -138,7 +138,6 @@ use function end;
 use function implode;
 use function is_int;
 use function is_string;
-use function preg_match;
 use function reset;
 use function spl_object_id;
 use function str_contains;
@@ -631,10 +630,16 @@ final class AssignmentAnalyzer
         }
 
         // the stamps tell whether the value writes what a nullsafe call in it is a receiver of
-        $remove_vars_before_value = $assign_value !== null
-            && self::getReceiversOfTruthyNullsafe($assign_value, null) !== []
-            ? $context->parent_remove_vars
-            : null;
+        $remove_vars_before_value = null;
+
+        if ($assign_value !== null && $assign_var instanceof PhpParser\Node\Expr\Variable) {
+            $receivers = [];
+            self::collectReceiversOfTruthyNullsafe($assign_value, null, $receivers);
+
+            if ($receivers !== []) {
+                $remove_vars_before_value = $context->parent_remove_vars;
+            }
+        }
 
         if ($assign_value) {
             if ($var_id && $assign_value instanceof PhpParser\Node\Expr\Closure) {
@@ -4161,46 +4166,86 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The receivers of the nullsafe calls and property fetches whose truthy value the truthy $expr entails: $expr
-     * is one itself, is one compared `=== true`, or is a `&&` chain with such a conjunct. Where the types of the
-     * operands are known ($node_data), the other operand of `===` must be of type true: a name `true` may be a
-     * constant that is not the literal. Before they are, any operand may be.
+     * Collects the receivers of the nullsafe calls and property fetches whose truthy value the truthy $expr entails:
+     * $expr is one itself, is one compared `=== true`, or is a `&&` chain with such a conjunct. A truthy chain ran
+     * every `?->` in it, so the receivers of the earlier ones are collected too (`$a` and `$a?->b` in
+     * `$a?->b?->c()`). Where the types of the operands are known ($node_data), the other operand of `===` must be of
+     * type true: a name `true` may be a constant that is not the literal. Before they are, any operand may be.
      *
-     * @return list<PhpParser\Node\Expr>
-     * @psalm-capabilities read-props
+     * @param list<PhpParser\Node\Expr> $receivers
+     * @param-out list<PhpParser\Node\Expr> $receivers
+     * @psalm-capabilities write-refs|read-props
      */
-    private static function getReceiversOfTruthyNullsafe(
+    private static function collectReceiversOfTruthyNullsafe(
         PhpParser\Node\Expr $expr,
         ?NodeDataProvider $node_data,
-    ): array {
+        array &$receivers,
+    ): void {
         if ($expr instanceof PhpParser\Node\Expr\NullsafeMethodCall
             || $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
         ) {
-            return [$expr->var];
+            $link = $expr;
+
+            while ($link instanceof PhpParser\Node\Expr\PropertyFetch
+                || $link instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $link instanceof PhpParser\Node\Expr\MethodCall
+                || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                if ($link instanceof PhpParser\Node\Expr\NullsafeMethodCall
+                    || $link instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                ) {
+                    $receivers[] = $link->var;
+                }
+
+                $link = $link->var;
+            }
+
+            return;
         }
 
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
         ) {
-            return [
-                ...self::getReceiversOfTruthyNullsafe($expr->left, $node_data),
-                ...self::getReceiversOfTruthyNullsafe($expr->right, $node_data),
-            ];
+            self::collectReceiversOfTruthyNullsafe($expr->left, $node_data, $receivers);
+            self::collectReceiversOfTruthyNullsafe($expr->right, $node_data, $receivers);
+
+            return;
         }
 
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+            $receiver_count = count($receivers);
+
             foreach ([[$expr->left, $expr->right], [$expr->right, $expr->left]] as [$call, $true]) {
                 if ($node_data === null || $node_data->getType($true)?->isTrue()) {
-                    $receivers = self::getReceiversOfTruthyNullsafe($call, $node_data);
+                    self::collectReceiversOfTruthyNullsafe($call, $node_data, $receivers);
 
-                    if ($receivers !== []) {
-                        return $receivers;
+                    if (count($receivers) !== $receiver_count) {
+                        return;
                     }
                 }
             }
         }
+    }
 
-        return [];
+    /**
+     * Whether $expr is a variable or a property path, whose writes Psalm sees, unlike writes to an array item or to
+     * what a call depends on
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isVariableOrPropertyPath(PhpParser\Node\Expr $expr): bool
+    {
+        while ($expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+        ) {
+            if (!$expr->name instanceof PhpParser\Node\Identifier) {
+                return false;
+            }
+
+            $expr = $expr->var;
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name);
     }
 
     /**
@@ -4218,15 +4263,30 @@ final class AssignmentAnalyzer
         PhpParser\Node\Expr $assign_value,
         array $remove_vars_before_condition,
     ): void {
+        $receivers = [];
+        self::collectReceiversOfTruthyNullsafe($assign_value, $statements_analyzer->node_data, $receivers);
+
         $receiver_ids = [];
 
-        foreach (self::getReceiversOfTruthyNullsafe($assign_value, $statements_analyzer->node_data) as $receiver) {
-            $receiver_id = ExpressionIdentifier::getExtendedVarId($receiver, $context->self, $statements_analyzer);
+        foreach ($receivers as $receiver) {
+            if (!self::isVariableOrPropertyPath($receiver)) {
+                continue;
+            }
 
-            // only a variable or a property path: a write to an array item or to what a call depends on is not seen
-            if ($receiver_id !== null
-                && preg_match('/^\$\w+(->\w+)*$/', $receiver_id) === 1
-                && ($context->vars_in_scope[$receiver_id] ?? null)?->isNullable()
+            $receiver_id = ExpressionIdentifier::getExtendedVarId(
+                FormulaGenerator::withoutNullsafeFetches($receiver),
+                $context->self,
+                $statements_analyzer,
+            );
+
+            if ($receiver_id === null) {
+                continue;
+            }
+
+            // a property path the chain fetched with `?->` is not in scope, like the inline condition's
+            if (isset($context->vars_in_scope[$receiver_id])
+                ? $context->vars_in_scope[$receiver_id]->isNullable()
+                : !$receiver instanceof PhpParser\Node\Expr\Variable
             ) {
                 $receiver_ids[$receiver_id] = true;
             }

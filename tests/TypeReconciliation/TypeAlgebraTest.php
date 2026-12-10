@@ -3212,6 +3212,44 @@ final class TypeAlgebraTest extends TestCase
                             $box->use();
                         }
                     }
+                    function nonAsciiName(?Box $boîte): void {
+                        $ok = $boîte?->check();
+                        if ($ok) {
+                            $boîte->use();
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeChainResultStoredInAVariableNarrowsEveryReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Leaf
+                    {
+                        public bool $ready = true;
+                        public function check(): bool { return (bool) rand(0, 1); }
+                    }
+                    final class Branch
+                    {
+                        public ?Leaf $leaf = null;
+                        public function leaf(): ?Leaf { return $this->leaf; }
+                        public function use(): void {}
+                    }
+                    function needLeaf(Leaf $leaf): void {}
+                    function propertyChain(?Branch $branch): void {
+                        $ok = $branch?->leaf?->ready;
+                        if ($ok) {
+                            $branch->use();
+                            needLeaf($branch->leaf);
+                        }
+                    }
+                    function callInTheChain(?Branch $branch): void {
+                        $ok = $branch?->leaf()?->check() === true;
+                        if ($ok) {
+                            $branch->use();
+                        }
+                    }
                     PHP,
                 'assertions' => [],
                 'php_version' => '8.1',
@@ -8418,6 +8456,80 @@ final class TypeAlgebraTest extends TestCase
                         $ok = $holder->box?->check() === true && $holder->reset();
                         if ($ok) {
                             needBox($holder->box);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeCallResultStoredInAVariableSaysNothingOfAReceiverReassignedAfterwards' => [
+                'code' => '<?php
+                    final class Box
+                    {
+                        public function check(): bool { return true; }
+                        public function use(): void {}
+                    }
+
+                    function foo(?Box $box): void {
+                        $ok = $box?->check();
+                        $box = rand(0, 1) ? new Box() : null;
+                        if ($ok) {
+                            $box->use();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeCallResultStoredInAVariableSaysNothingOfAPropertyAMethodClearsAfterwards' => [
+                'code' => '<?php
+                    interface Box
+                    {
+                        public function check(): bool;
+                    }
+
+                    final class Holder
+                    {
+                        public ?Box $box = null;
+
+                        public function reset(): void
+                        {
+                            $this->box = null;
+                        }
+                    }
+
+                    function needBox(Box $box): void {}
+
+                    function foo(Holder $holder): void {
+                        $ok = $holder->box?->check();
+                        $holder->reset();
+                        if ($ok) {
+                            needBox($holder->box);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeChainResultStoredInAVariableSaysNothingOfAPropertyOfAReassignedReceiver' => [
+                'code' => '<?php
+                    final class Leaf
+                    {
+                        public bool $ready = true;
+                    }
+
+                    final class Branch
+                    {
+                        public ?Leaf $leaf = null;
+                    }
+
+                    function needLeaf(Leaf $leaf): void {}
+
+                    function foo(?Branch $branch): void {
+                        $ok = $branch?->leaf?->ready;
+                        $branch = new Branch();
+                        if ($ok) {
+                            needLeaf($branch->leaf);
                         }
                     }',
                 'error_message' => 'PossiblyNullArgument',
