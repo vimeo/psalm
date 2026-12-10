@@ -10,15 +10,27 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TCallableString;
+use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TDependentGetDebugType;
+use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Union;
 
 use function array_keys;
 use function count;
 use function in_array;
+use function is_int;
 use function is_string;
 
 /**
@@ -118,11 +130,11 @@ final class KeyedArrayComparator
                                     : null,
                             );
                         } elseif ($named_shape && $atomic_comparison_result->mismatch_reasons !== null) {
-                            // an unsealed array has the key only if its fallback key type allows it
                             $atomic_comparison_result->addMismatchReason(
-                                UnionTypeComparator::isContainedBy(
+                                self::canFallbackHaveKey(
                                     $codebase,
-                                    is_string($key) ? Type::getString($key) : Type::getInt(false, $key),
+                                    $named_shape,
+                                    $key,
                                     $input_type_part->fallback_params[0],
                                 ) ? MismatchKind::PossiblyUndefined : MismatchKind::Missing,
                                 MismatchPart::Offset,
@@ -415,6 +427,43 @@ final class KeyedArrayComparator
         }
 
         return $all_contained;
+    }
+
+    /**
+     * Whether an unsealed array may have a key it does not declare, given its fallback key type. Only a key type of
+     * ints and strings constrained by their values (not a class, a template, key-of<T>…) can rule the key out.
+     */
+    private static function canFallbackHaveKey(
+        Codebase $codebase,
+        TKeyedArray $named_shape,
+        int|string $key,
+        Union $fallback_key_type,
+    ): bool {
+        foreach ($fallback_key_type->getAtomicTypes() as $fallback_key_part) {
+            if (!($fallback_key_part instanceof TArrayKey
+                || ($fallback_key_part instanceof TInt && !$fallback_key_part instanceof TIntMaskOf)
+                || ($fallback_key_part instanceof TString
+                    && !$fallback_key_part instanceof TClassString
+                    && !$fallback_key_part instanceof TLiteralClassString
+                    && !$fallback_key_part instanceof TCallableString
+                    && !$fallback_key_part instanceof TTraitString
+                    && !$fallback_key_part instanceof TDependentGetClass
+                    && !$fallback_key_part instanceof TDependentGetType
+                    && !$fallback_key_part instanceof TDependentGetDebugType))
+            ) {
+                return true;
+            }
+        }
+
+        return UnionTypeComparator::isContainedBy(
+            $codebase,
+            match (true) {
+                is_int($key) => Type::getInt(false, $key),
+                isset($named_shape->class_strings[$key]) => new Union([new TLiteralClassString($key)]),
+                default => Type::getString($key),
+            },
+            $fallback_key_type,
+        );
     }
 
     /**

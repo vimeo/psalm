@@ -2170,6 +2170,29 @@ final class ArgTest extends TestCase
                     function f(array $v): void { takes($v); }',
                 'error_message' => 'provided' . "\n" . '  key \'a\' is missing',
             ],
+            'shapeMismatchNamesAKeyATemplateFallbackKeyMayAllowAsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{a: int} $x */
+                    function takes(array $x): void { echo count($x); }
+
+                    /**
+                     * @template TKey of array-key
+                     * @param array{x: int, ...<TKey, int>} $v
+                     */
+                    function f(array $v): void { takes($v); }',
+                'error_message' => 'provided' . "\n" . '  key \'a\' is possibly undefined' . "\n" . '  extra key \'x',
+            ],
+            'shapeMismatchNamesAClassStringKeyAClassStringFallbackMayHaveAsPossiblyUndefined' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param array{Foo::class: int} $x */
+                    function takes(array $x): void { echo count($x); }
+
+                    /** @param array{x: int, ...<class-string, int>} $v */
+                    function f(array $v): void { takes($v); }',
+                'error_message' => 'provided' . "\n" . '  key Foo::class is possibly undefined' . "\n" . '  extra key \'x',
+            ],
             'shapeMismatchNamesTheCallableEntryNotTheShapeItReturns' => [
                 'code' => '<?php
                     /** @param array{cb: callable(): array{a: int}} $x */
