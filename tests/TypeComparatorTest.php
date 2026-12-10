@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -399,6 +400,85 @@ final class TypeComparatorTest extends TestCase
         }
 
         $this->assertEquals($outcomes[0], $outcomes[1]);
+    }
+
+    /**
+     * As testExplainingAMismatchDoesNotChangeTheComparison(), for generic objects of classes whose templates the
+     * reasons name
+     */
+    #[DataProvider('getGenericComparisonsToExplain')]
+    public function testExplainingAGenericMismatchDoesNotChangeTheComparison(
+        string $container_type_string,
+        string $input_type_string,
+    ): void {
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template-covariant T */
+                class Box {}
+
+                /** @extends Box<string> */
+                final class StringBox extends Box {}
+
+                /** @template T */
+                final class Cell {}
+
+                /**
+                 * @template A
+                 * @template B
+                 */
+                class Pair {}
+
+                /**
+                 * @template X
+                 * @template Y
+                 * @extends Pair<Y, X>
+                 */
+                final class Flipped extends Pair {}',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $outcomes = [];
+        $lines = '';
+
+        foreach ([null, []] as $mismatch_reasons) {
+            $result = new TypeComparisonResult();
+            $result->mismatch_reasons = $mismatch_reasons;
+
+            $contained = UnionTypeComparator::isContainedBy(
+                $this->project_analyzer->getCodebase(),
+                Type::parseString($input_type_string),
+                Type::parseString($container_type_string),
+                false,
+                false,
+                $result,
+            );
+
+            $lines = MismatchReasonPrinter::print($result->mismatch_reasons);
+            $result->mismatch_reasons = null;
+            $outcomes[] = [$contained, $result];
+        }
+
+        $this->assertEquals($outcomes[0], $outcomes[1]);
+        // the comparison that explains the mismatch names the templates
+        $this->assertStringContainsString('@template', $lines);
+    }
+
+    /**
+     * @return iterable<string, list{string, string}>
+     * @psalm-pure
+     */
+    public static function getGenericComparisonsToExplain(): iterable
+    {
+        yield 'covariant param' => ['Box<int>', 'Box<string>'];
+        yield 'param of a parent class' => ['Box<int>', 'StringBox'];
+        yield 'invariant param' => ['Cell<int>', 'Cell<positive-int>'];
+        yield 'params mapped in another order' => ['Pair<int, string>', 'Flipped<int, string>'];
+        yield 'shape in a param' => ['Box<array{a: int}>', 'Box<array{a: string, b: int}>'];
+        yield 'param in a shape' => ['array{box: Box<int>}', 'array{box: Box<string>}'];
     }
 
     /**

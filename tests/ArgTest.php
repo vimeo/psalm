@@ -67,6 +67,31 @@ final class ArgTest extends TestCase
 
                 interface HasId {}
 
+                /** @template-covariant T */
+                class Shelf {}
+
+                /** @extends Shelf<int> */
+                final class IntShelf extends Shelf {}
+
+                interface Handler {
+                    public function __invoke(int $i): void;
+                }
+
+                /** @param Shelf<int> $x */
+                function takesShelf(Shelf $x): void {}
+
+                /** @param callable(int): void $x */
+                function takesCallable(callable $x): void {}
+
+                /** @param callable(int): void|Handler $x */
+                function takesCallableOrHandler(callable|Handler $x): void {}
+
+                /** @param iterable<string, int>|list<string> $x */
+                function takesIterableOrList(iterable $x): void {}
+
+                /** @param array{a: int}|class-string<Box<int>> $x */
+                function takesShapeOrClass(array|string $x): void {}
+
                 /** @param Box<int>|Other<int> $x */
                 function takesBoxOrOther(object $x): void {}
 
@@ -187,6 +212,11 @@ final class ArgTest extends TestCase
                  * @param Box<string>&HasId $box_with_id
                  * @param callable(string): void $cb
                  * @param callable(int, int): void $two
+                 * @param callable(int, int, int): void $three
+                 * @param Shelf<string>|IntShelf $shelves
+                 * @param Closure(int): string|Closure(string): void $closures
+                 * @param iterable<int, string> $strings_by_int
+                 * @param class-string<Box<string>> $box_class
                  * @param array<string, string> $strings
                  * @param non-empty-array<string, string> $non_empty
                  * @param Pair<string, *> $pair
@@ -203,6 +233,11 @@ final class ArgTest extends TestCase
                     Box $box_with_id,
                     callable $cb,
                     callable $two,
+                    callable $three,
+                    Shelf $shelves,
+                    Closure $closures,
+                    iterable $strings_by_int,
+                    string $box_class,
                     array $strings,
                     array $non_empty,
                     Pair $pair,
@@ -222,6 +257,14 @@ final class ArgTest extends TestCase
                     takesCallableOrString($cb);
                     takesClosure($cb);
                     takesOptional($two);
+                    takesOptional($three);
+                    takesShelf($shelves);
+                    takesCallable($closures);
+                    if (is_object($cb)) {
+                        takesCallableOrHandler($cb);
+                    }
+                    takesIterableOrList($strings_by_int);
+                    takesShapeOrClass($box_class);
                     takesNonEmpty($strings);
                     takesAB($non_empty);
                     takesPair($pair);
@@ -248,7 +291,7 @@ final class ArgTest extends TestCase
 
         $messages = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
 
-        self::assertCount(30, $messages);
+        self::assertCount(36, $messages);
 
         foreach ($messages as $message) {
             self::assertStringNotContainsString("\n", $message);
@@ -514,6 +557,48 @@ final class ArgTest extends TestCase
                 /** @param callable(int, int, int, int, int, int): void $c */
                 function takesSix(callable $c): void {}
 
+                /** @template-covariant T */
+                class Base {}
+
+                /** @extends Base<string> */
+                final class StringBase extends Base {}
+
+                /**
+                 * @template A
+                 * @template B
+                 */
+                class Pair {}
+
+                /**
+                 * @template X
+                 * @template Y
+                 * @extends Pair<Y, X>
+                 */
+                final class Flipped extends Pair {}
+
+                /** @param Base<int> $b */
+                function base(Base $b): void {}
+
+                /** @param Pair<int, string> $p */
+                function pair(Pair $p): void {}
+
+                /** @param Generator<int, int, mixed, void> $g */
+                function generator(Generator $g): void {}
+
+                /** @param callable(int, int=): void $c */
+                function takesOneOrTwo(callable $c): void {}
+
+                /** @param array{cb: callable(int, int=): void} $x */
+                function shapeOfOneOrTwo(array $x): void {}
+
+                /** @param callable(array{id: int}): void $c */
+                function takesRow(callable $c): void {}
+
+                /**
+                 * @param callable(array{id: int}, array{id: int}, array{id: int}, array{id: int}, array{id: int}, array{id: int}): void $c
+                 */
+                function takesSixRows(callable $c): void {}
+
                 /**
                  * @param Box<string> $b
                  * @param Cell<positive-int> $c
@@ -528,6 +613,9 @@ final class ArgTest extends TestCase
                  * @param Closure(array{a: string}): void $ts
                  * @param Closure(): array{a: string} $rs
                  * @param callable(int, int): void $two
+                 * @param Flipped<int, string> $flipped
+                 * @param callable(int, int, int): void $three
+                 * @param Generator<int, int, mixed, int> $returning
                  */
                 function f(
                     Box $b,
@@ -543,6 +631,10 @@ final class ArgTest extends TestCase
                     Closure $ts,
                     Closure $rs,
                     callable $two,
+                    StringBase $string_base,
+                    Flipped $flipped,
+                    callable $three,
+                    Generator $returning,
                 ): void {
                     box($b);
                     cell($c);
@@ -562,6 +654,20 @@ final class ArgTest extends TestCase
                     takesInt($two);
                     shapeOfCallable(["cb" => fn (int $a): string => "s"]);
                     takesSix(function (string $a, string $b, string $c, string $d, string $e, string $f): void {});
+                    base($string_base);
+                    pair($flipped);
+                    generator($returning);
+                    takesInt(function (int $a, int $b, int $c): void {});
+                    takesOneOrTwo(function (int $a, int $b, int $c): void {});
+                    shapeOfOneOrTwo(["cb" => $three]);
+                    takesRow(
+                        /** @param array{id: string} ...$rows */
+                        function (array ...$rows): void {},
+                    );
+                    takesSixRows(
+                        /** @param array{id: string} ...$rows */
+                        function (array ...$rows): void {},
+                    );
                 }',
         );
 
@@ -586,10 +692,11 @@ final class ArgTest extends TestCase
                     . "\n  values expect int, string provided",
                 'Argument 1 of rows expects list<array{id: int}>, but list<array{id: string}> provided'
                     . "\n  offset [*]['id'] expects int, string provided",
-                // the values of a list share the line of a key that fails the same way
+                // the values of a list have a line of their own
                 'Argument 1 of tagged expects array{a: string, tags: list<string>},'
                     . ' but array{a: int, tags: list<int>} provided'
-                    . "\n  offsets 'a', ['tags'][*] expect string, int provided",
+                    . "\n  offset 'a' expects string, int provided"
+                    . "\n  offset ['tags'][*] expects string, int provided",
                 'Argument 1 of iter expects iterable<string, int>, but array<int, string> provided'
                     . "\n  keys expect string, int provided"
                     . "\n  values expect int, string provided",
@@ -628,6 +735,36 @@ final class ArgTest extends TestCase
                     . "\n  parameter \$d of the callable takes string, int is passed"
                     . "\n  parameter \$e of the callable takes string, int is passed"
                     . "\n  …and 1 more",
+                // the template of the class expected, whichever params of its own the class given maps to it
+                'Argument 1 of base expects Base<int>, but StringBase provided'
+                    . "\n  @template T expects int, string provided",
+                'Argument 1 of pair expects Pair<int, string>, but Flipped<int, string> provided'
+                    . "\n  @template A expects int, string provided"
+                    . "\n  @template B expects string, int provided",
+                // the return type of the generator as written, not the null it also accepts for void
+                'Argument 1 of generator expects Generator<int, int, mixed, void>,'
+                    . ' but Generator<int, int, mixed, int> provided'
+                    . "\n  @template TReturn expects void, int provided",
+                'Argument 1 of takesInt expects callable[impure](int):void,'
+                    . ' but Closure[pure](int, int, int):void provided'
+                    . "\n  parameter \$b of the callable is required, but only 1 argument is passed"
+                    . "\n  parameter \$c of the callable is required, but only 1 argument is passed",
+                'Argument 1 of takesOneOrTwo expects callable[impure](int, int=):void,'
+                    . ' but Closure[pure](int, int, int):void provided'
+                    . "\n  parameter \$c of the callable is required, but at most 2 arguments are passed",
+                // param 2 is required where the expected callable may leave it out: the arity is not named
+                'Argument 1 of shapeOfOneOrTwo expects array{cb: callable[impure](int, int=):void},'
+                    . ' but array{cb: callable[impure](int, int, int):void} provided'
+                    . "\n  offset 'cb' expects callable[impure](int, int=):void, callable[impure](int, int, int):void"
+                    . ' provided',
+                // a variadic param is named once for the arguments passed to it
+                'Argument 1 of takesRow expects callable[impure](array{id: int}):void,'
+                    . ' but Closure[pure](array{id: string}...):void provided'
+                    . "\n  offset ['id'] of parameter \$rows of the callable takes string, int is passed",
+                'Argument 1 of takesSixRows expects callable[impure](array{id: int}, array{id: int}, array{id: int},'
+                    . ' array{id: int}, array{id: int}, array{id: int}):void,'
+                    . ' but Closure[pure](array{id: string}...):void provided'
+                    . "\n  offset ['id'] of parameter \$rows of the callable takes string, int is passed",
             ],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
         );
