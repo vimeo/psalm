@@ -29,6 +29,79 @@ final class ReferenceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'referenceToAPossiblyMissingOffsetCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{x?: int} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int|null}',
+                ],
+            ],
+            'referenceToAPossiblyMissingIntOffsetCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{0?: int} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr[0];',
+                'assertions' => [
+                    '$arr===' => 'array{0: int|null}',
+                ],
+            ],
+            'referenceToAnOffsetOfAnEmptyArrayCreatesItInTheShape' => [
+                'code' => '<?php
+                    $arr = [];
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: null}',
+                ],
+            ],
+            'referenceToAnOffsetMissingInOneShapeOfAUnionCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{x?: int}|array{y: string} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int|null, y?: string}',
+                ],
+            ],
+            'referenceToADefinedOffsetKeepsTheShape' => [
+                'code' => '<?php
+                    /** @return array{x: int} */
+                    function getArr(): array {
+                        return ["x" => 1];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int}',
+                ],
+            ],
+            'referenceToAnOffsetOfAGenericArrayKeepsItsType' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array<string, int>',
+                ],
+            ],
             'arrayCreatedByAnItemPassedByReferenceInAnIfIsReadInACoalesce' => [
                 'code' => '<?php
                     function f(string $s): string {
