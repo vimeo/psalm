@@ -51,13 +51,7 @@ final class StringRefinement
     public static function get(TString $type): ?int
     {
         if ($type instanceof TLiteralString) {
-            $value = $type->value;
-
-            return self::LITERAL
-                | ($value !== '' ? self::NON_EMPTY : 0)
-                | ($value !== '' && $value !== '0' ? self::NON_FALSY : 0)
-                | (strtolower($value) === $value ? self::LOWERCASE : 0)
-                | (is_numeric($value) ? self::NUMERIC : 0);
+            return self::getOfValue($type->value);
         }
 
         return match ($type::class) {
@@ -76,6 +70,20 @@ final class StringRefinement
             TNonEmptyNonspecificLiteralString::class => self::NON_EMPTY | self::LITERAL,
             default => null,
         };
+    }
+
+    /**
+     * The refinements of a literal string
+     *
+     * @psalm-pure
+     */
+    public static function getOfValue(string $value): int
+    {
+        return self::LITERAL
+            | ($value !== '' ? self::NON_EMPTY : 0)
+            | ($value !== '' && $value !== '0' ? self::NON_FALSY : 0)
+            | (strtolower($value) === $value ? self::LOWERCASE : 0)
+            | (is_numeric($value) ? self::NUMERIC : 0);
     }
 
     /**

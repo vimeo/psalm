@@ -9,6 +9,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -16,7 +17,11 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
@@ -26,6 +31,7 @@ use Psalm\Type\Union;
 use function array_merge;
 use function array_values;
 use function count;
+use function is_int;
 use function is_string;
 use function max;
 
@@ -237,6 +243,25 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             $max_keyed_array_size,
                             count($unpacked_type_part->properties),
                         );
+
+                        // the unknown keys of the shape may be any key merged before it that the shape does not
+                        // list; array_merge() appends int keys, so only array_replace() replaces them
+                        if ($unpacked_type_part->fallback_params !== null) {
+                            [$fallback_key_type, $fallback_value_type] = $unpacked_type_part->fallback_params;
+
+                            foreach ($generic_properties as $key => $known_type) {
+                                if (($is_replace || is_string($key))
+                                    && !isset($unpacked_type_part->properties[$key])
+                                    && self::canHoldKey($fallback_key_type, $key)
+                                ) {
+                                    $generic_properties[$key] = Type::combineUnionTypes(
+                                        $known_type,
+                                        $fallback_value_type,
+                                        $codebase,
+                                    );
+                                }
+                            }
+                        }
 
                         $added_inner_values = false;
                         foreach ($unpacked_type_part->properties as $key => $type) {
@@ -465,6 +490,44 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         }
 
         return Type::getArray();
+    }
+
+    /**
+     * Whether a key type can hold the key. Psalm types a key that PHP casts to an int, like `'5'`, as an int, so int
+     * types hold only int keys and string types only string keys. Literal, int range and refined string types can also
+     * rule a key out; any other type, a template or a class-string among them, may hold it.
+     *
+     * @param array-key $key
+     * @psalm-pure
+     */
+    private static function canHoldKey(Union $key_type, int|string $key): bool
+    {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TInt) {
+                $holds_key = is_int($key)
+                    && (!$atomic_type instanceof TLiteralInt || $atomic_type->value === $key)
+                    && (!$atomic_type instanceof TIntRange || $atomic_type->contains($key));
+            } elseif (!$atomic_type instanceof TString) {
+                $holds_key = true;
+            } elseif (is_int($key)) {
+                $holds_key = false;
+            } elseif ($atomic_type instanceof TLiteralClassString) {
+                $holds_key = true;
+            } elseif ($atomic_type instanceof TLiteralString) {
+                $holds_key = $atomic_type->value === $key;
+            } else {
+                $refinements = StringRefinement::get($atomic_type);
+                $holds_key = $refinements === null
+                    || $refinements === 0
+                    || ($refinements & ~StringRefinement::getOfValue($key)) === 0;
+            }
+
+            if ($holds_key) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

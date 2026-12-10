@@ -5329,6 +5329,86 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_replace($a, $b);
                     }',
             ],
+            'arrayMergeOfAnUnsealedShapeMayReplaceTheKnownKeys' => [
+                'code' => '<?php
+                    class a {}
+                    /** @var array{b?: int, ...<string, string>} */
+                    $strings = $GLOBALS["strings"];
+                    /** @var array{b: int, ...<int, string>} */
+                    $ints = $GLOBALS["ints"];
+                    /** @var array{b: int, ...<array-key, string>} */
+                    $keys = $GLOBALS["keys"];
+                    /** @var array{tag: bool, ...<"id"|"x", string>} */
+                    $literal = $GLOBALS["literal"];
+                    /** @var array<string, string> */
+                    $options = $GLOBALS["options"];
+                    $options["debug"] = "1";
+                    /** @var list<int> */
+                    $list = $GLOBALS["list"];
+                    /** @var array{id?: int} */
+                    $optional = $GLOBALS["optional"];
+                    /** @var array{tag: bool, ...<a::class, string>} */
+                    $classes = $GLOBALS["classes"];
+                    /** @var array{tag: bool, ...<numeric-string, string>} */
+                    $numeric = $GLOBALS["numeric"];
+                    $merged = array_merge(["a" => 1, "b" => 2], $strings);
+                    $replaced = array_replace(["a" => 1, 5 => 2], $strings);
+                    $merged_ints = array_merge(["a" => 1, 5 => 2], $ints);
+                    $replaced_ints = array_replace(["a" => 1, 5 => 2], $ints);
+                    $replaced_keys = array_replace(["a" => 1, 5 => 2], $keys);
+                    $merged_last = array_merge($strings, ["a" => 1]);
+                    $merged_literal = array_merge(["id" => 1], $literal);
+                    $merged_options = array_merge(["timeout" => 30], $options);
+                    $replaced_list = array_replace(["x", "y"], $list);
+                    $merged_optional = array_merge($optional, $strings);
+                    $merged_classes = array_merge(["A" => 1], $classes);
+                    $merged_numeric = array_merge(["1.5" => 1, 5 => 2], $numeric);
+                    $replaced_numeric = array_replace(["1.5" => 1, 5 => 2], $numeric);',
+                'assertions' => [
+                    '$merged===' => 'array{a: 1|string, b: int, ...<string, string>}',
+                    '$replaced===' => 'array{5: 2, a: 1|string, b?: int, ...<string, string>}',
+                    '$merged_ints===' => 'array{0: 2, a: 1, b: int, ...<int, string>}',
+                    '$replaced_ints===' => 'array{5: 2|string, a: 1, b: int, ...<int, string>}',
+                    '$replaced_keys===' => 'array{5: 2|string, a: 1|string, b: int, ...<array-key, string>}',
+                    '$merged_last===' => 'array{a: 1, b?: int, ...<string, string>}',
+                    '$merged_literal===' => 'array{id: 1|string, tag: bool, ...<\'id\'|\'x\', string>}',
+                    '$merged_options===' => 'array{debug: \'1\', timeout: 30|string, ...<string, string>}',
+                    '$replaced_list===' => 'list{\'x\'|int, \'y\'|int, ...<int>}',
+                    '$merged_optional===' => 'array{b?: int, id?: int|string, ...<string, string>}',
+                    '$merged_classes===' => 'array{A: 1|string, tag: bool, ...<a::class, string>}',
+                    '$merged_numeric===' => 'array{\'1.5\': 1|string, 0: 2, tag: bool, ...<int|numeric-string, string>}',
+                    '$replaced_numeric===' => 'array{\'1.5\': 1|string, 5: 2|string, tag: bool, ...<int|numeric-string, string>}',
+                ],
+            ],
+            'arrayMergeOfAnUnsealedShapeKeepsTheKnownKeysItCannotHold' => [
+                'code' => '<?php
+                    /** @var array{tag: bool, ...<"other", string>} */
+                    $other = $GLOBALS["other"];
+                    /** @var array{tag: bool, ...<int<6, max>, string>} */
+                    $above_five = $GLOBALS["above_five"];
+                    /** @var list<string> */
+                    $list = $GLOBALS["list"];
+                    /** @var array{tag: bool, ...<non-empty-string, string>} */
+                    $non_empty = $GLOBALS["non_empty"];
+                    /** @var array{tag: bool, ...<numeric-string, string>} */
+                    $numeric = $GLOBALS["numeric"];
+                    /** @var array{tag: bool, ...<lowercase-string, string>} */
+                    $lowercase = $GLOBALS["lowercase"];
+                    $merged = array_merge(["id" => 1], $other);
+                    $replaced = array_replace([5 => 1], $above_five);
+                    $replaced_negative = array_replace([-1 => 1], $list);
+                    $merged_empty_key = array_merge(["" => 1], $non_empty);
+                    $merged_non_numeric = array_merge(["id" => 1], $numeric);
+                    $merged_uppercase = array_merge(["ID" => 1], $lowercase);',
+                'assertions' => [
+                    '$merged===' => 'array{id: 1, tag: bool, ...<\'other\', string>}',
+                    '$replaced===' => 'array{5: 1, tag: bool, ...<int<6, max>, string>}',
+                    '$replaced_negative===' => 'array{-1: 1, 0?: string, ...<int<0, max>, string>}',
+                    '$merged_empty_key===' => 'array{\'\': 1, tag: bool, ...<non-empty-string, string>}',
+                    '$merged_non_numeric===' => 'array{id: 1, tag: bool, ...<int|numeric-string, string>}',
+                    '$merged_uppercase===' => 'array{ID: 1, tag: bool, ...<lowercase-string, string>}',
+                ],
+            ],
             'filteredArrayCanBeEmpty' => [
                 'code' => '<?php
                     /**
