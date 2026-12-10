@@ -128,6 +128,9 @@ final class DerivedTypeCache
         self::$generic_object_keys[$object] = $keys;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function holdsTypeVariable(TypeNode $type): bool
     {
         $visitor = new ContainsTypeVariableVisitor();
