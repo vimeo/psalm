@@ -1146,6 +1146,21 @@ final class Codebase
     }
 
     /**
+     * Whether Psalter was asked to fix the issue type, and neither $suppressed_issues nor an issue handler of the
+     * config suppresses it in the file
+     *
+     * @internal
+     * @param array<array-key, string> $suppressed_issues
+     */
+    public function shouldFixIssueType(string $issue_type, string $file_path, array $suppressed_issues): bool
+    {
+        return $this->alter_code
+            && isset($this->issues_to_fix[$issue_type])
+            && !$this->config->suppressesIssueType($suppressed_issues, $issue_type)
+            && $this->config->getReportingLevelForFile($issue_type, $file_path) !== Config::REPORT_SUPPRESS;
+    }
+
+    /**
      * @param array<string, string> $files_to_analyze
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */

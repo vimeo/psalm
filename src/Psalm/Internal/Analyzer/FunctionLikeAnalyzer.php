@@ -2736,9 +2736,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $union_comparison_result,
                 ) && !$union_comparison_result->type_coerced_from_mixed
                 ) {
-                    if ($codebase->alter_code
-                        && isset($project_analyzer->getIssuesToFix()['MismatchingDocblockParamType'])
-                    ) {
+                    if ($codebase->shouldFixIssueType(
+                        'MismatchingDocblockParamType',
+                        $this->getFilePath(),
+                        $storage->suppressed_issues,
+                    )) {
                         $this->addOrUpdateParamType($project_analyzer, $function_param->name, $signature_type, true);
 
                         continue;
@@ -3818,9 +3820,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     true,
                 );
 
-                if ($codebase->alter_code
-                    && $storage->stmt_location !== null
-                    && isset($this->getProjectAnalyzer()->getIssuesToFix()['MissingOverrideAttribute'])
+                if ($storage->stmt_location !== null
+                    && $codebase->shouldFixIssueType(
+                        'MissingOverrideAttribute',
+                        $this->getFilePath(),
+                        $this->getSuppressedIssues(),
+                    )
                 ) {
                     $idx = $storage->stmt_location->getSelectionBounds()[0];
                     FileManipulationBuffer::add($storage->stmt_location->file_path, [

@@ -767,10 +767,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         );
 
         // a statement declaring several properties would give the attribute to all of them
-        if ($codebase->alter_code
-            && $property_storage->stmt_location !== null
+        if ($property_storage->stmt_location !== null
             && substr_count($property_storage->stmt_location->getSnippet(), '$') === 1
-            && isset(ProjectAnalyzer::getInstance()->getIssuesToFix()['MissingOverrideAttribute'])
+            && $codebase->shouldFixIssueType(
+                'MissingOverrideAttribute',
+                $property_storage->stmt_location->file_path,
+                $property_storage->suppressed_issues ?: $storage->suppressed_issues,
+            )
         ) {
             $idx = $property_storage->stmt_location->getSelectionBounds()[0];
             FileManipulationBuffer::add($property_storage->stmt_location->file_path, [
@@ -2280,10 +2283,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $project_analyzer = ProjectAnalyzer::getInstance();
 
-        if ($codebase->alter_code
-            && $source === $this
-            && isset($project_analyzer->getIssuesToFix()['MissingPropertyType'])
-            && !$codebase->config->suppressesIssueType($this->getSuppressedIssues(), 'MissingPropertyType')
+        if ($source === $this
+            && $codebase->shouldFixIssueType('MissingPropertyType', $this->getFilePath(), $this->getSuppressedIssues())
             && $suggested_type
             // a type can't be added to a single property of `public $a, $b;`
             && count($stmt->props) === 1

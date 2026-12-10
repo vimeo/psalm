@@ -722,9 +722,11 @@ final class AssignmentAnalyzer
                 && !$comment_type->isMixed(true)
                 && !self::isTypeFromPhpstanVar($var_comments, $var_id)
             ) {
-                if ($codebase->alter_code
-                    && isset($statements_analyzer->getProjectAnalyzer()->getIssuesToFix()['UnnecessaryVarAnnotation'])
-                ) {
+                if ($codebase->shouldFixIssueType(
+                    'UnnecessaryVarAnnotation',
+                    $statements_analyzer->getFilePath(),
+                    $statements_analyzer->getSuppressedIssues(),
+                )) {
                     FileManipulationBuffer::addVarAnnotationToRemove($comment_type_location);
                 } else {
                     IssueBuffer::maybeAdd(
@@ -1401,9 +1403,11 @@ final class AssignmentAnalyzer
             && $existing_var_type->getId() === $var_comment_type->getId()
             && !$var_comment_type->isMixed(true)
         ) {
-            if ($codebase->alter_code
-                && isset($statements_analyzer->getProjectAnalyzer()->getIssuesToFix()['UnnecessaryVarAnnotation'])
-            ) {
+            if ($codebase->shouldFixIssueType(
+                'UnnecessaryVarAnnotation',
+                $statements_analyzer->getFilePath(),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
                 FileManipulationBuffer::addVarAnnotationToRemove($type_location);
             } else {
                 IssueBuffer::maybeAdd(

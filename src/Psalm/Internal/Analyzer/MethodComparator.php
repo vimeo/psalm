@@ -1175,9 +1175,13 @@ final class MethodComparator
             ) {
                 // even if it's just a single arg, it needs to be renamed in case it's called with a single named arg
                 if ($codebase->alter_code) {
-                    $project_analyzer = ProjectAnalyzer::getInstance();
-
-                    if ($stmt && isset($project_analyzer->getIssuesToFix()['ParamNameMismatch'])) {
+                    if ($stmt
+                        && $codebase->shouldFixIssueType(
+                            'ParamNameMismatch',
+                            $implementer_param->location->file_path,
+                            $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
+                        )
+                    ) {
                         $param_replacer = new ParamReplacementVisitor(
                             $implementer_param->name,
                             $guide_param->name,

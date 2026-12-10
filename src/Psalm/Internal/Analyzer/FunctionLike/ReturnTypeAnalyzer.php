@@ -486,9 +486,11 @@ final class ReturnTypeAnalyzer
         if (!$return_type) {
             if ($function instanceof Closure || $function instanceof ArrowFunction) {
                 if (!$closure_inside_call || $inferred_return_type->isMixed()) {
-                    if ($codebase->alter_code
-                        && isset($project_analyzer->getIssuesToFix()['MissingClosureReturnType'])
-                        && !$codebase->config->suppressesIssueType($suppressed_issues, 'MissingClosureReturnType')
+                    if ($codebase->shouldFixIssueType(
+                        'MissingClosureReturnType',
+                        $source->getFilePath(),
+                        $suppressed_issues,
+                    )
                     ) {
                         if ($inferred_return_type->hasMixed() || $inferred_return_type->isNull()) {
                             return null;
@@ -521,9 +523,7 @@ final class ReturnTypeAnalyzer
                 return null;
             }
 
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['MissingReturnType'])
-                && !$codebase->config->suppressesIssueType($suppressed_issues, 'MissingReturnType')
+            if ($codebase->shouldFixIssueType('MissingReturnType', $source->getFilePath(), $suppressed_issues)
             ) {
                 if ($inferred_return_type->hasMixed() || $inferred_return_type->isNull()) {
                     return null;
@@ -618,9 +618,7 @@ final class ReturnTypeAnalyzer
                 return null;
             }
 
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['InvalidReturnType'])
-                && !$codebase->config->suppressesIssueType($suppressed_issues, 'InvalidReturnType')
+            if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
             ) {
                 self::addOrUpdateReturnType(
                     $function,
@@ -711,9 +709,7 @@ final class ReturnTypeAnalyzer
                 // a method a child class may override must not be given the type of its stub implementation
                 && !self::isOverridable($codebase, $function_like_storage, $static_fq_class_name ?? $fq_class_name)
             ) {
-                if ($codebase->alter_code
-                    && isset($project_analyzer->getIssuesToFix()['InvalidReturnType'])
-                    && !$codebase->config->suppressesIssueType($suppressed_issues, 'InvalidReturnType')
+                if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
                 ) {
                     self::addOrUpdateReturnType(
                         $function,
@@ -810,9 +806,7 @@ final class ReturnTypeAnalyzer
                         || ($parent_class === null && $self_fq_class_name === $source->getFQCLN())
                     )
                 ) {
-                    if ($codebase->alter_code
-                        && isset($project_analyzer->getIssuesToFix()['InvalidReturnType'])
-                        && !$codebase->config->suppressesIssueType($suppressed_issues, 'InvalidReturnType')
+                    if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
                     ) {
                         self::addOrUpdateReturnType(
                             $function,
@@ -857,8 +851,11 @@ final class ReturnTypeAnalyzer
                 false,
             )) {
                 if ($codebase->alter_code) {
-                    if (isset($project_analyzer->getIssuesToFix()['LessSpecificReturnType'])
-                        && !$codebase->config->suppressesIssueType($suppressed_issues, 'LessSpecificReturnType')
+                    if ($codebase->shouldFixIssueType(
+                        'LessSpecificReturnType',
+                        $source->getFilePath(),
+                        $suppressed_issues,
+                    )
                         && !($function_like_storage instanceof MethodStorage && $function_like_storage->inheritdoc)
                     ) {
                         self::addOrUpdateReturnType(
@@ -936,9 +933,11 @@ final class ReturnTypeAnalyzer
                 && !$nullable_declared_return_type->hasTemplate()
                 && !$nullable_declared_return_type->isVoid()
             ) {
-                if ($codebase->alter_code
-                    && isset($project_analyzer->getIssuesToFix()['InvalidNullableReturnType'])
-                    && !$codebase->config->suppressesIssueType($suppressed_issues, 'InvalidNullableReturnType')
+                if ($codebase->shouldFixIssueType(
+                    'InvalidNullableReturnType',
+                    $source->getFilePath(),
+                    $suppressed_issues,
+                )
                     && !$inferred_return_type->isNull()
                 ) {
                     self::addOrUpdateReturnType(
@@ -976,8 +975,11 @@ final class ReturnTypeAnalyzer
                 && !isset($declared_return_type->getAtomicTypes()['bool'])
                 && !$declared_return_type->hasScalar()
             ) {
-                if ($codebase->alter_code
-                    && isset($project_analyzer->getIssuesToFix()['InvalidFalsableReturnType'])
+                if ($codebase->shouldFixIssueType(
+                    'InvalidFalsableReturnType',
+                    $source->getFilePath(),
+                    $suppressed_issues,
+                )
                 ) {
                     self::addOrUpdateReturnType(
                         $function,
@@ -1196,8 +1198,11 @@ final class ReturnTypeAnalyzer
         }
 
         if (!self::isContainedBySignatureType($codebase, $fleshed_out_return_type, $fleshed_out_signature_type)) {
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['MismatchingDocblockReturnType'])
+            if ($codebase->shouldFixIssueType(
+                'MismatchingDocblockReturnType',
+                $function_like_analyzer->getFilePath(),
+                $storage->suppressed_issues,
+            )
             ) {
                 self::addOrUpdateReturnType(
                     $function,
