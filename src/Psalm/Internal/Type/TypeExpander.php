@@ -169,8 +169,18 @@ final class TypeExpander
         ?string $parent_class,
         bool $final,
     ): Union {
-        self::$param_type_expansions ??= new WeakMap();
-        $expansions = self::$param_type_expansions[$codebase] ??= new WeakMap();
+        if (self::$param_type_expansions === null) {
+            /** @var WeakMap<Codebase, WeakMap<Union, array{has_static: bool, expansions: array<string, Union|true>}|false>> */
+            self::$param_type_expansions = new WeakMap();
+        }
+
+        $expansions = self::$param_type_expansions[$codebase] ?? null;
+
+        if ($expansions === null) {
+            /** @var WeakMap<Union, array{has_static: bool, expansions: array<string, Union|true>}|false> */
+            $expansions = new WeakMap();
+            self::$param_type_expansions[$codebase] = $expansions;
+        }
 
         $memo = $expansions[$param_type] ?? null;
 
