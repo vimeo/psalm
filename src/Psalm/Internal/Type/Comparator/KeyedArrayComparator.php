@@ -565,14 +565,11 @@ final class KeyedArrayComparator
         $reasons = $shapes_comparison->mismatch_reasons ?? [];
 
         if ($input_type_part->disjoint_shapes_beside_empty !== null) {
-            // the empty array lacks the keys the container requires, and has nothing else wrong
-            $missing_reasons = array_values(array_filter(
+            // the empty array has nothing wrong but the keys it lacks, which may be more than those the shapes lack
+            $reasons = MismatchReason::amongOthers(array_values(array_filter(
                 $reasons,
                 static fn(MismatchReason $reason): bool => $reason->kind === MismatchKind::Missing,
-            ));
-            $reasons = count($missing_reasons) < count($reasons)
-                ? MismatchReason::amongOthers($missing_reasons)
-                : $missing_reasons;
+            )));
         }
 
         $atomic_comparison_result->mismatch_reasons = $reasons === [] ? null : $reasons;

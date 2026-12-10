@@ -1005,6 +1005,33 @@ final class ReportOutputTest extends TestCase
                     nested($x);
                 }
 
+                /** @param array{u: array{t: string, a: int, b: int}} $x */
+                function nestedTAB(array $x): void {}
+
+                function nestedEmptyOrShape(bool $c): void {
+                    $v = [];
+                    if ($c) {
+                        $v = ["t" => "x", "a" => 1];
+                    }
+                    nestedTAB(["u" => $v]);
+                }
+
+                /** @param array{u: array{a: int, b: int, t: string, x?: int, y?: int}} $x */
+                function nestedTABXY(array $x): void {}
+
+                /** @param array{u: array{}|array{a: int, t: "x", x: int}|array{a: int, t: "y", y: int}} $x */
+                function g(array $x): void {
+                    nestedTABXY($x);
+                }
+
+                /** @param array{a: int, t?: "x", x?: int}|array{a: int, t?: "y", y?: int} $x */
+                function eitherOptional(array $x): void {}
+
+                /** @param array{a: string} $x */
+                function h(array $x): void {
+                    eitherOptional($x);
+                }
+
                 either(["type" => "a", "a" => "1", "c" => true]);
                 common(["a" => "no"]);',
         );
@@ -1017,8 +1044,11 @@ final class ReportOutputTest extends TestCase
         $this->assertSame(
             <<<'EOF'
             ERROR somefile.php:13:28 InvalidArgument: Argument 1 of nested expects array{u: array{a: int, b: int}}, but array{u: array{a: string}|list{int}} provided; key ['u']['b'] is missing
-            ERROR somefile.php:16:24 InvalidArgument: Argument 1 of either expects array{a: int, type: 'a'}|array{b: string, type: 'b'}, but array{a: '1', c: true, type: 'a'} provided; extra key 'c'
-            ERROR somefile.php:17:24 InvalidArgument: Argument 1 of common expects array{a: int, x: int}|array{a: int, y: int}, but array{a: 'no'} provided; offset 'a' expects int, 'no' provided
+            ERROR somefile.php:24:31 ArgumentTypeCoercion: Argument 1 of nestedTAB expects array{u: array{a: int, b: int, t: string}}, but parent type array{u: array<never, never>|array{a: 1, t: 'x'}} provided; key ['u']['b'] is missing
+            ERROR somefile.php:32:33 ArgumentTypeCoercion: Argument 1 of nestedTABXY expects array{u: array{a: int, b: int, t: string, x?: int, y?: int}}, but parent type array{u: array<never, never>|array{a: int, t: 'x', x: int}|array{a: int, t: 'y', y: int}} provided; key ['u']['b'] is missing
+            ERROR somefile.php:40:36 InvalidArgument: Argument 1 of eitherOptional expects array{a: int, t?: 'x', x?: int}|array{a: int, t?: 'y', y?: int}, but array{a: string} provided; offset 'a' expects int, string provided
+            ERROR somefile.php:43:24 InvalidArgument: Argument 1 of either expects array{a: int, type: 'a'}|array{b: string, type: 'b'}, but array{a: '1', c: true, type: 'a'} provided; extra key 'c'
+            ERROR somefile.php:44:24 InvalidArgument: Argument 1 of common expects array{a: int, x: int}|array{a: int, y: int}, but array{a: 'no'} provided; offset 'a' expects int, 'no' provided
 
             EOF,
             $this->toUnixLineEndings(IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $compact_report_options)),

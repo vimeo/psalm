@@ -7,8 +7,6 @@ namespace Psalm\Internal\Type\Comparator;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
-use function count;
-
 /**
  * Why an entry of an array shape, named by its key, does not fit the container, as the comparator that compared it
  * found it. It holds the types themselves: MismatchReasonPrinter builds the text once an issue is reported.
@@ -53,7 +51,8 @@ final class MismatchReason
     }
 
     /**
-     * The reasons that are in both lists: those of the same key that fail the same way, against the same types
+     * The reasons that are in both lists: those of the same key that fail the same way, against the same types. They
+     * are among others: the reasons of either list may not be all of them.
      *
      * @param list<self> $reasons
      * @param list<self> $other_reasons
@@ -73,9 +72,7 @@ final class MismatchReason
             }
         }
 
-        return count($common_reasons) < count($reasons) || count($common_reasons) < count($other_reasons)
-            ? self::amongOthers($common_reasons)
-            : $common_reasons;
+        return self::amongOthers($common_reasons);
     }
 
     /**
