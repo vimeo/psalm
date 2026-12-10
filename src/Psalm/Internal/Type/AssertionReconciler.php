@@ -2185,7 +2185,11 @@ final class AssertionReconciler extends Reconciler
 
         $storage = $codebase->classlike_storage_provider->get($object->value);
 
-        if ($storage->final) {
+        // a final class has the properties it declares, unless it reads others through __get() or takes dynamic ones
+        if ($storage->final
+            && !isset($storage->declaring_method_ids['__get'])
+            && !$storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase)
+        ) {
             return null;
         }
 

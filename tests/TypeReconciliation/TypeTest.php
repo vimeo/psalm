@@ -110,6 +110,58 @@ final class TypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'instanceofAFinalClassWithAMagicGetterOrDynamicPropertiesKeepsTheObjectShape' => [
+                'code' => '<?php
+                    final class Magic {
+                        public function __get(string $name): mixed {
+                            return $name;
+                        }
+                    }
+
+                    #[AllowDynamicProperties]
+                    final class Dynamic {}
+
+                    /** @param object{foo: int} $shape */
+                    function check(object $shape): void {
+                        if ($shape instanceof Magic) {
+                            /** @psalm-check-type-exact $shape = Magic&object{foo:int} */;
+                        }
+
+                        if ($shape instanceof Dynamic) {
+                            /** @psalm-check-type-exact $shape = Dynamic&object{foo:int} */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'narrowedPropertyOfAPlainObjectMakesItAnObjectShape' => [
+                'code' => '<?php
+                    /** @param object{const: string} $something */
+                    function takeSpecial(object $something): void {
+                        echo $something->const;
+                    }
+
+                    function takeObject(object $something): void {
+                        if (isset($something->const) && is_string($something->const)) {
+                            /** @psalm-check-type-exact $something = object{const:string} */;
+                            takeSpecial($something);
+                        } else {
+                            /** @psalm-check-type-exact $something = object */;
+                        }
+
+                        /** @psalm-check-type-exact $something = object */;
+                    }',
+            ],
+            'narrowedPropertyOfAPlainObjectIsForgottenWhenAssigned' => [
+                'code' => '<?php
+                    function takeObject(object $something): void {
+                        if (isset($something->const) && is_string($something->const)) {
+                            $something->const = 5;
+                            /** @psalm-check-type-exact $something = object{const:mixed} */;
+                        }
+                    }',
+            ],
             'instanceofANonFinalClassOrAnInterfaceKeepsTheObjectShape' => [
                 'code' => '<?php
                     class Open {}
@@ -1774,6 +1826,20 @@ final class TypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'narrowedPropertyOfAPlainObjectIsNotAnotherType' => [
+                'code' => '<?php
+                    /** @param object{const: int} $something */
+                    function takeSpecial(object $something): void {
+                        echo $something->const;
+                    }
+
+                    function takeObject(object $something): void {
+                        if (isset($something->const) && is_string($something->const)) {
+                            takeSpecial($something);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'instanceofAFinalClassOnAnObjectShapeIsImpossible' => [
                 'code' => '<?php
                     final class Closed {}
