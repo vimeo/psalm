@@ -25,6 +25,7 @@ use function array_fill_keys;
 use function array_key_first;
 use function count;
 use function explode;
+use function is_array;
 use function preg_match;
 use function reset;
 use function strlen;
@@ -257,6 +258,18 @@ final class ClassLikeDocblockParser
             }
 
             $info->taint_property_bag = $matches[1];
+        }
+
+        foreach ($parsed_docblock->tags['psalm-taint-property-type'] ?? [] as $property_type) {
+            $parsed = CommentAnalyzer::parseVariableDocLine($property_type, false);
+            if (!is_array($parsed) || preg_match('/^\$([A-Za-z_]\w*)$/', $parsed['name'], $matches) !== 1) {
+                throw new IncorrectDocblockException(
+                    '@psalm-taint-property-type "' . trim($property_type) . '" does not give a type and a property, like'
+                    . ' int $id',
+                );
+            }
+
+            $info->taint_property_types[$matches[1]] = $parsed['type'];
         }
 
         if (isset($parsed_docblock->tags['psalm-override-property-visibility'])) {

@@ -572,6 +572,58 @@ function show(Article $article): void {
 + In the bodies of the methods, an element under a key that isn't a literal, and the whole array, are only the array
   property: declare the flows of the methods setting and getting properties by name with `@psalm-flow`.
 
+### Properties whose type their class keeps
+
+A model setting its properties by name from an array, or with a magic `__set()`, may check the values it sets: an
+object id must be an id, whatever the array holds. `@psalm-taint-property-type <type> $<property>` on the class says
+that its objects only ever hold a value of `<type>` in `$<property>`: what flows into that property, through any write
+or flow (the elements of `($values) -> $this->{key}`, `$this->$name`, an assignment...), only keeps the taints a value
+of that type can carry, as when [validating the type](index.md#validate-the-type). The other properties of the
+class keep their taints, and so does the property for the taints its type can carry: a string still carries HTML.
+
+```php
+<?php // --taint-analysis
+/** @psalm-taint-property-type int|string|null $id */
+abstract class Model
+{
+    /** @var array<string, mixed> */
+    private array $values = [];
+
+    /** @psalm-flow ($values) -> $this->{key} */
+    public function setProperties(array $values): void {
+        foreach ($values as $name => $value) {
+            if ($name === 'id' && $value !== null && !is_int($value) && !is_string($value)) {
+                throw new InvalidArgumentException('An id must be an int, a string or null');
+            }
+            $this->values[$name] = $value;
+        }
+    }
+
+    /** @psalm-flow $this->$name -> return */
+    public function __get(string $name): mixed {
+        return $this->values[$name] ?? null;
+    }
+}
+
+/**
+ * @property mixed $id
+ * @property mixed $name
+ */
+abstract class User extends Model {}
+
+/** @psalm-taint-sink nosql $filter */
+function find(array $filter): void {}
+
+function update(User $user): void {
+    $user->setProperties((array) json_decode($_GET['user'] ?? '', true));
+    find(['id' => $user->id]);     // no issue: an int or a string is no query
+    find(['name' => $user->name]); // TaintedNosql
+}
+```
+
+Psalm doesn't check that the class enforces the type: write the check where every value set passes, like `__set()`.
+The type applies to the property of the class and of the classes extending it, which may give it a type of their own.
+
 ### A property and its elements
 
 A method can also say which property it sets or returns by naming it, and which element of an array property by the

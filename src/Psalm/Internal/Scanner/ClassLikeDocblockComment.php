@@ -145,6 +145,13 @@ final class ClassLikeDocblockComment
     public ?string $taint_property_bag = null;
 
     /**
+     * The types `@psalm-taint-property-type` says the class keeps the properties of
+     *
+     * @var array<string, string> the types under the names of the properties
+     */
+    public array $taint_property_types = [];
+
+    /**
      * @var array<int, string>
      */
     public array $suppressed_issues = [];

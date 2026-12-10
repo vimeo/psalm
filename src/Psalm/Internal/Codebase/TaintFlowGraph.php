@@ -878,6 +878,66 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * What flows into a property whose type its class keeps (`@psalm-taint-property-type`) loses the taints a value of
+     * that type can't hold (see Union::getTaintsToRemove()), whichever way it gets there: a write of the property, a
+     * flow of a method setting properties by name, a copy of all the properties of another object... Only the paths
+     * into that property lose them: the other properties of the class, and the node of any of its properties
+     * (`Class::$*`), keep theirs.
+     */
+    private function removeTaintsPropertyTypesCantHold(Codebase $codebase): void
+    {
+        $input_taints = $codebase->getInputTaints();
+        $removed_taints_by_node = [];
+
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            foreach ($destinations as $to_id => $path) {
+                if (!isset($removed_taints_by_node[$to_id])) {
+                    $removed_taints_by_node[$to_id] = self::getTaintsPropertyTypeCantHold(
+                        $codebase,
+                        $to_id,
+                        $input_taints,
+                    );
+                }
+
+                $removed_taints = $removed_taints_by_node[$to_id];
+                if ($removed_taints !== 0 && ($path->removed_taints & $removed_taints) !== $removed_taints) {
+                    $this->forward_edges[$from_id][$to_id] = $this->getPath(
+                        $path->type,
+                        $path->length,
+                        $path->added_taints & ~$removed_taints,
+                        $path->removed_taints | $removed_taints,
+                        $path->restored_taints & ~$removed_taints,
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * The taints of user input the type its class keeps the property of the node $node_id of can't hold, if it is the
+     * node of a property of an object (`Class::$name`, `Class::$name inherited`, and their variants per object or
+     * call)
+     */
+    private static function getTaintsPropertyTypeCantHold(Codebase $codebase, string $node_id, int $input_taints): int
+    {
+        if (preg_match('/^([^ $]+)::\$(\w+)(?: |$)/', $node_id, $matches) !== 1) {
+            return 0;
+        }
+
+        [, $class_name, $property_name] = $matches;
+        if (!$codebase->classlike_storage_provider->has($class_name)) {
+            return 0;
+        }
+
+        $property_type = $codebase->classlike_storage_provider->get($class_name)->taint_property_types[$property_name]
+            ?? null;
+
+        $removed_taints = $property_type?->getTaintsToRemove($input_taints) ?? 0;
+
+        return $removed_taints | TaintShadows::of($removed_taints);
+    }
+
+    /**
      * Records a comparison taking a time that depends on what it compares (see TimingComparisonAnalyzer)
      *
      * @param array{DataFlowNode, array<string, non-empty-list<string>>} $first the sink of the operand, and the types
@@ -1737,6 +1797,9 @@ final class TaintFlowGraph extends DataFlowGraph
 
         Perf\Collector::step('taint.prepare.cli_output');
         $this->removeCliOutputTaints($codebase);
+
+        Perf\Collector::step('taint.prepare.property_types');
+        $this->removeTaintsPropertyTypesCantHold($codebase);
 
         Perf\Collector::step('taint.prepare.despecialize');
         $this->despecializeImpureCalls($codebase);
