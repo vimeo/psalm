@@ -89,7 +89,7 @@ final class DumpWriter
             : self::write(
                 $path,
                 [
-                    'schema' => 1,
+                    'schema' => 2,
                     'env' => self::env($project_analyzer),
                     'counts' => $counts,
                 ] + $measurements,

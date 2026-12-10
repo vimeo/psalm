@@ -1629,8 +1629,37 @@ final class AssignmentAnalyzer
             $operation->setAttribute('unionKeepsOffsetsOf', $array_union_var_id);
         }
 
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_assignment, $context) === false) {
-            return false;
+        // PHP evaluates the object and a dynamic name of the property once, before the value
+        $operands = $stmt->var instanceof PhpParser\Node\Expr\PropertyFetch
+            || $stmt->var instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            ? IncDecExpressionAnalyzer::getOperands($stmt->var)
+            : [];
+
+        $was_inside_assignment = $context->inside_assignment;
+        $was_inside_general_use = $context->inside_general_use;
+        $context->inside_assignment = true;
+        $context->inside_general_use = true;
+
+        foreach ($operands as $operand) {
+            if (ExpressionAnalyzer::analyze($statements_analyzer, $operand, $context) === false) {
+                $context->inside_assignment = $was_inside_assignment;
+                $context->inside_general_use = $was_inside_general_use;
+
+                return false;
+            }
+        }
+
+        $context->inside_assignment = $was_inside_assignment;
+        $context->inside_general_use = $was_inside_general_use;
+
+        $statements_analyzer->node_data->markEvaluated($operands);
+
+        try {
+            if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_assignment, $context) === false) {
+                return false;
+            }
+        } finally {
+            $statements_analyzer->node_data->unmarkEvaluated($operands);
         }
 
         if ($array_union_var_id !== null) {
@@ -2498,15 +2527,23 @@ final class AssignmentAnalyzer
         if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
             && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt)) !== null
         ) {
-            InstancePropertyAssignmentAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt,
-                $prop_name,
-                null,
-                $by_ref_out_type,
-                $context,
-                modifies_value: true,
-            );
+            // the object is analysed already, with the argument
+            $operands = IncDecExpressionAnalyzer::getOperands($stmt);
+            $statements_analyzer->node_data->markEvaluated($operands);
+
+            try {
+                InstancePropertyAssignmentAnalyzer::analyze(
+                    $statements_analyzer,
+                    $stmt,
+                    $prop_name,
+                    null,
+                    $by_ref_out_type,
+                    $context,
+                    modifies_value: true,
+                );
+            } finally {
+                $statements_analyzer->node_data->unmarkEvaluated($operands);
+            }
 
             $property_var_id = ExpressionIdentifier::getExtendedVarId(
                 $stmt,

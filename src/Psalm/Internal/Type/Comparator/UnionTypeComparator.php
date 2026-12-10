@@ -345,9 +345,11 @@ final class UnionTypeComparator
                         $some_type_coerced_from_scalar = true;
                     }
 
+                    // a part of a template's bound is no part of the argument: the argument keeps its template
                     if ($is_atomic_contained_by
                         && $union_comparison_result
                         && $atomic_comparison_result->replacement_atomic_type
+                        && isset($input_type->getAtomicTypes()[$input_type_part->getKey()])
                     ) {
                         if (!$union_comparison_result->replacement_union_type) {
                             $union_comparison_result->replacement_union_type = $input_type;

@@ -2393,8 +2393,12 @@ final class ArgumentsAnalyzer
             $code_location,
         );
 
-        if ($template_result && $function_storage && $function_storage->template_defaults) {
-            TemplateDefaults::bindUninferred($template_result, $function_storage, $codebase);
+        if ($template_result && $function_storage) {
+            TemplateDefaults::bindUninferredToInferredBounds($template_result, $function_storage, $codebase);
+
+            if ($function_storage->template_defaults) {
+                TemplateDefaults::bindUninferred($template_result, $function_storage, $codebase);
+            }
         }
 
         return null;

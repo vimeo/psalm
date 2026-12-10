@@ -7,6 +7,7 @@ namespace Psalm\Type\Atomic;
 use Closure;
 use Override;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -1115,7 +1116,7 @@ final class TKeyedArray extends Atomic
             $kept_shapes[$shape->getId()] = $shape;
         }
 
-        if (!$kept_shapes || count($kept_shapes) > TypeCombiner::MAX_DISJOINT_SHAPES) {
+        if (!$kept_shapes || count($kept_shapes) > Config::getInstance()->max_disjoint_shapes) {
             return [null, null];
         }
 
