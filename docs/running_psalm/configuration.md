@@ -775,6 +775,8 @@ $d = getList();
 assert(count($d) < 500); // $d: list<int>
 ```
 
+`array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key.
+
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
 #### maxDisjointShapes
