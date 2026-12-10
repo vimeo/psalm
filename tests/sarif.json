@@ -7,7 +7,7 @@
                 "driver": {
                     "name": "Psalm",
                     "informationUri": "https:\/\/psalm.dev",
-                    "version": "dev-master@d5a5596080751f0d94e748491362879e23056a7e",
+                    "version": "dev-master@",
                     "rules": [
                         {
                             "id": "PossiblyInvalidCast",
