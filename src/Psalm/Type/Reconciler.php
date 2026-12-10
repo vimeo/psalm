@@ -3970,10 +3970,14 @@ class Reconciler
         $base_may_be_null = self::mayHoldNull($result_type);
         $has_shape = false;
 
+        // an object nothing more is known of has every property, of any type
+        $narrows_plain_object = !$result_type->hasMixed() && !$result_type->isNever();
+
         foreach ($base_type->getAtomicTypes() as $base_atomic_type) {
             $has_shape = $has_shape
                 || ($base_atomic_type instanceof TObjectWithProperties
-                    && isset($base_atomic_type->properties[$property_name]));
+                    && isset($base_atomic_type->properties[$property_name]))
+                || ($narrows_plain_object && $base_atomic_type::class === TObject::class);
         }
 
         if (!$has_shape) {
@@ -3985,6 +3989,19 @@ class Reconciler
 
         foreach ($base_type->getAtomicTypes() as $base_atomic_type) {
             if ($base_atomic_type instanceof TNull && !$base_may_be_null) {
+                $changed = true;
+
+                continue;
+            }
+
+            if ($narrows_plain_object && $base_atomic_type::class === TObject::class) {
+                $new_atomic_types[] = new TObjectWithProperties(
+                    [$property_name => $result_type],
+                    [],
+                    [],
+                    $base_atomic_type->from_docblock,
+                    [$property_name => Type::getMixed()],
+                );
                 $changed = true;
 
                 continue;
