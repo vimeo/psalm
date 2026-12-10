@@ -77,6 +77,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_first;
@@ -268,6 +269,13 @@ final class ArgumentsAnalyzer
 
         if ($method_id === 'array_map') {
             $args = array_reverse($args, true);
+        } elseif ($function_params !== null && $template_result !== null && $template_result->template_types !== []) {
+            $args = self::withClosuresAfterTheArgumentsBindingTheirParams(
+                $args,
+                $function_params,
+                $last_param,
+                $template_result,
+            );
         }
 
         foreach ($args as $argument_offset => $arg) {
@@ -668,6 +676,163 @@ final class ArgumentsAnalyzer
         }
 
         return $last_param && $last_param->is_variadic ? $last_param : null;
+    }
+
+    /**
+     * A closure whose parameters are typed by templates that only a later argument binds is analysed after that
+     * argument (`map(fn($x) => ..., $list)`), unless analysing the arguments in between first can change what the
+     * closure sees.
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @return array<int, PhpParser\Node\Arg>
+     */
+    private static function withClosuresAfterTheArgumentsBindingTheirParams(
+        array $args,
+        array $function_params,
+        ?FunctionLikeParameter $last_param,
+        TemplateResult $template_result,
+    ): array {
+        $bound_templates = [];
+        $needed_templates = [];
+
+        foreach ($args as $offset => $arg) {
+            $param = self::getParamOfArg($function_params, $last_param, $arg, $offset);
+            $bound_templates[$offset] = $param && $param->type ? self::getTemplateKeys($param->type) : [];
+
+            if ($param && $param->type
+                && ($arg->value instanceof PhpParser\Node\Expr\Closure
+                    || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction)
+                && !$arg->value->getDocComment()
+            ) {
+                foreach ($param->type->getAtomicTypes() as $atomic) {
+                    if ($atomic instanceof TCallable || $atomic instanceof TClosure) {
+                        foreach ($atomic->params ?? [] as $callable_param) {
+                            if ($callable_param->type) {
+                                $needed_templates[$offset] = ($needed_templates[$offset] ?? [])
+                                    + self::getTemplateKeys($callable_param->type);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        $known = [];
+        foreach ($template_result->lower_bounds as $template_name => $bounds) {
+            foreach ($bounds as $defining_entity => $_) {
+                $known[$template_name . ':' . $defining_entity] = true;
+            }
+        }
+
+        // the templates each closure waits for: those only a later argument binds
+        $waits_for = [];
+        $bound_before = $known;
+        foreach ($args as $offset => $_) {
+            if (isset($needed_templates[$offset])) {
+                $bound_later = [];
+                foreach ($bound_templates as $later_offset => $later_templates) {
+                    if ($later_offset > $offset) {
+                        $bound_later += $later_templates;
+                    }
+                }
+
+                $missing = array_diff_key(array_intersect_key($needed_templates[$offset], $bound_later), $bound_before);
+
+                if ($missing) {
+                    $waits_for[$offset] = $missing;
+                }
+            }
+
+            $bound_before += $bound_templates[$offset];
+        }
+
+        if (!$waits_for) {
+            return $args;
+        }
+
+        /** @var array<int, PhpParser\Node\Arg> $ordered */
+        $ordered = [];
+        /** @var array<int, true> $waiting */
+        $waiting = [];
+        /** @psalm-capabilities read-props|write-this-props|write-refs */
+        $flush = static function () use (&$ordered, &$waiting, &$known, $waits_for, $bound_templates, $args): void {
+            do {
+                $emitted = false;
+                foreach ($waiting as $waiting_offset => $_) {
+                    if (!array_diff_key($waits_for[$waiting_offset], $known)) {
+                        $ordered[$waiting_offset] = $args[$waiting_offset];
+                        $known += $bound_templates[$waiting_offset];
+                        unset($waiting[$waiting_offset]);
+                        $emitted = true;
+                    }
+                }
+            } while ($emitted);
+        };
+
+        foreach ($args as $offset => $arg) {
+            if (isset($waits_for[$offset]) && array_diff_key($waits_for[$offset], $known)) {
+                $waiting[$offset] = true;
+                continue;
+            }
+
+            // the closure would see what an argument analysed before it assigns
+            if ($waiting && self::mayChangeTheScope($arg, $function_params, $last_param, $offset)) {
+                return $args;
+            }
+
+            $ordered[$offset] = $arg;
+            $known += $bound_templates[$offset];
+            $flush();
+        }
+
+        foreach ($waiting as $waiting_offset => $_) {
+            $ordered[$waiting_offset] = $args[$waiting_offset];
+        }
+
+        return $ordered;
+    }
+
+    /**
+     * @return array<string, true>
+     * @psalm-pure
+     */
+    private static function getTemplateKeys(Union $type): array
+    {
+        $keys = [];
+
+        foreach ($type->getTemplateTypes() as $template_type) {
+            $keys[$template_type->param_name . ':' . $template_type->defining_class] = true;
+        }
+
+        return $keys;
+    }
+
+    /**
+     * @param array<int, FunctionLikeParameter> $function_params
+     */
+    private static function mayChangeTheScope(
+        PhpParser\Node\Arg $arg,
+        array $function_params,
+        ?FunctionLikeParameter $last_param,
+        int $offset,
+    ): bool {
+        if ($arg->byRef || self::getParamOfArg($function_params, $last_param, $arg, $offset)?->by_ref) {
+            return true;
+        }
+
+        return (new PhpParser\NodeFinder())->findFirst(
+            $arg->value,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Assign
+                || $node instanceof PhpParser\Node\Expr\AssignOp
+                || $node instanceof PhpParser\Node\Expr\AssignRef
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
+                || $node instanceof PhpParser\Node\Expr\Closure
+                || $node instanceof PhpParser\Node\Expr\ArrowFunction,
+        ) !== null;
     }
 
     /**
