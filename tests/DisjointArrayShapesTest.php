@@ -2624,6 +2624,17 @@ final class DisjointArrayShapesTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
+            'argumentWithANestedKeyNamedLikeAKeyOfTheShapeIsACoercion' => [
+                'code' => '<?php
+                    /** @param array{a: array{x: int}, y: int}|array{b: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: array{x: int, y?: int}, y: int} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
             'returnMixingTheKeysOfTwoShapesIsNotAccepted' => [
                 'code' => '<?php
                     /** @return array{type: "a", a: int}|array{type: "b", b: string} */

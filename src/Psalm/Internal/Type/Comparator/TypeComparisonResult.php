@@ -54,6 +54,12 @@ final class TypeComparisonResult
     public ?array $missing_shape_fields = null;
 
     /**
+     * The input always has a key the sealed shape it was compared with does not declare, so it is no parent type
+     * of that shape. Unlike $missing_shape_fields, it is never taken from the comparison of a nested shape.
+     */
+    public bool $has_undeclared_key = false;
+
+    /**
      * Lower bounds recorded for type variables encountered in container
      * position: `name >: input`.
      *

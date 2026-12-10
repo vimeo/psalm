@@ -146,6 +146,13 @@ final class KeyedArrayComparator
         if ($container_sealed && $input_properties) {
             if ($atomic_comparison_result) {
                 $atomic_comparison_result->missing_shape_fields = array_keys($input_properties);
+
+                foreach ($input_properties as $input_property_type) {
+                    if (!$input_property_type->possibly_undefined) {
+                        $atomic_comparison_result->has_undeclared_key = true;
+                        break;
+                    }
+                }
             }
             return false;
         }
@@ -289,14 +296,8 @@ final class KeyedArrayComparator
                     continue 2;
                 }
 
-                $shape_coerced = $shape_comparison->type_coerced === true;
                 // an input that always has a key the shape lacks is no parent type of it
-                foreach ($shape_comparison->missing_shape_fields ?? [] as $key) {
-                    if (isset($input_shape->properties[$key]) && !$input_shape->properties[$key]->possibly_undefined) {
-                        $shape_coerced = false;
-                        break;
-                    }
-                }
+                $shape_coerced = $shape_comparison->type_coerced === true && !$shape_comparison->has_undeclared_key;
 
                 $input_shape_comparison->type_coerced = $input_shape_comparison->type_coerced === true
                     || $shape_coerced;
