@@ -55,6 +55,47 @@ final class CallableTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testStrictOptionalCallableParamsRejectsARequiredClosureParamForAVariadicOne(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidArgument');
+
+        Config::getInstance()->strict_optional_callable_params = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param callable(int...):void $callable */
+                function run(callable $callable): void {
+                    $callable();
+                }
+
+                run(function (int $a): void {});',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testStrictOptionalCallableParamsAcceptsClosuresCallableWithoutTheVariadicParam(): void
+    {
+        Config::getInstance()->strict_optional_callable_params = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param callable(int...):void $callable */
+                function run(callable $callable): void {
+                    $callable();
+                }
+
+                run(function (int ...$a): void {});
+                run(function (int $a = 1): void {});
+                run(function (): void {});',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testStrictOptionalCallableParamsRejectsARequiredSecondClosureParam(): void
     {
         $this->expectException(CodeException::class);
