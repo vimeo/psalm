@@ -445,7 +445,7 @@ final class KeyedArrayComparator
             }
         }
 
-        if ($atomic_comparison_result && $failed_shapes_reasons) {
+        if ($atomic_comparison_result && $failed_shapes_reasons !== null) {
             $atomic_comparison_result->mismatch_reasons = $failed_shapes_reasons;
         }
 

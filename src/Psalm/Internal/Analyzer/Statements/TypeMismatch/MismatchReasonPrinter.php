@@ -88,7 +88,7 @@ final class MismatchReasonPrinter
      *
      * @param ?list<MismatchReason> $reasons
      * @return string a line for each way the keys fail, each after a line break and two spaces
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
     public static function print(?array $reasons): string
     {
