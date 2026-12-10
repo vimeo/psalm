@@ -2183,6 +2183,22 @@ final class CapabilitiesTest extends TestCase
                         return in_array($name, $maps);
                     }',
             ],
+            'noToStringInLooseSearchAmongConditionalNonStrings' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @template T of bool
+                     * @param T $flag
+                     * @param list<(T is true ? int : float)> $values
+                     */
+                    function has(Name $name, bool $flag, array $values): bool {
+                        return in_array($name, $values);
+                    }',
+            ],
             'noToStringOfValuesNotComparedAsStrings' => [
                 'code' => '<?php
                     final class Name {
