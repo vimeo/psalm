@@ -923,6 +923,38 @@ final class Context
     }
 
     /**
+     * What is known of the variable is forgotten, but it is still bound where the code goes on: the references to or
+     * from it become possibly bound
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetKeepingReferencesPossiblyBound(string $var_id): void
+    {
+        foreach ($this->references_in_scope as $reference_id => $referenced_id) {
+            if ($reference_id !== $var_id && $referenced_id !== $var_id) {
+                continue;
+            }
+
+            if (isset($this->referenced_counts[$referenced_id])) {
+                $this->decrementReferenceCount($reference_id);
+            }
+
+            unset($this->references_in_scope[$reference_id]);
+            $this->references_possibly_bound_to[$reference_id][$referenced_id] = true;
+            $this->references_possibly_bound_to[$referenced_id][$reference_id] = true;
+
+            if (isset($this->vars_in_scope[$reference_id])) {
+                // the entry is a PHP reference to the one of the variable it was bound to
+                $type = $this->vars_in_scope[$reference_id];
+                unset($this->vars_in_scope[$reference_id]);
+                $this->vars_in_scope[$reference_id] = $type;
+            }
+        }
+
+        unset($this->vars_in_scope[$var_id], $this->referenced_counts[$var_id]);
+    }
+
+    /**
      * What is written to the variable may be written to the variables it is possibly still bound to: their types get
      * it besides their own, and what was known of their offsets and properties is forgotten
      *

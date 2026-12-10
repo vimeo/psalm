@@ -92,22 +92,6 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
-            'offsetBoundToAnOffsetInALoopWithAContinue' => [
-                'code' => '<?php
-                    function f(array $items, array $a, array $b, bool $c, bool $d): array {
-                        foreach ($items as $_) {
-                            echo $c && $d ? "c and d" : "";
-
-                            if ($c) {
-                                continue;
-                            }
-
-                            $a[0] = &$b[0];
-                        }
-
-                        return [$a, $b];
-                    }',
-            ],
             'operandsOfAXorOfNonBoolsAreUsed' => [
                 'code' => '<?php
                     function exactlyOne(?string $email, ?string $phone): bool {
@@ -914,6 +898,22 @@ final class UnusedVariableTest extends TestCase
                         $b = $b + 1;
                     }
                     echo $a[0];',
+            ],
+            'offsetBoundToAnOffsetInALoopWithAContinue' => [
+                'code' => '<?php
+                    function f(array $items, array $a, array $b, bool $c, bool $d): array {
+                        foreach ($items as $_) {
+                            echo $c && $d ? "c and d" : "";
+
+                            if ($c) {
+                                continue;
+                            }
+
+                            $a[0] = &$b[0];
+                        }
+
+                        return [$a, $b];
+                    }',
             ],
             'foreachVarSetInValue' => [
                 'code' => '<?php
