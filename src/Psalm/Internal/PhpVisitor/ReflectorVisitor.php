@@ -337,6 +337,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 // function-like
                 $this->closure_doc_comments->offsetSet($closure, $doc_comment);
 
+                if ($statement_doc_comment = $node->getDocComment()) {
+                    $this->queueClassLikesOfDocblock($statement_doc_comment);
+                }
+
                 return null;
             } elseif ($node instanceof PhpParser\Node\Arg || $node instanceof PhpParser\Node\ArrayItem) {
                 /** @var PhpParser\Node\FunctionLike */
@@ -601,60 +605,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         if ($doc_comment = $node->getDocComment()) {
-            $var_comments = [];
-
-            $template_types = [];
-
-            if ($this->classlike_node_scanners) {
-                $classlike_node_scanner = end($this->classlike_node_scanners);
-                $classlike_storage = $classlike_node_scanner->storage;
-                $template_types = $classlike_storage->template_types ?? [];
-            }
-
-            foreach ($this->functionlike_node_scanners as $functionlike_node_scanner) {
-                $functionlike_storage = $functionlike_node_scanner->storage;
-                $template_types += $functionlike_storage->template_types ?? [];
-            }
-
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment(
-                    $this->codebase,
-                    $doc_comment,
-                    $this->file_scanner,
-                    $this->aliases,
-                    $template_types,
-                    $this->type_aliases,
-                );
-            } catch (DocblockParseException) {
-                // do nothing
-            }
-
-            foreach ($var_comments as $var_comment) {
-                if (!$var_comment->type) {
-                    continue;
-                }
-
-                $var_type = $var_comment->type;
-                /** @psalm-suppress UnusedMethodCall */
-                $var_type->queueClassLikesForScanning($this->codebase, $this->file_storage);
-            }
-
-            // the class of `@psalm-scope-this` is needed to analyse the code it scopes, as the class of a `@var` is
-            if (str_contains($doc_comment->getText(), '@psalm-scope-this')) {
-                try {
-                    $scope_this = DocComment::parsePreservingLength($doc_comment, true)->tags['psalm-scope-this'] ?? [];
-                } catch (DocblockParseException) {
-                    $scope_this = [];
-                }
-
-                $scope_class = $scope_this !== [] ? trim(reset($scope_this)) : '';
-                $scope_fqcn = $scope_class !== '' ? Type::getFQCLNFromString($scope_class, $this->aliases) : '';
-
-                if ($scope_fqcn !== '') {
-                    $this->codebase->scanner->queueClassLikeForScanning($scope_fqcn, false, false);
-                    $this->file_storage->referenced_classlikes[strtolower($scope_fqcn)] = $scope_fqcn;
-                }
-            }
+            $this->queueClassLikesOfDocblock($doc_comment);
         }
 
         if ($node instanceof PhpParser\Node\Expr\Assign
@@ -696,6 +647,67 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $this->recordExternalEffects($node);
 
         return null;
+    }
+
+    /**
+     * Queues the classes named by the `@var` and `@psalm-scope-this` tags of a docblock for scanning
+     */
+    private function queueClassLikesOfDocblock(PhpParser\Comment\Doc $doc_comment): void
+    {
+        $var_comments = [];
+
+        $template_types = [];
+
+        if ($this->classlike_node_scanners) {
+            $classlike_node_scanner = end($this->classlike_node_scanners);
+            $classlike_storage = $classlike_node_scanner->storage;
+            $template_types = $classlike_storage->template_types ?? [];
+        }
+
+        foreach ($this->functionlike_node_scanners as $functionlike_node_scanner) {
+            $functionlike_storage = $functionlike_node_scanner->storage;
+            $template_types += $functionlike_storage->template_types ?? [];
+        }
+
+        try {
+            $var_comments = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $doc_comment,
+                $this->file_scanner,
+                $this->aliases,
+                $template_types,
+                $this->type_aliases,
+            );
+        } catch (DocblockParseException) {
+            // do nothing
+        }
+
+        foreach ($var_comments as $var_comment) {
+            if (!$var_comment->type) {
+                continue;
+            }
+
+            $var_type = $var_comment->type;
+            /** @psalm-suppress UnusedMethodCall */
+            $var_type->queueClassLikesForScanning($this->codebase, $this->file_storage);
+        }
+
+        // the class of `@psalm-scope-this` is needed to analyse the code it scopes, as the class of a `@var` is
+        if (str_contains($doc_comment->getText(), '@psalm-scope-this')) {
+            try {
+                $scope_this = DocComment::parsePreservingLength($doc_comment, true)->tags['psalm-scope-this'] ?? [];
+            } catch (DocblockParseException) {
+                $scope_this = [];
+            }
+
+            $scope_class = $scope_this !== [] ? trim(reset($scope_this)) : '';
+            $scope_fqcn = $scope_class !== '' ? Type::getFQCLNFromString($scope_class, $this->aliases) : '';
+
+            if ($scope_fqcn !== '') {
+                $this->codebase->scanner->queueClassLikeForScanning($scope_fqcn, false, false);
+                $this->file_storage->referenced_classlikes[strtolower($scope_fqcn)] = $scope_fqcn;
+            }
+        }
     }
 
     private function reportLegacyEmptyArrays(PhpParser\Comment\Doc $comment): void
