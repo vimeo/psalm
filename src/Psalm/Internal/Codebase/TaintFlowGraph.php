@@ -52,6 +52,7 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_chunk;
 use function array_column;
 use function array_diff_key;
 use function array_flip;
@@ -139,18 +140,6 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     private const STEPS_REGEX = '/^array(?:key|value)-(?:fetch|assignment)'
         . '(?:[+|]array(?:key|value)-(?:fetch|assignment))+$/D';
-
-    /**
-     * How many nested calls the search for the generators what is sent can be sent to matches (see
-     * linkGeneratorSends()): recursive calls nest without end.
-     */
-    private const GENERATOR_SEND_CALL_DEPTH = 8;
-
-    /**
-     * Max distinct call stacks per node in linkGeneratorSends(). Past it, any call matches there:
-     * paths through shared functions otherwise multiply the stacks without bound.
-     */
-    private const GENERATOR_SEND_STACKS = 16;
 
     /**
      * The nodes, sources and sinks are kept as rows of $table (see NodeTable)
@@ -1741,11 +1730,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->despecializeImpureCalls($codebase);
 
         if ($this->generator_sends) {
-            Perf\Collector::step('taint.prepare.reverse_edges');
-            $reverse = $this->getReverseEdges();
-            Perf\Collector::step('taint.prepare.generator_sends');
-            $this->linkGeneratorSends($reverse);
-            unset($reverse);
+            $this->linkGeneratorSends();
         }
 
         $this->connectTimingComparisons($codebase->getInputTaints());
@@ -2406,149 +2391,40 @@ final class TaintFlowGraph extends DataFlowGraph
      * What is sent to the generator of a specialized call goes into its specialization, so that it only
      * reaches that call's body walk.
      *
-     * @param array<string, array<string, true>> $reverse see getReverseEdges()
-     * @param-out array<string, array<string, true>> $reverse
+     * The search for many sends at once (see GeneratorSendSearch) searches a region they share once.
+     *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private function linkGeneratorSends(array &$reverse): void
+    private function linkGeneratorSends(): void
     {
+        Perf\Collector::step('taint.prepare.reverse_edges');
+        $reverse = $this->getReverseEdges();
+        Perf\Collector::step('taint.prepare.generator_sends');
+
         // the graphs of the forked workers are merged in any order: keep the edges added the same
         ksort($this->generator_sends);
 
-        $reaching = $this->getNodesReachingGeneratorSentNodes($reverse);
+        $received_ids = [];
 
-        // What the searches of all the sends share:
+        foreach ($this->generator_sent_nodes as $return_node_id => $received_node) {
+            $received_ids[$return_node_id] = $received_node->id;
+        }
 
-        // node id => its unspecialized id and its specialization key
-        $split = [];
-        // node id => its origins in $reverse that are in $reaching, in the same order => the specialization key of the
-        // call whose body the search leaves through its arguments there, or null
-        $origins = [];
-        // The call stacks entered through their returns, interned. Stack id => the specialization key of the call
-        // entered last, the stack without it, its number of calls. 0 is the empty stack.
-        $stack_keys = [''];
-        $stack_parents = [0];
-        $stack_depths = [0];
-        // stack id => specialization key => the id of the stack with that call entered last
-        $stack_children = [];
+        $search = new GeneratorSendSearch(
+            $reverse,
+            $this->getNodesReachingGeneratorSentNodes($reverse),
+            $received_ids,
+        );
+        // not copied when the search adds its links
+        unset($reverse);
 
-        foreach ($this->generator_sends as $send_id => $generator_ids) {
-            ksort($generator_ids);
+        $send_nodes = [];
 
-            $send_node = $this->table->decode($send_id, $this->nodes[$send_id]);
+        foreach (array_chunk($this->generator_sends, GeneratorSendSearch::SENDS_PER_SEARCH, true) as $sends) {
+            foreach ($search->run($sends) as [$send_id, $return_node_id, $specialization_key]) {
+                $send_nodes[$send_id] ??= $this->table->decode($send_id, $this->nodes[$send_id]);
 
-            // [node id, stack id]
-            $queue = [];
-            // node id => stack id => true
-            $visited = [];
-            $stacks_per_node = [];
-            $searched = [];
-
-            foreach ($generator_ids as $generator_id => $_) {
-                if (!isset($reaching[$generator_id])) {
-                    continue;
-                }
-
-                $queue[] = [$generator_id, 0];
-                $visited[$generator_id][0] = true;
-            }
-
-            while ($queue) {
-                [$id, $stack] = array_pop($queue);
-                $searched[$id] = true;
-
-                [$unspecialized_id, $specialization_key] = $split[$id] ??= self::splitSpecializedId($id);
-
-                if (isset($this->generator_sent_nodes[$unspecialized_id])) {
-                    $new_predecessors = $this->linkGeneratorSend(
-                        $reverse,
-                        $send_node,
-                        $unspecialized_id,
-                        $specialization_key,
-                    );
-
-                    // what the generator receives (never a specialized node) and its specialization are the only nodes
-                    // whose origins the link changes
-                    $received_id = $this->generator_sent_nodes[$unspecialized_id]->id;
-                    unset($origins[$received_id]);
-
-                    if ($specialization_key !== null) {
-                        unset($origins[$received_id . self::SPECIALIZATION_SEPARATOR . $specialization_key]);
-                    }
-
-                    foreach ($new_predecessors as $linked_id => $from_id) {
-                        // reached from $linked_id with any of its call stacks: any call matches
-                        if (isset($searched[$linked_id]) && !isset($visited[$from_id][0])) {
-                            $visited[$from_id][0] = true;
-                            $stacks_per_node[$from_id] = ($stacks_per_node[$from_id] ?? 0) + 1;
-                            $queue[] = [$from_id, 0];
-                        }
-                    }
-
-                    continue;
-                }
-
-                if (!isset($origins[$id])) {
-                    $origins[$id] = [];
-                    $call_prefix = $specialization_key === null ? $id . self::SPECIALIZATION_SEPARATOR : null;
-
-                    foreach ($reverse[$id] ?? [] as $from_id => $_) {
-                        if (!isset($reaching[$from_id])) {
-                            // a specialization linked during the walk isn't in $reaching
-                            $separator = strpos($from_id, self::SPECIALIZATION_SEPARATOR);
-
-                            if ($separator === false || !isset($reaching[substr($from_id, 0, $separator)])) {
-                                continue;
-                            }
-                        }
-
-                        $origins[$id][$from_id] = $call_prefix !== null && str_starts_with($from_id, $call_prefix)
-                            ? substr($from_id, strlen($call_prefix))
-                            : null;
-                    }
-                }
-
-                foreach ($origins[$id] as $from_id => $left_call) {
-                    $from_stack = $stack;
-
-                    if ($specialization_key !== null && $from_id === $unspecialized_id) {
-                        // into the body of a call through its return
-                        if ($stack_depths[$stack] >= self::GENERATOR_SEND_CALL_DEPTH) {
-                            // too deep (recursion): any call matches
-                            $from_stack = 0;
-                        } elseif (isset($stack_children[$stack][$specialization_key])) {
-                            $from_stack = $stack_children[$stack][$specialization_key];
-                        } else {
-                            $from_stack = count($stack_keys);
-                            $stack_keys[] = $specialization_key;
-                            $stack_parents[] = $stack;
-                            $stack_depths[] = $stack_depths[$stack] + 1;
-                            $stack_children[$stack][$specialization_key] = $from_stack;
-                        }
-                    } elseif ($left_call !== null && $stack !== 0) {
-                        // out of a body through the arguments of a call: the one entered
-                        if ($stack_keys[$stack] !== $left_call) {
-                            continue;
-                        }
-
-                        $from_stack = $stack_parents[$stack];
-                    }
-
-                    if (!isset($visited[$from_id][$from_stack])
-                        && ($stacks_per_node[$from_id] ?? 0) >= self::GENERATOR_SEND_STACKS
-                    ) {
-                        // a new call stack at a node with too many: any call matches
-                        $from_stack = 0;
-                    }
-
-                    if (isset($visited[$from_id][$from_stack])) {
-                        continue;
-                    }
-
-                    $visited[$from_id][$from_stack] = true;
-                    $stacks_per_node[$from_id] = ($stacks_per_node[$from_id] ?? 0) + 1;
-                    $queue[] = [$from_id, $from_stack];
-                }
+                $this->linkGeneratorSend($send_nodes[$send_id], $return_node_id, $specialization_key);
             }
         }
     }
@@ -2607,19 +2483,14 @@ final class TaintFlowGraph extends DataFlowGraph
      * Links $send_node to what is sent to the generators of the function-like with the return node
      * $return_node_id, in the specialization $specialization_key if given.
      *
-     * @param array<string, array<string, true>> $reverse see getReverseEdges()
-     * @param-out array<string, array<string, true>> $reverse
-     * @return array<string, string> the nodes that got a new predecessor in $reverse => that predecessor
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props
      */
     private function linkGeneratorSend(
-        array &$reverse,
         DataFlowNode $send_node,
         string $return_node_id,
         ?string $specialization_key,
-    ): array {
+    ): void {
         $sent_node = $this->generator_sent_nodes[$return_node_id];
-        $new_predecessors = [];
 
         if ($specialization_key !== null) {
             $unspecialized_id = $sent_node->id;
@@ -2631,42 +2502,10 @@ final class TaintFlowGraph extends DataFlowGraph
                 null,
             );
 
-            if (!isset($reverse[$unspecialized_id][$sent_node->id])) {
-                $new_predecessors[$unspecialized_id] = $sent_node->id;
-            }
-
             $this->addNode($sent_node);
-            self::linkSpecialization($reverse, $sent_node->id);
         }
 
         $this->addPath($send_node, $sent_node, 'generator-send');
-
-        if (!isset($reverse[$sent_node->id][$send_node->id])) {
-            $reverse[$sent_node->id][$send_node->id] = true;
-            $new_predecessors[$sent_node->id] = $send_node->id;
-        }
-
-        return $new_predecessors;
-    }
-
-    /**
-     * The unspecialized id and the specialization key of the node $id, or $id and null if it is not specialized
-     *
-     * @return array{string, ?string}
-     * @psalm-pure
-     */
-    private static function splitSpecializedId(string $id): array
-    {
-        $separator_pos = strpos($id, self::SPECIALIZATION_SEPARATOR);
-
-        if ($separator_pos === false) {
-            return [$id, null];
-        }
-
-        return [
-            substr($id, 0, $separator_pos),
-            substr($id, $separator_pos + strlen(self::SPECIALIZATION_SEPARATOR)),
-        ];
     }
 
     /**
