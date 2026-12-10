@@ -23,6 +23,7 @@ use function range;
 use function sort;
 
 use const DIRECTORY_SEPARATOR;
+use const PHP_INT_MAX;
 use const SORT_STRING;
 
 final class BinaryOperationTest extends TestCase
@@ -779,6 +780,76 @@ final class BinaryOperationTest extends TestCase
         $this->assertLessThan(5_000_000_000, $nanoseconds);
     }
 
+    public function testArithmeticOfLiteralsGivingMoreResultsThanTheLiteralLimitGivesTheirRange(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var ' . implode('|', range(0, 64)) . ' */
+                $a = $GLOBALS["a"];
+                /** @var ' . implode('|', range(0, 6400, 100)) . ' */
+                $b = $GLOBALS["b"];
+
+                $sum = $a + $b;
+                $difference = $a - $b;
+                $product = $a * $b;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame('int<0, 6464>', $context->vars_in_scope['$sum']->getId());
+        $this->assertSame('int<-6400, 64>', $context->vars_in_scope['$difference']->getId());
+        $this->assertSame('int<0, 409600>', $context->vars_in_scope['$product']->getId());
+    }
+
+    public function testArithmeticOfLiteralsKeepsUpToTheLiteralLimitOfResults(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var ' . implode('|', range(0, 255)) . ' */
+                $a = $GLOBALS["a"];
+                /** @var ' . implode('|', range(0, 256)) . ' */
+                $b = $GLOBALS["b"];
+                /** @var 0|1|256 */
+                $c = $GLOBALS["c"];
+
+                $as_many_as_the_limit = $a + $c;
+                $one_more = $b + $c;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame(
+            implode('|', range(0, 511)),
+            self::sortedIntLiterals($context->vars_in_scope['$as_many_as_the_limit']),
+        );
+        $this->assertSame('int<0, 512>', $context->vars_in_scope['$one_more']->getId());
+    }
+
+    public function testArithmeticOfManyLiteralsPastTheBoundsOfAnIntKeepsTheFloat(): void
+    {
+        $near_the_max = array_map(static fn(int $step): int => PHP_INT_MAX - 30_000 + 1_000 * $step, range(0, 30));
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var ' . implode('|', $near_the_max) . ' */
+                $a = $GLOBALS["a"];
+                /** @var ' . implode('|', range(0, 256)) . ' */
+                $b = $GLOBALS["b"];
+
+                $sum = $a + $b;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertTrue($context->vars_in_scope['$sum']->hasFloat());
+    }
+
     public function testBitwiseOperationInALoopKeepsUpToTheLiteralLimit(): void
     {
         $this->addFile(
@@ -922,11 +993,11 @@ final class BinaryOperationTest extends TestCase
                     $nonNegative = $a + $b;
                     $withNegatives = $a - $b;',
                 'assertions' => [
-                    '$nonNegative===' => 'int<0, max>',
-                    '$withNegatives===' => 'literal-int',
+                    '$nonNegative===' => 'int<0, 899>',
+                    '$withNegatives===' => 'int<-870, 29>',
                 ],
             ],
-            'arithmeticOnUnionsOfLiteralsWidensByTheFirstResultsPastTheLiteralLimit' => [
+            'arithmeticOnUnionsOfLiteralsPastTheLiteralLimitIsTheRangeOfTheLiterals' => [
                 'code' => '<?php
                     /** @var ' . implode('|', [...range(1000, 1028), -5000]) . ' */
                     $a = $GLOBALS["a"];
@@ -935,7 +1006,7 @@ final class BinaryOperationTest extends TestCase
 
                     $difference = $a - $b;',
                 'assertions' => [
-                    '$difference===' => '-5870|-5840|-5810|-5780|-5750|-5720|int<-5690, -5000>|int<0, max>',
+                    '$difference===' => 'int<-5870, 1028>',
                 ],
             ],
             'concatOfAMixedAndAUnionOfStringLiterals' => [
