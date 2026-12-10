@@ -53,6 +53,7 @@ use function array_map;
 use function array_merge;
 use function array_push;
 use function array_shift;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function assert;
@@ -268,7 +269,12 @@ final class UnionTypeComparator
                 ) {
                     if ($union_comparison_result?->mismatch_reasons !== null) {
                         $part_reasons = $part_reasons === []
-                            ? self::getArityReasons($codebase, $input_type_part, $container_type_part)
+                            ? self::getArityReasons(
+                                $codebase,
+                                $input_type_part,
+                                $container_type_part,
+                                $container_type_part->params,
+                            )
                             : null;
                     }
 
@@ -483,9 +489,6 @@ final class UnionTypeComparator
             $all_coerced_from_scalar = true;
             $any_scalar_match = false;
             $all_scalar_match = true;
-            // the reasons every failed part gives: those of one part would read as those of the whole input
-            $mismatch_reasons = null;
-            $first_failed_part = true;
 
             foreach ($failed_parts as $failed_part) {
                 $all_coerced = $all_coerced && $failed_part['coerced'];
@@ -498,16 +501,6 @@ final class UnionTypeComparator
                 // a part that only fails because it is mixed says nothing about the scalar match of the others
                 $all_scalar_match = $all_scalar_match
                     && ($failed_part['scalar_match'] || $failed_part['coerced_from_mixed']);
-
-                if ($failed_part['reasons'] === null || $failed_part['reasons'] === []) {
-                    $mismatch_reasons = null;
-                } elseif ($first_failed_part) {
-                    $mismatch_reasons = $failed_part['reasons'];
-                } elseif ($mismatch_reasons !== null) {
-                    $mismatch_reasons = MismatchReason::getCommon($mismatch_reasons, $failed_part['reasons']);
-                }
-
-                $first_failed_part = false;
             }
 
             if ($all_coerced) {
@@ -530,7 +523,12 @@ final class UnionTypeComparator
                 $union_comparison_result->scalar_type_match_found = false;
             }
 
-            $union_comparison_result->mismatch_reasons = $mismatch_reasons;
+            if ($union_comparison_result->mismatch_reasons !== null) {
+                $union_comparison_result->mismatch_reasons = self::getReasonsOfFailedParts(
+                    $failed_parts,
+                    count($failed_parts) < self::countComparedParts($input_atomic_types, $ignore_null, $ignore_false),
+                );
+            }
         }
 
         if ($failed_parts) {
@@ -583,16 +581,29 @@ final class UnionTypeComparator
     }
 
     /**
-     * The reasons a callable given does not fit an expected callable that never passes a param it requires, as the
-     * comparison of the two callables names them; null when the number of their params does not fit otherwise
+     * The reasons a callable given does not fit an expected callable that never passes params it requires, as the
+     * comparison of the two callables names them; null when the number of their params does not fit otherwise too
      *
+     * @param list<FunctionLikeParameter> $container_params
      * @return ?list<MismatchReason>
      */
     private static function getArityReasons(
         Codebase $codebase,
         TCallable $input_type_part,
         TCallable $container_type_part,
+        array $container_params,
     ): ?array {
+        // without the params the expected callable never passes, the others have to take the arguments it passes
+        if (!self::takesTheArgumentsPassed(
+            $container_params,
+            $input_type_part->replace(
+                array_slice($input_type_part->params ?? [], 0, count($container_params)),
+                $input_type_part->return_type,
+            ),
+        )) {
+            return null;
+        }
+
         $comparison_result = new TypeComparisonResult();
         $comparison_result->mismatch_reasons = [];
 
@@ -609,14 +620,28 @@ final class UnionTypeComparator
 
     /**
      * Whether a part of the container that names no part of the input that fails may still be the one the input is
-     * meant for: an object may be of a class that is also another object type, and a callable may be a string, an
-     * array or an object
+     * meant for: a generic array or an iterable may be another array or iterable, an object may be of a class that is
+     * also another object type, and a callable may be a string, an array or an object
      *
      * @psalm-pure
      */
     private static function mayHold(Atomic $container_type_part, Atomic $input_type_part): bool
     {
-        if (!$input_type_part instanceof TNamedObject && !$input_type_part instanceof TCallable) {
+        // the keys of an array shape tell which other arrays may hold it
+        if ($input_type_part instanceof TArray
+            || $input_type_part instanceof TIterable
+            || ($input_type_part instanceof TKeyedArray && $input_type_part->isGenericList())
+        ) {
+            return $container_type_part instanceof TArray
+                || $container_type_part instanceof TKeyedArray
+                || $container_type_part instanceof TClassStringMap
+                || $container_type_part instanceof TIterable
+                || $container_type_part instanceof TCallable
+                || $container_type_part instanceof TMixed
+                || ($input_type_part instanceof TIterable && $container_type_part->isObjectType());
+        }
+
+        if (!$input_type_part->isObjectType() && !$input_type_part instanceof TCallable) {
             return false;
         }
 
@@ -629,6 +654,59 @@ final class UnionTypeComparator
                     || $container_type_part instanceof TArray
                     || $container_type_part instanceof TKeyedArray
                     || $container_type_part instanceof TClassStringMap));
+    }
+
+    /**
+     * The parts of the input the comparison examined, without the null and false it ignores
+     *
+     * @param list<Atomic> $input_parts
+     * @psalm-pure
+     */
+    private static function countComparedParts(array $input_parts, bool $ignore_null, bool $ignore_false): int
+    {
+        $count = 0;
+
+        foreach ($input_parts as $input_part) {
+            if (!($input_part instanceof TNull && $ignore_null) && !($input_part instanceof TFalse && $ignore_false)) {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * The reasons every failed part of the input gives: those of one part would read as those of the whole input.
+     * When other parts fit, a type param or a parameter of a callable would read as that of each part, also of those
+     * that fit, so only the keys of a shape, which name the arrays they are about, are kept.
+     *
+     * @param non-empty-list<array{reasons: ?list<MismatchReason>, ...}> $failed_parts
+     * @return ?list<MismatchReason>
+     * @psalm-pure
+     */
+    private static function getReasonsOfFailedParts(array $failed_parts, bool $some_part_fits): ?array
+    {
+        $reasons = [];
+
+        foreach ($failed_parts as $i => $failed_part) {
+            if ($failed_part['reasons'] === null || $failed_part['reasons'] === []) {
+                return null;
+            }
+
+            $reasons = $i === 0
+                ? $failed_part['reasons']
+                : MismatchReason::getCommon($reasons, $failed_part['reasons']);
+        }
+
+        if ($some_part_fits) {
+            foreach ($reasons as $reason) {
+                if ($reason->part !== MismatchPart::Offset) {
+                    return null;
+                }
+            }
+        }
+
+        return $reasons;
     }
 
     /**

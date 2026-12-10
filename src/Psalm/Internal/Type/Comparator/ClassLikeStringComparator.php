@@ -179,13 +179,14 @@ final class ClassLikeStringComparator
                     : $input_type_part->value,
             );
 
+        // the objects are not the class strings the result was created for
         $isContainedBy = AtomicTypeComparator::isContainedBy(
             $codebase,
             $fake_input_object,
             $fake_container_object,
             $allow_interface_equality,
             false,
-            $atomic_comparison_result,
+            $atomic_comparison_result?->stopRecordingReasons(),
         );
 
         if ($atomic_comparison_result
