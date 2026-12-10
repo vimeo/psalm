@@ -677,8 +677,8 @@ final class UnionTypeComparator
 
     /**
      * The reasons every failed part of the input gives: those of one part would read as those of the whole input.
-     * When other parts fit, a type param or a parameter of a callable would read as that of each part, also of those
-     * that fit, so only the keys of a shape, which name the arrays they are about, are kept.
+     * When other parts fit, a type param, the values of an array or a parameter of a callable would read as that of
+     * each part, also of those that fit, so only reasons that name keys of shapes all the way down are kept.
      *
      * @param non-empty-list<array{reasons: ?list<MismatchReason>, ...}> $failed_parts
      * @return ?list<MismatchReason>
@@ -698,15 +698,26 @@ final class UnionTypeComparator
                 : MismatchReason::getCommon($reasons, $failed_part['reasons']);
         }
 
-        if ($some_part_fits) {
-            foreach ($reasons as $reason) {
-                if ($reason->part !== MismatchPart::Offset) {
-                    return null;
-                }
+        return $some_part_fits && !self::nameKeysOnly($reasons) ? null : $reasons;
+    }
+
+    /**
+     * Whether the reasons, and those within them, are all about keys of array shapes
+     *
+     * @param list<MismatchReason> $reasons
+     * @psalm-pure
+     */
+    private static function nameKeysOnly(array $reasons): bool
+    {
+        foreach ($reasons as $reason) {
+            if ($reason->part !== MismatchPart::Offset
+                || ($reason->because !== null && !self::nameKeysOnly($reason->because))
+            ) {
+                return false;
             }
         }
 
-        return $reasons;
+        return true;
     }
 
     /**

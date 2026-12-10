@@ -37,6 +37,7 @@ use function count;
 use function in_array;
 use function is_int;
 use function is_string;
+use function max;
 use function strcasecmp;
 use function strlen;
 
@@ -136,6 +137,11 @@ final class KeyedArrayComparator
         ) {
             if ($atomic_comparison_result) {
                 $atomic_comparison_result->type_coerced = true;
+
+                // the list may be the one the input is meant for, whose mismatch is not named
+                if ($atomic_comparison_result->mismatch_reasons !== null && self::mayBeAList($input_type_part)) {
+                    $atomic_comparison_result->stopRecordingReasons();
+                }
             }
             return false;
         }
@@ -630,6 +636,40 @@ final class KeyedArrayComparator
             : $arrays_comparison->mismatch_reasons;
 
         return false;
+    }
+
+    /**
+     * Whether an array of the shape may be a list: its required keys are ints from 0, and the keys between them are
+     * keys it may have
+     *
+     * @psalm-pure
+     */
+    private static function mayBeAList(TKeyedArray $shape): bool
+    {
+        $last_required_key = -1;
+
+        foreach ($shape->properties as $key => $property) {
+            if (!$property->possibly_undefined) {
+                if (!is_int($key) || $key < 0) {
+                    return false;
+                }
+
+                $last_required_key = max($last_required_key, $key);
+            }
+        }
+
+        // the fallback may have the keys between them
+        if ($shape->fallback_params !== null) {
+            return true;
+        }
+
+        for ($key = 0; $key < $last_required_key; $key++) {
+            if (!isset($shape->properties[$key])) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
