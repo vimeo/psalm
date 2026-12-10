@@ -314,10 +314,9 @@ final class Job
         $answer = $lines ? json_decode($lines[0], true) : null;
 
         if (is_array($answer) && isset($answer['error']) && is_array($answer['error'])) {
-            $kind = $answer['error']['kind'] ?? null;
             $this->fail(new OverlayFailure(
-                is_string($kind) && in_array($kind, OverlayFailure::KINDS, true)
-                    ? $kind
+                isset($answer['error']['kind']) && in_array($answer['error']['kind'], OverlayFailure::KINDS, true)
+                    ? $answer['error']['kind']
                     : OverlayFailure::WORKER_FAILED,
                 isset($answer['error']['message']) && is_string($answer['error']['message'])
                     ? $answer['error']['message']

@@ -39,7 +39,7 @@ final class OverlayFailure extends RuntimeException
     ];
 
     /**
-     * @param self::* $kind
+     * @param value-of<self::KINDS> $kind
      * @psalm-capabilities read-props
      */
     public function __construct(public readonly string $kind, string $message)
