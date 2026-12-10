@@ -283,6 +283,53 @@ final class SimpleTypeInferer
             }
         }
 
+        if ($stmt instanceof PhpParser\Node\Expr\Ternary && $stmt->if !== null) {
+            $cond_type = self::infer(
+                $codebase,
+                $nodes,
+                $stmt->cond,
+                $aliases,
+                $file_source,
+                $existing_class_constants,
+                $fq_classlike_name,
+            );
+
+            // an unknown condition may be a constant resolved later, which picks the branch
+            if ($cond_type === null) {
+                return null;
+            }
+
+            $if_type = $cond_type->isAlwaysFalsy() ? null : self::infer(
+                $codebase,
+                $nodes,
+                $stmt->if,
+                $aliases,
+                $file_source,
+                $existing_class_constants,
+                $fq_classlike_name,
+            );
+
+            if ($cond_type->isAlwaysTruthy()) {
+                return $if_type;
+            }
+
+            $else_type = self::infer(
+                $codebase,
+                $nodes,
+                $stmt->else,
+                $aliases,
+                $file_source,
+                $existing_class_constants,
+                $fq_classlike_name,
+            );
+
+            if ($cond_type->isAlwaysFalsy()) {
+                return $else_type;
+            }
+
+            return $if_type && $else_type ? Type::combineUnionTypes($if_type, $else_type) : null;
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
             $name = $stmt->name->getFirst();
             $name_lowercase = strtolower($name);
