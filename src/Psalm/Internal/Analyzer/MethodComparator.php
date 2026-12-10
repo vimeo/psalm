@@ -42,6 +42,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\NamedArguments;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
@@ -53,10 +54,12 @@ use function array_diff_key;
 use function array_filter;
 use function array_find;
 use function array_key_last;
+use function array_map;
 use function array_values;
 use function count;
 use function implode;
 use function in_array;
+use function preg_replace;
 use function reset;
 use function serialize;
 use function str_starts_with;
@@ -106,6 +109,17 @@ final class MethodComparator
             strtolower((string)($implementer_declaring_method_id ?? $implementer_method_id)),
             strtolower($guide_classlike_storage->name . '::' . $guide_method_storage->cased_name),
         );
+
+        // a native method a later PHP version introduces sets no contract for the analysed one
+        $guide_since_php_version_id = MethodAnalyzer::getMethodSincePhpVersionId(
+            $codebase,
+            new MethodIdentifier($guide_classlike_storage->name, strtolower($guide_method_storage->cased_name ?? '')),
+        );
+        if ($guide_since_php_version_id !== null
+            && $guide_since_php_version_id > $codebase->analysis_php_version_id
+        ) {
+            return null;
+        }
 
         self::checkForObviousMethodMismatches(
             $codebase,
@@ -1407,8 +1421,10 @@ final class MethodComparator
             $message = 'Argument ' . ($i + 1) . ' of '
                 . $cased_implementer_method_id
                 . ' has wrong type \''
-                . $implementer_param_signature_type . '\', expecting \''
-                . ($guide_param_signature_type ? (string) $guide_param_signature_type : 'mixed')
+                . self::getNativeTypeId($codebase, $implementer_param_signature_type) . '\', expecting \''
+                . ($guide_param_signature_type
+                    ? self::getNativeTypeId($codebase, $guide_param_signature_type)
+                    : 'mixed')
                 . '\' as defined by '
                 . $cased_guide_method_id;
             $location = $implementer_method_storage->params[$i]->location
@@ -1688,6 +1704,8 @@ final class MethodComparator
             }
         }
 
+        $declared_guide_signature_return_type = $guide_signature_return_type;
+
         $guide_signature_return_type = TypeExpander::expandUnion(
             $codebase,
             $guide_signature_return_type,
@@ -1730,12 +1748,15 @@ final class MethodComparator
                 ));
 
         if (!$is_contained_by) {
-            $message = $implementer_signature_return_type === null
+            // the types as declared, where `static` and `self` are not resolved yet
+            $guide_declared_return_type = self::getNativeTypeId($codebase, $declared_guide_signature_return_type);
+            $message = $implementer_method_storage->signature_return_type === null
                 ? 'Method ' . $cased_implementer_method_id . ' has no return type, but inherited method '
-                    . $cased_guide_method_id . ' declares \'' . $guide_signature_return_type . '\''
+                    . $cased_guide_method_id . ' declares \'' . $guide_declared_return_type . '\''
                 : 'Method ' . $cased_implementer_method_id . ' with return type \''
-                    . (string) $implementer_signature_return_type . '\' is different to return type \''
-                    . $guide_signature_return_type . '\' of inherited method ' . $cased_guide_method_id;
+                    . self::getNativeTypeId($codebase, $implementer_method_storage->signature_return_type)
+                    . '\' is different to return type \'' . $guide_declared_return_type
+                    . '\' of inherited method ' . $cased_guide_method_id;
 
             if ($codebase->analysis_php_version_id >= 8_00_00
                       || $guide_classlike_storage->is_trait === $implementer_classlike_storage->is_trait
@@ -2034,6 +2055,33 @@ final class MethodComparator
                 );
             }
         }
+    }
+
+    /**
+     * A type of a signature as it is declared (`array|string`, `static`), class names without a leading backslash, or
+     * else its id
+     *
+     * @psalm-mutation-free
+     */
+    private static function getNativeTypeId(Codebase $codebase, ?Union $type): string
+    {
+        if ($type === null) {
+            return '';
+        }
+
+        // `static` is stored as the class it is bound to, which the user didn't write
+        $declared_type = new Union(array_map(
+            static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject && $atomic->is_static
+                ? new TNamedObject('static')
+                : $atomic,
+            $type->getAtomicTypes(),
+        ));
+
+        $php_string = $declared_type->toPhpString(null, [], null, $codebase->analysis_php_version_id);
+
+        return $php_string === null
+            ? $type->getId()
+            : (string) preg_replace('/(^|[|&(?])\\\\/', '$1', $php_string);
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Type;
@@ -47,9 +48,7 @@ use function array_filter;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
-use function array_pop;
 use function array_push;
-use function array_reverse;
 use function array_shift;
 use function array_unique;
 use function array_values;
@@ -106,13 +105,13 @@ final class UnionTypeComparator
         // input literal or enum case needs them
         $container_parts_by_key = [];
 
-        $input_atomic_types = array_reverse(self::getInputParts(
+        $input_atomic_types = self::getInputParts(
             $codebase,
             $input_type,
             $container_type,
             $container_type_parts,
             $union_comparison_result,
-        ));
+        );
 
         // every input part no container part accepts is examined before the comparison fails, so that the result
         // does not depend on the order of the input parts
@@ -129,7 +128,7 @@ final class UnionTypeComparator
             }
         }
 
-        while ($input_type_part = array_pop($input_atomic_types)) {
+        foreach ($input_atomic_types as $input_type_part) {
             if ($input_type_part instanceof TNull && $ignore_null && !$has_type_variable_part) {
                 continue;
             }
@@ -203,15 +202,6 @@ final class UnionTypeComparator
                 continue;
             }
 
-            if ($input_type_part instanceof TArrayKey && $container_type->hasTemplate()) {
-                foreach ($container_type->getTemplateTypes() as $template_type) {
-                    if ($template_type->as->isArrayKey()) {
-                        continue 2;
-                    }
-                }
-            }
-
-
             if ($input_type_part instanceof TIntRange && $container_type->hasInt()) {
                 if (IntegerRangeComparator::isContainedByUnion(
                     $input_type_part,
@@ -235,11 +225,15 @@ final class UnionTypeComparator
             $unconditional_match = false;
             $part_by_reference_mismatch = null;
 
-            $container_parts_to_compare = self::getPartsThatCanContain(
-                $input_type_part,
-                $container_type_parts,
-                $container_parts_by_key,
-            );
+            $container_parts_to_compare = $input_type_part::class === TLiteralInt::class
+                || $input_type_part::class === TLiteralString::class
+                || $input_type_part::class === TEnumCase::class
+                ? self::getPartsThatCanContain(
+                    $input_type_part,
+                    $container_type_parts,
+                    $container_parts_by_key,
+                )
+                : $container_type_parts;
 
             foreach ($container_parts_to_compare as $container_type_part) {
                 if ($ignore_null
@@ -577,6 +571,10 @@ final class UnionTypeComparator
         array $container_parts,
         ?TypeComparisonResult $union_comparison_result,
     ): array {
+        if (!self::hasInputPartToReplace($input_type)) {
+            return array_values($input_type->getAtomicTypes());
+        }
+
         $input_parts = self::withDependentGetClassesOfUnionsSplit(self::withConditionalsSplit(
             $codebase,
             self::getTypeParts($codebase, $input_type, !self::hasTemplateKeyOrValueOf($container_type)),
@@ -589,7 +587,11 @@ final class UnionTypeComparator
         $parts = [];
 
         while ($input_part = array_shift($input_parts)) {
-            if ($input_part instanceof TTemplateParam && !$input_part->extra_types) {
+            // a rigid template of a callable type with no bound is no stand-in for mixed, see AtomicTypeComparator
+            if ($input_part instanceof TTemplateParam
+                && !$input_part->extra_types
+                && ($input_part->defining_class !== CallableTemplates::RIGID_OWNER || !$input_part->as->hasMixed())
+            ) {
                 $input_parts = [
                     ...$input_parts,
                     ...array_values(self::getTemplatePartsToCompare(
@@ -602,10 +604,44 @@ final class UnionTypeComparator
                 continue;
             }
 
+            // an intersected one is contained by what contains its whole bound, else by what contains a type it is
+            // intersected with, see AtomicTypeComparator
+            if ($input_part instanceof TTemplateParam
+                && $input_part->extra_types
+                && $input_part->defining_class === CallableTemplates::RIGID_OWNER
+                && !$input_part->as->hasMixed()
+                && self::isContainedBy($codebase, $input_part->as, $container_type)
+            ) {
+                continue;
+            }
+
             $parts[] = $input_part;
         }
 
         return $parts;
+    }
+
+    /**
+     * Whether getInputParts() can replace a part of the input: only its top-level parts are replaced
+     *
+     * @psalm-pure
+     */
+    private static function hasInputPartToReplace(Union $input_type): bool
+    {
+        foreach ($input_type->getAtomicTypes() as $part) {
+            if ($part instanceof TTemplateParam
+                || $part instanceof TConditional
+                || $part instanceof TDependentGetClass
+                || $part instanceof TTemplateKeyOf
+                || $part instanceof TTemplateValueOf
+                || $part instanceof TTypeAlias
+                || $part instanceof TClassConstant
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -925,6 +961,17 @@ final class UnionTypeComparator
         foreach (self::withDependentGetClassesOfUnionsSplit(
             self::getTypeParts($codebase, $input_type),
         ) as $input_type_part) {
+            // a rigid template of a callable type fits no part of a union alone: it fits the union or not at all
+            if ($input_type_part instanceof TTemplateParam
+                && $input_type_part->defining_class === CallableTemplates::RIGID_OWNER
+            ) {
+                if (self::isContainedBy($codebase, new Union([$input_type_part]), $container_type)) {
+                    $matching_input_keys[$input_type_part->getKey()] = true;
+                }
+
+                continue;
+            }
+
             if (!$input_type_part instanceof TTypeVariable
                 && (($ignore_null && AtomicTypeComparator::isContainedBy($codebase, $input_type_part, new TNull()))
                     || ($ignore_false
@@ -1215,7 +1262,7 @@ final class UnionTypeComparator
     /**
      * @psalm-pure
      */
-    private static function hasTemplateKeyOrValueOf(Union $type): bool
+    public static function hasTemplateKeyOrValueOf(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateKeyOf || $atomic_type instanceof TTemplateValueOf) {
@@ -1270,13 +1317,13 @@ final class UnionTypeComparator
 
         foreach ($atomic_types as $atomic_type) {
             if ($atomic_type instanceof TConditional) {
-                $key = $atomic_type->param_name . ':' . $atomic_type->defining_class;
                 $if_bounds = $narrowed_bounds;
                 $else_bounds = $narrowed_bounds;
 
                 // a template the condition is on is within the conditional type in the if branch, outside it in the
                 // else branch
                 if ($atomic_type->subject_type === null) {
+                    $key = $atomic_type->param_name . ':' . $atomic_type->defining_class;
                     $as_type = $narrowed_bounds[$key] ?? $atomic_type->as_type;
 
                     if (self::isContainedBy($codebase, $atomic_type->conditional_type, $as_type)) {

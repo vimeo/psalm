@@ -529,6 +529,121 @@ final class ClassLikeStringTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classStringsOfIntersectionsSharingTheirFirstClassAreKeptApart' => [
+                'code' => '<?php
+                    class A {}
+                    interface I {}
+                    interface J {}
+
+                    /** @return class-string<A&I>|class-string<A&J> */
+                    function both(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<A&I> */
+                    function i(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<A&J> */
+                    function j(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<A> */
+                    function a(): string {
+                        throw new RuntimeException();
+                    }
+
+                    $c = both();
+                    $d = rand(0, 1) ? i() : j();
+                    $e = rand(0, 1) ? $d : a();
+                    $g = rand(0, 1) ? a() : $d;
+                    $h = rand(0, 1) ? $d : A::class;',
+                'assertions' => [
+                    '$c===' => 'class-string<A&I>|class-string<A&J>',
+                    '$d===' => 'class-string<A&I>|class-string<A&J>',
+                    '$e===' => 'class-string<A>',
+                    '$g===' => 'class-string<A>',
+                    '$h===' => 'class-string<A>',
+                ],
+            ],
+            'plainClassStringAbsorbsTheIntersectionsOfItsClassAndTheirKind' => [
+                'code' => '<?php
+                    interface I {}
+                    interface J {}
+                    /** @template T */
+                    class A {}
+
+                    /** @return enum-string<I> */
+                    function enumOfI(): string { throw new RuntimeException(); }
+                    /** @return class-string<I&J> */
+                    function classOfIAndJ(): string { throw new RuntimeException(); }
+                    /** @return enum-string<I&J> */
+                    function enumOfIAndJ(): string { throw new RuntimeException(); }
+                    /** @return class-string<A<int>&I> */
+                    function classOfAAndI(): string { throw new RuntimeException(); }
+                    /** @return class-string<A<int>&J> */
+                    function classOfAAndJ(): string { throw new RuntimeException(); }
+                    /** @return class-string<A> */
+                    function classOfA(): string { throw new RuntimeException(); }
+
+                    $plain_after = rand(0, 1) ? classOfIAndJ() : enumOfI();
+                    $plain_before = rand(0, 1) ? enumOfI() : classOfIAndJ();
+                    $enum_after = rand(0, 1) ? enumOfIAndJ() : enumOfI();
+                    $enum_before = rand(0, 1) ? enumOfI() : enumOfIAndJ();
+                    $generic_after = rand(0, 1) ? classOfAAndI() : (rand(0, 1) ? classOfAAndJ() : classOfA());
+                    $generic_before = rand(0, 1) ? classOfA() : (rand(0, 1) ? classOfAAndJ() : classOfAAndI());
+                    $literal = rand(0, 1) ? classOfAAndI() : (rand(0, 1) ? classOfAAndJ() : A::class);',
+                'assertions' => [
+                    '$plain_after===' => 'class-string<I>',
+                    '$plain_before===' => 'class-string<I>',
+                    '$enum_after===' => 'enum-string<I>',
+                    '$enum_before===' => 'enum-string<I>',
+                    '$generic_after===' => 'class-string<A>',
+                    '$generic_before===' => 'class-string<A>',
+                    '$literal===' => 'class-string<A>',
+                ],
+            ],
+            'enumStringsOfIntersectionsSharingTheirFirstClassKeepTheirKind' => [
+                'code' => '<?php
+                    interface I {}
+                    interface J {}
+                    enum E: string implements I, J {
+                        case A = "a";
+                    }
+
+                    /** @return enum-string<E&I> */
+                    function i(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return enum-string<E&J> */
+                    function j(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<E&J> */
+                    function cj(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<E> */
+                    function ce(): string {
+                        throw new RuntimeException();
+                    }
+
+                    $d = rand(0, 1) ? i() : j();
+                    $g = rand(0, 1) ? i() : cj();
+                    $h = rand(0, 1) ? i() : ce();',
+                'assertions' => [
+                    '$d===' => 'enum-string<E&I>|enum-string<E&J>',
+                    '$g===' => 'class-string<E&J>|enum-string<E&I>',
+                    '$h===' => 'class-string<E>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'getClassCombinedWithOtherStringsIsNonFalsy' => [
                 'code' => '<?php
                     interface Shape {}

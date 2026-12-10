@@ -1208,6 +1208,139 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'objectAnalyzedOnceUnderOneOfSeveralNames' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public string $b = "";
+                    }
+
+                    $objects = [new A(), new A(), new A()];
+                    $i = 0;
+                    $n = rand(0, 1) ? "a" : "b";
+                    $objects[$i++]->$n = "x";',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+            ],
+            'objectAnalyzedOnceUnderASingleLiteralName' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public string $b = "";
+                    }
+
+                    $objects = [new A(), new A(), new A()];
+                    $i = 0;
+                    $n = "a";
+                    $objects[$i++]->$n = "x";',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+            ],
+            'objectAnalyzedOnceUnderAnyName' => [
+                'code' => '<?php
+                    function f(string $n): void {
+                        $objects = [new stdClass(), new stdClass(), new stdClass()];
+                        $i = 0;
+                        $objects[$i++]->$n = "x";
+                        /** @psalm-check-type-exact $i = 1 */;
+                    }',
+            ],
+            'objectOfAnIncrementedPropertyIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public static int $total = 0;
+                    }
+
+                    $counters = [new Counter(), new Counter()];
+                    $i = 0;
+                    $counters[$i++]->count++;
+
+                    $names = ["count"];
+                    $j = 0;
+                    $counters[0]->{$names[$j++]}++;
+
+                    $classes = [Counter::class];
+                    $k = 0;
+                    $classes[$k++]::$total++;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '1',
+                    '$k===' => '1',
+                ],
+            ],
+            'nameOfAnIncrementedStaticPropertyIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Counter {
+                        public static int $total = 0;
+                    }
+
+                    $names = ["total"];
+                    $i = 0;
+                    --Counter::${$names[$i++]};',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'MixedOperand'],
+            ],
+            'keyOfAnIncrementedPropertyItemIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var list<int> */
+                        public array $items = [1, 2];
+
+                        /** @var list<int> */
+                        public static array $all = [1, 2];
+                    }
+
+                    $b = new Box();
+                    $i = 0;
+                    $b->items[$i++]++;
+
+                    $j = 0;
+                    Box::$all[$j++]++;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '1',
+                ],
+            ],
+            'objectOfAPropertyAssignedFromItsValueIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public ?string $n = null;
+                        public int $x = 0;
+                        public static string $s = "";
+                    }
+
+                    $objects = [new A(), new A(), new A()];
+                    $i = 0;
+                    $objects[$i++]->a .= "x";
+
+                    $j = 0;
+                    $objects[$j++]->n ??= "x";
+
+                    $names = ["a"];
+                    $k = 0;
+                    $objects[0]->{$names[$k++]} .= "x";
+
+                    $classes = [A::class];
+                    $l = 0;
+                    $classes[$l++]::$s .= "x";
+
+                    $m = 0;
+                    $objects[$m++]->x += ($v = $m);',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '1',
+                    '$k===' => '1',
+                    '$l===' => '1',
+                    '$m===' => '1',
+                    '$v===' => '1',
+                ],
+            ],
             'intersectionOfClassConstantsWithACommonValueAsAPropertyType' => [
                 'code' => '<?php
                     namespace App;
@@ -5103,6 +5236,34 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'closureCalledInTheConstructorWritingThisKeepsTheInitialisedProperties' => [
+                'code' => '<?php
+                    abstract class ParentClass {
+                        protected int $p;
+
+                        protected function __construct() {
+                            $this->p = 1;
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass {
+                        private int $c;
+
+                        public function __construct(int $c) {
+                            parent::__construct();
+                            $this->c = 1;
+                            (function () use ($c): void {
+                                if ($c > 1) {
+                                    $this->c = $c;
+                                }
+                            })();
+                        }
+
+                        public function sum(): int {
+                            return $this->p + $this->c;
+                        }
+                    }',
+            ],
             'childConstructorAssignsItsPropertyFirstThenCallsTheParentConstructor' => [
                 'code' => '<?php
                     class ParentClass {
@@ -6618,6 +6779,34 @@ final class PropertyTypeTest extends TestCase
                         public int $flag = 1;
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34 - No value has all the types of the intersection',
+            ],
+            'closureCalledInTheConstructorWritingThisDoesNotInitialiseTheOtherProperties' => [
+                'code' => '<?php
+                    abstract class ParentClass {
+                        protected int $p;
+
+                        protected function __construct() {
+                            $this->p = 1;
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass {
+                        private int $c;
+                        private int $d;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->c = 1;
+                            (function (): void {
+                                $this->c = 2;
+                            })();
+                        }
+
+                        public function sum(): int {
+                            return $this->p + $this->c + $this->d;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:37 - Property ChildClass::$d is not defined in constructor',
             ],
             'propertyAPrivateMethodSetsReadInAnArgumentOfTheCall' => [
                 'code' => '<?php

@@ -908,7 +908,7 @@ final class BinaryOperationTest extends TestCase
                     $overflow = $max + $a;',
                 'assertions' => [
                     '$plusRange===' => 'int<2, max>',
-                    '$minusRange===' => 'int<-3, max>',
+                    '$minusRange===' => '-3|-1|int<1, max>',
                     '$overflow===' => '2|4|float(9.223372036854776E+18)',
                 ],
             ],
@@ -935,7 +935,7 @@ final class BinaryOperationTest extends TestCase
 
                     $difference = $a - $b;',
                 'assertions' => [
-                    '$difference===' => 'int<-5870, max>',
+                    '$difference===' => '-5870|-5840|-5810|-5780|-5750|-5720|int<-5690, -5000>|int<0, max>',
                 ],
             ],
             'concatOfAMixedAndAUnionOfStringLiterals' => [
@@ -2105,6 +2105,31 @@ final class BinaryOperationTest extends TestCase
                     foo(-123.456 . 789);
                 ',
             ],
+            'concatenationWithANumericStringOrAFloatIsNotLowercase' => [
+                'code' => '<?php
+                    /** @var numeric-string $numeric */
+                    $numeric = "1E5";
+                    /** @var float $float */
+                    $float = 1.0E25;
+                    /** @var int $int */
+                    $int = 5;
+                    /** @var lowercase-string&numeric-string $lowercase_numeric */
+                    $lowercase_numeric = "1e5";
+
+                    $prefixed_numeric = "amount_" . $numeric;
+                    $suffixed_numeric = $numeric . "_amount";
+                    $prefixed_float = "x" . $float;
+                    $prefixed_int = "x" . $int;
+                    $prefixed_lowercase_numeric = "x" . $lowercase_numeric;
+                    $lowered = strtolower($prefixed_numeric);',
+                'assertions' => [
+                    '$prefixed_numeric===' => 'non-falsy-string',
+                    '$suffixed_numeric===' => 'non-falsy-string',
+                    '$prefixed_float===' => 'non-falsy-string',
+                    '$prefixed_int===' => 'non-empty-lowercase-string',
+                    '$prefixed_lowercase_numeric===' => 'non-empty-lowercase-string',
+                ],
+            ],
             'concatenateIntIsLowercase' => [
                 'code' => '<?php
                     /**
@@ -2345,6 +2370,24 @@ final class BinaryOperationTest extends TestCase
                     '$b' => 'int',
                     '$c' => 'bool',
                     '$d' => 'bool',
+                ],
+            ],
+            'xorOfOperandsOfAnyTypeIsABool' => [
+                'code' => '<?php
+                    function takesBool(bool $b): void {}
+
+                    function f(?string $email, ?string $phone, int $a, object $o): void {
+                        takesBool($email xor $phone);
+                        takesBool($a % 2 xor $o);
+                    }
+
+                    $s = rand(0, 1) ? "a" : null;
+                    $i = rand(0, 5);
+                    $one = ($s xor $i);
+                    $list = [($i xor 2)];',
+                'assertions' => [
+                    '$one===' => 'bool',
+                    '$list===' => 'list{bool}',
                 ],
             ],
             'ternaryAssignment' => [
@@ -3148,7 +3191,7 @@ final class BinaryOperationTest extends TestCase
                         $i -= -2;
                     }',
                 'assertions' => [
-                    '$i' => 'int<0, max>',
+                    '$i===' => '0|int<2, max>',
                 ],
             ],
             'plusAssignOfAStableLiteralVariableInALoopStillWidens' => [
@@ -3159,7 +3202,7 @@ final class BinaryOperationTest extends TestCase
                         $x += $s;
                     }',
                 'assertions' => [
-                    '$x' => 'int<0, max>',
+                    '$x===' => '0|int<2, max>',
                 ],
             ],
             'minusAssignOfAStableLiteralVariableInALoopStillWidens' => [
@@ -3170,7 +3213,7 @@ final class BinaryOperationTest extends TestCase
                         $x -= $s;
                     }',
                 'assertions' => [
-                    '$x' => 'int<min, 0>',
+                    '$x===' => '0|int<min, -2>',
                 ],
             ],
             'plusAssignOfAZeroOrOneInALoopKeepsTheLowerBound' => [
@@ -3372,6 +3415,52 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [
                     '$a===' => 'non-falsy-string',
                     '$b===' => 'non-falsy-string',
+                ],
+            ],
+            'concatNumberWithPossiblyEmptyStringMayBeZero' => [
+                'code' => '<?php
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var float $f */
+                    $f = 0.0;
+                    /** @var numeric-string $n */
+                    $n = "0";
+                    /** @var string $s */
+                    $s = "";
+
+                    $a = $i . $s;
+                    $b = $s . $i;
+                    $c = $f . $s;
+                    $d = $n . $s;
+                    $label = ($i . $s) ?: "none";',
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                    '$b===' => 'non-empty-string',
+                    '$c===' => 'non-empty-string',
+                    '$d===' => 'non-empty-string',
+                    '$label===' => 'non-falsy-string',
+                ],
+            ],
+            'concatNonZeroNumberOrTwoNonEmptyPartsIsNonFalsy' => [
+                'code' => '<?php
+                    /** @var positive-int $p */
+                    $p = 1;
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var string $s */
+                    $s = "";
+                    /** @var non-empty-string $ne */
+                    $ne = "0";
+
+                    $a = $p . $s;
+                    $b = $s . $p;
+                    $c = $i . $ne;
+                    $d = $ne . $i;',
+                'assertions' => [
+                    '$a===' => 'non-falsy-string',
+                    '$b===' => 'non-falsy-string',
+                    '$c===' => 'non-falsy-string',
+                    '$d===' => 'non-falsy-string',
                 ],
             ],
             'coalesceOnSeveralCallsOfOneExpressionKeepsTheirOwnTypes' => [
@@ -4597,6 +4686,57 @@ final class BinaryOperationTest extends TestCase
                     }',
                 'error_message' => 'MixedOperand',
                 'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'concatOfAMixedAndAnObjectWithoutToString' => [
+                'code' => '<?php
+                    final class Cart {}
+
+                    /** @param array<string, mixed> $row */
+                    function f(array $row, Cart $cart): string {
+                        return $row["label"] . $cart;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:48 - Cannot concatenate with a Cart',
+                'error_levels' => ['MixedOperand'],
+            ],
+            'concatOfAnArrayAndAMixed' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $items
+                     */
+                    function f(array $items, mixed $label): string {
+                        return $items . $label;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Cannot concatenate with a list<string',
+                'error_levels' => ['MixedOperand'],
+                'php_version' => '8.0',
+            ],
+            'concatOfAMixedAndNull' => [
+                'code' => '<?php
+                    function f(mixed $label): string {
+                        return $label . null;
+                    }',
+                'error_message' => 'NullOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:41 - Cannot concatenate with a null',
+                'error_levels' => ['MixedOperand'],
+                'php_version' => '8.0',
+            ],
+            'concatOfAMixedAndAnObjectWithAnImpureToStringInAPureFunction' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 0;
+
+                        public function __toString(): string {
+                            $this->n++;
+                            return (string) $this->n;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function f(mixed $label, Counter $c): string {
+                        return $label . $c;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:41',
+                'error_levels' => ['MixedOperand'],
                 'php_version' => '8.0',
             ],
         ];
