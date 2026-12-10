@@ -4407,7 +4407,6 @@ final class AssertionFinder
         return false;
     }
 
-
     /**
      * The preg_match() call of `preg_match(...) === 1` or `1 !== preg_match(...)`, which tell whether it matched
      *

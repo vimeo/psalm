@@ -323,13 +323,7 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        return $this->hasFullyQualifiedName(
-            $fq_class_name,
-            strtolower($fq_class_name),
-            self::KIND_CLASS,
-            $location,
-            $context,
-        );
+        return $this->hasFullyQualifiedName($fq_class_name, self::KIND_CLASS, $location, $context);
     }
 
     /**
@@ -340,13 +334,7 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        return $this->hasFullyQualifiedName(
-            $fq_class_name,
-            strtolower($fq_class_name),
-            self::KIND_INTERFACE,
-            $location,
-            $context,
-        );
+        return $this->hasFullyQualifiedName($fq_class_name, self::KIND_INTERFACE, $location, $context);
     }
 
     /**
@@ -357,13 +345,7 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        return $this->hasFullyQualifiedName(
-            $fq_class_name,
-            strtolower($fq_class_name),
-            self::KIND_ENUM,
-            $location,
-            $context,
-        );
+        return $this->hasFullyQualifiedName($fq_class_name, self::KIND_ENUM, $location, $context);
     }
 
     /**
@@ -374,13 +356,7 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        return $this->hasFullyQualifiedName(
-            $fq_class_name,
-            strtolower($fq_class_name),
-            self::KIND_TRAIT,
-            $location,
-            $context,
-        );
+        return $this->hasFullyQualifiedName($fq_class_name, self::KIND_TRAIT, $location, $context);
     }
 
     /**
@@ -392,11 +368,12 @@ final class ClassLikes
      */
     private function hasFullyQualifiedName(
         string $fq_class_name,
-        string $fq_class_name_lc,
         int $kinds,
         ?CodeLocation $location,
         ?Context $context,
     ): bool {
+        $fq_class_name_lc = strtolower($fq_class_name);
+
         if (!($this->existing_classlikes_lc[$fq_class_name_lc] ?? false)) {
             $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
         }
@@ -410,7 +387,7 @@ final class ClassLikes
             return true;
         }
 
-        if ($kinds !== self::KIND_TRAIT && !$this->classlike_storage_provider->has($fq_class_name_lc)) {
+        if (($kinds & self::KIND_TRAIT) === 0 && !$this->classlike_storage_provider->has($fq_class_name_lc)) {
             return true;
         }
 
@@ -474,14 +451,12 @@ final class ClassLikes
             return true;
         }
 
-        $fq_class_name_lc = strtolower($fq_class_name);
-
-        // classExists() only checks the special types with the case given, the others in lowercase
-        $kinds = isset(ClassLikeAnalyzer::SPECIAL_TYPES[$fq_class_name_lc])
+        // classExists() rejects a special type only in the exact case, interfaceExists() and enumExists() in any case
+        $kinds = isset(ClassLikeAnalyzer::SPECIAL_TYPES[strtolower($fq_class_name)])
             ? self::KIND_CLASS
             : self::KIND_CLASS | $other_kinds;
 
-        return $this->hasFullyQualifiedName($fq_class_name, $fq_class_name_lc, $kinds, $location, $context);
+        return $this->hasFullyQualifiedName($fq_class_name, $kinds, $location, $context);
     }
 
     /**

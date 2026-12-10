@@ -3233,7 +3233,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         return false;
     }
 
-
     private static function checkFunctionCallPurity(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
