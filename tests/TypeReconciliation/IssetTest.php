@@ -3169,7 +3169,7 @@ final class IssetTest extends TestCase
             ],
             'appendMaySetAnItemOfAnArrayThatIsNotSet' => [
                 'code' => '<?php
-                    /** @param array<int, array<string, string>> $a */
+                    /** @param array<int, mixed> $a */
                     function f(array $a, int $i): int {
                         if (!isset($a[$i]["host"])) {
                             if (isset($a[$i])) {
@@ -3181,6 +3181,21 @@ final class IssetTest extends TestCase
                             }
                         }
                         return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'appendMaySetTheFirstItemOfAListOfNullableArraysThatIsNotSet' => [
+                'code' => '<?php
+                    /** @param list<?array<string, string>> $a */
+                    function f(array $a): string {
+                        if (!isset($a[0]["host"])) {
+                            if (!isset($a[0])) {
+                                $a[] = ["host" => "x"];
+                                return $a[0] === null ? "null" : "array";
+                            }
+                        }
+                        return "";
                     }',
             ],
             'appendMaySetTheFirstItemOfAListOfNullablesThatIsNotSet' => [
@@ -3222,6 +3237,20 @@ final class IssetTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
+            ],
+            'valueReadFromAListItemThatIsNotSetWhereItsNestedOffsetIsNotSetIsSet' => [
+                'code' => '<?php
+                    /** @param list<mixed> $a */
+                    function f(array $a, int $i): void {
+                        if (!isset($a[$i]["host"])) {
+                            $c = $a[$i];
+                            if (!isset($c)) {
+                                echo (string) $c;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
             ],
             'coalesceOnAnOffsetKeepsTheTypeOfTheArrayItReads' => [
                 'code' => '<?php
@@ -4721,6 +4750,20 @@ final class IssetTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23',
+            ],
+            'listItemThatIsNotSetWhereItsNestedOffsetIsNotSetIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<mixed> $a */
+                    function f(array $a, int $i): void {
+                        if (!isset($a[$i]['host'])) {
+                            if (!isset($a[$i])) {
+                                echo (string) $a[$i];
+                            }
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:27',
             ],
             'listItemAtOneOfSeveralKeysReadWhereIssetIsFalseIsPossiblyUndefined' => [
                 'code' => <<<'PHP'

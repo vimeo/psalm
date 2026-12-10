@@ -2684,12 +2684,11 @@ final class ArrayAssignmentAnalyzer
                             self::getTypeOfOffset($context, substr($key, 1, -1)),
                         );
 
-                        // the appended int key may be an offset known not to be set: its null is not a value when
-                        // !isset() left it possibly undefined or the array can't hold null
+                        // the appended int key may be an offset that !isset() left possibly undefined: its null is
+                        // not a value
                         if ($offset_type?->isNull() === true
+                            && $offset_type->possibly_undefined
                             && $key_types[$key]->hasInt()
-                            && ($offset_type->possibly_undefined
-                                || !self::mayHoldNull($vars_in_scope[substr($var_id, 0, $position)] ?? null))
                         ) {
                             $is_written_path = false;
 
@@ -2887,30 +2886,6 @@ final class ArrayAssignmentAnalyzer
         }
 
         return new Union($atomic_types);
-    }
-
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private static function mayHoldNull(?Union $array_type): bool
-    {
-        if ($array_type === null) {
-            return true;
-        }
-
-        foreach ($array_type->getAtomicTypes() as $atomic_type) {
-            $value_type = match (true) {
-                $atomic_type instanceof TArray => $atomic_type->type_params[1],
-                $atomic_type instanceof TKeyedArray => $atomic_type->getGenericValueType(),
-                default => null,
-            };
-
-            if ($value_type === null || $value_type->isNullable() || $value_type->hasMixed()) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

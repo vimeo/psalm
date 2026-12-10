@@ -934,6 +934,8 @@ class Reconciler
             if ((!$did_type_exist && $has_inverted_isset && count($key_parts) === 1 && $key[0] === '$')
                 // an offset the array may not have is read from the array, which reports it
                 || $offset_possibly_unset
+                // an item derived from its array for an assertion on a nested offset may not be in the array either
+                || ($is_surely_not_set && $before_adjustment?->possibly_missing_offset === true)
                 // an offset the array doesn't have is not set, as after a negated isset()
                 || ($is_surely_absent && $result_type->isNever())
             ) {
@@ -2356,6 +2358,17 @@ class Reconciler
                         // from the array by now: what counts is the type it had before
                         $offset_is_set = isset($types_before_reconciling[$base_key])
                             && self::hasOffsetThatIsAlwaysSet($types_before_reconciling[$base_key], $array_key);
+                    }
+
+                    // derived for an assertion on a nested offset, it is what a read of the item gives: isset() being
+                    // false still leaves the item possibly undefined
+                    if (!$offset_is_set
+                        && !isset($new_assertions[$new_base_key])
+                        && isset($existing_keys[$new_base_key])
+                    ) {
+                        $existing_keys[$new_base_key] = $existing_keys[$new_base_key]->setProperties([
+                            'possibly_missing_offset' => true,
+                        ]);
                     }
 
                     $all_offsets_are_set = $all_offsets_are_set && $offset_is_set;
