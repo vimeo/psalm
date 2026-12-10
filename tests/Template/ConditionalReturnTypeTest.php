@@ -559,6 +559,38 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$b' => 'null|string',
                 ],
             ],
+            'conditionalReturnTypeWithAMixedBranchTakesNull' => [
+                'code' => '<?php
+                    /**
+                     * @param string|null $k
+                     * @return ($k is null ? int : mixed)
+                     */
+                    function conditional($k = null) {
+                        return $k === null ? 1 : null;
+                    }',
+            ],
+            'conditionalReturnTypeWithAMixedBranchTakesFalse' => [
+                'code' => '<?php
+                    final class Config {
+                        /**
+                         * @param string|null $k
+                         * @return ($k is null ? int : mixed)
+                         */
+                        public static function get($k = null) {
+                            return $k === null ? 1 : false;
+                        }
+                    }',
+            ],
+            'nestedConditionalReturnTypeWithAMixedBranchTakesNull' => [
+                'code' => '<?php
+                    /**
+                     * @param string|null $k
+                     * @return ($k is null ? int : ($k is "" ? string : mixed))
+                     */
+                    function conditional($k = null) {
+                        return $k === null ? 1 : null;
+                    }',
+            ],
             'conditionalReturnTypeWithIntersectionInIfBranch' => [
                 'code' => '<?php
                     /**
@@ -3994,6 +4026,17 @@ final class ConditionalReturnTypeTest extends TestCase
                         return $key === null ? "a" : $key;
                     }',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'conditionalReturnTypeWithANonEmptyMixedBranchDoesNotTakeNull' => [
+                'code' => '<?php
+                    /**
+                     * @param string|null $k
+                     * @return ($k is null ? int : non-empty-mixed)
+                     */
+                    function conditional($k = null) {
+                        return $k === null ? 1 : null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'conditionalOfAnImplementationOnPartOfTheGuidesValuesIsComparedByBothBranches' => [
                 'code' => '<?php
