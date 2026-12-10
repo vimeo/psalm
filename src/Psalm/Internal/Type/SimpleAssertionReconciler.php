@@ -9,7 +9,6 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Codebase\ClassConstantByWildcardResolver;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
@@ -158,6 +157,7 @@ final class SimpleAssertionReconciler extends Reconciler
             $suppressed_issues,
             $failed_reconciliation,
             $inside_loop,
+            $file_path,
         );
 
         // `non-empty-mixed` is only known to be truthy, and the type asserted for it stays truthy
@@ -191,6 +191,7 @@ final class SimpleAssertionReconciler extends Reconciler
         array $suppressed_issues = [],
         int &$failed_reconciliation = Reconciler::RECONCILIATION_OK,
         bool $inside_loop = false,
+        ?string $file_path = null,
     ): ?Union {
         if ($assertion instanceof Any || $assertion instanceof MatchesPattern) {
             return $existing_var_type;
@@ -2872,8 +2873,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 $callable_types[] = new TCallableString();
                 $redundant = false;
             } elseif ($type::class === TLiteralString::class
-                && (InternalCallMapHandler::inCallMap($type->value)
-                    || ($file_path !== null && $codebase->functions->isDeclaredForFile($type->value, $file_path)))
+                && $codebase->functions->isNameOfAFunction($type->value, $file_path)
             ) {
                 $callable_types[] = $type;
                 $redundant = false;

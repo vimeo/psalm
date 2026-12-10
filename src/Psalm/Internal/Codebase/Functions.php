@@ -179,11 +179,15 @@ final class Functions
     }
 
     /**
-     * Whether a file knows the function as a stubbed one or as one declared in code it can see
+     * Whether a string names a native function, a stubbed one or one declared in code the file can see
      */
-    public function isDeclaredForFile(string $function_id, string $file_path): bool
+    public function isNameOfAFunction(string $name, ?string $file_path): bool
     {
-        $function_id = strtolower($function_id);
+        if (InternalCallMapHandler::inCallMap($name)) {
+            return true;
+        }
+
+        $function_id = strtolower($name);
 
         if ($function_id !== '' && $function_id[0] === '\\') {
             $function_id = substr($function_id, 1);
@@ -193,7 +197,8 @@ final class Functions
             return true;
         }
 
-        return $this->file_storage_provider->has($file_path)
+        return $file_path !== null
+            && $this->file_storage_provider->has($file_path)
             && isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id]);
     }
 
