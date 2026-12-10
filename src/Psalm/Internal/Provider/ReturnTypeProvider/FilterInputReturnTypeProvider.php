@@ -220,7 +220,11 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
         $redundant_error_return_type = FilterUtils::checkRedundantFlags(
             $filter_int_used,
             $flags_int_used,
-            $fails_or_not_set_type,
+            // the "default" option is used for a variable that isn't set, not for a value of the wrong shape
+            Type::combineUnionTypes(
+                $not_set_type,
+                FilterUtils::getFailsNotSetType($flags_int_used, $throws_on_failure)[0],
+            ),
             $statements_analyzer,
             $code_location,
             $codebase,

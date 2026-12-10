@@ -590,8 +590,8 @@ final class FilterUtils
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            // no value has both shapes, and the "default" option isn't used for a value of the wrong shape
-            return self::getFailsNotSetType($flags_int_used, self::throwsOnFailure($codebase, $flags_int_used))[0];
+            // no value has both shapes
+            return $fails_type;
         }
 
         return null;
@@ -803,6 +803,8 @@ final class FilterUtils
         if ($in_array_recursion && $input_type->isNever()) {
             return $input_type;
         }
+
+        $has_the_wrong_shape = $in_array_recursion ? null : self::hasTheWrongShape($flags_int_used, $input_type);
 
         $from_array = [];
         // will only handle arrays correctly if either flag is set, otherwise always error
@@ -1749,7 +1751,6 @@ final class FilterUtils
             );
         }
 
-        $has_the_wrong_shape = $in_array_recursion ? null : self::hasTheWrongShape($flags_int_used, $input_type);
         if ($has_the_wrong_shape !== null) {
             // the "default" option isn't used for a value of the wrong shape
             $shape_fails_type = self::getFailsNotSetType(
@@ -1792,7 +1793,7 @@ final class FilterUtils
      * Whether the value is an array where the flags want a scalar, or a scalar where they want an array: true when
      * it always is, false when it can be, null when it never is
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function hasTheWrongShape(int $flags_int_used, Union $input_type): ?bool
     {
