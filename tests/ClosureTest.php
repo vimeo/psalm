@@ -2885,6 +2885,68 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:NestedMethodTemplatesBoundByArrayMap' => [
+                'code' => '<?php
+                    final class Util {
+                        /**
+                         * @template V
+                         * @param array<array-key, V> $elements
+                         * @return list<V>
+                         */
+                        public static function listOf(array $elements): array { return array_values($elements); }
+
+                        /**
+                         * @template V
+                         * @param list<V> $elements
+                         * @return list<V>
+                         */
+                        public function instanceListOf(array $elements): array { return $elements; }
+                    }
+
+                    /** @var list<non-empty-list<int>> $chunks */;
+                    $util = new Util();
+                    $static_mapped = array_map(Util::listOf(...), $chunks);
+                    $instance_mapped = array_map($util->instanceListOf(...), $chunks);
+                ',
+                'assertions' => [
+                    '$static_mapped===' => 'list<list<int>>',
+                    '$instance_mapped===' => 'list<list<int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:GenericMethodPassedToACallOfItself' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Vec {
+                        /** @param array<array-key, T> $elements */
+                        public function __construct(private array $elements) {}
+
+                        /**
+                         * @template Ts
+                         * @param array<array-key, Ts> $elements
+                         * @return Vec<Ts>
+                         * @psalm-mutation-free
+                         */
+                        public function fromArray(array $elements): Vec { return new self($elements); }
+
+                        /** @return list<T> */
+                        public function toArray(): array { return array_values($this->elements); }
+
+                        /**
+                         * @param positive-int $size
+                         * @return Vec<Vec<T>>
+                         */
+                        public function chunk(int $size): Vec {
+                            return $this->fromArray(
+                                array_map($this->fromArray(...), array_chunk($this->toArray(), $size)),
+                            );
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'FirstClassCallable:MethodTemplatesBoundByArrayMap' => [
                 'code' => '<?php
                     final class Util {
@@ -3881,6 +3943,23 @@ final class ClosureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'FirstClassCallable:NestedMethodTemplateDoesNotAcceptAnotherElement' => [
+                'code' => '<?php
+                    final class Util {
+                        /**
+                         * @template V
+                         * @param list<V> $elements
+                         * @return list<V>
+                         */
+                        public static function listOf(array $elements): array { return $elements; }
+                    }
+
+                    /** @var list<int> $ints */;
+                    $mapped = array_map(Util::listOf(...), $ints);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'closureParamDefaultOutsideTheDeclaredTypeWhereACallableIsExpected' => [
                 'code' => '<?php
                     /** @param callable(string): void $c */
