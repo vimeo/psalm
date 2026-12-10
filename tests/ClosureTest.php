@@ -14,6 +14,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
 use function array_filter;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -266,6 +267,18 @@ final class ClosureTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'unionOfClosuresDifferingAfterTheAbbreviationOfALongLiteralKeepsBoth' => [
+                'code' => '<?php
+                    /** @param (Closure(): \'' . str_repeat('a', 80) . '1\')|(Closure(): \'' . str_repeat('a', 80) . '2\') $f */
+                    function call(Closure $f): bool {
+                        return $f() === \'' . str_repeat('a', 80) . '2\';
+                    }
+
+                    /** @param (callable(): list<\'' . str_repeat('a', 80) . '1\'>)|(callable(): list<\'' . str_repeat('a', 80) . '2\'>) $f */
+                    function callNested(callable $f): bool {
+                        return $f()[0] === \'' . str_repeat('a', 80) . '2\';
+                    }',
             ],
             'closureFromCallableOfAMethodReturningStaticBindsItToThis' => [
                 'code' => '<?php

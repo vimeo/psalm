@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\TypeVisitor\LiteralStringHasher;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
@@ -19,6 +20,7 @@ use Psalm\Type\Union;
 
 use function count;
 use function implode;
+use function str_contains;
 use function strtolower;
 
 /**
@@ -213,8 +215,32 @@ trait CallableTrait
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return $this->getPurityString() . $this->getTemplatesId() . $this->getParamString()
-            . $this->getReturnTypeString();
+        return $this->getSignatureKey();
+    }
+
+    /**
+     * The id of a long literal string is abbreviated, so a signature that has one gets the key it has with hashes for
+     * its literal strings: callables that differ by such a literal are kept apart
+     *
+     * @internal
+     * @param ?string $keyword the keyword with its purity suffix, if not the one of the callable
+     */
+    public function getSignatureKey(?string $keyword = null): string
+    {
+        $keyword ??= $this->getPurityString();
+
+        $key = $keyword . $this->getTemplatesId() . $this->getParamString() . $this->getReturnTypeString();
+
+        if (!str_contains($key, "...'") && !str_contains($key, '..."')) {
+            return $key;
+        }
+
+        $callable = $this;
+        /** @psalm-suppress ImpureMethodCall LiteralStringHasher will always clone */
+        (new LiteralStringHasher())->traverse($callable);
+
+        return $keyword . $callable->getTemplatesId() . $callable->getParamString()
+            . $callable->getReturnTypeString();
     }
 
     /**

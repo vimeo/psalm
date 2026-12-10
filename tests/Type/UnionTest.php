@@ -29,6 +29,8 @@ use ReflectionClass;
 use ReflectionNamedType;
 use ReflectionProperty;
 
+use function str_repeat;
+
 final class UnionTest extends TestCase
 {
 
@@ -149,6 +151,75 @@ final class UnionTest extends TestCase
             Type::parseString($type)->getSingleAtomic(),
             true,
         ));
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, string}>
+     */
+    public static function callablesDifferingByALongLiteral(): iterable
+    {
+        $long = str_repeat('a', 80);
+        $non_ascii = str_repeat('é', 80);
+
+        yield 'return type of a closure' => ["Closure(): '{$long}1'", "Closure(): '{$long}2'"];
+        yield 'return type of a callable' => ["callable(): '{$long}1'", "callable(): '{$long}2'"];
+        yield 'return type of a callable-object' => ["callable-object(): '{$long}1'", "callable-object(): '{$long}2'"];
+        yield 'parameter' => ["Closure('{$long}1'): void", "Closure('{$long}2'): void"];
+        yield 'bound of a template' => ["Closure<T of '{$long}1'>(T): T", "Closure<T of '{$long}2'>(T): T"];
+        yield 'non-ASCII literal' => ["Closure(): '{$non_ascii}1'", "Closure(): '{$non_ascii}2'"];
+        yield 'literal with a control character' => ["Closure(): \"{$long}\\n1\"", "Closure(): \"{$long}\\n2\""];
+        yield 'literal of a union' => ["Closure(): ('{$long}1'|int)", "Closure(): ('{$long}2'|int)"];
+        yield 'one more literal in a union' => ["Closure(): ('{$long}1'|int)", "Closure(): ('{$long}1'|'{$long}2'|int)"];
+        yield 'element of a list' => ["Closure(): list<'{$long}1'>", "Closure(): list<'{$long}2'>"];
+        yield 'swapped elements of a shape' => [
+            "Closure(): array{a: '{$long}1', b: '{$long}2'}",
+            "Closure(): array{a: '{$long}2', b: '{$long}1'}",
+        ];
+        yield 'swapped parameter and return type' => ["Closure('{$long}1'): '{$long}2'", "Closure('{$long}2'): '{$long}1'"];
+        yield 'return type of a returned closure' => [
+            "Closure(): (Closure(): '{$long}1')",
+            "Closure(): (Closure(): '{$long}2')",
+        ];
+        yield 'type argument' => ["Closure(): ArrayObject<int, '{$long}1'>", "Closure(): ArrayObject<int, '{$long}2'>"];
+    }
+
+    #[DataProvider('callablesDifferingByALongLiteral')]
+    public function testCallablesDifferingByALongLiteralAreKeptApart(string $a, string $b): void
+    {
+        $this->assertSame(Type::parseString($a)->getId(), Type::parseString($b)->getId());
+        self::assertEquality(false, Type::parseString($a), Type::parseString($b));
+        self::assertEquality(false, Type::parseString($b), Type::parseString($a));
+        $this->assertCount(2, Type::parseString('(' . $a . ')|(' . $b . ')')->getAtomicTypes());
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, string}>
+     */
+    public static function callablesWithTheSameLongLiterals(): iterable
+    {
+        $long = str_repeat('a', 80);
+
+        yield 'same literal' => ["Closure(): '{$long}1'", "Closure(): '{$long}1'"];
+        yield 'callable-object' => ["callable-object('{$long}1'): void", "callable-object('{$long}1'): void"];
+        yield 'union in another order' => ["Closure(): ('{$long}1'|'{$long}2'|int)", "Closure(): (int|'{$long}2'|'{$long}1')"];
+        yield 'shape in another order' => [
+            "callable(): array{a: '{$long}1', b: '{$long}2'}",
+            "callable(): array{b: '{$long}2', a: '{$long}1'}",
+        ];
+        yield 'union of arrays in another order' => [
+            "Closure(): (list<'{$long}1'>|array{x: '{$long}2'})",
+            "Closure(): (array{x: '{$long}2'}|list<'{$long}1'>)",
+        ];
+    }
+
+    #[DataProvider('callablesWithTheSameLongLiterals')]
+    public function testCallablesWithTheSameLongLiteralsAreEqual(string $a, string $b): void
+    {
+        self::assertEquality(true, Type::parseString($a), Type::parseString($b));
+        self::assertEquality(true, Type::parseString($b), Type::parseString($a));
+        $this->assertCount(1, Type::parseString('(' . $a . ')|(' . $b . ')')->getAtomicTypes());
     }
 
     public function testTemplateParamIsNotEqualToItsIntersection(): void

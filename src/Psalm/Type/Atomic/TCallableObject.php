@@ -40,7 +40,9 @@ final class TCallableObject extends TObject
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        $key = $this->getCallableId();
+        $key = $this->callable === null
+            ? 'callable-object'
+            : $this->callable->getSignatureKey(self::getKeyword($this->callable->purity->getId()));
         if ($include_extra && $this->extra_types) {
             // parenthesised so that the intersection doesn't read as part of the return type
             $key = '(' . $key . ')&' . implode('&', $this->extra_types);

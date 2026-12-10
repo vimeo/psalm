@@ -13,6 +13,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
 use function sort;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -58,6 +59,25 @@ final class PropertyTypeInvarianceTest extends TestCase
                     class Child extends Father {
                         /** @var FatherType */
                         public array $a = ["key" => "value"];
+                    }',
+            ],
+            'closurePropertiesWithTheSameLongLiteralsInAnotherOrder' => [
+                'code' => '<?php
+                    class ParentClass
+                    {
+                        /** @var Closure(): (\'' . str_repeat('a', 80) . '1\'|\'' . str_repeat('a', 80) . '2\') */
+                        public Closure $f;
+
+                        public function __construct()
+                        {
+                            $this->f = fn(): string => \'' . str_repeat('a', 80) . '1\';
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass
+                    {
+                        /** @var Closure(): (\'' . str_repeat('a', 80) . '2\'|\'' . str_repeat('a', 80) . '1\') */
+                        public Closure $f;
                     }',
             ],
             'validcode' => [
@@ -728,6 +748,41 @@ final class PropertyTypeInvarianceTest extends TestCase
                     {
                         /** @var string */
                         protected $mightExist = "";
+                    }',
+                'error_message' => 'NonInvariantDocblockPropertyType',
+            ],
+            'variantClosurePropertiesDifferingAfterTheAbbreviationOfALongLiteral' => [
+                'code' => '<?php
+                    class ParentClass
+                    {
+                        /** @var Closure(): \'' . str_repeat('a', 80) . '1\' */
+                        public Closure $f;
+
+                        public function __construct()
+                        {
+                            $this->f = fn(): string => \'' . str_repeat('a', 80) . '1\';
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass
+                    {
+                        /** @var Closure(): \'' . str_repeat('a', 80) . '2\' */
+                        public Closure $f;
+                    }',
+                'error_message' => 'NonInvariantDocblockPropertyType',
+            ],
+            'variantCallablePropertiesDifferingAfterTheAbbreviationOfANestedLongLiteral' => [
+                'code' => '<?php
+                    abstract class ParentClass
+                    {
+                        /** @var null|callable(list<\'' . str_repeat('a', 80) . '1\'>): void */
+                        public $f;
+                    }
+
+                    final class ChildClass extends ParentClass
+                    {
+                        /** @var null|callable(list<\'' . str_repeat('a', 80) . '2\'>): void */
+                        public $f;
                     }',
                 'error_message' => 'NonInvariantDocblockPropertyType',
             ],
