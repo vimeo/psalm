@@ -13,7 +13,6 @@ use Psalm\Report;
 use function array_map;
 use function array_values;
 use function hash;
-use function preg_replace;
 
 /**
  * CodeClimate format
@@ -101,7 +100,7 @@ final class CodeClimateReport extends Report
             'type' => 'issue',
             'check_name' => $issue->type,
             // a single line, as the spec requires
-            'description' => preg_replace('/\R[ \t]*/', '; ', self::getMessageWithCwe($issue)),
+            'description' => self::getSingleLineMessageWithCwe($issue),
             'categories' => [$issue->type],
             'severity' => $this->convertSeverity($issue->severity),
             'fingerprint' => $this->calculateFingerprint($issue),

@@ -9,7 +9,6 @@ use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\ExecutionEnvironment\BuildInfoCollector;
 use Psalm\Internal\ExecutionEnvironment\GitInfoCollector;
@@ -130,6 +129,14 @@ final class IssueBuffer
      * @var ?WeakMap<CodeIssue, true>
      */
     private static ?WeakMap $recorded_fixable_issues = null;
+
+    /**
+     * The headline of each issue whose message explains a type mismatch, and its outline: kept out of CodeIssue, whose
+     * subclasses are the plugins'
+     *
+     * @var ?WeakMap<CodeIssue, array{string, ?string}>
+     */
+    private static ?WeakMap $headlines = null;
 
     /**
      * The issues raised while collecting them, before the config or a suppression filters them, keyed by
@@ -495,13 +502,25 @@ final class IssueBuffer
     }
 
     /**
+     * Sets the message of the issue without the lines that follow it to explain a type mismatch, and that headline
+     * with the entries of the value's array shape left out, when those lines name each one that fails
+     *
+     * @internal
+     */
+    public static function setHeadline(CodeIssue $issue, string $headline, ?string $headline_outline): void
+    {
+        self::$headlines ??= new WeakMap();
+        self::$headlines[$issue] = [$headline, $headline_outline];
+    }
+
+    /**
      * @param IssueData::SEVERITY_* $severity
      */
     private static function toIssueData(CodeIssue $e, string $severity, bool $is_fixable): IssueData
     {
         $issue_data = $e->toIssueData($severity);
         $issue_data->is_fixable = $is_fixable;
-        [$issue_data->headline, $issue_data->headline_outline] = TypeMismatchReporter::getHeadlines($e) ?? [null, null];
+        [$issue_data->headline, $issue_data->headline_outline] = self::$headlines[$e] ?? [null, null];
 
         return $issue_data;
     }

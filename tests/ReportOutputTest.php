@@ -20,6 +20,7 @@ use Psalm\Report\ReportOptions;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use UnexpectedValueException;
 
+use function array_column;
 use function assert;
 use function file_get_contents;
 use function ini_set;
@@ -881,6 +882,48 @@ final class ReportOutputTest extends TestCase
         $this->assertSame(
             "Argument 1 of f expects array{a: int}, but array{a: 'x'} provided; offset 'a' expects int, 'x' provided",
             $report['issues'][0]['primaryLocation']['message'],
+        );
+    }
+
+    public function testSingleLineMessagesOfCodeClimateAndSonarqubeKeepTheCharactersOfTheMessage(): void
+    {
+        $issues_data = ['somefile.php' => [
+            self::getMismatchIssueData(
+                "Argument 1 of f expects array{a: int}, but array{a: 'Å'} provided"
+                    . "\n  offset 'a' expects int, 'Å' provided",
+                "Argument 1 of f expects array{a: int}, but array{a: 'Å'} provided",
+            ),
+            self::getMismatchIssueData("a plugin's line\r\nanother line"),
+        ]];
+        $expected = [
+            "Argument 1 of f expects array{a: int}, but array{a: 'Å'} provided; offset 'a' expects int, 'Å' provided",
+            "a plugin's line; another line",
+        ];
+
+        $codeclimate_report_options = new ReportOptions();
+        $codeclimate_report_options->format = Report::TYPE_CODECLIMATE;
+        /** @var list<array{description: string}> $codeclimate_report */
+        $codeclimate_report = json_decode(
+            IssueBuffer::getOutput($issues_data, $codeclimate_report_options),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
+
+        $sonarqube_report_options = new ReportOptions();
+        $sonarqube_report_options->format = Report::TYPE_SONARQUBE;
+        /** @var array{issues: list<array{primaryLocation: array{message: string}}>} $sonarqube_report */
+        $sonarqube_report = json_decode(
+            IssueBuffer::getOutput($issues_data, $sonarqube_report_options),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
+
+        $this->assertSame($expected, array_column($codeclimate_report, 'description'));
+        $this->assertSame(
+            $expected,
+            array_column(array_column($sonarqube_report['issues'], 'primaryLocation'), 'message'),
         );
     }
 

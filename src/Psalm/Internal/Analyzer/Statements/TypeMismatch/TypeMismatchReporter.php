@@ -12,7 +12,6 @@ use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
-use WeakMap;
 
 use function count;
 use function reset;
@@ -27,14 +26,6 @@ use function substr;
  */
 abstract class TypeMismatchReporter
 {
-    /**
-     * The headline of each issue whose message explains a type mismatch, and its outline: kept out of CodeIssue, whose
-     * subclasses are the plugins'
-     *
-     * @var ?WeakMap<CodeIssue, array{string, ?string}>
-     */
-    private static ?WeakMap $headlines = null;
-
     public function __construct(
         protected readonly StatementsAnalyzer $statements_analyzer,
         protected readonly Union $value_type,
@@ -162,27 +153,18 @@ abstract class TypeMismatchReporter
             $headline = substr($issue->message, 0, -strlen($explanation->lines));
             $issue->dupe_key = $headline;
 
-            self::$headlines ??= new WeakMap();
-            self::$headlines[$issue] = [
+            IssueBuffer::setHeadline(
+                $issue,
                 $headline,
                 $explanation->value_type_outline === null
                     ? null
                     : $before . $explanation->value_type_outline . $after,
-            ];
+            );
         }
 
         return $issue;
     }
 
-    /**
-     * The headline of the issue and its outline, if its message explains a type mismatch
-     *
-     * @return ?array{string, ?string}
-     */
-    public static function getHeadlines(CodeIssue $issue): ?array
-    {
-        return self::$headlines[$issue] ?? null;
-    }
 
     /**
      * The location the value comes from, when it comes from one other place

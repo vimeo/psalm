@@ -35,7 +35,7 @@ final class SonarqubeReport extends Report
                 'engineId' => 'Psalm',
                 'ruleId' => $issue_data->type,
                 'primaryLocation' => [
-                    'message' => self::getOneLineMessageWithCwe($issue_data),
+                    'message' => self::getSingleLineMessageWithCwe($issue_data),
                     'filePath' => $issue_data->file_name,
                     'textRange' => [
                         'startLine' => $issue_data->line_from,

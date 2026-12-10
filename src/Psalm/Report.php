@@ -9,8 +9,10 @@ use Psalm\Report\ReportOptions;
 
 use function array_filter;
 use function assert;
+use function explode;
 use function htmlspecialchars;
 use function implode;
+use function ltrim;
 use function mb_ord;
 use function ord;
 use function preg_replace_callback;
@@ -175,6 +177,25 @@ abstract class Report
     protected static function getOneLineMessageWithCwe(IssueData $issue_data): string
     {
         return str_replace("\n  ", '; ', self::getMessageWithCwe($issue_data));
+    }
+
+    /**
+     * The message of an issue with its CWE weaknesses on a single line, for formats that allow no other: each line
+     * break, with the spaces and tabs after it, becomes a `; `
+     *
+     * @psalm-capabilities read-props
+     */
+    protected static function getSingleLineMessageWithCwe(IssueData $issue_data): string
+    {
+        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", self::getMessageWithCwe($issue_data)));
+
+        foreach ($lines as $i => $line) {
+            if ($i > 0) {
+                $lines[$i] = ltrim($line, " \t");
+            }
+        }
+
+        return implode('; ', $lines);
     }
 
     /**
