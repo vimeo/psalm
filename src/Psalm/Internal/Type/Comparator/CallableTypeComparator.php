@@ -217,7 +217,7 @@ final class CallableTypeComparator
                     // the expected callable passes no argument for this param
                     $reasons[] = new MismatchReason(
                         MismatchKind::Missing,
-                        self::getParamName($input_param, $i),
+                        self::getParamName($input_type_part, $input_param, $i),
                         $container_type_part,
                         null,
                         null,
@@ -386,7 +386,7 @@ final class CallableTypeComparator
 
         return new MismatchReason(
             MismatchKind::NotContained,
-            self::getParamName($input_param, $offset),
+            self::getParamName($input_type_part, $input_param, $offset),
             $input_type_part,
             $input_param_type,
             $container_param_type,
@@ -397,13 +397,19 @@ final class CallableTypeComparator
     }
 
     /**
-     * The name of a param, or its position from 1 when it has none (`callable(string)`)
+     * The name of a param of a closure made from one function, method or closure, else its position from 1: a
+     * callable type keeps the names of one of the callables of a union it was combined from
      *
      * @psalm-capabilities read-props
      */
-    private static function getParamName(FunctionLikeParameter $param, int $offset): int|string
-    {
-        return $param->name === '' ? $offset + 1 : $param->name;
+    private static function getParamName(
+        TClosure|TCallable $callable,
+        FunctionLikeParameter $param,
+        int $offset,
+    ): int|string {
+        return $callable instanceof TClosure && $callable->callable_id !== null && $param->name !== ''
+            ? $param->name
+            : $offset + 1;
     }
 
     /**
