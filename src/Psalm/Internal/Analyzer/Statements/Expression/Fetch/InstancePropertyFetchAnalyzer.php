@@ -139,11 +139,15 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer,
         );
 
-        $var_id = ExpressionIdentifier::getExtendedVarId(
-            $stmt,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            $var_id = $stmt_var_id !== null ? $stmt_var_id . '->' . $stmt->name->name : null;
+        } else {
+            $var_id = ExpressionIdentifier::getExtendedVarId(
+                $stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+        }
 
         if ($var_id && $context->hasVariable($var_id)) {
             self::handleScopedProperty(
