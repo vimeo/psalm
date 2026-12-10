@@ -3968,6 +3968,39 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'MixedReturnStatement',
             ],
+            'mixedDocblockReturnTypeReportsAMissingReturnForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(bool $b): int {
+                        if ($b) {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Not all code paths',
+            ],
+            'mixedDocblockReturnTypeIsLessSpecificThanTheInferredOne' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(): ?int {
+                        return 1;
+                    }',
+                'error_message' => 'LessSpecificReturnType',
+            ],
+            'mixedDocblockReturnTypeOfAnIterableGeneratorHidesItsReturn' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(): iterable {
+                        yield 1;
+                        return 1;
+                    }',
+                'error_message' => 'HiddenGeneratorReturn',
+            ],
             'mixedDocblockReturnTypeOfATraitMethodDoesNotTakeNullForANativeInt' => [
                 'code' => '<?php
                     trait T {

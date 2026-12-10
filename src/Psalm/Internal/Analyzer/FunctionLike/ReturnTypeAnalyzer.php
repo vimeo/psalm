@@ -227,6 +227,16 @@ final class ReturnTypeAnalyzer
             $return_type = $function_like_storage->signature_return_type;
         }
 
+        // a value the docblock accepts as mixed still has to be what PHP enforces
+        if ($return_type
+            && $return_type->hasUnconstrainedMixed()
+            && $function_like_storage
+            && $function_like_storage->signature_return_type
+        ) {
+            $return_type = $function_like_storage->signature_return_type;
+            $localized_return_type = null;
+        }
+
         if (!$function->getStmts() &&
             (
                 $function instanceof ClassMethod &&
@@ -585,7 +595,7 @@ final class ReturnTypeAnalyzer
             $final,
         );
 
-        // a value the docblock accepts as mixed still has to be what PHP enforces
+        // a conditional return type with a mixed branch
         if ($declared_return_type->hasUnconstrainedMixed()
             && $function_like_storage
             && $function_like_storage->signature_return_type
