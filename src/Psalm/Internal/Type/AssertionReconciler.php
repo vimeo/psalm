@@ -106,6 +106,7 @@ use function array_search;
 use function array_values;
 use function assert;
 use function count;
+use function in_array;
 use function is_int;
 use function is_nan;
 use function is_numeric;
@@ -2450,8 +2451,11 @@ final class AssertionReconciler extends Reconciler
             return $checked;
         }
 
+        // an intersection is narrowed member by member, which infers the child's arguments
         if (strtolower($generic->value) !== strtolower($checked->value)) {
-            return self::inferTemplateParamsFromParent($codebase, $checked, $generic);
+            return $generic->extra_types
+                ? $checked
+                : self::inferTemplateParamsFromParent($codebase, $checked, $generic);
         }
 
         return $checked->is_static ? $generic->setIsStatic(true, $checked->is_static_resolved) : $checked;
@@ -3832,16 +3836,16 @@ final class AssertionReconciler extends Reconciler
      */
     private static function bindCheckedClasses(Codebase $codebase, Union $narrowed, ?Union $existing_var_type): Union
     {
-        if (!$narrowed->hasNamedObjectType()) {
-            return $narrowed;
-        }
-
         $existing_classes = [];
 
+        // a class the existing type holds without type arguments, or with arguments from its defaults, keeps them
         foreach ($existing_var_type?->getAtomicTypes() ?? [] as $existing_atomic) {
             if ($existing_atomic instanceof TNamedObject) {
                 foreach ([$existing_atomic, ...$existing_atomic->extra_types] as $existing_class) {
-                    if ($existing_class instanceof TNamedObject) {
+                    if ($existing_class::class === TNamedObject::class
+                        || ($existing_class instanceof TGenericObject
+                            && in_array(TypeArgumentProjection::Defaulted, $existing_class->getProjections(), true))
+                    ) {
                         $existing_classes[strtolower($existing_class->value)] = true;
                     }
                 }
@@ -3852,17 +3856,13 @@ final class AssertionReconciler extends Reconciler
         $changed = false;
 
         foreach ($narrowed->getAtomicTypes() as $atomic) {
-            $bound_use = self::bindCheckedClass($codebase, $atomic, $existing_classes);
-
-            if ($bound_use instanceof TNamedObject && $bound_use->extra_types) {
-                $extra_types = [];
-
-                foreach ($bound_use->extra_types as $extra_type) {
-                    $extra_type = self::bindCheckedClass($codebase, $extra_type, $existing_classes);
-                    $extra_types[$extra_type->getKey()] = $extra_type;
-                }
-
-                $bound_use = $bound_use->setIntersectionTypes($extra_types);
+            if ($atomic::class === TClassString::class && $atomic->as_type !== null) {
+                $bound_use = $atomic->setAs(
+                    $atomic->as,
+                    self::bindCheckedIntersection($codebase, $atomic->as_type, $existing_classes),
+                );
+            } else {
+                $bound_use = self::bindCheckedIntersection($codebase, $atomic, $existing_classes);
             }
 
             $changed = $changed || $bound_use !== $atomic;
@@ -3870,6 +3870,34 @@ final class AssertionReconciler extends Reconciler
         }
 
         return $changed ? $narrowed->setTypes($atomics) : $narrowed;
+    }
+
+    /**
+     * @template TAtomic of Atomic
+     * @param TAtomic $atomic
+     * @param array<lowercase-string, true> $existing_classes
+     * @return TAtomic|TGenericObject
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function bindCheckedIntersection(
+        Codebase $codebase,
+        Atomic $atomic,
+        array $existing_classes,
+    ): Atomic {
+        $bound_use = self::bindCheckedClass($codebase, $atomic, $existing_classes);
+
+        if (!$bound_use instanceof TNamedObject || !$bound_use->extra_types) {
+            return $bound_use;
+        }
+
+        $extra_types = [];
+
+        foreach ($bound_use->extra_types as $extra_type) {
+            $extra_type = self::bindCheckedClass($codebase, $extra_type, $existing_classes);
+            $extra_types[$extra_type->getKey()] = $extra_type;
+        }
+
+        return $bound_use->setIntersectionTypes($extra_types);
     }
 
     /**

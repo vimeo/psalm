@@ -6560,6 +6560,34 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'bareTypeCombinedWithExplicitArgumentsHoldsThem' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-immutable
+                     * @template T of int|string = string
+                     */
+                    final class Box {}
+
+                    function bare(): Box {
+                        throw new Exception();
+                    }
+
+                    /** @return Box<string> */
+                    function explicit(): Box {
+                        throw new Exception();
+                    }
+
+                    /** @param Box|Box<string> $box */
+                    function takesCombined(Box $box): void {}
+
+                    takesCombined(bare());
+                    $combined = random_int(0, 1) ? bare() : explicit();',
+                'assertions' => [
+                    '$combined===' => 'Box<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'bareTypeAcceptsABareTypeInAParamACallableAndAClosure' => [
                 'code' => '<?php
                     interface Parent_ {}
@@ -6803,6 +6831,25 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'bareTypeAcceptsArgumentsWithinABoundNamingADefaultedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-immutable
+                     * @template T of int|string = string
+                     * @template-covariant U of list<T>
+                     */
+                    final class Box {}
+
+                    function takesBox(Box $box): void {}
+
+                    /** @param Box<int, list<int>> $box */
+                    function f(Box $box): void {
+                        takesBox($box);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'bareTypeOfClassWithoutDefaultsKeepsBounds' => [
                 'code' => '<?php
                     /**
@@ -6959,7 +7006,7 @@ final class ClassTemplateTest extends TestCase
                     abstract class Base {}
 
                     /**
-                     * @template-covariant U of int = int
+                     * @template-covariant U of int = 0
                      * @extends Base<U>
                      */
                     final class Child extends Base {}
@@ -6971,6 +7018,32 @@ final class ClassTemplateTest extends TestCase
                         if ($value instanceof Child) {
                             /** @psalm-check-type-exact $value = Child<int> */
                             takesChild($value);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classCheckNarrowsAnIntersectionToAGenericChild' => [
+                'code' => '<?php
+                    interface Tag {}
+
+                    /** @template T */
+                    abstract class Base {}
+
+                    /**
+                     * @template U
+                     * @extends Base<U>
+                     */
+                    class Child extends Base {
+                        public function childOnly(): void {}
+                    }
+
+                    /** @param Base<int>&Tag $value */
+                    function check(Base $value): void {
+                        if ($value instanceof Child) {
+                            /** @psalm-check-type-exact $value = Child<int>&Tag */
+                            $value->childOnly();
                         }
                     }',
                 'assertions' => [],
@@ -7078,6 +7151,21 @@ final class ClassTemplateTest extends TestCase
                         public const A = \'a\';
                     }
 
+                    function takesBox(Box $box): void {}
+
+                    /** @var Box $box */
+                    $box = $GLOBALS[\'box\'];
+                    takesBox($box);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'bareDocblockTypeWithAGlobalConstantDefaultFitsATypedParam' => [
+                'code' => '<?php
+                    /** @template T of int = PHP_URL_* */
+                    final class Box {}
+
+                    /** @param Box<int> $box */
                     function takesBox(Box $box): void {}
 
                     /** @var Box $box */
@@ -7199,6 +7287,41 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'classInAShapeOrAClassStringOfATemplateBoundKeepsItsBounds' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-immutable
+                     * @psalm-consistent-constructor
+                     * @template-covariant T of int|string = string
+                     */
+                    class Box {
+                        /** @return T */
+                        public function get(): int|string {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template X of object{box: Box}
+                     * @param X $x
+                     */
+                    function fromShape(object $x): void {
+                        $value = $x->box->get();
+                        /** @psalm-check-type-exact $value = int|string */
+                    }
+
+                    /**
+                     * @template C of class-string<Box>
+                     * @param C $class
+                     */
+                    function fromClassString(string $class): void {
+                        $value = (new $class())->get();
+                        /** @psalm-check-type-exact $value = int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
             'instanceofStaticKeepsTheTypeArguments' => [
                 'code' => '<?php
                     /**
@@ -7247,6 +7370,14 @@ final class ClassTemplateTest extends TestCase
 
                             return $kept;
                         }
+
+                        /**
+                         * @param Req<true>|int $item
+                         * @return Req<true>|null
+                         */
+                        public function async(Req|int $item): ?Req {
+                            return $item instanceof static ? $item : null;
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['ClassMustBeFinal'],
@@ -7287,6 +7418,53 @@ final class ClassTemplateTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classChecksReadTheBoundsOfNestedAndNewClasses' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /**
+                     * @psalm-immutable
+                     * @template-covariant T of int|string = int
+                     */
+                    final class Item {
+                        /** @param T $value */
+                        public function __construct(public int|string $value) {}
+                    }
+
+                    /**
+                     * @psalm-immutable
+                     * @psalm-consistent-constructor
+                     * @template I of Item = Item
+                     */
+                    class Box {
+                        /** @param I $item */
+                        public function __construct(public Item $item) {}
+                    }
+
+                    function nested(object $value): void {
+                        if ($value instanceof Box) {
+                            $read = $value->item->value;
+                            /** @psalm-check-type-exact $read = int|string */
+                        }
+                    }
+
+                    function classString(string $name): void {
+                        if (is_a($name, Box::class, true)) {
+                            $read = (new $name(new Item(1)))->item;
+                            /** @psalm-check-type-exact $read = Item<int|string> */
+                        }
+                    }
+
+                    /** @param Box<Item<int>>|Marker $value */
+                    function newAlternative(object $value): void {
+                        if ($value instanceof Box) {
+                            /** @psalm-check-type-exact $value = Box<Item<int>>|Box<Item<int|string>>&Marker */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
                 'php_version' => '8.0',
             ],
             'classCheckInAnIntersectionKeepsBounds' => [
@@ -9610,6 +9788,25 @@ final class ClassTemplateTest extends TestCase
                         if ($box->get() === \'b\') {}
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'bareTypeCombinedWithExplicitArgumentsAcceptsOnlyThem' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-immutable
+                     * @template T of int|string = string
+                     */
+                    final class Box {}
+
+                    /** @param Box|Box<string> $box */
+                    function takesCombined(Box $box): void {}
+
+                    /** @param Box<int> $box */
+                    function f(Box $box): void {
+                        takesCombined($box);
+                    }',
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

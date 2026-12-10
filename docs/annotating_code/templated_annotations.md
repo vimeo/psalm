@@ -272,7 +272,7 @@ $user = load(User::class, 1); // User
 load(DateTime::class, 1); // InvalidArgument
 ```
 
-A templated class written without type arguments stands for its constraints: `Repository` is `Repository<Model>`, and a `Repository<User>` is not a `Repository<Model>` (see [Template covariance](#template-covariance)). Only a template without a constraint accepts every type argument there. To accept every `Repository`, use a [star projection](#star-projection).
+A templated class written without type arguments stands for its constraints: `Repository` is `Repository<Model>`, and a `Repository<User>` is not a `Repository<Model>` (see [Template covariance](#template-covariance)). Only a template without a constraint accepts every type argument there. To accept every `Repository`, use a [star projection](#star-projection). A class whose templates have [defaults](#template-defaults) is read with those defaults instead.
 
 ```php
 <?php

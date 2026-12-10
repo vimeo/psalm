@@ -7,6 +7,7 @@ namespace Psalm\Internal\TypeVisitor;
 use Override;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TGlobalConstant;
 use Psalm\Type\Atomic\TIntMask;
 use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TKeyOf;
@@ -18,7 +19,7 @@ use Psalm\Type\TypeVisitor;
 
 /**
  * Whether a type holds parts that only {@see \Psalm\Internal\Type\TypeExpander} turns into the types they stand for:
- * class constants, type aliases, `key-of`, `value-of`, `properties-of`, int masks and conditionals.
+ * class and global constants, type aliases, `key-of`, `value-of`, `properties-of`, int masks and conditionals.
  *
  * @internal
  */
@@ -33,6 +34,7 @@ final class ContainsExpandableTypeVisitor extends TypeVisitor
     protected function enterNode(TypeNode $type): ?int
     {
         if ($type instanceof TClassConstant
+            || $type instanceof TGlobalConstant
             || $type instanceof TTypeAlias
             || $type instanceof TKeyOf
             || $type instanceof TValueOf

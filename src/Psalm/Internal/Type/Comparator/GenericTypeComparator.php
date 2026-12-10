@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Type\Atomic;
@@ -99,6 +100,17 @@ final class GenericTypeComparator
                 || $container_projection === TypeArgumentProjection::Defaulted
             ) {
                 continue;
+            }
+
+            if ($container_projection === TypeArgumentProjection::Omitted
+                && $container_type_part instanceof TGenericObject
+            ) {
+                $container_param = TemplateDefaults::getBoundForInput(
+                    $codebase,
+                    $container_type_part,
+                    $input_type_params,
+                    $i,
+                ) ?? $container_param;
             }
 
             $input_projection = $input_star_offsets[$i] ?? null;

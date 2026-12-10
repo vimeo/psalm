@@ -28,17 +28,20 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_key_first;
 use function array_keys;
 use function count;
+use function in_array;
 use function reset;
 use function strtolower;
 
@@ -134,8 +137,10 @@ final class TemplateDefaults
     /**
      * {@see self::getBareUse()}, with the defaults not expanded, and without $with_expandable_defaults those that need
      * their class to be expanded left to their bound. A bound naming other templates
-     * (`TIterator of Traversable[TPurity]<TKey, TValue>`) has them replaced by what they stand for.
+     * (`TIterator of Traversable[TPurity]<TKey, TValue>`) has them replaced by what they stand for. A class in a bound
+     * stands for its own bounds, unless it is one of the $binding classes (`@template T of Node` in Node).
      *
+     * @param array<lowercase-string, true> $binding
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function makeBareUse(
@@ -144,6 +149,7 @@ final class TemplateDefaults
         ?Codebase $codebase,
         bool $with_defaults,
         bool $with_expandable_defaults,
+        array $binding = [],
     ): TGenericObject {
         $type_args = [];
         $projections = [];
@@ -183,7 +189,10 @@ final class TemplateDefaults
 
         foreach ($type_args as $i => $type_arg) {
             if (($projections[$i] ?? null) === TypeArgumentProjection::Omitted) {
-                $type_args[$i] = self::resolve($type_arg, $all_given, $codebase);
+                $type_arg = self::resolve($type_arg, $all_given, $codebase);
+                $type_args[$i] = $codebase === null || isset($binding[strtolower($type->value)])
+                    ? $type_arg
+                    : self::bindBareUsesToBounds($type_arg, $codebase, $binding + [strtolower($type->value) => true]);
             }
         }
 
@@ -204,11 +213,16 @@ final class TemplateDefaults
      *
      * @template TAtomic of Atomic
      * @param TAtomic $type
+     * @param array<lowercase-string, true> $binding
      * @return TAtomic|TGenericObject
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public static function bindBareUse(Atomic $type, Codebase $codebase, bool $with_defaults): Atomic
-    {
+    public static function bindBareUse(
+        Atomic $type,
+        Codebase $codebase,
+        bool $with_defaults,
+        array $binding = [],
+    ): Atomic {
         if ($type::class !== TNamedObject::class
             || $type->is_static
             || !$codebase->classlike_storage_provider->has($type->value)
@@ -219,7 +233,7 @@ final class TemplateDefaults
         $storage = $codebase->classlike_storage_provider->get($type->value);
 
         return self::hasTypeDefaults($storage)
-            ? self::makeBareUse($type, $storage, $codebase, $with_defaults, false)
+            ? self::makeBareUse($type, $storage, $codebase, $with_defaults, false, $binding)
             : $type;
     }
 
@@ -227,15 +241,16 @@ final class TemplateDefaults
      * The type with each class written without type arguments in it, at any depth, standing for the bounds of its
      * templates ({@see self::bindBareUse()})
      *
+     * @param array<lowercase-string, true> $binding
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public static function bindBareUsesToBounds(Union $type, Codebase $codebase): Union
+    public static function bindBareUsesToBounds(Union $type, Codebase $codebase, array $binding = []): Union
     {
         $atomics = [];
         $changed = false;
 
         foreach ($type->getAtomicTypes() as $atomic) {
-            $bound_use = self::bindNestedBareUses($atomic, $codebase);
+            $bound_use = self::bindNestedBareUses($atomic, $codebase, $binding);
             $changed = $changed || $bound_use !== $atomic;
             $atomics[] = $bound_use;
         }
@@ -244,35 +259,48 @@ final class TemplateDefaults
     }
 
     /**
-     * The bounds of a class are not bound again: they can name the class itself (`@template T of Node` in Node)
-     *
+     * @param array<lowercase-string, true> $binding
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function bindNestedBareUses(Atomic $atomic, Codebase $codebase): Atomic
+    private static function bindNestedBareUses(Atomic $atomic, Codebase $codebase, array $binding): Atomic
     {
-        if ($atomic instanceof TNamedObject && $atomic->extra_types) {
+        if (($atomic instanceof TNamedObject || $atomic instanceof TObjectWithProperties) && $atomic->extra_types) {
             $extra_types = [];
 
             foreach ($atomic->extra_types as $extra_type) {
-                $extra_type = self::bindBareUse($extra_type, $codebase, false);
+                $extra_type = self::bindBareUse($extra_type, $codebase, false, $binding);
                 $extra_types[$extra_type->getKey()] = $extra_type;
             }
 
             $atomic = $atomic->setIntersectionTypes($extra_types);
         }
 
-        $bound_use = self::bindBareUse($atomic, $codebase, false);
+        $bound_use = self::bindBareUse($atomic, $codebase, false, $binding);
 
         if ($bound_use !== $atomic) {
             return $bound_use;
         }
 
         if ($atomic instanceof TKeyedArray) {
-            return self::bindBareUsesInShape($atomic, $codebase);
+            return self::bindBareUsesInShape($atomic, $codebase, $binding);
         }
 
         if ($atomic instanceof TClosure || $atomic instanceof TCallable) {
-            return self::bindBareUsesInSignature($atomic, $codebase);
+            return self::bindBareUsesInSignature($atomic, $codebase, $binding);
+        }
+
+        if ($atomic instanceof TObjectWithProperties) {
+            $properties = [];
+
+            foreach ($atomic->properties as $name => $property) {
+                $properties[$name] = self::bindBareUsesToBounds($property, $codebase, $binding);
+            }
+
+            return $atomic->setProperties($properties);
+        }
+
+        if ($atomic::class === TClassString::class && $atomic->as_type !== null) {
+            return $atomic->setAs($atomic->as, self::bindNestedBareUses($atomic->as_type, $codebase, $binding));
         }
 
         if (!$atomic instanceof TGenericObject && !$atomic instanceof TArray && !$atomic instanceof TIterable) {
@@ -283,15 +311,15 @@ final class TemplateDefaults
             $type_params = [];
 
             foreach ($atomic->type_params as $type_param) {
-                $type_params[] = self::bindBareUsesToBounds($type_param, $codebase);
+                $type_params[] = self::bindBareUsesToBounds($type_param, $codebase, $binding);
             }
 
             return $type_params === $atomic->type_params ? $atomic : $atomic->setTypeParams($type_params);
         }
 
         $type_params = [
-            self::bindBareUsesToBounds($atomic->type_params[0], $codebase),
-            self::bindBareUsesToBounds($atomic->type_params[1], $codebase),
+            self::bindBareUsesToBounds($atomic->type_params[0], $codebase, $binding),
+            self::bindBareUsesToBounds($atomic->type_params[1], $codebase, $binding),
         ];
 
         return $type_params === $atomic->type_params ? $atomic : $atomic->setTypeParams($type_params);
@@ -300,12 +328,14 @@ final class TemplateDefaults
     /**
      * @template TCallableAtomic of TClosure|TCallable
      * @param TCallableAtomic $callable
+     * @param array<lowercase-string, true> $binding
      * @return TCallableAtomic
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function bindBareUsesInSignature(
         TClosure|TCallable $callable,
         Codebase $codebase,
+        array $binding,
     ): TClosure|TCallable {
         $params = null;
 
@@ -313,23 +343,27 @@ final class TemplateDefaults
             $params = [];
 
             foreach ($callable->params as $param) {
-                $type = $param->type === null ? null : self::bindBareUsesToBounds($param->type, $codebase);
+                $type = $param->type === null ? null : self::bindBareUsesToBounds($param->type, $codebase, $binding);
                 $params[] = $type === null || $type === $param->type ? $param : $param->setType($type);
             }
         }
 
         $return_type = $callable->return_type === null
             ? null
-            : self::bindBareUsesToBounds($callable->return_type, $codebase);
+            : self::bindBareUsesToBounds($callable->return_type, $codebase, $binding);
 
         return $callable->replace($params, $return_type);
     }
 
     /**
+     * @param array<lowercase-string, true> $binding
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function bindBareUsesInShape(TKeyedArray $shape, Codebase $codebase): TKeyedArray|TArray
-    {
+    private static function bindBareUsesInShape(
+        TKeyedArray $shape,
+        Codebase $codebase,
+        array $binding,
+    ): TKeyedArray|TArray {
         if ($shape->is_callable || $shape->disjoint_shapes) {
             return $shape;
         }
@@ -337,12 +371,12 @@ final class TemplateDefaults
         $properties = [];
 
         foreach ($shape->properties as $name => $property) {
-            $properties[$name] = self::bindBareUsesToBounds($property, $codebase);
+            $properties[$name] = self::bindBareUsesToBounds($property, $codebase, $binding);
         }
 
         $fallback_params = $shape->fallback_params === null ? null : [
-            self::bindBareUsesToBounds($shape->fallback_params[0], $codebase),
-            self::bindBareUsesToBounds($shape->fallback_params[1], $codebase),
+            self::bindBareUsesToBounds($shape->fallback_params[0], $codebase, $binding),
+            self::bindBareUsesToBounds($shape->fallback_params[1], $codebase, $binding),
         ];
 
         return $properties === $shape->properties && $fallback_params === $shape->fallback_params
@@ -570,6 +604,47 @@ final class TemplateDefaults
 
             $template_result->lower_bounds[$template_name][$defining_id] = [$default_bound];
         }
+    }
+
+    /**
+     * The bound of a left out argument of a class written without type arguments, for an input compared with it: the
+     * templates the bound names stand for the input's arguments, not for their defaults (`U of list<T>`)
+     *
+     * @param array<int, Union> $input_type_params
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public static function getBoundForInput(
+        Codebase $codebase,
+        TGenericObject $bare_use,
+        array $input_type_params,
+        int $offset,
+    ): ?Union {
+        if (!in_array(TypeArgumentProjection::Defaulted, $bare_use->getProjections(), true)
+            || !$codebase->classlike_storage_provider->has($bare_use->value)
+        ) {
+            return null;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($bare_use->value);
+        $given = [];
+        $bound = null;
+        $i = 0;
+
+        foreach ($storage->template_types ?? [] as $template_name => $type_map) {
+            if (!isset($input_type_params[$i])) {
+                return null;
+            }
+
+            $given[$template_name][array_key_first($type_map)] = $input_type_params[$i];
+
+            if ($i === $offset) {
+                $bound = reset($type_map);
+            }
+
+            $i++;
+        }
+
+        return $bound === null ? null : self::resolve($bound, new TemplateResult([], $given), $codebase);
     }
 
     /**
