@@ -243,27 +243,29 @@ class Reconciler
                 continue;
             }
 
-            // where `property_exists()` fails, nothing is known about a property that is not in scope
-            if (!isset($existing_types[$key])
-                && count($new_type_parts) === 1
-                && isset($new_type_parts[0][0])
-                && count($new_type_parts[0]) === 1
-                && $new_type_parts[0][0] instanceof Any
-                && $new_type_parts[0][0]->negated
-            ) {
-                continue;
-            }
+            // a property_exists(), a lone isset() or a lone !empty() that holds shows that the object has the property
+            // (see ExpressionIdentifier::getFoundPropertyId()); a property_exists() that fails shows nothing
+            $is_found_id = str_starts_with($key, '#');
 
-            // what an isset() that holds on its own found of a property is there (see getFoundPropertyId())
-            if (str_contains($key, '->') && !str_ends_with($key, ']') && !str_ends_with($key, ')')) {
+            if ($is_found_id || self::issetFindsProperty($codebase, $key, $existing_types)) {
                 foreach ($new_type_parts as $new_type_part_parts) {
-                    if (count($new_type_part_parts) === 1 && reset($new_type_part_parts) instanceof IsIsset) {
-                        $found_id = ExpressionIdentifier::getFoundPropertyId($key);
-                        $existing_types[$found_id] = Type::getMixed();
+                    $new_type_part_part = reset($new_type_part_parts);
+
+                    if (count($new_type_part_parts) === 1
+                        && ($is_found_id
+                            ? $new_type_part_part instanceof Any && !$new_type_part_part->negated
+                            : $new_type_part_part instanceof IsIsset || $new_type_part_part instanceof NonEmpty)
+                    ) {
+                        $found_id = $is_found_id ? $key : ExpressionIdentifier::getFoundPropertyId($key);
+                        $existing_types[$found_id] = Type::getInt(false, Context::getLatestRemovalStamp());
                         $changed_var_ids[$found_id] = true;
                         break;
                     }
                 }
+            }
+
+            if ($is_found_id) {
+                continue;
             }
 
             $has_negation = false;
@@ -2073,6 +2075,58 @@ class Reconciler
 
         return true;
     }
+    /**
+     * Whether an isset() of the key shows that the object has a property its class doesn't declare: not when a
+     * class the object can be of answers isset() itself with __isset()
+     *
+     * @param array<string, Union> $existing_types
+     */
+    private static function issetFindsProperty(Codebase $codebase, string $key, array $existing_types): bool
+    {
+        $divider = strrpos($key, '->');
+
+        if ($divider === false) {
+            return false;
+        }
+
+        $object_type = $existing_types[substr($key, 0, $divider)] ?? null;
+        $name = substr($key, $divider + 2);
+
+        if ($object_type === null) {
+            return false;
+        }
+
+        if (str_starts_with($name, '{$') && isset($existing_types[substr($name, 1, -1)])) {
+            $names = ExpressionIdentifier::getLiteralPropertyNames($existing_types[substr($name, 1, -1)]);
+        } else {
+            $names = preg_match('/^\w+$/', $name) === 1 ? [$name] : [];
+        }
+
+        if ($names === []) {
+            return false;
+        }
+
+        $is_declared = true;
+
+        foreach ($object_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject || !$codebase->classOrInterfaceExists($atomic_type->value)) {
+                return false;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
+
+            if (isset($storage->declaring_method_ids['__isset'])) {
+                return false;
+            }
+
+            foreach ($names as $declared_name) {
+                $is_declared = $is_declared && isset($storage->declaring_property_ids[$declared_name]);
+            }
+        }
+
+        return !$is_declared;
+    }
+
     /**
      * Gets the type for a given (non-existent key) based on the passed keys
      *

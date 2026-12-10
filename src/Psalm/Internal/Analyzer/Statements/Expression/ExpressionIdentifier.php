@@ -207,8 +207,8 @@ final class ExpressionIdentifier
 
     /**
      * The key that is in scope where isset() or property_exists() found the undeclared property $property_var_id:
-     * unlike the property itself, which a read or a write puts in scope too. It is forgotten with the object and
-     * with the variable that names the property (see dependsOnVar()).
+     * unlike the property itself, which a read or a write puts in scope too. Its type is the stamp of the check
+     * (see Context::hasFoundProperty()).
      *
      * @psalm-pure
      */

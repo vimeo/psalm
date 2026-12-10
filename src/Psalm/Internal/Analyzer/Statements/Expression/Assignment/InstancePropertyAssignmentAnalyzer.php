@@ -1565,9 +1565,10 @@ final class InstancePropertyAssignmentAnalyzer
                             $lhs_type_part,
                             $prop_name,
                         )
-                        && isset($context->vars_in_scope[$var_id])
-                        && !$context->vars_in_scope[$var_id]->isNull()
-                        && !$context->vars_in_scope[$var_id]->possibly_undefined
+                        && ((isset($context->vars_in_scope[$var_id])
+                                && !$context->vars_in_scope[$var_id]->isNull()
+                                && !$context->vars_in_scope[$var_id]->possibly_undefined)
+                            || $context->hasFoundProperty($var_id))
                     ) {
                         return null;
                     }
@@ -1878,9 +1879,8 @@ final class InstancePropertyAssignmentAnalyzer
         ) {
             // a property that isset() or property_exists() found is there, declared or not
             $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
-            $found_id = $property_var_id !== null ? ExpressionIdentifier::getFoundPropertyId($property_var_id) : null;
 
-            if ($found_id !== null && isset($context->vars_in_scope[$found_id])) {
+            if ($property_var_id !== null && $context->hasFoundProperty($property_var_id)) {
                 return null;
             }
 

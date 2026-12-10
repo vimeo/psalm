@@ -1183,9 +1183,8 @@ final class AssertionFinder
                 $source,
             );
 
-            // says nothing about the type of the property, but puts it into the scope, as isset() does
+            // says nothing about the type of the property, only that the object has it
             if ($property_var_id !== null) {
-                $if_types[$property_var_id] = [[new Any()]];
                 $if_types[ExpressionIdentifier::getFoundPropertyId($property_var_id)] = [[new Any()]];
             }
         } elseif ($function_id === 'in_array'
@@ -1243,7 +1242,7 @@ final class AssertionFinder
     }
 
     /**
-     * The id of a property that isset() or property_exists() checks, if a class the object can be of doesn't declare
+     * The id of a property that property_exists() checks, if a class the object can be of doesn't declare
      * it: a declared property needs no check to be there, and what is known about it is what its class says
      */
     private static function getUndeclaredPropertyId(

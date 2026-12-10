@@ -3891,6 +3891,11 @@ final class AssignmentAnalyzer
                 $statements_analyzer,
             );
 
+            if ($assigned_var_id !== null) {
+                $context->remove($assigned_var_id);
+                $context->forgetPropertiesAliasedBy($assigned_var_id, $assign_value_type);
+            }
+
             $possible_prop_names = InstancePropertyAssignmentAnalyzer::getPossiblePropertyNames(
                 $statements_analyzer,
                 $assign_var,
@@ -3905,11 +3910,6 @@ final class AssignmentAnalyzer
                     $assign_value_type,
                     $context,
                 );
-            }
-
-            if ($assigned_var_id !== null) {
-                $context->remove($assigned_var_id);
-                $context->forgetPropertiesAliasedBy($assigned_var_id, $assign_value_type);
             }
 
             if (!$assign_var->name instanceof PhpParser\Node\Identifier

@@ -28,6 +28,7 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
@@ -55,6 +56,7 @@ use function in_array;
 use function is_array;
 use function is_int;
 use function is_string;
+use function min;
 use function preg_match;
 use function preg_quote;
 use function serialize;
@@ -1496,32 +1498,76 @@ final class Context
     }
 
     /**
-     * The property was unset: what an isset() or a property_exists() found (see
-     * ExpressionIdentifier::getFoundPropertyId()) no longer holds, here and, as for the clauses, after a scope
-     * nested in this one that unset it
+     * The stamp of the latest change of a variable in any scope: what is recorded with it holds as long as
+     * $parent_remove_vars has no later stamp for a variable it depends on
+     *
+     * @psalm-capabilities read-globals
      */
-    public function forgetFoundProperty(string $property_var_id): void
+    public static function getLatestRemovalStamp(): int
     {
-        $this->removeVarFromConflictingClauses('#unset ' . $property_var_id);
+        return self::$clause_removal_count;
     }
 
     /**
-     * What was found of a property no longer holds either once its object or the variable that names it changed
+     * Whether an isset() or a property_exists() that holds here found the undeclared property (see
+     * ExpressionIdentifier::getFoundPropertyId()), and neither its object nor the variable that names it changed
+     * since, nor was the property unset: here or, as $parent_remove_vars tells, in a scope nested in this one
      *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-mutation-free
      */
-    private function forgetPropertiesFoundWith(string $changed_var_id): void
+    public function hasFoundProperty(string $property_var_id): bool
     {
-        $unset_found_id = str_starts_with($changed_var_id, '#unset ')
-            ? ExpressionIdentifier::getFoundPropertyId(substr($changed_var_id, 7))
-            : null;
+        $found_id = ExpressionIdentifier::getFoundPropertyId($property_var_id);
 
-        foreach ($this->vars_in_scope as $var_id => $_) {
-            if (str_starts_with($var_id, '#')
-                && ($var_id === $unset_found_id || ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
-            ) {
-                unset($this->vars_in_scope[$var_id]);
+        if (!isset($this->vars_in_scope[$found_id])) {
+            return false;
+        }
+
+        // the stamp of the check, the oldest one when the branches that reach here each made their own
+        $found_at = null;
+
+        foreach ($this->vars_in_scope[$found_id]->getAtomicTypes() as $stamp) {
+            if (!$stamp instanceof TLiteralInt) {
+                return false;
             }
+
+            $found_at = $found_at === null ? $stamp->value : min($found_at, $stamp->value);
+        }
+
+        // an unset() of the property, or of one of the same object when the name of either is in a variable
+        // (`$o->{$p}`): it may have been this one
+        $divider = (int) strrpos($property_var_id, '->');
+        $unset_prefix = '#unset ' . substr($property_var_id, 0, $divider + 2);
+        $name = substr($property_var_id, $divider + 2);
+
+        foreach ($this->parent_remove_vars as $changed_var_id => $changed_at) {
+            if ($changed_at <= $found_at) {
+                continue;
+            }
+
+            if (str_starts_with($changed_var_id, $unset_prefix)) {
+                $unset_name = substr($changed_var_id, strlen($unset_prefix));
+
+                if ($unset_name === $name || $unset_name[0] === '{' || $name[0] === '{') {
+                    return false;
+                }
+            } elseif (ExpressionIdentifier::dependsOnVar($found_id, $changed_var_id)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The property was unset: `#unset <property id>` is a stamp in $parent_remove_vars, which the scopes around
+     * this one get as they get the stamps of the variables it changed, so that hasFoundProperty() no longer holds
+     * in them either
+     */
+    public function forgetFoundProperty(string $property_var_id): void
+    {
+        if (str_contains($property_var_id, '->')) {
+            $this->parent_remove_vars['#unset ' . $property_var_id] = ++self::$clause_removal_count;
         }
     }
 
@@ -1559,7 +1605,7 @@ final class Context
     ): void {
         $this->clauses = self::filterClauses($remove_var_id, $this->clauses, $new_type, $statements_analyzer);
         $this->parent_remove_vars[$remove_var_id] = ++self::$clause_removal_count;
-        $this->forgetPropertiesFoundWith($remove_var_id);
+
 
         foreach ($this->getVarsBoundTo($remove_var_id) as $bound_var_id) {
             $this->clauses = self::filterClauses($bound_var_id, $this->clauses, $new_type, $statements_analyzer);
