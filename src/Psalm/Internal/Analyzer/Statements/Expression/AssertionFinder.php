@@ -4955,7 +4955,9 @@ final class AssertionFinder
             }
         }
 
-        if ($literal_assertions && $first_var_name !== null && $safe_to_track_literals) {
+        $narrows_key = $literal_assertions && $first_var_name !== null && $safe_to_track_literals;
+
+        if ($narrows_key) {
             if (!$keys_may_be_missing) {
                 $if_types[$first_var_name] = [$literal_assertions];
             } elseif ($source instanceof StatementsAnalyzer) {
@@ -4979,7 +4981,11 @@ final class AssertionFinder
                     )]];
                 }
             }
-        } else {
+        }
+
+        // the key of an array that may lack it is narrowed to the keys the array may have, which says nothing of the
+        // offset: that the array has it is asserted on the offset itself
+        if (!$narrows_key || $keys_may_be_missing) {
             $array_root = isset($args[1]->value)
                 ? ExpressionIdentifier::getExtendedVarId(
                     $args[1]->value,
