@@ -586,6 +586,38 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Whether addPathsFromNestedParentNodes() would add any path from $type
+     *
+     * @psalm-pure
+     */
+    public static function hasNestedParentNodes(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TKeyedArray) {
+                foreach ($atomic_type->properties as $property_type) {
+                    if ($property_type->parent_nodes || self::hasNestedParentNodes($property_type)) {
+                        return true;
+                    }
+                }
+
+                $type_params = $atomic_type->fallback_params;
+            } elseif ($atomic_type instanceof TArray) {
+                $type_params = $atomic_type->type_params;
+            } else {
+                continue;
+            }
+
+            foreach ($type_params ?? [] as $type_param) {
+                if ($type_param->parent_nodes || self::hasNestedParentNodes($type_param)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Resolves the speculatively specialized call sites of callees that turned out not to be pure
      * (or whose purity is unknown) as unspecialized calls.
      *

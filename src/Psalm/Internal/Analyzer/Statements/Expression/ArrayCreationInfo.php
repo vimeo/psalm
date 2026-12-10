@@ -113,9 +113,9 @@ final class ArrayCreationInfo
 
     /**
      * The nodes of the unpacked items, whose paths are added once the keys they end up at are
-     * known, with the parent nodes of the arrays unpacked
+     * known, with the types of the arrays unpacked
      *
-     * @var list<array{DataFlowNode, array<string, DataFlowNode>}>
+     * @var list<array{DataFlowNode, Union}>
      */
     public array $unpacked_nodes = [];
 

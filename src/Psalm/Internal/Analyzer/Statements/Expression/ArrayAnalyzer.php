@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -500,7 +501,7 @@ final class ArrayAnalyzer
                     'array',
                     new CodeLocation($statements_analyzer->getSource(), $item->value),
                 ),
-                $unpacked_array_type->parent_nodes,
+                $unpacked_array_type,
             ];
         }
 
@@ -1100,7 +1101,7 @@ final class ArrayAnalyzer
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
             $type = new Union([$array_type]);
 
-            foreach ($array_creation_info->unpacked_nodes as [$unpacked_node, $unpacked_parent_nodes]) {
+            foreach ($array_creation_info->unpacked_nodes as [$unpacked_node, $unpacked_array_type]) {
                 $location = $unpacked_node->code_location;
 
                 if (!$location) {
@@ -1109,15 +1110,20 @@ final class ArrayAnalyzer
 
                 // The unpacked items keep their taint under the keys they end up at, if they have parent
                 // nodes of their own. The paths from the array unpacked take its values at any key, so
-                // they only carry the taint it has when they don't.
+                // they only carry the taint it has when they don't: the items that aren't unpacked, such as
+                // literals (see HardcodedSecrets), have their own paths and don't count.
                 $has_item_paths = $taint_flow_graph?->addPathsFromNestedParentNodes(
                     $unpacked_node,
                     $type,
                     $location,
                 ) ?? false;
 
+                $unpacked_parent_nodes = $unpacked_array_type->parent_nodes;
+
                 if ($unpacked_parent_nodes) {
-                    $removed_taints = $has_item_paths ? TaintKind::ALL : 0;
+                    $removed_taints = $has_item_paths && TaintFlowGraph::hasNestedParentNodes($unpacked_array_type)
+                        ? TaintKind::ALL
+                        : 0;
 
                     $value_node = DataFlowNode::getForAssignment('unpacked-value', $location);
                     $key_node = DataFlowNode::getForAssignment('unpacked-key', $location);

@@ -87,6 +87,18 @@ final class Signer
 
 Public keys and certificates aren't secrets: they aren't reported.
 
+## Derived keys
+
+A key a hash computes from a string written in the code is written in the code too: anyone who has the code computes
+it the same way.
+
+```php
+<?php // --taint-analysis
+
+$data = (string) $_POST['data'];
+$mac = hash_hmac('sha256', $data, hash('sha256', 'my secret key', true)); // TaintedHardcodedSecret
+```
+
 ## Salts
 
 A salt written in the code is the same for every password: the hashes of the same password are the same, and a
@@ -126,9 +138,9 @@ openssl_encrypt('data', 'aes-256-cbc', implode(':', ['app', $env_key]), 0, $iv);
 openssl_encrypt('data', 'aes-256-cbc', hash_hkdf('sha256', $env_key, 32, 'encryption'), 0, $iv);
 ```
 
-Psalm doesn't report a key that a hash derives from a string written in the code (`hash('sha256', 'secret')`), the
-default value of a property, strings written in the code that an interpolation of several values (`"{$a}{$b}"`) joins,
-or a constant holding a string longer than `maxStringLength` (a string literal that long is reported).
+Psalm doesn't report the default value of a property, strings written in the code that an interpolation of several
+values (`"{$a}{$b}"`) joins, or a constant holding a string longer than `maxStringLength` (a string literal that long is
+reported).
 
 ## Further resources
 

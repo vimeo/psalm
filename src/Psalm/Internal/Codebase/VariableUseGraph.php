@@ -35,6 +35,14 @@ final class VariableUseGraph extends DataFlowGraph
     private array $origin_locations_by_id = [];
 
     /**
+     * The ids of the nodes only the taint graph needs: the sources of the values written in the code (see
+     * HardcodedSecrets), and the nodes only they flow into, which aren't variables
+     *
+     * @var array<string, true>
+     */
+    private array $taint_only_ids = [];
+
+    /**
      * @param ?TaintFlowGraph $taint_flow_graph The taint graph built alongside this one, if any: the
      *                                          speculative specializations of its nodes are removed
      *                                          here (see TaintFlowGraph::withoutSpeculativeSpecialization())
@@ -81,6 +89,18 @@ final class VariableUseGraph extends DataFlowGraph
             return;
         }
 
+        // what only values written in the code flow into uses no variable: left out, it doesn't count towards the
+        // complexity of the function (see StatementsAnalyzer::checkUnreferencedVars())
+        if (isset($this->taint_only_ids[$from_id])) {
+            if (!isset($this->backward_edges[$to_id]) && !str_starts_with($to_id, '$')) {
+                $this->taint_only_ids[$to_id] = true;
+            }
+
+            return;
+        }
+
+        unset($this->taint_only_ids[$to_id]);
+
         $length = 0;
 
         if ($from->code_location
@@ -94,6 +114,20 @@ final class VariableUseGraph extends DataFlowGraph
 
         $this->backward_edges[$to_id][$from_id] = true;
         $this->forward_edges[$from_id][$to_id] = new Path($path_type, $length);
+    }
+
+    /**
+     * $source, a source of the taint graph only (see $taint_only_ids)
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addTaintOnlySource(DataFlowNode $source): void
+    {
+        $source = $this->taint_flow_graph?->withoutSpeculativeSpecialization($source) ?? $source;
+
+        if (!isset($this->backward_edges[$source->id])) {
+            $this->taint_only_ids[$source->id] = true;
+        }
     }
 
     /**

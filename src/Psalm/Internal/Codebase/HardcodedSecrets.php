@@ -71,6 +71,8 @@ final class HardcodedSecrets
         $declared_source = $type->parent_nodes[$source->id] ?? null;
         if ($declared_source !== null) {
             $source = $source->setTaints($declared_source->taints | TaintKind::HARDCODED_SECRET);
+        } else {
+            $statements_analyzer->variable_use_graph?->addTaintOnlySource($source);
         }
 
         $graph->addSource($source);
@@ -93,7 +95,7 @@ final class HardcodedSecrets
      * one that may not be isn't written in the code
      *
      * @param list<?Union> $other_types the types of the other values joined
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function removedFromJoined(array $other_types): int
     {
@@ -112,7 +114,7 @@ final class HardcodedSecrets
      *
      * @param array<int, ?Union> $arg_types
      * @return array<int, int>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function removedFromJoinedArgs(array $arg_types): array
     {
@@ -138,7 +140,7 @@ final class HardcodedSecrets
      * The taints to remove from the flow of an argument whose values a call may join (`implode()`, `vsprintf()`): an
      * array holding a value that may not be written in the code
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function removedFromJoinedValues(?Union $type): int
     {
@@ -188,11 +190,11 @@ final class HardcodedSecrets
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getLiteralValue(Union $type): ?string
     {
-        if (!$type->isSingle() || $type->isFromTypeVariable()) {
+        if (!$type->isSingleAtomic() || $type->isFromTypeVariable()) {
             return null;
         }
 
