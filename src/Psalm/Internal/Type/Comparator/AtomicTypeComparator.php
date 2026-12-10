@@ -193,7 +193,7 @@ final class AtomicTypeComparator
                     $extra_type,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result?->forOtherTypes(),
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     return false;
                 }
@@ -205,7 +205,7 @@ final class AtomicTypeComparator
                 $container_type_part->setIntersectionTypes([]),
                 $allow_interface_equality,
                 $allow_float_int_equality,
-                $atomic_comparison_result?->forOtherTypes(),
+                $atomic_comparison_result?->stopRecordingReasons(),
             );
         }
 
@@ -684,7 +684,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result?->forOtherTypes(),
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     return false;
                 }
@@ -718,7 +718,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result?->forOtherTypes(),
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     return false;
                 }
@@ -734,7 +734,7 @@ final class AtomicTypeComparator
                 $container_type_part->as,
                 false,
                 false,
-                $atomic_comparison_result?->forOtherTypes(),
+                $atomic_comparison_result?->stopRecordingReasons(),
                 $allow_interface_equality,
             );
         }
@@ -747,7 +747,7 @@ final class AtomicTypeComparator
                     $container_as_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result?->forOtherTypes(),
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     if ($allow_interface_equality) {
                         return true;
@@ -779,7 +779,7 @@ final class AtomicTypeComparator
                     $container_as_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result?->forOtherTypes(),
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     if (!$atomic_comparison_result?->to_string_cast) {
                         return true;
@@ -807,7 +807,7 @@ final class AtomicTypeComparator
                         $container_type_part,
                         $allow_interface_equality,
                         $allow_float_int_equality,
-                        $atomic_comparison_result?->forOtherTypes(),
+                        $atomic_comparison_result?->stopRecordingReasons(),
                     )) {
                         return true;
                     }
@@ -821,7 +821,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result?->forOtherTypes(),
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     return true;
                 }
@@ -843,7 +843,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result?->forOtherTypes(),
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     return true;
                 }

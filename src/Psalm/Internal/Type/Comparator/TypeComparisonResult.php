@@ -52,13 +52,13 @@ final class TypeComparisonResult
 
     /**
      * The parts of the input that do not fit the container, each with its reason, when the comparison is made to
-     * explain a mismatch (see MismatchReasonPrinter::collect()). Null when it is not, and once a part failed without
+     * explain a mismatch (see MismatchReasonPrinter::explain()). Null when it is not, and once a part failed without
      * a reason, so that the reasons never explain only some of the mismatch.
      *
      * A comparator records reasons only into a result created for the two types it compares: one that hands its
      * result to the comparison of other types (a callable's params, a template's bound, a conditional's branches)
-     * hands forOtherTypes(). No comparator reads it to decide its outcome or a flag, so the comparison that explains
-     * a mismatch finds the same mismatch.
+     * calls stopRecordingReasons() on it first. No comparator reads it to decide its outcome or a flag, so the
+     * comparison that explains a mismatch finds the same mismatch.
      *
      * @var ?list<MismatchReason>
      */
@@ -145,12 +145,12 @@ final class TypeComparisonResult
     }
 
     /**
-     * This result, to hand to the comparison of other types than those it was created for: it stops recording
-     * reasons, as theirs would not say why its own types do not fit
+     * Stops recording reasons in this result for good, and returns it, to hand to the comparison of other types than
+     * those it was created for: their reasons would not say why its own types do not fit
      *
      * @psalm-external-mutation-free
      */
-    public function forOtherTypes(): self
+    public function stopRecordingReasons(): self
     {
         $this->mismatch_reasons = null;
 
