@@ -41,7 +41,7 @@ final class DerivedTypeCache
     private static ?WeakMap $generic_object_keys = null;
 
     /**
-     * @psalm-capabilities write-globals
+     * @psalm-capabilities write-caches
      */
     public static function clear(): void
     {
@@ -59,7 +59,7 @@ final class DerivedTypeCache
     }
 
     /**
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities read-globals|write-caches
      */
     public static function setGenericValueType(TKeyedArray $shape, bool $possibly_undefined, Union $type): void
     {
@@ -82,7 +82,7 @@ final class DerivedTypeCache
     }
 
     /**
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities read-globals|write-caches
      */
     public static function setGenericArrayType(TKeyedArray $shape, TArray $type): void
     {
@@ -103,7 +103,7 @@ final class DerivedTypeCache
     }
 
     /**
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities read-globals|write-caches
      */
     public static function setGenericObjectKey(TGenericObject $object, bool $include_extra, string $key): void
     {
