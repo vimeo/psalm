@@ -2877,7 +2877,7 @@ final class TaintFlowGraph extends DataFlowGraph
                     $path,
                 ),
                 TaintKind::HARDCODED_SECRET => new TaintedHardcodedSecret(
-                    'Detected a key, IV or nonce written in the code: anyone who has the code has it',
+                    'Detected a key, passphrase, IV, nonce or salt written in the code: anyone who has the code has it',
                     $issue_location,
                     $issue_trace,
                     $path,

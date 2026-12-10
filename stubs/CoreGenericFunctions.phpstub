@@ -1920,6 +1920,14 @@ function hash(string $algo, string $data, bool $binary = false) {}
 function hash_hmac(string $algo, string $data, string $key, bool $binary = false) {}
 
 /**
+ * The return type is the call map's. The salt option is deprecated (ignored since PHP 8.0), but one written in the code
+ * is the same for every password.
+ *
+ * @psalm-taint-sink hardcoded_secret $options['salt']
+ */
+function password_hash(string $password, string|int|null $algo, array $options = []) {}
+
+/**
  * @psalm-pure
  * @psalm-flow ($string) -> return
  *

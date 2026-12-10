@@ -2,12 +2,13 @@
 
 This is a **security issue**, reported by [security analysis](https://psalm.dev/docs/security_analysis/): it flags a potential vulnerability.
 
-Emitted when a string written in the code is used as a key, an IV or a nonce: the key of `openssl_encrypt()`,
-`sodium_crypto_secretbox()` or `hash_hmac()`, the password `hash_pbkdf2()` derives a key from, the IV of
-`openssl_encrypt()`, the nonce of `sodium_crypto_aead_xchacha20poly1305_ietf_encrypt()`, ... Anyone who has the code, or
-its history, has the key: they can decrypt what it encrypted and sign what they want. An IV or a nonce written in the
-code is the same for every message, which leaks what the messages have in common, or with a stream cipher or GCM all of
-them.
+Emitted when a string written in the code is used as a key, a private key or its passphrase, an IV, a nonce or the salt
+of a password hash: the key of `openssl_encrypt()`, `sodium_crypto_secretbox()`, `hash_hmac()` or `hash_init()`, the
+password `hash_pbkdf2()` derives a key from, the private key of `openssl_sign()` or `sodium_crypto_sign_detached()`, the
+IV of `openssl_encrypt()`, the nonce of `sodium_crypto_aead_xchacha20poly1305_ietf_encrypt()`, the salt of `crypt()`,
+... Anyone who has the code, or its history, has the key: they can decrypt what it encrypted and sign what they want. An
+IV or a nonce written in the code is the same for every message, which leaks what the messages have in common, or with a
+stream cipher or GCM all of them.
 
 ```php
 <?php // --taint-analysis
@@ -58,10 +59,58 @@ final class Crypto
 }
 ```
 
+## Private keys
+
+A private key written in the code, or its passphrase, is reported where openssl or sodium is given it. A private key
+that openssl reads from a file, given as `file://` and the path of the file, isn't written in the code:
+
+```php
+<?php // --taint-analysis
+
+final class Signer
+{
+    private const PRIVATE_KEY = <<<'PEM'
+        -----BEGIN EC PRIVATE KEY-----
+        MHcCAQEEIBkg4LVWM9nuwNSk3yByxZpYRTBnVJk5oc4C6S3ZfnjAoAoGCCqGSM49
+        -----END EC PRIVATE KEY-----
+        PEM;
+
+    public static function sign(string $data): string
+    {
+        openssl_sign($data, $signature, self::PRIVATE_KEY); // TaintedHardcodedSecret
+        openssl_sign($data, $signature, 'file://' . __DIR__ . '/private.pem'); // no issue
+
+        return (string) $signature;
+    }
+}
+```
+
+Public keys and certificates aren't secrets: they aren't reported.
+
+## Salts
+
+A salt written in the code is the same for every password: the hashes of the same password are the same, and a
+table computed once cracks all of them. The salt of `crypt()`, `hash_pbkdf2()`, `openssl_pbkdf2()` and
+`sodium_crypto_pwhash()`, and the `salt` option of `password_hash()`, which is deprecated and ignored since PHP 8.0, are
+reported:
+
+```php
+<?php // --taint-analysis
+
+$password = (string) $_POST['password'];
+
+$hash = crypt($password, '$2y$10$abcdefghijklmnopqrstuv'); // TaintedHardcodedSecret
+$key = hash_pbkdf2('sha256', $password, 'my salt', 600000); // TaintedHardcodedSecret
+$key = hash_pbkdf2('sha256', $password, random_bytes(16), 600000); // no issue
+```
+
+Use `password_hash()` without a salt for passwords, and a salt from `random_bytes()`, stored with the hash, for the
+others.
+
 ## What isn't reported
 
 A value is written in the code only if all of it is. A string joined with a value that may not be, by a concatenation,
-an interpolation or a call such as `sprintf()`, isn't reported:
+an interpolation or a call such as `sprintf()` or `implode()`, isn't reported:
 
 ```php
 <?php // --taint-analysis
@@ -73,9 +122,16 @@ $iv = random_bytes(16);
 openssl_encrypt('data', 'aes-256-cbc', 'base64:' . $env_key, 0, $iv);
 openssl_encrypt('data', 'aes-256-cbc', sprintf('%s:%s', 'app', $env_key), 0, $iv);
 openssl_encrypt('data', 'aes-256-cbc', "app:$env_key", 0, $iv);
+openssl_encrypt('data', 'aes-256-cbc', implode(':', ['app', $env_key]), 0, $iv);
 openssl_encrypt('data', 'aes-256-cbc', hash_hkdf('sha256', $env_key, 32, 'encryption'), 0, $iv);
 ```
 
 Psalm doesn't report a key that a hash derives from a string written in the code (`hash('sha256', 'secret')`), the
-default value of a property, or strings written in the code that an interpolation of several values (`"{$a}{$b}"`) or a
-function taking an array (`implode()`) joins.
+default value of a property, strings written in the code that an interpolation of several values (`"{$a}{$b}"`) joins,
+or a constant holding a string longer than `maxStringLength` (a string literal that long is reported).
+
+## Further resources
+
+- [CWE-321](https://cwe.mitre.org/data/definitions/321.html): use of a hard-coded cryptographic key
+- [CWE-329](https://cwe.mitre.org/data/definitions/329.html): generation of a predictable IV with CBC mode
+- [CWE-760](https://cwe.mitre.org/data/definitions/760.html): use of a one-way hash with a predictable salt
