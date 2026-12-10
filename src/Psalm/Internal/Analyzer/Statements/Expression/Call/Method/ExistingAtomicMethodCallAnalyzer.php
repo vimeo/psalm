@@ -89,8 +89,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         array $intersection_method_ids = [],
         ?array $mixin_user_type_params = null,
     ): Union {
-        $config = $codebase->config;
-
         $fq_class_name = $lhs_type_part->value;
 
         if ($fq_class_name === 'static') {
@@ -310,6 +308,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $context,
                 $method_storage->overloads,
                 $method_storage,
+                $template_result->static_class_type ?? $method_id->fq_class_name,
+                $template_result->static_class_type !== null
+                    ? $template_result->static_class_is_final
+                    : $class_storage->final,
             );
         }
 
@@ -339,6 +341,23 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             return Type::getMixed();
         }
 
+        // a return type provider of the class whose `@mixin` the method was found through types the call first, with
+        // the template params of that class
+        $premixin_method_id = $method_id;
+        $premixin_type_params = $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null;
+        /** @var TNamedObject|null $static_mixin_host set by AtomicStaticCallAnalyzer */
+        $static_mixin_host = $stmt->getAttribute(self::STATIC_MIXIN_HOST_ATTRIBUTE);
+
+        if ($mixin_user_class !== null) {
+            $premixin_method_id = new MethodIdentifier($mixin_user_class, $method_name_lc);
+            $premixin_type_params = $mixin_user_type_params;
+        } elseif ($static_mixin_host !== null && $method_name_lc === strtolower($stmt_name->name)) {
+            $premixin_method_id = new MethodIdentifier($static_mixin_host->value, $method_name_lc);
+            $premixin_type_params = $static_mixin_host instanceof TGenericObject
+                ? $static_mixin_host->type_params
+                : null;
+        }
+
         $return_type_candidate = MethodCallReturnTypeFetcher::fetch(
             $statements_analyzer,
             $codebase,
@@ -346,8 +365,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $context,
             $method_id,
             $declaring_method_id,
-            // a return type provider of the class whose `@mixin` the method was found through types the call first
-            $mixin_user_class !== null ? new MethodIdentifier($mixin_user_class, $method_name_lc) : $method_id,
+            $premixin_method_id,
             $cased_method_id,
             $lhs_type_part,
             $static_type,
@@ -355,10 +373,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $result,
             $template_result,
             $overload,
-            // the provider of the class using the `@mixin` gets the template params of that class
-            $mixin_user_class !== null
-                ? $mixin_user_type_params
-                : ($lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null),
+            $premixin_type_params,
         );
 
         if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {
@@ -511,7 +526,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $purity_method_storage,
                     $purity_class_storage,
                     $context,
-                    $config,
+                    $codebase->config,
                     $result,
                     $template_result,
                     $class_template_params ?? [],

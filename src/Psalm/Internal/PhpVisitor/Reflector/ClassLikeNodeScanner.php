@@ -167,6 +167,7 @@ final class ClassLikeNodeScanner
         $name_location = null;
 
         $storage = null;
+        $replaced_storage = null;
 
         $class_name = null;
 
@@ -196,7 +197,9 @@ final class ClassLikeNodeScanner
             }
 
             if ($this->codebase->classlike_storage_provider->has($fq_classlike_name_lc)) {
-                $duplicate_storage = $this->codebase->classlike_storage_provider->get($fq_classlike_name_lc);
+                $duplicate_storage = $replaced_storage = $this->codebase->classlike_storage_provider->get(
+                    $fq_classlike_name_lc,
+                );
 
                 // don't override data from files that are getting analyzed with data from stubs
                 // if the stubs contain the same class
@@ -267,29 +270,7 @@ final class ClassLikeNodeScanner
                     $storage->stubbed = true;
                     $storage->aliases = $this->aliases;
 
-                    // all the descendants: without the taint analysis, dependent_classlikes only lists the direct ones
-                    $dependents = $storage->dependent_classlikes;
-                    $level = $dependents;
-
-                    while ($level !== []) {
-                        $next_level = [];
-
-                        foreach ($level as $dependent_name_lc => $_) {
-                            try {
-                                $dependent_storage = $this->codebase->classlike_storage_provider->get(
-                                    $dependent_name_lc,
-                                );
-                            } catch (InvalidArgumentException) {
-                                continue;
-                            }
-                            $dependent_storage->populated = false;
-                            $this->codebase->classlike_storage_provider->makeNew($dependent_name_lc);
-                            $next_level += $dependent_storage->dependent_classlikes;
-                        }
-
-                        $level = array_diff_key($next_level, $dependents);
-                        $dependents += $level;
-                    }
+                    $this->repopulateDescendants($storage);
                 }
             }
         }
@@ -300,6 +281,12 @@ final class ClassLikeNodeScanner
 
         if (!$storage) {
             $this->storage = $storage = $this->codebase->classlike_storage_provider->create($fq_classlike_name);
+
+            // the class-likes populated from the storage this one replaces recorded themselves on it (has_children,
+            // dependent_classlikes)
+            if ($replaced_storage?->populated) {
+                $this->repopulateDescendants($replaced_storage);
+            }
         }
 
         if ($class_name
@@ -906,7 +893,6 @@ final class ClassLikeNodeScanner
             $storage->sealed_properties = $docblock_info->sealed_properties;
             $storage->sealed_methods = $docblock_info->sealed_methods;
 
-
             if ($docblock_info->inheritors) {
                 try {
                     $storage->inheritors = TypeParser::parseTokens(
@@ -930,19 +916,18 @@ final class ClassLikeNodeScanner
                 }
             }
 
-
             if ($docblock_info->properties) {
                 foreach ($docblock_info->properties as $property) {
-                    $pseudo_property_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
-                        $property['type'],
-                        $this->aliases,
-                        $this->class_template_types,
-                        $this->type_aliases,
-                        $fq_classlike_name,
-                        $storage->parent_class,
-                    );
-
                     try {
+                        $pseudo_property_type_tokens = TypeTokenizer::getFullyQualifiedTokens(
+                            $property['type'],
+                            $this->aliases,
+                            $this->class_template_types,
+                            $this->type_aliases,
+                            $fq_classlike_name,
+                            $storage->parent_class,
+                        );
+
                         $pseudo_property_type = TypeParser::parseTokens(
                             $pseudo_property_type_tokens,
                             null,
@@ -1034,7 +1019,6 @@ final class ClassLikeNodeScanner
                     );
                 }
             }
-
 
             $storage->deprecated = $docblock_info->deprecated;
             $storage->named_arguments = $docblock_info->named_arguments;
@@ -2081,7 +2065,6 @@ final class ClassLikeNodeScanner
             }
         }
 
-
         if (!isset($storage->enum_cases[$stmt->name->name])) {
             $deprecated = false;
             $taint_source_types = 0;
@@ -2579,6 +2562,34 @@ final class ClassLikeNodeScanner
     }
 
     /**
+     * Makes the descendants of the class-like populated again, from the storage of the class-like as scanned now
+     */
+    private function repopulateDescendants(ClassLikeStorage $storage): void
+    {
+        // without the taint analysis, dependent_classlikes only lists the direct ones
+        $descendants = $storage->dependent_classlikes;
+        $level = $descendants;
+
+        while ($level !== []) {
+            $next_level = [];
+
+            foreach ($level as $descendant_name_lc => $_) {
+                try {
+                    $descendant_storage = $this->codebase->classlike_storage_provider->get($descendant_name_lc);
+                } catch (InvalidArgumentException) {
+                    continue;
+                }
+                $descendant_storage->populated = false;
+                $this->codebase->classlike_storage_provider->makeNew($descendant_name_lc);
+                $next_level += $descendant_storage->dependent_classlikes;
+            }
+
+            $level = array_diff_key($next_level, $descendants);
+            $descendants += $level;
+        }
+    }
+
+    /**
      * @return array<string, LinkableTypeAlias>
      */
     private function getImportedTypeAliases(ClassLikeDocblockComment $comment, string $fq_classlike_name): array
@@ -2795,7 +2806,7 @@ final class ClassLikeNodeScanner
 
                 if (isset($template_names[$type_token[0]])
                     && !in_array($type_token[0], array_column($bound_templates, 0), true)
-                    && !self::isShapeKey($type_tokens, $i)
+                    && !TypeTokenizer::isShapeKey($type_tokens, $i)
                 ) {
                     throw new DocblockParseException(
                         'Type alias ' . $type_alias . ' cannot use the template ' . $type_token[0] . ' of its class',
@@ -2807,25 +2818,6 @@ final class ClassLikeNodeScanner
         }
 
         return $type_alias_tokens;
-    }
-
-    /**
-     * Whether the token at $i names a key of an array or object shape (`array{T: int}`), not a type
-     *
-     * @param list<array{0: string, 1: int, 2?: string}> $type_tokens
-     * @psalm-pure
-     */
-    private static function isShapeKey(array $type_tokens, int $i): bool
-    {
-        $previous = $type_tokens[$i - 1][0] ?? null;
-
-        if ($previous !== '{' && $previous !== ',') {
-            return false;
-        }
-
-        $next = $type_tokens[$i + 1][0] ?? null;
-
-        return $next === ':' || ($next === '?' && ($type_tokens[$i + 2][0] ?? null) === ':');
     }
 
     /**

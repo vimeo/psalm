@@ -35,6 +35,7 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\PurityWildcardPaths;
 use Psalm\Internal\Type\TemplateBound;
@@ -110,6 +111,7 @@ use function array_all;
 use function array_any;
 use function array_column;
 use function array_filter;
+use function array_find;
 use function array_key_first;
 use function array_keys;
 use function array_map;
@@ -330,11 +332,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($function_name instanceof PhpParser\Node\Expr && !$is_first_class_callable) {
+            $callee_type = $statements_analyzer->node_data->getType($function_name);
             $generic_signature = self::getGenericCallableSignature(
                 $statements_analyzer,
                 $context,
-                $statements_analyzer->node_data->getType($function_name),
-            );
+                $callee_type,
+            ) ?? self::getCallableTemplateSignature($codebase, $callee_type, $function_call_info);
 
             if ($generic_signature !== null) {
                 [
@@ -404,6 +407,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $template_result->template_types += $function_call_info->function_storage->template_types ?: [];
             }
 
+            // the `__invoke()` call of an invoked object counted the arguments already
+            $analyzer = $codebase->analyzer;
+            $file_path = $statements_analyzer->getFilePath();
+            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
             ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->getArgs(),
@@ -412,6 +420,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
                 $template_result,
             );
+
+            if ($function_call_info->arguments_counted) {
+                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+            }
         }
 
         $context->inside_assert = $was_inside_assert;
@@ -514,6 +526,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info->callable_return_type,
                     $function_call_info->callable_template_types,
                     $template_result,
+                    $function_call_info->callable_template_defaults,
                 ),
             );
         }
@@ -561,6 +574,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $context->vars_in_scope[$call_var_id] = $stmt_type;
                 }
 
+                // read as a variable is: a condition reports a check of it that always or never holds
+                $context->cond_referenced_var_ids[$call_var_id] = true;
+
                 $stmt->setAttribute('memoizable', true);
             }
 
@@ -568,17 +584,20 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             if ($stmt_type->isNever()) {
                 $context->has_returned = true;
+                ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
             }
 
-            $event = new AfterEveryFunctionCallAnalysisEvent(
-                $stmt,
-                $function_call_info->function_id,
-                $context,
-                $statements_analyzer->getSource(),
-                $codebase,
-            );
-
-            $config->eventDispatcher->dispatchAfterEveryFunctionCallAnalysis($event);
+            if ($config->eventDispatcher->after_every_function_checks !== []) {
+                $config->eventDispatcher->dispatchAfterEveryFunctionCallAnalysis(
+                    new AfterEveryFunctionCallAnalysisEvent(
+                        $stmt,
+                        $function_call_info->function_id,
+                        $context,
+                        $statements_analyzer->getSource(),
+                        $codebase,
+                    ),
+                );
+            }
 
             if ($is_first_class_callable) {
                 self::checkDeprecatedOrInternalFunction(
@@ -618,6 +637,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             $candidate_callable->params,
                             $candidate_callable->return_type,
                             $candidate_callable->purity,
+                            templates: $candidate_callable->templates,
                         );
                     }
                 }
@@ -860,7 +880,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * @param CapabilitySet $capabilities
      * @param array<string, true> $kept_memoized_results memoized results the callables cannot change
      */
-    private static function forgetWhatCallablesMayWrite(
+    public static function forgetWhatCallablesMayWrite(
         Context $context,
         Config $config,
         int $capabilities,
@@ -1008,10 +1028,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $statements_analyzer->node_data->startTrial();
             IssueBuffer::startRecording();
 
+            // the call's arguments were counted already
+            $analyzer = $statements_analyzer->getCodebase()->analyzer;
+            $file_path = $statements_analyzer->getFilePath();
+            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
             try {
                 ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
                 $parent_nodes = $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
             } finally {
+                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
                 IssueBuffer::clearRecordingLevel();
                 IssueBuffer::stopRecording();
                 $statements_analyzer->node_data->rollbackTrial();
@@ -1260,6 +1286,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         return $method_storages;
     }
 
+    /**
+     * PHP falls back to the global function only for an unqualified name that `use function` doesn't import
+     */
+    private static function canBeGlobalFunction(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $function_name,
+    ): bool {
+        return $function_name->isUnqualified()
+            && !isset($statements_analyzer->getAliases()->functions[strtolower($function_name->getFirst())]);
+    }
+
     private static function handleNamedFunction(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
@@ -1289,9 +1326,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             strtolower($function_call_info->function_id),
         );
 
-        if (!$namespaced_function_exists
-            && !$function_name instanceof PhpParser\Node\Name\FullyQualified
-        ) {
+        if (!$namespaced_function_exists && self::canBeGlobalFunction($statements_analyzer, $function_name)) {
             $function_call_info->in_call_map = InternalCallMapHandler::inCallMap($original_function_id);
             $function_call_info->is_stubbed = $codebase_functions->hasStubbedFunction($original_function_id);
 
@@ -1333,15 +1368,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $is_predefined = true;
 
-        $is_maybe_root_function = !$function_name instanceof PhpParser\Node\Name\FullyQualified
-            && count($function_name->getParts()) === 1;
-
         $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
 
         if (!$function_call_info->in_call_map) {
             $predefined_functions = $codebase->config->getPredefinedFunctions();
             $is_predefined = isset($predefined_functions[strtolower($original_function_id)])
                 || isset($predefined_functions[strtolower($function_call_info->function_id)]);
+
+            $is_maybe_root_function = self::canBeGlobalFunction($statements_analyzer, $function_name);
 
             $function_is_missing = $context->check_functions
                 ? self::checkFunctionExists(
@@ -1495,7 +1529,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     ): ?array {
         $closure = $callee_type !== null && $callee_type->isSingleAtomic() ? $callee_type->getSingleAtomic() : null;
 
+        // a first-class callable of a generic function keeps its templates: it is called as a generic callable is
         if (!$closure instanceof TClosure
+            || $closure->templates !== null
             || $closure->callable_id === null
             || $closure->params === null
             || $closure->return_type === null
@@ -1519,6 +1555,100 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * The types a part of the type of a callee is called as, before and after the other parts: those a template
+     * stands for, the arrays of each method a callable array may name, the generic callable of an object of that
+     * type, which infers its templates. Null if it is called as it is.
+     *
+     * @return array{list<Atomic>, list<Atomic>}|null
+     */
+    private static function getCalledTypesOf(StatementsAnalyzer $statements_analyzer, Atomic $type): ?array
+    {
+        if ($type instanceof TTemplateParam || $type instanceof TTemplateKeyOf || $type instanceof TTemplateValueOf) {
+            return [[], self::getTemplateCalledTypes($statements_analyzer, $type)];
+        }
+
+        if ($type instanceof TKeyedArray) {
+            $callable_arrays = self::splitCallableArrayByMethodName($type);
+
+            return $callable_arrays === null ? null : [$callable_arrays, []];
+        }
+
+        $callable = $type instanceof TClosure || $type instanceof TCallable ? null : self::getGenericCallableOf($type);
+
+        return $callable === null ? null : [[$callable], []];
+    }
+
+    /**
+     * The generic callable a type is called as: itself, the bound of a template, the callable of an object of a
+     * callable type, alone or in an intersection
+     *
+     * @psalm-pure
+     */
+    private static function getGenericCallableOf(?Atomic $type): TClosure|TCallable|null
+    {
+        while (!$type instanceof TClosure && !$type instanceof TCallable) {
+            if ($type instanceof TTemplateParam) {
+                $type = $type->as->isSingleAtomic() ? $type->as->getSingleAtomic() : null;
+            } elseif ($type instanceof TCallableObject) {
+                $type = $type->callable;
+            } elseif ($type instanceof TNamedObject) {
+                $type = array_find(
+                    $type->extra_types,
+                    static fn(Atomic $extra_type): bool => $extra_type instanceof TCallableObject,
+                );
+            } else {
+                return null;
+            }
+        }
+
+        return $type->templates === null ? null : $type;
+    }
+
+    /**
+     * The signature of a generic callable called (`$f` of type `Closure<T>(T): T`), with its templates named for
+     * the call to infer them from its arguments, as for the call of a generic function
+     *
+     * @return array{
+     *     list<FunctionLikeParameter>|null,
+     *     ?Union,
+     *     array<string, non-empty-array<string, Union>>,
+     * }|null
+     */
+    private static function getCallableTemplateSignature(
+        Codebase $codebase,
+        ?Union $callee_type,
+        FunctionCallInfo $function_call_info,
+    ): ?array {
+        // one of several callables is called with the templates at their bounds
+        $callable = self::getGenericCallableOf(
+            $callee_type?->isSingleAtomic() ? $callee_type->getSingleAtomic() : null,
+        );
+
+        if ($callable === null) {
+            return null;
+        }
+
+        [$opened, $template_params, $defaults] = CallableTemplates::open(
+            $codebase,
+            $callable,
+            CallableTemplates::OPEN_OWNER,
+        );
+
+        $template_types = [];
+
+        foreach ($template_params as $offset => $template_param) {
+            $template_types[$template_param->param_name][CallableTemplates::OPEN_OWNER] = $template_param->as;
+
+            if ($defaults[$offset] ?? null) {
+                $function_call_info->callable_template_defaults[$template_param->param_name]
+                    [CallableTemplates::OPEN_OWNER] = $defaults[$offset];
+            }
+        }
+
+        return [$opened->params, $opened->return_type, $template_types];
     }
 
     /**
@@ -1880,35 +2010,44 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
     /**
      * The return type of a call of a first-class callable: the templates of the callable the arguments don't bind
-     * stand for their bounds, as in the type of the closure, while those in scope where it's called stay
+     * stand for their defaults or bounds, as in the type of the closure, while those in scope where it's called stay
      *
      * @param array<string, non-empty-array<string, Union>> $callable_template_types
+     * @param array<string, array<string, Union>> $callable_template_defaults
      */
     private static function getCallableReturnType(
         Codebase $codebase,
         Union $return_type,
         array $callable_template_types,
         TemplateResult $template_result,
+        array $callable_template_defaults = [],
     ): Union {
         $bounds_result = new TemplateResult([], []);
-        $bounds_result->lower_bounds = $template_result->lower_bounds;
 
+        // only the callable's own: the templates of the scope stay
         foreach ($callable_template_types as $template_name => $bounds) {
             foreach ($bounds as $defining_class => $bound) {
                 $bounds_result->lower_bounds[$template_name][$defining_class]
-                    ??= [new TemplateBound($bound)];
+                    = $template_result->lower_bounds[$template_name][$defining_class]
+                        ?? [new TemplateBound($callable_template_defaults[$template_name][$defining_class] ?? $bound)];
             }
         }
 
         // a bound may be another template of the callable (`@template B of A`)
         for ($i = count($callable_template_types); $i >= 0; $i--) {
-            $replaced = TemplateInferredTypeReplacer::replace($return_type, $bounds_result, $codebase);
+            $return_type = TemplateInferredTypeReplacer::replace($return_type, $bounds_result, $codebase);
+            $replaced_all = true;
 
-            if ($replaced->getId() === $return_type->getId()) {
-                break;
+            foreach ($return_type->getTemplateTypes() as $template_type) {
+                if (isset($callable_template_types[$template_type->param_name][$template_type->defining_class])) {
+                    $replaced_all = false;
+                    break;
+                }
             }
 
-            $return_type = $replaced;
+            if ($replaced_all) {
+                break;
+            }
         }
 
         return TypeExpander::expandUnion($codebase, $return_type, null, null, null, true, false, false, true);
@@ -2060,6 +2199,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info->function_storage->capabilities |= $closure_capabilities;
         }
 
+        // the only callable called infers its templates from the arguments, see getCallableTemplateSignature(): one
+        // of several takes and returns what the bounds of its templates allow
+        $var_type_part = CallableTemplates::atBounds($codebase, $var_type_part);
+
         $function_call_info->function_params = $var_type_part->params;
 
         // the type variables the closure returns resolve as those a method call returns
@@ -2110,7 +2253,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && isset($context->vars_in_scope['$this'])
                 && !self::isStaticClosure($statements_analyzer, $closure)
             ) {
-                $context->removeMutableObjectVars(false, Capabilities::WRITE_THIS_PROPS, object_var_id: '$this');
+                // a property the constructor initialised stays initialised: the initialisation pass only forgets
+                // the memoized results of the methods, as after a callable that may write `$this`
+                $context->removeMutableObjectVars(
+                    $context->collect_initializations,
+                    Capabilities::WRITE_THIS_PROPS,
+                    object_var_id: '$this',
+                );
             }
 
             $closure_capabilities &= ~Capabilities::RECEIVER_LOCAL;
@@ -2375,21 +2524,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             while ($var_atomic_types) {
                 $var_type_part = array_shift($var_atomic_types);
 
-                if ($var_type_part instanceof TTemplateParam
-                    || $var_type_part instanceof TTemplateKeyOf
-                    || $var_type_part instanceof TTemplateValueOf
-                ) {
-                    $var_atomic_types = [
-                        ...$var_atomic_types,
-                        ...self::getTemplateCalledTypes($statements_analyzer, $var_type_part),
-                    ];
-                    continue;
-                }
+                $called_types = self::getCalledTypesOf($statements_analyzer, $var_type_part);
 
-                if ($var_type_part instanceof TKeyedArray
-                    && ($callable_arrays = self::splitCallableArrayByMethodName($var_type_part)) !== null
-                ) {
-                    $var_atomic_types = [...$callable_arrays, ...$var_atomic_types];
+                if ($called_types !== null) {
+                    $var_atomic_types = [...$called_types[0], ...$var_atomic_types, ...$called_types[1]];
                     continue;
                 }
 
@@ -2417,6 +2555,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ))
                 ) {
                     $has_valid_function_call_type = true;
+                    // the `__invoke()` call of a callable-object without a signature doesn't analyse the arguments
+                    $function_call_info->arguments_counted = !$var_type_part instanceof TCallableObject
+                        || $var_type_part->callable !== null;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
                         $stmt,
@@ -2523,6 +2664,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 ) {
                     $invalid_function_call_types[] = (string)$var_type_part;
                 } else {
+                    $function_call_info->arguments_counted = true;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
                         $stmt,
@@ -2656,6 +2798,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if (!isset($suppressed_issues['InternalMethod'])) {
             $statements_analyzer->removeSuppressedIssues(['InternalMethod']);
+        }
+
+        // what `__invoke` returns from global state, the call returns
+        if ($fake_method_call->getAttribute(GlobalStateAnalyzer::ATTRIBUTE) === true) {
+            $real_stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
         }
 
         $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call);
