@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Block;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
@@ -142,13 +143,18 @@ final class TryAnalyzer
             $newly_assigned_var_ids,
         );
 
+        // the finally is entered from anywhere in the body only by an exception no catch takes: when they take every
+        // one, it is entered from where the body ends and from the catches
+        $catches_all = in_array('throwable', $try_scope->catch_classes, true)
+            || (in_array('exception', $try_scope->catch_classes, true)
+                && in_array('error', $try_scope->catch_classes, true));
+        $try_end_vars_in_scope = $context->vars_in_scope;
+
         foreach ($context->vars_in_scope as $var_id => $type) {
             if (!isset($try_context->vars_in_scope[$var_id])) {
                 $try_context->vars_in_scope[$var_id] = $type;
 
-                // a property that was fetched in the try is not a variable that may have not been defined
-                $context->vars_in_scope[$var_id] = (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
-                    && strpos($var_id, '[') === false
+                $context->vars_in_scope[$var_id] = self::isProperty($var_id)
                     ? $type
                     : $type->setPossiblyUndefined(true, true);
             } else {
@@ -160,7 +166,7 @@ final class TryAnalyzer
         }
 
         if ($try_context->finally_scope) {
-            foreach ($context->vars_in_scope as $var_id => $type) {
+            foreach ($catches_all ? $try_end_vars_in_scope : $context->vars_in_scope as $var_id => $type) {
                 $try_context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
                     $try_context->finally_scope->vars_in_scope[$var_id] ?? null,
                     $type,
@@ -455,6 +461,24 @@ final class TryAnalyzer
                 }
             }
 
+            if ($catches_all && $try_context->finally_scope) {
+                // an exception thrown in the catch enters the finally, after the assignments that can't throw it
+                // starts with
+                $assigned_first = self::getVarsAssignedFirst($catch->stmts);
+
+                foreach ($catch_context->vars_in_scope as $var_id => $type) {
+                    if (isset($assigned_first[$var_id])) {
+                        continue;
+                    }
+
+                    if (!isset($old_context->vars_in_scope[$var_id]) && !self::isProperty($var_id)) {
+                        $type = $type->setPossiblyUndefined(true, true);
+                    }
+
+                    self::addToFinallyScope($try_context->finally_scope, $var_id, $type, $codebase);
+                }
+            }
+
             $old_catch_assigned_var_ids = $catch_context->assigned_var_ids;
 
             $catch_context->assigned_var_ids = [];
@@ -545,23 +569,9 @@ final class TryAnalyzer
             }
 
             if ($try_context->finally_scope) {
-                foreach ($catch_context->vars_in_scope as $var_id => &$type) {
-                    if (isset($try_context->finally_scope->vars_in_scope[$var_id])) {
-                        if ($try_context->finally_scope->vars_in_scope[$var_id] !== $type) {
-                            $try_context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                                $try_context->finally_scope->vars_in_scope[$var_id],
-                                $type,
-                                $statements_analyzer->getCodebase(),
-                            );
-                        }
-                    } else {
-                        $try_context->finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
-                            true,
-                            true,
-                        );
-                    }
+                foreach ($catch_context->vars_in_scope as $var_id => $type) {
+                    self::addToFinallyScope($try_context->finally_scope, $var_id, $type, $codebase);
                 }
-                unset($type);
             }
         }
 
@@ -777,6 +787,71 @@ final class TryAnalyzer
                 $other_nodes[] = $stmt;
             }
         }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    /**
+     * A variable the finally scope didn't hold is possibly undefined there
+     */
+    private static function addToFinallyScope(
+        FinallyScope $finally_scope,
+        string $var_id,
+        Union $type,
+        Codebase $codebase,
+    ): void {
+        if (!isset($finally_scope->vars_in_scope[$var_id])) {
+            $finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
+        } elseif ($finally_scope->vars_in_scope[$var_id] !== $type) {
+            $finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                $finally_scope->vars_in_scope[$var_id],
+                $type,
+                $codebase,
+            );
+        }
+    }
+
+    /**
+     * A property that was fetched in the try is not a variable that may have not been defined
+     *
+     * @psalm-pure
+     */
+    private static function isProperty(string $var_id): bool
+    {
+        return (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
+            && strpos($var_id, '[') === false;
+    }
+
+    /**
+     * The variables the statements assign before anything that can throw
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getVarsAssignedFirst(array $stmts): array
+    {
+        $assigned_var_ids = [];
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Nop) {
+                continue;
+            }
+
+            if (!$stmt instanceof PhpParser\Node\Stmt\Expression
+                || !$stmt->expr instanceof PhpParser\Node\Expr\Assign
+                || !$stmt->expr->var instanceof PhpParser\Node\Expr\Variable
+                || !is_string($stmt->expr->var->name)
+                || !self::cannotThrow($stmt->expr->expr)
+            ) {
+                break;
+            }
+
+            $assigned_var_ids['$' . $stmt->expr->var->name] = true;
+        }
+
+        return $assigned_var_ids;
     }
 
     /**
