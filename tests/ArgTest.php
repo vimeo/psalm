@@ -594,6 +594,17 @@ final class ArgTest extends TestCase
                 /** @param Generator<int, int, mixed, void> $g */
                 function generator(Generator $g): void {}
 
+                abstract class Named {
+                    /** @no-named-arguments */
+                    abstract public function call(string $base): void;
+                }
+
+                final class Actual extends Named {
+                    public function call(string $actual): void {}
+                }
+
+                function takesString(string $s): void {}
+
                 /** @param callable(int, int=): void $c */
                 function takesOneOrTwo(callable $c): void {}
 
@@ -648,6 +659,8 @@ final class ArgTest extends TestCase
                     Generator $returning,
                     Closure $one_or_two,
                     Closure $two_or_one,
+                    Named $named,
+                    Actual $actual,
                 ): void {
                     box($b);
                     cell($c);
@@ -672,6 +685,9 @@ final class ArgTest extends TestCase
                     generator($returning);
                     takesInt($one_or_two);
                     takesInt($two_or_one);
+                    takesInt($named->call(...));
+                    takesInt($actual->call(...));
+                    takesInt(takesString(...));
                     takesInt(function (int $a, int $b, int $c): void {});
                     takesOneOrTwo(function (int $a, int $b, int $c): void {});
                     shapeOfOneOrTwo(["cb" => $three]);
@@ -765,6 +781,13 @@ final class ArgTest extends TestCase
                     . "\n  parameter 1 of the callable takes string, int is passed",
                 'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
                     . "\n  parameter 1 of the callable takes string, int is passed",
+                // an override may name the params of the method it is called through otherwise
+                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
+                    . "\n  parameter 1 of the callable takes string, int is passed",
+                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
+                    . "\n  parameter \$actual of the callable takes string, int is passed",
+                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
+                    . "\n  parameter \$s of the callable takes string, int is passed",
                 'Argument 1 of takesInt expects callable[impure](int):void,'
                     . ' but Closure[pure](int, int, int):void provided'
                     . "\n  parameter \$b of the callable is required, but only 1 argument is passed"
