@@ -1308,9 +1308,9 @@ final class TaintFlowResolution
     /**
      * A flow goes through a pass-through node (see getPassThroughStep()) as if the edges to it led to where its single
      * edge leads. The edges to such a node are made edges to the end of the chain of pass-through nodes they start (see
-     * $skipped_chains), so that no state is made for the nodes of the chain: where many flows meet, each node of the
-     * chain would hold a state for each of them, and a convergence (see enterConvergence()) of each key. The node keeps
-     * its edge, for the entries walked from it.
+     * $skipped_chains) and remove the taints the chain removes, so that no state is made for the nodes of the chain:
+     * where many flows meet, each node of the chain would hold a state for each of them, and a convergence (see
+     * enterConvergence()) of each key. The node keeps its edge, for the entries walked from it.
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -1318,10 +1318,10 @@ final class TaintFlowResolution
     {
         $edges = $this->forward_edges;
 
-        /** @var array<string, array{string, int}|false> $steps */
+        /** @var array<string, array{string, int, int}|false> $steps */
         $steps = [];
 
-        /** @var array<string, array{string, list<string>, list<int>}|false> $chains */
+        /** @var array<string, array{string, list<string>, list<int>, int}|false> $chains */
         $chains = [];
 
         foreach ($edges as $from_id => $destinations) {
@@ -1334,10 +1334,22 @@ final class TaintFlowResolution
                     continue;
                 }
 
-                [$end_id, $nodes, $path_types] = $chain;
+                [$end_id, $nodes, $path_types, $removed_taints] = $chain;
 
                 if ($end_id === $from_id || isset($destinations[$end_id])) {
                     continue;
+                }
+
+                // What a decoder gives back depends on the taints its edge removes (see walkEdges()), but the edge of a
+                // decoder leads to the return of a function-like, which is no pass-through node.
+                if ($removed_taints !== 0) {
+                    $path = new Path(
+                        $path->type,
+                        $path->length,
+                        $path->added_taints,
+                        $path->removed_taints | $removed_taints,
+                        $path->restored_taints,
+                    );
                 }
 
                 unset($destinations[$to_id]);
@@ -1357,19 +1369,20 @@ final class TaintFlowResolution
     }
 
     /**
-     * The chain of pass-through nodes starting at $id: the node it ends at, its nodes, and the path types of their
-     * edges; false if $id is no pass-through node, or for a cycle
+     * The chain of pass-through nodes starting at $id: the node it ends at, its nodes, the path types of their edges
+     * and the taints these remove; false if $id is no pass-through node, or for a cycle
      *
      * @param array<string, array<string, Path>> $edges
-     * @param array<string, array{string, int}|false> $steps
-     * @param-out array<string, array{string, int}|false> $steps
-     * @return array{string, list<string>, list<int>}|false
+     * @param array<string, array{string, int, int}|false> $steps
+     * @param-out array<string, array{string, int, int}|false> $steps
+     * @return array{string, list<string>, list<int>, int}|false
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function getSkippedChain(string $id, array $edges, array &$steps): array|false
     {
         $nodes = [];
         $path_types = [];
+        $removed_taints = 0;
         $seen = [];
 
         while (($step = $steps[$id] ??= $this->getPassThroughStep($id, $edges[$id] ?? [])) !== false) {
@@ -1379,20 +1392,22 @@ final class TaintFlowResolution
 
             $seen[$id] = true;
             $nodes[] = $id;
-            [$id, $path_types[]] = $step;
+            [$id, $path_types[], $removed] = $step;
+            $removed_taints |= $removed;
         }
 
-        return $nodes === [] ? false : [$id, $nodes, $path_types];
+        return $nodes === [] ? false : [$id, $nodes, $path_types, $removed_taints];
     }
 
     /**
-     * The node the single edge of node $id leads to, and the path type of that edge, if $id is a pass-through node:
-     * that edge is plain (it observes, opens and closes no assignment, and changes no taint) and leads to no sink, the
-     * node is no sink, source, property, global, shared state, specialized node or exit, and has a location. The
-     * fetches past it observe what they observe past the node it leads to (see computeObservableDepths()).
+     * The node the single edge of node $id leads to, the path type of that edge and the taints it removes, if $id is
+     * a pass-through node: that edge is plain (it observes, opens and closes no assignment, and adds, decodes and
+     * restores no taint) and leads to no sink, the node is no sink, source, property, global, shared state,
+     * specialized node or exit, and has a location. The fetches past it observe what they observe past the node it
+     * leads to (see computeObservableDepths()).
      *
      * @param array<string, Path> $destinations the edges of $id
-     * @return array{string, int}|false
+     * @return array{string, int, int}|false
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function getPassThroughStep(string $id, array $destinations): array|false
@@ -1405,7 +1420,6 @@ final class TaintFlowResolution
         $path = $destinations[$to_id];
 
         if ($path->added_taints !== 0
-            || $path->removed_taints !== 0
             || $path->restored_taints !== 0
             || isset($this->sinks[$id])
             || isset($this->sinks[$to_id])
@@ -1438,7 +1452,7 @@ final class TaintFlowResolution
             return false;
         }
 
-        return [$to_id, $path_type];
+        return [$to_id, $path_type, $path->removed_taints];
     }
 
     /**
