@@ -693,6 +693,34 @@ final class ForeachTest extends TestCase
                         return $url;
                     }',
             ],
+            'propertyAssignedAnIntBeforeOnlySomeBreaksHasItsDeclaredTypeAfterTheLoop' => [
+                'code' => '<?php
+                    final class Settings {
+                        /** @var int|string|null */
+                        public $url = null;
+                    }
+
+                    /**
+                     * @param non-empty-list<string> $urls
+                     * @return int|string|null
+                     */
+                    function readFirstUrl(Settings $settings, array $urls) {
+                        foreach ($urls as $url) {
+                            if ($url === "") {
+                                break;
+                            }
+                            if ($url === "0") {
+                                $settings->url = 0;
+                                break;
+                            }
+                            $settings->url = $url;
+                            break;
+                        }
+                        $url = $settings->url;
+                        /** @psalm-check-type-exact $url = null|string|int */;
+                        return $url;
+                    }',
+            ],
             'propertyNarrowedBeforeTheLoopIsKeptAfterABreakNotReassigningItsObject' => [
                 'code' => '<?php
                     final class D {
