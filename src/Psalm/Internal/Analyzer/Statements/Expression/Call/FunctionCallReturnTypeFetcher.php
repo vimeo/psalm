@@ -2519,8 +2519,17 @@ final class FunctionCallReturnTypeFetcher
 
                 $starting_arg = $function_id === 'sprintf' ? self::getArgSprintfFormatsStartWith($formats) : null;
 
+                // a precision cuts the end of the value formatted (see getRestoredTaints())
+                $cut_taints = 0;
+
+                foreach ($formats as $format) {
+                    if (preg_match('~%[^%a-zA-Z]*\.~', str_replace('%%', '', $format)) === 1) {
+                        $cut_taints = TaintKind::SHADOW_URL_PATH;
+                    }
+                }
+
                 foreach ($args as $i => $_) {
-                    $arg_restored_taints[$i] = TaintShadows::restoredBy($prefixes, $i === $starting_arg);
+                    $arg_restored_taints[$i] = TaintShadows::restoredBy($prefixes, $i === $starting_arg) | $cut_taints;
                 }
             }
 
@@ -2963,6 +2972,15 @@ final class FunctionCallReturnTypeFetcher
     ];
 
     /**
+     * The flows of START_KEEPING_FLOWS removing characters at the end of the string
+     */
+    private const END_CUTTING_FLOWS = [
+        'rtrim' => true,
+        'chop' => true,
+        'mb_rtrim' => true,
+    ];
+
+    /**
      * The filters filter_var() gives the value back with as it is, but for whitespace around it
      */
     private const START_KEEPING_FILTERS = [
@@ -3211,12 +3229,21 @@ final class FunctionCallReturnTypeFetcher
      * whitespace: a URL start doesn't begin with any. So does filter_var() when its filter only validates the value,
      * and str_replace() when it replaces whitespace (see isStartKeepingReplacement()).
      *
+     * What is left of a value a pattern kept from being a `..` segment of a URL path while it was whole can be one
+     * once a builtin removes some of its characters, though it keeps the start (rtrim(), the precision of sprintf()):
+     * these flows get `url_path` back (see PatternCharacters::getTaintsRemovedWhileWhole()). Whitespace isn't one of
+     * the characters of such a value, so trim() removes none of them.
+     *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
      */
     public static function getRestoredTaints(string $function_id, array $args): int
     {
         $function_id = strtolower($function_id);
+
+        if (isset(self::END_CUTTING_FLOWS[$function_id])) {
+            return TaintKind::SHADOW_URL_PATH;
+        }
 
         if (isset(self::START_KEEPING_FLOWS[$function_id])
             || (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true)
@@ -3233,6 +3260,10 @@ final class FunctionCallReturnTypeFetcher
         // pattern let through, though, which can be a `..` segment without them
         if ($function_id === 'str_replace' && self::isLineBreakRemoval(array_values($args))) {
             return TaintKind::SHADOW_URL_PATH;
+        }
+
+        if ($function_id === 'sprintf' || $function_id === 'vsprintf') {
+            return TaintShadows::BEFORE_VALUE | TaintKind::SHADOW_URL_PATH;
         }
 
         return isset(self::TEXT_PREPENDING_FLOWS[$function_id]) ? TaintShadows::BEFORE_VALUE : TaintShadows::ALL;

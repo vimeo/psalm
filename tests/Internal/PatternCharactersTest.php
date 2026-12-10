@@ -58,6 +58,13 @@ final class PatternCharactersTest extends TestCase
         yield 'a slash, which starts a segment of dots' => ['/^a[a-z.\/]*$/D', false];
         yield 'a backslash, which a URL takes as a slash' => ['/^a[a-z.\\\\]*$/D', false];
         yield 'a percent sign, which can encode a dot' => ['/^a[a-z.%]*$/D', false];
+        yield 'a tab, which a URL parser strips' => ['/^\.\.[\t]$/D', false];
+        yield 'a space' => ['/^\.\. $/D', false];
+        yield 'a semicolon, which ends a segment for some servers' => ['/^[a.;]+$/D', false];
+        yield 'a question mark, which ends the path' => ['/^a[a-z.?]*$/D', false];
+        yield 'a number sign, which ends the path' => ['/^a[a-z.#]*$/D', false];
+        yield 'a multibyte character, which a quantifier repeats whole' => ['/^\.\.é?$/uD', false];
+        yield 'a multibyte character in a class' => ['/^[a-zé.]+$/uD', false];
         yield 'not anchored' => ['/[a-z]+/', false];
     }
 

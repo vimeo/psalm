@@ -244,9 +244,10 @@ function search(DOMXPath $xpath): void {
 > shell command. Add the `D` modifier or end the pattern with `\z` to forbid trailing newlines.
 
 A dot can make a `..` segment of a URL path (`url_path`), and so can `%` (`%2e%2e`). A pattern allowing dots still
-removes `url_path` when every match holds another character, outside any group, and no `/`, `\` or `%`: such a string
-is no `.` or `..` segment, nor makes one with what is put around it. A part cut out of it can be one, so a function
-cutting the string (`substr()`, `explode()`, ...) gives the taint back:
+removes `url_path` when it allows no other characters than ASCII letters, digits, `_`, `~`, `-` and dots, and every
+match holds one of these other than a dot, outside any group: such a string is no `.` or `..` segment, nor makes one
+with what is put around it. A part cut out of it can be one, so a function cutting the string (`substr()`, `rtrim()`,
+the precision of `sprintf()`, ...) gives the taint back:
 
 ```php
 <?php

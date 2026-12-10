@@ -71,6 +71,13 @@ final class PatternCharacters
      * The characters a value can hold and still be no SQL or shell syntax: a word, a number, a dotted name; for a
      * shell argument, a path too. A trailing newline ends a shell command.
      */
+    /**
+     * The characters every URL parser keeps in a path segment as they are, apart from the dot: no whitespace or control
+     * character a parser strips, no `;` some servers end a segment with (`..;x`), no `/`, `\`, `?`, `#` or `%`, and
+     * no byte of a multibyte character
+     */
+    private const URL_SEGMENT_CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_~-';
+
     private const SQL_SAFE_CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.';
     private const SHELL_SAFE_CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.,:/=+@%';
 
@@ -79,8 +86,8 @@ final class PatternCharacters
 
     private int $offset = 0;
 
-    /** whether every string the pattern matches holds a character other than a dot */
-    private bool $holds_other_than_dot = false;
+    /** whether every string the pattern matches holds a character of URL_SEGMENT_CHARACTERS */
+    private bool $holds_segment_character = false;
 
     /**
      * @psalm-capabilities read-props
@@ -131,10 +138,11 @@ final class PatternCharacters
     }
 
     /**
-     * The taints a string matching $pattern can't carry as long as it stays whole. One holding a character other than
-     * a dot, and no `/`, `\` or `%`, is no `.` or `..` segment of a URL path, nor makes one with what is put before or
-     * after it: the segment it is in holds that character (`url_path`). A part cut out of it (`substr()`) can be one,
-     * so these taints keep their shadows (see TaintShadows): a builtin cutting the string gives them back.
+     * The taints a string matching $pattern can't carry as long as it stays whole. One of dots and
+     * URL_SEGMENT_CHARACTERS only, holding one of these at least, is no `.` or `..` segment of a URL path, nor makes
+     * one with what is put before or after it: the segment it is in holds that character, which no URL parser removes
+     * (`url_path`). A part cut out of it (`substr()`, `rtrim()`) can be one, so these taints keep their shadows (see
+     * TaintShadows): a builtin cutting the string gives them back.
      *
      * @psalm-pure
      */
@@ -146,9 +154,11 @@ final class PatternCharacters
             return 0;
         }
 
-        [$chars, , $holds_other_than_dot] = $characters;
+        [$chars, , $holds_segment_character] = $characters;
 
-        return $holds_other_than_dot && !self::holdsAnyOf($chars, '/\\%') ? TaintKind::INPUT_URL_PATH : 0;
+        return $holds_segment_character && self::holdsOnly($chars, self::URL_SEGMENT_CHARACTERS . '.')
+            ? TaintKind::INPUT_URL_PATH
+            : 0;
     }
 
     /**
@@ -334,8 +344,8 @@ final class PatternCharacters
 
     /**
      * The bytes a string matching $pattern can hold, whether it can end with a newline the pattern doesn't match (`$`
-     * matches before one), and whether it always holds a character other than a dot, or null if the analysis can't
-     * tell
+     * matches before one), and whether it always holds a character of URL_SEGMENT_CHARACTERS, or null if the analysis
+     * can't tell
      *
      * @return array{array<int, bool>, bool, bool}|null
      * @psalm-pure
@@ -406,7 +416,7 @@ final class PatternCharacters
             return null;
         }
 
-        return [$matcher->chars, $trailing_newline, $matcher->holds_other_than_dot];
+        return [$matcher->chars, $trailing_newline, $matcher->holds_segment_character];
     }
 
     /**
@@ -498,14 +508,15 @@ final class PatternCharacters
             }
 
             // every match holds a character of a class, a literal or an escape outside a group that is there at
-            // least once; a group may match nothing it holds (`(?:a|)`), an anchor (`\b`) holds no character
+            // least once; a group may match nothing it holds (`(?:a|)`), an anchor (`\b`) holds no character, and a
+            // quantifier after a multibyte character repeats all of its bytes, not the last one
             if (!$in_group
                 && $char !== '('
                 && $min_repeats > 0
-                && !$atom_chars[ord('.')]
                 && in_array(true, $atom_chars, true)
+                && self::holdsOnly($atom_chars, self::URL_SEGMENT_CHARACTERS)
             ) {
-                $this->holds_other_than_dot = true;
+                $this->holds_segment_character = true;
             }
         }
 
