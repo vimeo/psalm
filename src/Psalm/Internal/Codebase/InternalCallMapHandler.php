@@ -881,7 +881,8 @@ final class InternalCallMapHandler
                 $kept_taints |= TaintKind::TAINT_NAMES[$kept_taint];
             }
 
-            $removed_taints |= TaintKind::ALL & ~$kept_taints;
+            // as a complement in an annotation, it never escapes hardcoded_secret (see Codebase::getOrRegisterTaint())
+            $removed_taints |= TaintKind::ALL & ~($kept_taints | TaintKind::HARDCODED_SECRET);
         }
 
         return $removed_taints;

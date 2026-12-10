@@ -3950,6 +3950,47 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The sources of the values written in the code (see providerHardcodedSecrets()) use no variable: the paths only they
+     * flow into don't count towards the complexity of a method
+     */
+    public function testValuesWrittenInTheCodeDontMakeAMethodComplex(): void
+    {
+        $this->trackUnusedVariables();
+
+        $config = $this->project_analyzer->getConfig();
+        $config->limit_method_complexity = true;
+        $config->max_graph_size = 0;
+        $config->max_avg_path_length = 0;
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Settings {
+                /** @return array<string, array<string, string>> */
+                public static function get(): array {
+                    return [
+                        "a" => [
+                            "b" => "c",
+                            "d" => "e",
+                        ],
+                        "f" => [
+                            "g" => "h",
+                            "i" => "j",
+                        ],
+                    ];
+                }
+            }');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame([], array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
      * The taint issues expected are those named by the comments ending the lines of the code
      */
     #[DataProvider('providerHardcodedSecrets')]
@@ -4072,6 +4113,15 @@ final class TaintTest extends TestCase
                 hash_hmac("sha256", "data", str_pad("short", 32, $key));
                 hash_hmac("sha256", "data", implode(":", ["app", $key]));
                 hash_hmac("sha256", "data", vsprintf("%s:%s", ["app", $key]));',
+            // a key a hash derives from values written in the code is written in the code too
+            'derivedKeys' => '
+                final class Keys { public const SECRET = "secret"; }
+                $data = (string) $_GET["d"];
+                $iv = random_bytes(16);
+                openssl_encrypt($data, "aes-256-cbc", hash("sha256", "secret", true), 0, $iv); // TaintedHardcodedSecret
+                hash_hmac("sha256", $data, md5(Keys::SECRET)); // TaintedHardcodedSecret
+                hash_hmac("sha256", $data, hash("sha256", (string) getenv("KEY")));
+                hash_hmac("sha256", $data, hash("sha256", "app:" . getenv("KEY")));',
             // a constant declared as a source of another taint is a source of both
             'declaredSources' => '
                 final class Signer {
@@ -32471,6 +32521,15 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     $b = ["safe", ...explode(",", (string) $_GET["a"])];
                     echo $b[1];',
+                'error_message' => 'TaintedHtml',
+            ],
+            // the item before the array unpacked has paths of its own, but the unpacked items have none
+            'taintThroughSpreadAfterItemWithParentNodes' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $b = [$s, ...explode(",", (string) $_GET["a"])];
+                        echo $b[1];
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintThroughForeachOverSpread' => [
