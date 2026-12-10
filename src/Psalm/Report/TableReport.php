@@ -9,7 +9,7 @@ use Psalm\Report;
 use Symfony\Component\Console\Helper\Table;
 use Symfony\Component\Console\Output\BufferedOutput;
 
-use function array_map;
+use function explode;
 use function implode;
 use function str_split;
 use function strtr;
@@ -56,14 +56,17 @@ final class TableReport extends Report
             // so we have clean tables.
             // Not OutputFormatter::escape(): older symfony/console releases leave adjacent brackets (`<<`) unescaped.
             // A literal `\>` is escaped too, since the formatter unescapes it. Escaping is per chunk, so a cut can't
-            // separate a `\` from the `<` it escapes.
-            $message = implode(
-                "\n",
-                array_map(
-                    static fn(string $chunk): string => strtr($chunk, ['<' => '\\<', '\\>' => '\\\\>']),
-                    str_split($this->escapeControlCharacters(self::getMessageWithCwe($issue_data)), 70),
-                ),
-            );
+            // separate a `\` from the `<` it escapes. Each line of the message (a reason of a type mismatch) starts
+            // a chunk.
+            $chunks = [];
+
+            foreach (explode("\n", $this->escapeControlCharacters(self::getMessageWithCwe($issue_data))) as $line) {
+                foreach (str_split($line, 70) as $chunk) {
+                    $chunks[] = strtr($chunk, ['<' => '\\<', '\\>' => '\\\\>']);
+                }
+            }
+
+            $message = implode("\n", $chunks);
 
             $table->addRow([
                 $severity,

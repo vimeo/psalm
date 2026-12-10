@@ -27,7 +27,7 @@ final class CompactReport extends Report
             $output .= $severity . ' ' . $this->escapeControlCharacters($issue_data->file_name)
                 . ':' . $issue_data->line_from . ':' . $issue_data->column_from . ' ' . $issue_data->type
                 . $this->getFixableMarker($issue_data) . ': '
-                . $this->escapeControlCharacters(self::getMessageWithCwe($issue_data)) . "\n";
+                . $this->escapeControlCharacters(self::getOneLineMessageWithCwe($issue_data)) . "\n";
         }
 
         return $output;
