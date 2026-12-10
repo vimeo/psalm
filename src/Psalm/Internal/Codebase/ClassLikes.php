@@ -323,7 +323,13 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        return $this->hasFullyQualifiedName($fq_class_name, self::KIND_CLASS, $location, $context);
+        return $this->hasFullyQualifiedName(
+            $fq_class_name,
+            strtolower($fq_class_name),
+            self::KIND_CLASS,
+            $location,
+            $context,
+        );
     }
 
     /**
@@ -334,7 +340,13 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        return $this->hasFullyQualifiedName($fq_class_name, self::KIND_INTERFACE, $location, $context);
+        return $this->hasFullyQualifiedName(
+            $fq_class_name,
+            strtolower($fq_class_name),
+            self::KIND_INTERFACE,
+            $location,
+            $context,
+        );
     }
 
     /**
@@ -345,7 +357,13 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        return $this->hasFullyQualifiedName($fq_class_name, self::KIND_ENUM, $location, $context);
+        return $this->hasFullyQualifiedName(
+            $fq_class_name,
+            strtolower($fq_class_name),
+            self::KIND_ENUM,
+            $location,
+            $context,
+        );
     }
 
     /**
@@ -356,28 +374,34 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        return $this->hasFullyQualifiedName($fq_class_name, self::KIND_TRAIT, $location, $context);
+        return $this->hasFullyQualifiedName(
+            $fq_class_name,
+            strtolower($fq_class_name),
+            self::KIND_TRAIT,
+            $location,
+            $context,
+        );
     }
 
     /**
-     * A class, interface or enum registered without storage exists, but is not referenced.
+     * Whether $fq_class_name is a classlike of one of $kinds. A class, interface or enum registered without storage
+     * exists, but is not referenced.
      *
-     * @param self::KIND_* $kind
+     * @param int-mask-of<self::KIND_*> $kinds
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function hasFullyQualifiedName(
         string $fq_class_name,
-        int $kind,
+        string $fq_class_name_lc,
+        int $kinds,
         ?CodeLocation $location,
         ?Context $context,
     ): bool {
-        $fq_class_name_lc = strtolower($fq_class_name);
-
         if (!($this->existing_classlikes_lc[$fq_class_name_lc] ?? false)) {
             $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
         }
 
-        if (!(($this->classlike_kinds_lc[$fq_class_name_lc] ?? 0) & $kind)) {
+        if (!(($this->classlike_kinds_lc[$fq_class_name_lc] ?? 0) & $kinds)) {
             return false;
         }
 
@@ -386,7 +410,7 @@ final class ClassLikes
             return true;
         }
 
-        if ($kind !== self::KIND_TRAIT && !$this->classlike_storage_provider->has($fq_class_name_lc)) {
+        if ($kinds !== self::KIND_TRAIT && !$this->classlike_storage_provider->has($fq_class_name_lc)) {
             return true;
         }
 
@@ -409,8 +433,7 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        return $this->classExists($fq_class_name, $location, $context)
-            || $this->interfaceExists($fq_class_name, $location, $context);
+        return $this->classOrOtherKindExists($fq_class_name, self::KIND_INTERFACE, $location, $context);
     }
 
     /**
@@ -423,9 +446,42 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        return $this->classExists($fq_class_name, $location, $context)
-            || $this->interfaceExists($fq_class_name, $location, $context)
-            || $this->enumExists($fq_class_name, $location, $context);
+        return $this->classOrOtherKindExists(
+            $fq_class_name,
+            self::KIND_INTERFACE | self::KIND_ENUM,
+            $location,
+            $context,
+        );
+    }
+
+    /**
+     * classExists() or the exists check of one of $other_kinds, in one lookup
+     *
+     * @param int-mask-of<self::KIND_INTERFACE|self::KIND_ENUM> $other_kinds
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function classOrOtherKindExists(
+        string $fq_class_name,
+        int $other_kinds,
+        ?CodeLocation $location,
+        ?Context $context,
+    ): bool {
+        if (isset(ClassLikeAnalyzer::SPECIAL_TYPES[$fq_class_name])) {
+            return false;
+        }
+
+        if ($fq_class_name === 'Generator') {
+            return true;
+        }
+
+        $fq_class_name_lc = strtolower($fq_class_name);
+
+        // classExists() only checks the special types with the case given, the others in lowercase
+        $kinds = isset(ClassLikeAnalyzer::SPECIAL_TYPES[$fq_class_name_lc])
+            ? self::KIND_CLASS
+            : self::KIND_CLASS | $other_kinds;
+
+        return $this->hasFullyQualifiedName($fq_class_name, $fq_class_name_lc, $kinds, $location, $context);
     }
 
     /**
