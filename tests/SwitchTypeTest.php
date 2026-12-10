@@ -257,6 +257,44 @@ final class SwitchTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'switchOverGetClassOfFinalClassesIsExhaustive' => [
+                'code' => '<?php
+                    final class Bar {}
+                    final class Baz {}
+
+                    function test(Bar|Baz $instance): string {
+                        switch (get_class($instance)) {
+                            case Bar::class:
+                                return "bar";
+
+                            case Baz::class:
+                                return "baz";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'switchOverGetClassOfAClassThatIsNotFinalIsNotExhaustive' => [
+                'code' => '<?php
+                    final class Bar {}
+                    class Baz {}
+
+                    function test(Bar|Baz $instance): string {
+                        switch (get_class($instance)) {
+                            case Bar::class:
+                                return "bar";
+
+                            case Baz::class:
+                                return "baz";
+                        }
+
+                        return "child of baz";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'continueTargetingALoopFromASwitchIsNotReported' => [
                 'code' => '<?php
                     while (rand(0, 1)) {
@@ -2963,6 +3001,24 @@ final class SwitchTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'switchOverGetClassOfAClassThatIsNotFinalMayMatchNoCase' => [
+                'code' => '<?php
+                    final class Bar {}
+                    class Baz {}
+
+                    function test(Bar|Baz $instance): string {
+                        switch (get_class($instance)) {
+                            case Bar::class:
+                                return "bar";
+
+                            case Baz::class:
+                                return "baz";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'continueTargetingASwitchInALoop' => [
                 'code' => '<?php
                     foreach ([1, 2] as $i) {

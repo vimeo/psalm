@@ -460,6 +460,16 @@ final class ConditionalTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classOfAnObjectOfAClassThatIsNotFinalMayBeAnotherOne' => [
+                'code' => '<?php
+                    class A {}
+
+                    function f(A $a): void {
+                        if (get_class($a) !== A::class) {
+                            echo "a child";
+                        }
+                    }',
+            ],
             'looseEqualityOfArraysOfDifferentValueTypesKeepsBoth' => [
                 'code' => '<?php
                     /**
@@ -9332,6 +9342,30 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classOfAFinalClassObjectIsNeverAnotherOne' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(A $a): void {
+                        if (get_class($a) !== A::class) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'staticClassOfAFinalClassObjectIsNeverAnotherOne' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(A $a): void {
+                        if ($a::class !== A::class) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'isArrayOfATemplateBoundedByAClosureIsImpossible' => [
                 'code' => '<?php
                     /**
