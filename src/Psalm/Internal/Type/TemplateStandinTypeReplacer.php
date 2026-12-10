@@ -1219,30 +1219,24 @@ final class TemplateStandinTypeReplacer
         $part_key = substr($part_key, 0, strcspn($part_key, '<['));
 
         if ($part_key === $key) {
-            // the id of a callable abbreviates long literal strings
-            $match_key = $atomic_input_type instanceof TClosure
-                || $atomic_input_type instanceof TCallable
-                || $atomic_input_type instanceof TCallableObject
-                ? $atomic_input_type->getKey()
-                : $atomic_input_type->getId();
-            $matching_atomic_types[$match_key] = $atomic_input_type;
+            $matching_atomic_types[self::getMatchKey($atomic_input_type)] = $atomic_input_type;
             return;
         }
 
         if ($atomic_input_type instanceof TClosure && $base_type instanceof TClosure) {
-            $matching_atomic_types[$atomic_input_type->getKey()] = $atomic_input_type;
+            $matching_atomic_types[self::getMatchKey($atomic_input_type)] = $atomic_input_type;
             return;
         }
 
         if ($atomic_input_type instanceof TCallable
             && $base_type instanceof TCallable
         ) {
-            $matching_atomic_types[$atomic_input_type->getKey()] = $atomic_input_type;
+            $matching_atomic_types[self::getMatchKey($atomic_input_type)] = $atomic_input_type;
             return;
         }
 
         if ($atomic_input_type instanceof TClosure && $base_type instanceof TCallable) {
-            $matching_atomic_types[$atomic_input_type->getKey()] = $atomic_input_type;
+            $matching_atomic_types[self::getMatchKey($atomic_input_type)] = $atomic_input_type;
             return;
         }
 
@@ -1299,7 +1293,7 @@ final class TemplateStandinTypeReplacer
                 );
 
             if ($matching_atomic_type) {
-                $matching_atomic_types[$matching_atomic_type->getId()] = $matching_atomic_type;
+                $matching_atomic_types[self::getMatchKey($matching_atomic_type)] = $matching_atomic_type;
                 return;
             }
         }
@@ -1347,9 +1341,21 @@ final class TemplateStandinTypeReplacer
                 $statements_analyzer,
                 $atomic_input_type->as,
             ) as $match) {
-                $matching_atomic_types[$match->getId()] = $match;
+                $matching_atomic_types[self::getMatchKey($match)] = $match;
             }
         }
+    }
+
+    /**
+     * The id of a callable abbreviates long literal strings, its key doesn't
+     *
+     * @psalm-mutation-free
+     */
+    private static function getMatchKey(Atomic $atomic): string
+    {
+        return $atomic instanceof TClosure || $atomic instanceof TCallable || $atomic instanceof TCallableObject
+            ? $atomic->getKey()
+            : $atomic->getId();
     }
 
     private static function normalizeStringInput(

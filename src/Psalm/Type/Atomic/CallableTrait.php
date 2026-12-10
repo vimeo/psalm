@@ -239,7 +239,8 @@ trait CallableTrait
         /** @psalm-suppress ImpureMethodCall LiteralStringHasher will always clone */
         (new LiteralStringHasher())->traverse($callable);
 
-        // the suffix is an abbreviation, which no key built from the ids has: a literal string may be a hash
+        // a short literal may be the hash of a long one: keys built from ids never contain `...'`, so the suffix
+        // keeps them apart
         return $keyword . $callable->getTemplatesId() . $callable->getParamString()
             . $callable->getReturnTypeString() . "{'...'}";
     }
