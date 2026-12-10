@@ -571,8 +571,8 @@ final class ArrayAnalyzer
                     $added_taints = 0;
                     $removed_taints = 0;
                     if ($item_value_type->allSpecificLiterals() && !$item_value_type->isFromTypeVariable()) {
-                        // literal values carry no taint
-                        $removed_taints = TaintKind::ALL;
+                        // literal values carry no taint, but are written in the code (see HardcodedSecrets)
+                        $removed_taints = TaintKind::ALL & ~TaintKind::HARDCODED_SECRET;
                     } elseif ($taint_flow_graph) {
                         $event = new AddRemoveTaintsEvent($item, $context, $statements_analyzer, $codebase);
 

@@ -188,7 +188,9 @@ final class EncapsulatedStringAnalyzer
                                 $new_parent_node,
                                 'concat',
                                 $added_taints,
-                                $removed_taints | $joined_removed_taints,
+                                $removed_taints
+                                    | $joined_removed_taints
+                                    | HardcodedSecrets::removedAfter($known_prefixes ?? $literal_prefixes),
                                 $position_removed_taints,
                                 $restored_taints,
                             );

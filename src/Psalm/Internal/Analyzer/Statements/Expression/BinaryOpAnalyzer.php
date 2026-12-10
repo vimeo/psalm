@@ -786,7 +786,7 @@ final class BinaryOpAnalyzer
         );
         $operand_removed_taints[1] |= HardcodedSecrets::removedFromJoined(
             [$statements_analyzer->node_data->getType($stmt->left)],
-        );
+        ) | HardcodedSecrets::removedAfter(ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $stmt->left));
 
         // After the start of a URL fixing its server (the left operand's, and the right operand's own literal start
         // when the left operand is a literal), the right operand can't choose it. What the right operand's own start

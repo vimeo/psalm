@@ -4002,13 +4002,13 @@ final class TaintTest extends TestCase
                 sodium_crypto_secretbox($data, "012345678901234567890123", sodium_crypto_secretbox_keygen()); // TaintedHardcodedSecret
                 sodium_crypto_secretbox($data, random_bytes(24), "01234567890123456789012345678901"); // TaintedHardcodedSecret
                 sodium_crypto_aead_xchacha20poly1305_ietf_encrypt($data, "", "012345678901234567890123", sodium_crypto_aead_xchacha20poly1305_ietf_keygen()); // TaintedHardcodedSecret',
-            // the cipher, the data, the additional data, the salt and the info aren't keys
+            // the cipher, the data, the additional data, the salt of hash_hkdf() and the info aren't keys
             'otherParameters' => '
                 $key = (string) getenv("KEY");
                 openssl_encrypt("data", "aes-256-cbc", $key, 0, random_bytes(16));
                 openssl_decrypt("data", "aes-256-cbc", $key, 0, random_bytes(16));
                 hash_hmac("sha256", "data", $key);
-                hash_pbkdf2("sha256", $key, "salt", 100000);
+                hash_pbkdf2("sha256", $key, random_bytes(16), 100000);
                 hash_hkdf("sha256", $key, 32, "info", "salt");
                 sodium_crypto_aead_xchacha20poly1305_ietf_encrypt("message", "additional data", random_bytes(24), $key);
                 sodium_crypto_secretbox("message", random_bytes(24), $key);',
@@ -4055,7 +4055,10 @@ final class TaintTest extends TestCase
                 hash_hmac("sha256", "data", str_pad("short", 32, "\0")); // TaintedHardcodedSecret
                 hash_hmac("sha256", "data", (string) base64_decode("c2VjcmV0")); // TaintedHardcodedSecret
                 hash_hmac("sha256", "data", sprintf("%s:%s", Keys::PREFIX, "key")); // TaintedHardcodedSecret
-                hash_hmac("sha256", "data", Keys::PREFIX . ":key"); // TaintedHardcodedSecret',
+                hash_hmac("sha256", "data", Keys::PREFIX . ":key"); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", implode(":", [Keys::PREFIX, "key"])); // TaintedHardcodedSecret
+                $keys = ["mac" => "0123456789abcdef"];
+                hash_hmac("sha256", "data", $keys["mac"]); // TaintedHardcodedSecret',
             // a value written in the code joined with one that may not be isn't written in the code
             'joinedWithOtherValues' => '
                 $key = (string) getenv("KEY");
@@ -4066,7 +4069,9 @@ final class TaintTest extends TestCase
                 hash_hmac("sha256", "data", sprintf("%s:%s", "app", $key));
                 hash_hmac("sha256", "data", sprintf("app:%s", $key));
                 hash_hmac("sha256", "data", str_pad($key, 32, "\0"));
-                hash_hmac("sha256", "data", str_pad("short", 32, $key));',
+                hash_hmac("sha256", "data", str_pad("short", 32, $key));
+                hash_hmac("sha256", "data", implode(":", ["app", $key]));
+                hash_hmac("sha256", "data", vsprintf("%s:%s", ["app", $key]));',
             // a constant declared as a source of another taint is a source of both
             'declaredSources' => '
                 final class Signer {
@@ -4084,6 +4089,95 @@ final class TaintTest extends TestCase
                 function useKey(string $key): void {} // TaintedHardcodedSecret
                 useKey("0123456789abcdef");
                 useKey((string) getenv("KEY"));',
+            // a PEM key is longer than max_string_length: it has no literal type, but is written in the code
+            'privateKeys' => '
+                $data = (string) $_GET["d"];
+                $key = (string) getenv("KEY");
+                $pem = "-----BEGIN PRIVATE KEY-----\n' . str_repeat('A', 1200) . '\n-----END PRIVATE KEY-----";
+                openssl_sign($data, $signature, $pem); // TaintedHardcodedSecret
+                openssl_private_encrypt($data, $encrypted, "-----BEGIN PRIVATE KEY-----"); // TaintedHardcodedSecret
+                openssl_private_decrypt($data, $decrypted, "-----BEGIN PRIVATE KEY-----"); // TaintedHardcodedSecret
+                openssl_pkey_get_private("-----BEGIN PRIVATE KEY-----"); // TaintedHardcodedSecret
+                openssl_pkey_get_private($key, "passphrase"); // TaintedHardcodedSecret
+                openssl_pkey_get_private([$key, "passphrase"]); // TaintedHardcodedSecret
+                openssl_pkcs7_sign("in.txt", "out.txt", "file:///etc/ssl/cert.pem", "-----BEGIN PRIVATE KEY-----", []); // TaintedHardcodedSecret
+                openssl_pkcs12_export("file:///etc/ssl/cert.pem", $pkcs12, $key, "passphrase"); // TaintedHardcodedSecret
+                openssl_csr_sign("file:///etc/ssl/csr.pem", null, "-----BEGIN PRIVATE KEY-----", 365); // TaintedHardcodedSecret
+                openssl_open($data, $opened, $key, "-----BEGIN PRIVATE KEY-----", "aes-256-cbc", random_bytes(16)); // TaintedHardcodedSecret
+                openssl_pkey_export($key, $exported, "passphrase"); // TaintedHardcodedSecret
+                sodium_crypto_sign_detached($data, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"); // TaintedHardcodedSecret
+                sodium_crypto_box_seed_keypair("01234567890123456789012345678901"); // TaintedHardcodedSecret
+                sodium_crypto_box_publickey_from_secretkey("01234567890123456789012345678901"); // TaintedHardcodedSecret
+                sodium_crypto_sign_seed_keypair("01234567890123456789012345678901"); // TaintedHardcodedSecret',
+            'privateKeyWrappers' => '
+                final class Signer {
+                    private const PRIVATE_KEY = "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIBkg\n-----END EC PRIVATE KEY-----";
+                    public static function sign(string $data): string {
+                        return self::signWith($data, self::PRIVATE_KEY);
+                    }
+                    private static function signWith(string $data, string $key): string {
+                        openssl_sign($data, $signature, $key); // TaintedHardcodedSecret
+                        return (string) $signature;
+                    }
+                }
+                Signer::sign((string) $_GET["d"]);',
+            // openssl reads the key of `file://` and a path from that file; public keys and certificates aren't secrets
+            'privateKeyFilesAndPublicKeys' => '
+                const KEY_DIR = "/etc/ssl/private";
+                final class Keys { public const PATH = "/etc/ssl/private/app.pem"; }
+                function signWithFile(string $data, string $path): string {
+                    openssl_sign($data, $signature, $path);
+                    return (string) $signature;
+                }
+                $data = (string) $_GET["d"];
+                $key = (string) getenv("KEY");
+                $dir = KEY_DIR;
+                openssl_sign($data, $signature, "file:///etc/ssl/private/app.pem");
+                openssl_sign($data, $signature, "file://" . Keys::PATH);
+                openssl_sign($data, $signature, "file://" . KEY_DIR . "/app.pem");
+                openssl_sign($data, $signature, "file://{$dir}/app.pem");
+                openssl_sign($data, $signature, (string) file_get_contents("/etc/ssl/private/app.pem"));
+                openssl_pkey_get_private("file://" . Keys::PATH, (string) getenv("PASSPHRASE"));
+                signWithFile($data, "file://" . Keys::PATH);
+                openssl_verify($data, "signature", "-----BEGIN PUBLIC KEY-----");
+                openssl_public_encrypt($data, $encrypted, "-----BEGIN PUBLIC KEY-----");
+                openssl_pkcs7_sign("in.txt", "out.txt", "-----BEGIN CERTIFICATE-----", $key, []);
+                sodium_crypto_box_seal($data, "01234567890123456789012345678901");
+                sodium_crypto_sign_verify_detached("signature", $data, "01234567890123456789012345678901");',
+            // a salt written in the code is the same for every password
+            'salts' => '
+                $password = (string) $_POST["p"];
+                crypt($password, "\$2y\$10\$abcdefghijklmnopqrstuv"); // TaintedHardcodedSecret
+                hash_pbkdf2("sha256", $password, "salt", 100000); // TaintedHardcodedSecret
+                openssl_pbkdf2($password, "salt", 32, 100000); // TaintedHardcodedSecret
+                sodium_crypto_pwhash(32, $password, "0123456789abcdef", 2, 67108864); // TaintedHardcodedSecret
+                sodium_crypto_pwhash_scryptsalsa208sha256(32, $password, "01234567890123456789012345678901", 524288, 16777216); // TaintedHardcodedSecret
+                password_hash($password, PASSWORD_BCRYPT, ["salt" => "0123456789abcdef012345", "cost" => 12]); // TaintedHardcodedSecret',
+            'saltWrappers' => '
+                function deriveKey(string $password, string $salt): string {
+                    return hash_pbkdf2("sha256", $password, $salt, 100000); // TaintedHardcodedSecret
+                }
+                deriveKey((string) $_POST["p"], "static salt");',
+            'saltsNotWrittenInTheCode' => '
+                $password = (string) $_POST["p"];
+                $stored = (string) getenv("HASH");
+                crypt($password, $stored);
+                crypt($password, "\$2y\$10\$" . bin2hex(random_bytes(11)));
+                hash_pbkdf2("sha256", $password, random_bytes(16), 100000);
+                openssl_pbkdf2($password, random_bytes(16), 32, 100000);
+                sodium_crypto_pwhash(32, $password, random_bytes(SODIUM_CRYPTO_PWHASH_SALTBYTES), 2, 67108864);
+                password_hash($password, PASSWORD_BCRYPT, ["cost" => 12]);
+                password_hash($password, PASSWORD_DEFAULT);',
+            // the key of hash_init() matters only with HASH_HMAC, but means nothing otherwise
+            'hashInitKeys' => '
+                function hmacContext(string $key): HashContext {
+                    return hash_init("sha256", HASH_HMAC, $key); // TaintedHardcodedSecret
+                }
+                hash_init("sha256", HASH_HMAC, "key"); // TaintedHardcodedSecret
+                hash_init("sha256", HASH_HMAC, (string) getenv("KEY"));
+                hash_init("sha256");
+                hmacContext("0123456789abcdef");
+                hmacContext((string) getenv("KEY"));',
         ];
 
         $data = [];

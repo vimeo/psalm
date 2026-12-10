@@ -8,19 +8,24 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
-use function count;
 use function mb_strimwidth;
+use function str_starts_with;
 
 /**
  * The values written in the code (TaintKind::HARDCODED_SECRET): a string literal, or a constant holding one, is a
  * source, and the key, IV and nonce parameters of the cryptographic builtins are sinks (see
  * dictionaries/InternalTaintSinkMap.php). A value is written in the code only if all of it is: what a concatenation,
  * an interpolation or a call joins it with must be a literal too, or the result isn't (see removedFromJoined()).
+ *
+ * A string starting with `file://` is the path of the file openssl reads a key from, not a key: it isn't a source, and
+ * what follows it isn't written in the code (see removedAfter()).
  *
  * The literals are many, the sinks few: the resolution only follows these flows towards the sinks (see
  * TaintFlowResolution::computeHardcodedSecretReachable()).
@@ -29,6 +34,8 @@ use function mb_strimwidth;
  */
 final class HardcodedSecrets
 {
+    private const FILE_SCHEME = 'file://';
+
     /**
      * $type, the type of $stmt, a string literal or the fetch of a constant, with a source if it is a string written in
      * the code
@@ -43,7 +50,14 @@ final class HardcodedSecrets
     ): Union {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
-        if ($graph === null || !self::isLiteralString($type)) {
+        // a literal longer than max_string_length, such as a PEM key, has no literal type, but is written in the code
+        $value = $stmt instanceof PhpParser\Node\Scalar\String_ ? $stmt->value : self::getLiteralValue($type);
+
+        if ($graph === null
+            || $value === null
+            || $value === ''
+            || str_starts_with($value, self::FILE_SCHEME)
+        ) {
             return $type;
         }
 
@@ -94,7 +108,7 @@ final class HardcodedSecrets
 
     /**
      * The taints to remove from the flows of the arguments at the keys of $arg_types, which a call joins into one
-     * value (see removedFromJoined())
+     * value, with the values of the arrays among them (see removedFromJoined())
      *
      * @param array<int, ?Union> $arg_types
      * @return array<int, int>
@@ -104,11 +118,7 @@ final class HardcodedSecrets
     {
         $removed = [];
 
-        if (count($arg_types) < 2) {
-            return $removed;
-        }
-
-        foreach ($arg_types as $offset => $_) {
+        foreach ($arg_types as $offset => $arg_type) {
             $other_types = [];
 
             foreach ($arg_types as $other_offset => $other_type) {
@@ -117,26 +127,80 @@ final class HardcodedSecrets
                 }
             }
 
-            $removed[$offset] = self::removedFromJoined($other_types);
+            $removed[$offset] = ($other_types === [] ? 0 : self::removedFromJoined($other_types))
+                | self::removedFromJoinedValues($arg_type);
         }
 
         return $removed;
     }
 
     /**
+     * The taints to remove from the flow of an argument whose values a call may join (`implode()`, `vsprintf()`): an
+     * array holding a value that may not be written in the code
+     *
      * @psalm-mutation-free
      */
-    private static function isLiteralString(Union $type): bool
+    private static function removedFromJoinedValues(?Union $type): int
+    {
+        if ($type === null) {
+            return 0;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                foreach ($atomic->properties as $property_type) {
+                    if (!$property_type->allLiterals() || $property_type->isFromTypeVariable()) {
+                        return TaintKind::HARDCODED_SECRET;
+                    }
+                }
+
+                if ($atomic->fallback_params !== null) {
+                    return TaintKind::HARDCODED_SECRET;
+                }
+            } elseif ($atomic instanceof TArray) {
+                return TaintKind::HARDCODED_SECRET;
+            }
+        }
+
+        return 0;
+    }
+
+    /**
+     * The taints to remove from the flow of a value put after one of $prefixes, the literal strings what is before it
+     * can start with (see ConcatAnalyzer::getLiteralPrefixes()): after `file://`, it is a part of the path of a file
+     *
+     * @param list<string> $prefixes
+     * @psalm-pure
+     */
+    public static function removedAfter(array $prefixes): int
+    {
+        if ($prefixes === []) {
+            return 0;
+        }
+
+        foreach ($prefixes as $prefix) {
+            if (!str_starts_with($prefix, self::FILE_SCHEME)) {
+                return 0;
+            }
+        }
+
+        return TaintKind::HARDCODED_SECRET;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function getLiteralValue(Union $type): ?string
     {
         if (!$type->isSingle() || $type->isFromTypeVariable()) {
-            return false;
+            return null;
         }
 
         $atomic = $type->getSingleAtomic();
 
         // a class name is written in the code, but isn't a secret anyone would use
-        return $atomic instanceof TLiteralString
-            && !$atomic instanceof TLiteralClassString
-            && $atomic->value !== '';
+        return $atomic instanceof TLiteralString && !$atomic instanceof TLiteralClassString
+            ? $atomic->value
+            : null;
     }
 }
