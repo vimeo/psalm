@@ -20,6 +20,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 use Throwable;
+use WeakMap;
 
 use function array_key_first;
 use function array_map;
@@ -108,6 +109,31 @@ final class TKeyedArray extends Atomic
      * @internal
      */
     public bool $refines_native_array = false;
+
+    /**
+     * Of each shape, what getGenericValueType() returns, by $possibly_undefined. Kept outside the object, so a clone
+     * starts without it and it is neither serialized nor compared.
+     *
+     * @var ?WeakMap<self, array<int, Union>>
+     */
+    private static ?WeakMap $generic_value_types = null;
+
+    /**
+     * Of each shape, what getGenericArrayType() returns without a list variable
+     *
+     * @var ?WeakMap<self, TArray>
+     */
+    private static ?WeakMap $generic_array_types = null;
+
+    /**
+     * @internal
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$generic_value_types = null;
+        self::$generic_array_types = null;
+    }
 
     /**
      * @internal
@@ -562,13 +588,20 @@ final class TKeyedArray extends Atomic
 
     public function getGenericValueType(bool $possibly_undefined = false): Union
     {
+        /** @psalm-suppress ImpureStaticProperty Used for caching */
+        $cached = self::$generic_value_types[$this] ?? [];
+
+        if (isset($cached[(int) $possibly_undefined])) {
+            return $cached[(int) $possibly_undefined];
+        }
+
         $value_type = null;
 
         foreach ($this->properties as $property) {
             $value_type = Type::combineUnionTypes($property, $value_type);
         }
 
-        return Type::combineUnionTypes(
+        $cached[(int) $possibly_undefined] = $value_type = Type::combineUnionTypes(
             $this->fallback_params[1] ?? null,
             $value_type,
             null,
@@ -577,6 +610,13 @@ final class TKeyedArray extends Atomic
             TypeCombiner::LITERAL_LIMIT,
             $possibly_undefined,
         );
+
+        /** @psalm-suppress ImpureStaticProperty Used for caching */
+        self::$generic_value_types ??= new WeakMap();
+        /** @psalm-suppress ImpureStaticProperty Used for caching */
+        self::$generic_value_types[$this] = $cached;
+
+        return $value_type;
     }
 
     /**
@@ -599,16 +639,32 @@ final class TKeyedArray extends Atomic
      */
     public function getGenericArrayType(?string $list_var_id = null): TArray
     {
-        $array_type = $this->getUnmarkedGenericArrayType($list_var_id);
+        if ($list_var_id === null) {
+            /** @psalm-suppress ImpureStaticProperty Used for caching */
+            $cached = self::$generic_array_types[$this] ?? null;
 
-        if (!$this->from_type_variable) {
-            return $array_type;
+            if ($cached !== null) {
+                return $cached;
+            }
         }
 
-        return $array_type->setFromTypeVariable(true)->setTypeParams([
-            $array_type->type_params[0]->setFromTypeVariable(true),
-            $array_type->type_params[1],
-        ]);
+        $array_type = $this->getUnmarkedGenericArrayType($list_var_id);
+
+        if ($this->from_type_variable) {
+            $array_type = $array_type->setFromTypeVariable(true)->setTypeParams([
+                $array_type->type_params[0]->setFromTypeVariable(true),
+                $array_type->type_params[1],
+            ]);
+        }
+
+        if ($list_var_id === null) {
+            /** @psalm-suppress ImpureStaticProperty Used for caching */
+            self::$generic_array_types ??= new WeakMap();
+            /** @psalm-suppress ImpureStaticProperty Used for caching */
+            self::$generic_array_types[$this] = $array_type;
+        }
+
+        return $array_type;
     }
 
     private function getUnmarkedGenericArrayType(?string $list_var_id): TArray

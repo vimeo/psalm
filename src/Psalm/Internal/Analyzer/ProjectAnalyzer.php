@@ -58,6 +58,8 @@ use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TKeyedArray;
 use UnexpectedValueException;
 
 use function array_combine;
@@ -271,6 +273,8 @@ final class ProjectAnalyzer
         self::$instance = $this;
 
         NamespaceAnalyzer::clearCache();
+        TKeyedArray::clearCache();
+        TGenericObject::clearCache();
     }
 
     private bool $extra_files_initialized = false;
