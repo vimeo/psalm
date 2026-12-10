@@ -108,7 +108,19 @@ final class ArrayTypeComparator
             return false;
         }
 
+        // a generic array isn't known to have the keys a shape requires
+        $lacks_required_key = false;
+
         if ($container_type_part instanceof TKeyedArray) {
+            if ($input_type_part instanceof TArray) {
+                foreach ($container_type_part->properties as $property) {
+                    if (!$property->possibly_undefined) {
+                        $lacks_required_key = true;
+                        break;
+                    }
+                }
+            }
+
             $container_type_part = $container_type_part->getGenericArrayType();
         }
 
@@ -197,8 +209,9 @@ final class ArrayTypeComparator
             }
         }
 
-        if ($container_type_part instanceof TNonEmptyArray
-            && !$input_type_part instanceof TNonEmptyArray
+        if ($lacks_required_key
+            || ($container_type_part instanceof TNonEmptyArray
+                && !$input_type_part instanceof TNonEmptyArray)
         ) {
             if ($all_types_contain && $atomic_comparison_result) {
                 $atomic_comparison_result->type_coerced = true;
