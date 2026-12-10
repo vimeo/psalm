@@ -29,8 +29,8 @@ use function strtolower;
 /**
  * A member a class lacks is looked up in its `@mixin`s, then in those of its traits, then in those of its parent
  * class, and so on, each class's in declaration order. The mixins of a mixin are looked up right after it. The first
- * mixin with the member wins, and a class reached a second time with the same template arguments (or already on the
- * active lookup path) is skipped.
+ * mixin with the member wins, and a class reached a second time with the same template arguments (or without
+ * template arguments while already on the active lookup path) is skipped.
  *
  * @internal
  */
@@ -168,6 +168,8 @@ final class MixinLookup
         }
 
         foreach ($storage->parent_classes as $parent_class_lc => $_) {
+            $active[$parent_class_lc] = true;
+
             try {
                 $parent_storage = $codebase->classlike_storage_provider->get($parent_class_lc);
             } catch (InvalidArgumentException) {
@@ -196,22 +198,14 @@ final class MixinLookup
 
         foreach ($scopes as [$scope, $self_storage, $seen_scope]) {
             foreach ($scope->getMixins() as $mixin) {
-                if ($mixin instanceof TNamedObject) {
-                    $raw_mixin_name_lc = strtolower($codebase->classlikes->getUnAliasedName($mixin->value));
-
-                    if ($scope->is_trait && $raw_mixin_name_lc === strtolower($scope->name)) {
-                        $raw_mixin_name_lc = strtolower($self_storage->name);
-                    }
-
+                if ($mixin instanceof TNamedObject
                     // the named mixins of a class or trait shared with a class looked up before (with the same
                     // template arguments, if generic) stay bound to that class, while a `@mixin T` is bound to the
                     // type the receiver gives T
-                    if ($seen_scope
-                        || isset($active[$raw_mixin_name_lc])
-                        || isset($visited[$raw_mixin_name_lc])
-                    ) {
-                        continue;
-                    }
+                    && ($seen_scope
+                        || isset($visited[strtolower($codebase->classlikes->getUnAliasedName($mixin->value))]))
+                ) {
+                    continue;
                 }
 
                 $mixin_receivers = $mixin instanceof TTemplateParam && $unbound_receiver !== null
@@ -235,7 +229,11 @@ final class MixinLookup
 
                     $mixin_name_lc = strtolower($codebase->classlikes->getUnAliasedName($bound_mixin->value));
 
-                    if (isset($active[$mixin_name_lc]) || isset($visited[$mixin_name_lc])) {
+                    // bare re-entry (e.g. a trait's `@mixin self` or a cycle back without template arguments)
+                    // would drop the active class's template arguments
+                    if (isset($visited[$mixin_name_lc])
+                        || (!$bound_mixin instanceof TGenericObject && isset($active[$mixin_name_lc]))
+                    ) {
                         continue;
                     }
 
@@ -248,10 +246,6 @@ final class MixinLookup
                     $mixin_key = null;
 
                     if ($mixin_storage->template_types !== null && $mixin_storage->template_types !== []) {
-                        if (($visit_counts[$mixin_name_lc] ?? 0) >= self::MAX_VISITS_PER_CLASS) {
-                            continue;
-                        }
-
                         $mixin_key = self::visitedKey($codebase, $mixin_storage, $mixin_storage, $bound_mixin, false);
 
                         if (isset($visited[$mixin_key])) {
@@ -261,6 +255,10 @@ final class MixinLookup
 
                     if ($has_member($mixin_storage)) {
                         return ['type' => $bound_mixin, 'storage' => $mixin_storage, 'declared' => $mixin];
+                    }
+
+                    if ($mixin_key !== null && ($visit_counts[$mixin_name_lc] ?? 0) >= self::MAX_VISITS_PER_CLASS) {
+                        continue;
                     }
 
                     $found = self::find(
