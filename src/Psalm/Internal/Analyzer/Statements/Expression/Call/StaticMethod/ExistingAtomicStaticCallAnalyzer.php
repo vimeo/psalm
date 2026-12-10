@@ -210,7 +210,6 @@ final class ExistingAtomicStaticCallAnalyzer
             $appearing_method_class_name = $appearing_method_id?->fq_class_name;
 
             if ($appearing_method_id !== null
-                && $appearing_method_class_name !== null
                 && $codebase->classExtends($context->self, $appearing_method_class_name)
             ) {
                 $old_context_include_location = $context->include_location;
