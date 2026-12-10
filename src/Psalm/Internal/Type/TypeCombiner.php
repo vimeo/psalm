@@ -59,6 +59,7 @@ use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
+use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -88,6 +89,7 @@ use function is_int;
 use function is_numeric;
 use function min;
 use function strcspn;
+use function strlen;
 use function strtolower;
 use function substr;
 use function usort;
@@ -2129,7 +2131,11 @@ final class TypeCombiner
                 } elseif (isset($combination->value_types['string'])
                     && $combination->value_types['string'] instanceof TNonspecificLiteralString
                 ) {
-                    // do nothing
+                    if ($type->value === ''
+                        && $combination->value_types['string'] instanceof TNonEmptyNonspecificLiteralString
+                    ) {
+                        $combination->value_types['string'] = new TNonspecificLiteralString();
+                    }
                 } elseif (isset($combination->value_types['string'])
                     && $combination->value_types['string'] instanceof TLowercaseString
                     && strtolower($type->value) === $type->value
@@ -2139,7 +2145,13 @@ final class TypeCombiner
                     && $combination->value_types['string'] instanceof TNonFalsyString
                     && $type->value
                 ) {
-                    // do nothing
+                    // a literal isn't known to be one of the strings of a narrower type, such as a callable-string
+                    if ($combination->value_types['string']::class !== TNonFalsyString::class) {
+                        $combination->value_types['string'] = self::combineRefinedStrings(
+                            $combination->value_types['string'],
+                            $type,
+                        );
+                    }
                 } elseif (isset($combination->value_types['string'])
                     && $combination->value_types['string'] instanceof TNonFalsyString
                     && $type->value === '0'
@@ -2152,7 +2164,15 @@ final class TypeCombiner
                     )
                     && $type->value !== ''
                 ) {
-                    // do nothing
+                    $string_type = $combination->value_types['string'];
+
+                    // a literal isn't known to be one of the strings of a narrower type, such as a lowercase one
+                    if ($string_type::class !== TNonEmptyString::class
+                        && $string_type::class !== TNonEmptyNonspecificLiteralString::class
+                        && !($string_type instanceof TSingleLetter && strlen($type->value) === 1)
+                    ) {
+                        $combination->value_types['string'] = self::combineRefinedStrings($string_type, $type);
+                    }
                 } elseif ($had_literals && !isset($combination->value_types['string'])) {
                     $combination->value_types['string'] = self::getStringOfLiterals([...$literals, $type]);
                 } else {
@@ -2235,6 +2255,9 @@ final class TypeCombiner
                             $combination->value_types['string'] = new TString();
                         } elseif ($has_falsy_string) {
                             $combination->value_types['string'] = new TNonEmptyString();
+                        } elseif ($type instanceof TCallableString) {
+                            // the literals aren't known to be callable
+                            $combination->value_types['string'] = new TNonFalsyString();
                         } else {
                             $combination->value_types['string'] = $type;
                         }
@@ -2258,10 +2281,22 @@ final class TypeCombiner
                             }
                         }
 
+                        $has_longer_string = false;
+                        if ($type instanceof TSingleLetter) {
+                            foreach ($combination->strings as $string_type) {
+                                if (strlen($string_type->value) !== 1) {
+                                    $has_longer_string = true;
+                                    break;
+                                }
+                            }
+                        }
+
                         if ($has_empty_string) {
                             $combination->value_types['string'] = $type instanceof TNonEmptyNonspecificLiteralString
                                 ? new TNonspecificLiteralString()
                                 : new TString();
+                        } elseif ($has_longer_string) {
+                            $combination->value_types['string'] = new TNonEmptyString();
                         } elseif ($has_non_lowercase_string && $type::class !== TNonEmptyString::class) {
                             $combination->value_types['string'] = new TNonEmptyString();
                         } else {
