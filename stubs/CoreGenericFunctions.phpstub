@@ -679,7 +679,11 @@ function abs($num) {}
  *         ? non-empty-list<float>
  *         : (
  *              T is string
- *              ? non-empty-list<string>
+ *              ? (
+ *                   T is numeric-string
+ *                   ? non-empty-list<int|float|string>
+ *                   : (TStep is int ? non-empty-list<string> : non-empty-list<int|float|string>)
+ *              )
  *              : (
  *                   T is int|float
  *                   ? non-empty-list<int|float>
