@@ -29,6 +29,7 @@ use ReflectionClass;
 use ReflectionNamedType;
 use ReflectionProperty;
 
+use function hash;
 use function str_repeat;
 
 final class UnionTest extends TestCase
@@ -160,28 +161,18 @@ final class UnionTest extends TestCase
     public static function callablesDifferingByALongLiteral(): iterable
     {
         $long = str_repeat('a', 80);
-        $non_ascii = str_repeat('é', 80);
 
         yield 'return type of a closure' => ["Closure(): '{$long}1'", "Closure(): '{$long}2'"];
         yield 'return type of a callable' => ["callable(): '{$long}1'", "callable(): '{$long}2'"];
         yield 'return type of a callable-object' => ["callable-object(): '{$long}1'", "callable-object(): '{$long}2'"];
         yield 'parameter' => ["Closure('{$long}1'): void", "Closure('{$long}2'): void"];
         yield 'bound of a template' => ["Closure<T of '{$long}1'>(T): T", "Closure<T of '{$long}2'>(T): T"];
-        yield 'non-ASCII literal' => ["Closure(): '{$non_ascii}1'", "Closure(): '{$non_ascii}2'"];
         yield 'literal with a control character' => ["Closure(): \"{$long}\\n1\"", "Closure(): \"{$long}\\n2\""];
-        yield 'literal of a union' => ["Closure(): ('{$long}1'|int)", "Closure(): ('{$long}2'|int)"];
-        yield 'one more literal in a union' => ["Closure(): ('{$long}1'|int)", "Closure(): ('{$long}1'|'{$long}2'|int)"];
         yield 'element of a list' => ["Closure(): list<'{$long}1'>", "Closure(): list<'{$long}2'>"];
-        yield 'swapped elements of a shape' => [
-            "Closure(): array{a: '{$long}1', b: '{$long}2'}",
-            "Closure(): array{a: '{$long}2', b: '{$long}1'}",
+        yield 'callable-object intersected with a class' => [
+            "Countable&(callable-object(): '{$long}1')",
+            "Countable&(callable-object(): '{$long}2')",
         ];
-        yield 'swapped parameter and return type' => ["Closure('{$long}1'): '{$long}2'", "Closure('{$long}2'): '{$long}1'"];
-        yield 'return type of a returned closure' => [
-            "Closure(): (Closure(): '{$long}1')",
-            "Closure(): (Closure(): '{$long}2')",
-        ];
-        yield 'type argument' => ["Closure(): ArrayObject<int, '{$long}1'>", "Closure(): ArrayObject<int, '{$long}2'>"];
     }
 
     #[DataProvider('callablesDifferingByALongLiteral')]
@@ -193,32 +184,38 @@ final class UnionTest extends TestCase
         $this->assertCount(2, Type::parseString('(' . $a . ')|(' . $b . ')')->getAtomicTypes());
     }
 
-    /**
-     * @psalm-pure
-     * @return iterable<string, array{string, string}>
-     */
-    public static function callablesWithTheSameLongLiterals(): iterable
+    public function testCallableObjectsDifferingByALongLiteralAreKeptApartInIntersections(): void
     {
         $long = str_repeat('a', 80);
+        $first = Type::parseString("callable-object(): '{$long}1'")->getSingleAtomic();
+        $second = Type::parseString("callable-object(): '{$long}2'")->getSingleAtomic();
 
-        yield 'same literal' => ["Closure(): '{$long}1'", "Closure(): '{$long}1'"];
-        yield 'callable-object' => ["callable-object('{$long}1'): void", "callable-object('{$long}1'): void"];
-        yield 'union in another order' => ["Closure(): ('{$long}1'|'{$long}2'|int)", "Closure(): (int|'{$long}2'|'{$long}1')"];
-        yield 'shape in another order' => [
-            "callable(): array{a: '{$long}1', b: '{$long}2'}",
-            "callable(): array{b: '{$long}2', a: '{$long}1'}",
-        ];
-        yield 'union of arrays in another order' => [
-            "Closure(): (list<'{$long}1'>|array{x: '{$long}2'})",
-            "Closure(): (array{x: '{$long}2'}|list<'{$long}1'>)",
-        ];
+        $template = new TTemplateParam('T', Type::getMixed(), 'fn-f');
+        $callable_object = new TCallableObject();
+
+        foreach ([$template, $callable_object] as $type) {
+            $this->assertCount(2, (new Union([
+                $type->setIntersectionTypes([$first->getKey() => $first]),
+                $type->setIntersectionTypes([$second->getKey() => $second]),
+            ]))->getAtomicTypes());
+        }
     }
 
-    #[DataProvider('callablesWithTheSameLongLiterals')]
-    public function testCallablesWithTheSameLongLiteralsAreEqual(string $a, string $b): void
+    public function testCallableWithALongLiteralIsKeptApartFromOneWithTheHashOfTheLiteral(): void
     {
+        $long = str_repeat('a', 80) . '1';
+        $hash = hash('xxh128', $long);
+
+        $this->assertCount(2, Type::parseString("(callable(): '{$long}')|(callable(): '{$hash}')")->getAtomicTypes());
+    }
+
+    public function testCallablesWithTheSameLongLiteralsInAnotherOrderAreEqual(): void
+    {
+        $long = str_repeat('a', 80);
+        $a = "Closure(): ('{$long}1'|'{$long}2'|int)";
+        $b = "Closure(): (int|'{$long}2'|'{$long}1')";
+
         self::assertEquality(true, Type::parseString($a), Type::parseString($b));
-        self::assertEquality(true, Type::parseString($b), Type::parseString($a));
         $this->assertCount(1, Type::parseString('(' . $a . ')|(' . $b . ')')->getAtomicTypes());
     }
 

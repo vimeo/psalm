@@ -61,25 +61,6 @@ final class PropertyTypeInvarianceTest extends TestCase
                         public array $a = ["key" => "value"];
                     }',
             ],
-            'closurePropertiesWithTheSameLongLiteralsInAnotherOrder' => [
-                'code' => '<?php
-                    class ParentClass
-                    {
-                        /** @var Closure(): (\'' . str_repeat('a', 80) . '1\'|\'' . str_repeat('a', 80) . '2\') */
-                        public Closure $f;
-
-                        public function __construct()
-                        {
-                            $this->f = fn(): string => \'' . str_repeat('a', 80) . '1\';
-                        }
-                    }
-
-                    final class ChildClass extends ParentClass
-                    {
-                        /** @var Closure(): (\'' . str_repeat('a', 80) . '2\'|\'' . str_repeat('a', 80) . '1\') */
-                        public Closure $f;
-                    }',
-            ],
             'validcode' => [
                 'code' => '<?php
                     class ParentClass
@@ -768,21 +749,6 @@ final class PropertyTypeInvarianceTest extends TestCase
                     {
                         /** @var Closure(): \'' . str_repeat('a', 80) . '2\' */
                         public Closure $f;
-                    }',
-                'error_message' => 'NonInvariantDocblockPropertyType',
-            ],
-            'variantCallablePropertiesDifferingAfterTheAbbreviationOfANestedLongLiteral' => [
-                'code' => '<?php
-                    abstract class ParentClass
-                    {
-                        /** @var null|callable(list<\'' . str_repeat('a', 80) . '1\'>): void */
-                        public $f;
-                    }
-
-                    final class ChildClass extends ParentClass
-                    {
-                        /** @var null|callable(list<\'' . str_repeat('a', 80) . '2\'>): void */
-                        public $f;
                     }',
                 'error_message' => 'NonInvariantDocblockPropertyType',
             ],

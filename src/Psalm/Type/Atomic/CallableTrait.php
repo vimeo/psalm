@@ -219,8 +219,8 @@ trait CallableTrait
     }
 
     /**
-     * The id of a long literal string is abbreviated, so a signature that has one gets the key it has with hashes for
-     * its literal strings: callables that differ by such a literal are kept apart
+     * Ids abbreviate long literal strings. When the key has one, it is built with each literal string replaced by its
+     * hash, so that callables differing by such a literal get different keys.
      *
      * @internal
      * @param ?string $keyword the keyword with its purity suffix, if not the one of the callable
@@ -239,8 +239,9 @@ trait CallableTrait
         /** @psalm-suppress ImpureMethodCall LiteralStringHasher will always clone */
         (new LiteralStringHasher())->traverse($callable);
 
+        // the suffix is an abbreviation, which no key built from the ids has: a literal string may be a hash
         return $keyword . $callable->getTemplatesId() . $callable->getParamString()
-            . $callable->getReturnTypeString();
+            . $callable->getReturnTypeString() . "{'...'}";
     }
 
     /**

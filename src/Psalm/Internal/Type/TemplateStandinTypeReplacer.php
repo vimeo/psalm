@@ -1219,24 +1219,30 @@ final class TemplateStandinTypeReplacer
         $part_key = substr($part_key, 0, strcspn($part_key, '<['));
 
         if ($part_key === $key) {
-            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            // the id of a callable abbreviates long literal strings
+            $match_key = $atomic_input_type instanceof TClosure
+                || $atomic_input_type instanceof TCallable
+                || $atomic_input_type instanceof TCallableObject
+                ? $atomic_input_type->getKey()
+                : $atomic_input_type->getId();
+            $matching_atomic_types[$match_key] = $atomic_input_type;
             return;
         }
 
         if ($atomic_input_type instanceof TClosure && $base_type instanceof TClosure) {
-            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            $matching_atomic_types[$atomic_input_type->getKey()] = $atomic_input_type;
             return;
         }
 
         if ($atomic_input_type instanceof TCallable
             && $base_type instanceof TCallable
         ) {
-            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            $matching_atomic_types[$atomic_input_type->getKey()] = $atomic_input_type;
             return;
         }
 
         if ($atomic_input_type instanceof TClosure && $base_type instanceof TCallable) {
-            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            $matching_atomic_types[$atomic_input_type->getKey()] = $atomic_input_type;
             return;
         }
 
@@ -1721,6 +1727,8 @@ final class TemplateStandinTypeReplacer
                         if ($existing_depth === $depth
                             && $input_arg_offset === $existing_arg_offset
                             && $existing_lower_bound->type->getId() === $generic_param->getId()
+                            // types that differ by a long literal string have the same id
+                            && $existing_lower_bound->type->equals($generic_param, false, false, false)
                             && $existing_lower_bound->equality_bound_classlike === $bound_equality_classlike
                         ) {
                             $has_matching_lower_bound = true;
