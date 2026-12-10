@@ -276,7 +276,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $this->classlike_node_scanners[] = $classlike_node_scanner;
             $this->hidden_functionlike_counts[] = $node->name
                 ? count($this->functionlike_node_scanners)
-                : (end($this->hidden_functionlike_counts) ?: 0);
+                : ($this->hidden_functionlike_counts
+                    ? $this->hidden_functionlike_counts[array_key_last($this->hidden_functionlike_counts)]
+                    : 0);
 
             if ($classlike_node_scanner->storage) {
                 $this->scanned_classlikes[strtolower($classlike_node_scanner->storage->name)] = true;
@@ -781,10 +783,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
     /**
      * @return array<FunctionLikeNodeScanner> the function-likes whose templates can be used at this point
+     * @psalm-mutation-free
      */
     private function getVisibleFunctionLikeNodeScanners(): array
     {
-        return array_slice($this->functionlike_node_scanners, end($this->hidden_functionlike_counts) ?: 0);
+        $hidden_count = $this->hidden_functionlike_counts
+            ? $this->hidden_functionlike_counts[array_key_last($this->hidden_functionlike_counts)]
+            : 0;
+
+        return array_slice($this->functionlike_node_scanners, $hidden_count);
     }
 
     /**
