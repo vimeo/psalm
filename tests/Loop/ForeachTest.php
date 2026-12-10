@@ -657,6 +657,65 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'variablesEachIterationOverwritesFirstInNestedLoopsHoldWhatTheyWereAssignedAfterThem' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function sum(array $list): void {
+                        $total = null;
+                        foreach ($list as $v) {
+                            $length = strlen($v);
+                            foreach (str_split($v) as $c) {
+                                $code = ord($c);
+                                $total = $code + $length;
+                            }
+                            /** @psalm-check-type-exact $code = int<0, 255> */;
+                        }
+                        /** @psalm-check-type-exact $total = int<0, max>|null */;
+                    }',
+            ],
+            'variableEachIterationOverwritesFirstHoldsWhatAContinueLeavesInItAfterTheLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function last(array $list): void {
+                        $last = "none";
+                        foreach ($list as $v) {
+                            $last = $v;
+                            if ($v > 3) {
+                                continue;
+                            }
+                            echo $v;
+                        }
+                        /** @psalm-check-type-exact $last = "none"|int */;
+                    }',
+            ],
+            'variableEachIterationOverwritesFirstIsNarrowedInTheBody' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        foreach ($list as $v) {
+                            $item = ["k" => rand(0, 1) ? $v : null];
+                            if ($item["k"] === null) {
+                                continue;
+                            }
+                            /** @psalm-check-type-exact $item = array{k: string} */;
+                        }
+                    }',
+            ],
+            'variableEachIterationOverwritesFirstInALoopInATryIsWhatTheLoopStartedWithInTheCatch' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        $x = 0;
+                        try {
+                            foreach ($list as $v) {
+                                echo strlen($v);
+                                $x = "a";
+                            }
+                        } catch (Exception $e) {
+                            /** @psalm-check-type-exact $x = "a"|0 */;
+                        }
+                    }',
+            ],
             'foreachValueByReferenceNarrowedByABreakChangesTheArray' => [
                 'code' => '<?php
                     /** @param list<list<int|string>> $lists */

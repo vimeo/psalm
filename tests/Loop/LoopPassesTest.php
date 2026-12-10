@@ -24,8 +24,11 @@ final class LoopPassesTest extends TestCase
     }
 
     #[DataProvider('providerLoops')]
-    public function testPassesOverTheLoopBody(string $code, int $expected_passes): void
-    {
+    public function testPassesOverTheLoopBody(
+        string $code,
+        int $expected_passes,
+        ?int $expected_passes_with_taint_analysis = null,
+    ): void {
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
         $this->addFile($file_path, $code);
         $this->analyzeFile($file_path, new Context());
@@ -37,15 +40,18 @@ final class LoopPassesTest extends TestCase
      * The data-flow nodes of a type are new at each pass: they don't count as a change
      */
     #[DataProvider('providerLoops')]
-    public function testPassesOverTheLoopBodyWithTaintAnalysis(string $code, int $expected_passes): void
-    {
+    public function testPassesOverTheLoopBodyWithTaintAnalysis(
+        string $code,
+        int $expected_passes,
+        ?int $expected_passes_with_taint_analysis = null,
+    ): void {
         $this->project_analyzer->trackTaintedInputs();
 
-        $this->testPassesOverTheLoopBody($code, $expected_passes);
+        $this->testPassesOverTheLoopBody($code, $expected_passes_with_taint_analysis ?? $expected_passes);
     }
 
     /**
-     * @return iterable<string, array{string, int}>
+     * @return iterable<string, array{0: string, 1: int, 2?: int}>
      * @psalm-pure
      */
     public static function providerLoops(): iterable
@@ -67,6 +73,7 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
+            1,
             2,
         ];
         yield 'staticPropertyPassedToACall' => [
@@ -86,7 +93,7 @@ final class LoopPassesTest extends TestCase
                         $last = $a;
                     }
                 }',
-            2,
+            1,
         ];
         yield 'propertyOfAVariablePassedToACall' => [
             '<?php
@@ -105,7 +112,7 @@ final class LoopPassesTest extends TestCase
                         $last = $a;
                     }
                 }',
-            2,
+            1,
         ];
         yield 'propertyPassedToACallInNestedLoops' => [
             '<?php
@@ -128,7 +135,7 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
-            4,
+            3,
         ];
         yield 'nestedWhileDefiningVariablesByReference' => [
             '<?php
@@ -193,7 +200,101 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
-            4,
+            3,
+        ];
+        yield 'variablesOverwrittenBeforeTheyAreRead' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<string> $list */
+                function f(array $list): ?int {
+                    $last = null;
+                    foreach ($list as $s) {
+                        counted();
+                        $length = strlen($s);
+                        $last = $length;
+                        echo $length;
+                    }
+                    return $last;
+                }',
+            1,
+        ];
+        yield 'variablesOverwrittenBeforeTheyAreReadInADoWhile' => [
+            '<?php
+                function counted(): void {}
+
+                function f(): int {
+                    do {
+                        counted();
+                        $n = rand(0, 5);
+                        $last = $n;
+                    } while (rand(0, 1));
+                    return $last;
+                }',
+            2,
+        ];
+        yield 'variableReadBeforeItIsOverwritten' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<string> $list */
+                function f(array $list): void {
+                    $previous = null;
+                    foreach ($list as $s) {
+                        counted();
+                        echo $previous ?? "";
+                        $previous = $s;
+                    }
+                }',
+            2,
+        ];
+        yield 'variableOverwrittenAfterAContinue' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<string> $list */
+                function f(array $list): void {
+                    $last = null;
+                    foreach ($list as $s) {
+                        counted();
+                        if ($s === "") {
+                            continue;
+                        }
+                        $last = $s;
+                    }
+                }',
+            2,
+        ];
+        yield 'variableOverwrittenInTheLoopCondition' => [
+            '<?php
+                function counted(): void {}
+
+                function f(): void {
+                    $n = 0;
+                    while ($n < 5) {
+                        counted();
+                        $n = rand(0, 9);
+                    }
+                }',
+            2,
+        ];
+        yield 'variableOverwrittenInALoopInATry' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<string> $list */
+                function f(array $list): void {
+                    $last = null;
+                    try {
+                        foreach ($list as $s) {
+                            counted();
+                            $last = $s;
+                        }
+                    } catch (Exception $e) {
+                        echo $last ?? "";
+                    }
+                }',
+            2,
         ];
         yield 'nestedLoopWithABreakStartsOver' => [
             '<?php
