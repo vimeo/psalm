@@ -42,10 +42,12 @@ projects:
 
   symfony:
     repo: https://github.com/symfony/symfony
-    ref: "34a08ab1b25dac1ebbdca78927f27cf353993625"
-    tag: v8.1.10
+    ref: "bf87b9fa8fb16095fe4293f9b32d961bdc44079d"
+    tag: v8.2.0
+    # predis is dev-only, never installed here; every version the project allows is blocked by Composer security advisories.
+    before_install: composer remove --dev predis/predis --no-update --no-interaction --no-scripts --no-plugins
     timeout: 400
-    exercises: very wide codebase (about 4400 files), PHP 8.4+ features (property hooks, asymmetric visibility), many small independent components, polyfills, heavy interface graphs
+    exercises: very wide codebase (about 5100 files), many small independent components, polyfills, heavy interface graphs
     psalm:
       dirs: [src]
       ignore:
@@ -60,8 +62,8 @@ projects:
 
   drupal:
     repo: https://github.com/drupal/drupal
-    ref: "76deda03b09b57d76941e2d30e6dade35e92a14a"
-    tag: 11.4.11
+    ref: "2d587c53511e71c16663b4b9d5ef12e67f18e1be"
+    tag: 11.4.14
     timeout: 600
     exercises: custom file extensions (.module/.inc/.install), procedural hooks plus OOP services, plugin/annotation/attribute discovery, dynamic entity APIs, large taint graph
     psalm:
