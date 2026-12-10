@@ -10,6 +10,7 @@ use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\LanguageServer\ClientConfiguration;
 use Psalm\Internal\LanguageServer\LanguageServer;
@@ -36,6 +37,7 @@ use Psalm\Type\Union;
 use function array_map;
 use function get_class;
 use function getcwd;
+use function ksort;
 use function microtime;
 use function ob_end_clean;
 use function ob_get_clean;
@@ -384,6 +386,58 @@ final class Bat
             $issue_types[] = $issue->type;
         }
         self::assertNotContains('TaintedHtml', $issue_types);
+    }
+
+    public function testTaintOfCliOnlyCodeRecordsOnlyTheUsesOfPrivateMethods(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm><projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles></psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $reporter = $root . DIRECTORY_SEPARATOR . 'CliReporter.php';
+        $this->file_provider->registerFile($reporter, <<<'PHP'
+            <?php
+            namespace App;
+
+            final class Reporter {
+                /** @psalm-cli-only */
+                public static function summary(): void { self::printSummary(); }
+                private static function printSummary(): void { echo (string) $_GET['cli']; }
+                public static function shared(): void { self::summary(); self::printShared(); }
+                private static function printShared(): void { echo (string) $_GET['shared']; }
+            }
+
+            Reporter::shared();
+            PHP);
+
+        $project_analyzer = new ProjectAnalyzer($config, $this->getInMemoryProviders($config), new ReportOptions());
+        $project_analyzer->trackTaintedInputs();
+        $project_analyzer->check($root);
+
+        $tainted_lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($reporter) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $tainted_lines[] = $issue->line_from;
+            }
+        }
+        self::assertSame([9], $tainted_lines);
+
+        $graph = $project_analyzer->getCodebase()->code_use_graph;
+        self::assertSame([], $graph->getReferencingNodes(CodeUseGraph::functionLikeNode('app\\reporter::summary')));
+        self::assertSame([], $graph->getReferencingNodes(CodeUseGraph::functionLikeNode('app\\reporter::shared')));
+        $print_summary_references = $graph->getReferencingNodes(
+            CodeUseGraph::functionLikeNode('app\\reporter::printsummary'),
+        );
+        ksort($print_summary_references);
+        self::assertSame(
+            [
+                CodeUseGraph::functionLikeNode('app\\reporter::summary') => true,
+                CodeUseGraph::functionLikeReturnNode('app\\reporter::printsummary') => true,
+            ],
+            $print_summary_references,
+        );
     }
 
     /**
