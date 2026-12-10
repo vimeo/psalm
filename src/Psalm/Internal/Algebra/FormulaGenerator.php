@@ -2058,7 +2058,6 @@ final class FormulaGenerator
         return $visitor->targets;
     }
 
-
     /**
      * `$a?->b === null` is `$a === null || $a->b === null` and `$a?->b !== null` is `$a !== null && $a->b !== null`.
      * The copies of the receiver have no types, as the receiver of a nullsafe fetch is typed without the null that
