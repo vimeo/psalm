@@ -137,10 +137,10 @@ final class TypeComparisonResult
      *
      * @psalm-external-mutation-free
      */
-    public function addMismatchReason(MismatchKind $kind, MismatchPart $part, int|string $name, Atomic $owner): void
+    public function addMismatchReason(MismatchKind $kind, int|string $name, Atomic $owner): void
     {
         if ($this->mismatch_reasons !== null) {
-            $this->mismatch_reasons[] = new MismatchReason($kind, $part, $name, $owner);
+            $this->mismatch_reasons[] = new MismatchReason($kind, $name, $owner);
         }
     }
 

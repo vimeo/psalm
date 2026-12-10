@@ -8,8 +8,8 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
 /**
- * Why a part of the input does not fit the container, as the comparator that compared the part found it. It holds
- * the types themselves: MismatchReasonPrinter builds the text once an issue is reported.
+ * Why an entry of an array shape, named by its key, does not fit the container, as the comparator that compared it
+ * found it. It holds the types themselves: MismatchReasonPrinter builds the text once an issue is reported.
  *
  * @internal
  * @psalm-immutable
@@ -17,16 +17,15 @@ use Psalm\Type\Union;
 final class MismatchReason
 {
     /**
-     * @param Atomic $owner the type that has the part: the container for a part it requires or types differently,
-     *                      the input for a part the container does not allow
-     * @param ?Union $expected the type of the part in the container, for MismatchKind::NotContained
-     * @param ?Union $provided the type of the part in the input, for MismatchKind::NotContained
-     * @param ?non-empty-list<self> $because the parts of $provided that do not fit $expected, when each of them has
+     * @param Atomic $owner the shape that has the key: the container for a key it requires or types differently, the
+     *                      input for a key the container does not allow
+     * @param ?Union $expected the type of the entry in the container, for MismatchKind::NotContained
+     * @param ?Union $provided the type of the entry in the input, for MismatchKind::NotContained
+     * @param ?non-empty-list<self> $because the entries of $provided that do not fit $expected, when each of them has
      *                                       a reason
      */
     public function __construct(
         public readonly MismatchKind $kind,
-        public readonly MismatchPart $part,
         public readonly int|string $name,
         public readonly Atomic $owner,
         public readonly ?Union $expected = null,
@@ -36,17 +35,40 @@ final class MismatchReason
     }
 
     /**
-     * Whether the other reason is a part of the same kind that fails the same way, against the same types: compared
-     * as types, since the ids of two types can read the same (a long literal is cut)
+     * Whether the other reason fails the same way, against the same types: compared as types, since the ids of two
+     * types can read the same (a long literal is cut)
      *
      * @psalm-mutation-free
      */
     public function failsLike(self $other): bool
     {
         return $this->kind === $other->kind
-            && $this->part === $other->part
             && self::isSameType($this->expected, $other->expected)
             && self::isSameType($this->provided, $other->provided);
+    }
+
+    /**
+     * The reasons that are in both lists: those of the same key that fail the same way, against the same types
+     *
+     * @param list<self> $reasons
+     * @param list<self> $other_reasons
+     * @return list<self>
+     * @psalm-pure
+     */
+    public static function getCommon(array $reasons, array $other_reasons): array
+    {
+        $common_reasons = [];
+
+        foreach ($reasons as $reason) {
+            foreach ($other_reasons as $other_reason) {
+                if ($other_reason->name === $reason->name && $other_reason->failsLike($reason)) {
+                    $common_reasons[] = $reason;
+                    break;
+                }
+            }
+        }
+
+        return $common_reasons;
     }
 
     /**
