@@ -50,7 +50,7 @@ final class ErrorFixTest extends TestCase
             $config,
             $providers,
         );
-        $this->project_analyzer->setPhpVersion('7.3', 'tests');
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
     }
 
     /**
