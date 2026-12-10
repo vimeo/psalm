@@ -707,10 +707,23 @@ final class ArgumentsAnalyzer
             ) {
                 foreach ($param->type->getAtomicTypes() as $atomic) {
                     if ($atomic instanceof TCallable || $atomic instanceof TClosure) {
+                        $returned_templates = $atomic->return_type
+                            ? self::getTemplateKeys($atomic->return_type)
+                            : [];
+
                         foreach ($atomic->params ?? [] as $callable_param) {
-                            if ($callable_param->type) {
+                            if (!$callable_param->type) {
+                                continue;
+                            }
+
+                            $callable_param_templates = self::getTemplateKeys($callable_param->type);
+
+                            // a parameter typed by what the closure returns (the carry of
+                            // `reduce(fn($carry, $x) => ..., $init)`) is widened by the closure, so the later argument
+                            // must not fix it first
+                            if (!array_intersect_key($callable_param_templates, $returned_templates)) {
                                 $needed_templates[$offset] = ($needed_templates[$offset] ?? [])
-                                    + self::getTemplateKeys($callable_param->type);
+                                    + $callable_param_templates;
                             }
                         }
                     }

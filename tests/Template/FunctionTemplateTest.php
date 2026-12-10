@@ -137,6 +137,45 @@ final class FunctionTemplateTest extends TestCase
                         );
                     }',
             ],
+            'closureReturningTheTemplateOfItsParamKeepsItWidenedByTheLaterArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template TItem
+                     * @template TCarry
+                     * @param list<TItem> $items
+                     * @param Closure(TCarry, TItem): TCarry $f
+                     * @param TCarry $init
+                     * @return TCarry
+                     */
+                    function reduce(array $items, Closure $f, $init) {
+                        return $init;
+                    }
+
+                    $last = reduce([1, 2], fn($carry, $i) => $i, null);',
+                'assertions' => [
+                    '$last===' => '1|2|null',
+                ],
+            ],
+            'closureWithACarryOfTheInitialValueOrItsReturnIsNotTypedByTheInitialValue' => [
+                'code' => '<?php
+                    /**
+                     * @template TItem
+                     * @template TInitial
+                     * @template TReturn
+                     * @param list<TItem> $items
+                     * @param Closure(TInitial|TReturn, TItem): TReturn $f
+                     * @param TInitial $init
+                     * @return TReturn
+                     */
+                    function reduce(array $items, Closure $f, $init) {
+                        throw new RuntimeException();
+                    }
+
+                    $last = reduce([1, 2], fn($carry, $i) => [$carry], []);',
+                'assertions' => [
+                    '$last===' => 'list{mixed}',
+                ],
+            ],
             'closureBeforeAnAssigningArgumentIsAnalysedFirst' => [
                 'code' => '<?php
                     /**
