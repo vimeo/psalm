@@ -3002,6 +3002,22 @@ final class ClassLikes
             ) {
                 $property_id = $classlike_storage->name . '::$' . $property_name;
 
+                $suppressed_issues = $classlike_storage->suppressed_issues + $property_storage->suppressed_issues;
+
+                // the docblock of the constructor is the nearest one of a promoted property without its own
+                if ($property_storage->is_promoted
+                    && ($constructor_id = $classlike_storage->declaring_method_ids['__construct'] ?? null)
+                    && $codebase->methods->hasStorage($constructor_id)
+                ) {
+                    $constructor_storage = $codebase->methods->getStorage($constructor_id);
+
+                    foreach ($constructor_storage->params as $param) {
+                        if ($param->name === $property_name && $param->promoted_property) {
+                            $suppressed_issues += $constructor_storage->suppressed_issues;
+                        }
+                    }
+                }
+
                 if ($property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
                     || $property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED
                 ) {
@@ -3024,7 +3040,7 @@ final class ClassLikes
 
                         self::reportOrRemoveUnused(
                             $issue,
-                            $classlike_storage->suppressed_issues + $property_storage->suppressed_issues,
+                            $suppressed_issues,
                             $property_storage->stmt_location,
                             !$has_variable_calls
                                 && self::canRemoveStatement(
@@ -3050,7 +3066,7 @@ final class ClassLikes
 
                     self::reportOrRemoveUnused(
                         $issue,
-                        $classlike_storage->suppressed_issues + $property_storage->suppressed_issues,
+                        $suppressed_issues,
                         $property_storage->stmt_location,
                         !$property_constructor_referenced
                             && !$has_variable_calls
