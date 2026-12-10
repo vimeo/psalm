@@ -3119,7 +3119,12 @@ final class TypeCombiner
             $array_keys = [];
             foreach ($combination->array_type_params[0]->getAtomicTypes() as $atomic_key_type) {
                 if ($atomic_key_type instanceof TLiteralString) {
-                    $array_keys[$atomic_key_type->value] = true;
+                    $key = $atomic_key_type->value;
+                    $array_keys[$key] = true;
+                    // a key is a class-string only when each array has it as one
+                    $combination->objectlike_class_string_keys[$key]
+                        = ($combination->objectlike_class_string_keys[$key] ?? true)
+                            && $atomic_key_type instanceof TLiteralClassString;
                 }
             }
 
