@@ -1687,7 +1687,7 @@ final class ConditionalTest extends TestCase
                             echo 1;
                         }
 
-                        /** @psalm-check-type-exact $e = non-empty-array<string, int> */
+                        /** @psalm-check-type-exact $e = array{default: int, ...<string, int>} */
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RedundantCondition'],
