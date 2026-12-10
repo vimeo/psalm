@@ -84,6 +84,7 @@ use function str_repeat;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
+use function substr;
 use function usort;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -474,7 +475,7 @@ final class IssueBuffer
             $message = $e instanceof TaintedInput
                 ? $e->getJourneyMessage()
                 : ($e instanceof MixedIssue
-                    ? $e->getMixedOriginMessage()
+                    ? self::getMixedOriginMessage($e)
                     : $e->message);
 
             throw new CodeException(
@@ -499,6 +500,19 @@ final class IssueBuffer
         }
 
         return true;
+    }
+
+    /**
+     * The message of an issue about a mixed value with the place the value comes from: after the headline, before the
+     * lines that explain a type mismatch
+     */
+    private static function getMixedOriginMessage(CodeIssue&MixedIssue $e): string
+    {
+        [$headline] = self::$headlines[$e] ?? [$e->message];
+
+        return $headline
+            . substr($e->getMixedOriginMessage(), strlen($e->message))
+            . substr($e->message, strlen($headline));
     }
 
     /**
