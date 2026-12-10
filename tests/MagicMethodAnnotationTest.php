@@ -450,6 +450,38 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'methodOverridingAParentPseudoMethodCompatiblyOrNotPublicly' => [
+                'code' => '<?php
+                    /**
+                     * @method static int fine(string $s)
+                     * @method string wider(int $i)
+                     * @method void hidden(int $i)
+                     * @method void viaTrait(int $i)
+                     */
+                    class Base {
+                        public static function __callStatic(string $m, array $a) {}
+                        public function __call(string $m, array $a) {}
+                    }
+
+                    trait T {
+                        public function viaTrait(object $x): void {}
+                    }
+
+                    final class Child extends Base {
+                        use T { viaTrait as protected; }
+
+                        public static function fine(string $s): int {
+                            return 1;
+                        }
+
+                        /** @param int|string $i */
+                        public function wider($i): string {
+                            return "";
+                        }
+
+                        protected function hidden(array $x): void {}
+                    }',
+            ],
             'overloadAcceptingTheArgumentExactlyWinsOverAStaticOneAcceptingItByCoercion' => [
                 'code' => '<?php
                     /**
@@ -2861,6 +2893,54 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'staticMethodOverridingAParentPseudoMethodWithAnotherParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method static void create(array $a)
+                     */
+                    class Model {
+                        public static function __callStatic(string $method, array $params) {}
+                    }
+
+                    final class FooModel extends Model {
+                        public static function create(object $x): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:62',
+            ],
+            'methodOverridingAParentPseudoMethodWithAnotherReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @method int count()
+                     */
+                    class Model {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    final class FooModel extends Model {
+                        public function count(): string {
+                            return "";
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:50',
+            ],
+            'traitMethodOverridingAParentPseudoMethodWithAnotherParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method void make(array $a)
+                     */
+                    class Model {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    trait T {
+                        public function make(object $x): void {}
+                    }
+
+                    final class FooModel extends Model {
+                        use T;
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch',
+            ],
             'methodParamWithTheByReferenceMarkerIsPassedByReference' => [
                 'code' => '<?php
                     interface I1 {}
