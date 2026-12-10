@@ -1723,6 +1723,14 @@ final class PurityTemplateTest extends TestCase
                     takesFilter(new CallbackFilterIterator(new ArrayIterator(["a"]), fn(string $s): bool => $s !== ""));
                     takesLimit(new LimitIterator(new ArrayIterator(["a"]), 0, 1));',
             ],
+            'bareRegexIteratorParamTakesANewRegexIterator' => [
+                'code' => '<?php
+                    function takesRegexIterator(RegexIterator $it): int {
+                        return $it->getFlags();
+                    }
+
+                    takesRegexIterator(new RegexIterator(new ArrayIterator(["a"]), "/a/"));',
+            ],
             'forwardedClassPurityTemplateOverrideUsesTheTemplate' => [
                 'code' => '<?php
                     /** @psalm-purity-template P */
