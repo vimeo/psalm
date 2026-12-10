@@ -1039,6 +1039,18 @@ final class MethodCallReturnTypeFetcher
             ]);
         }
 
+        // a method returning a copy of the object with properties set (`($value) -> return->$name`) returns what its
+        // flows say (see ReceiverPropertyTaints::taintCall()): its body sets the property it is given the name of,
+        // which, not a literal there, may be any
+        if ($taint_flow_graph && $method_storage->taint_property_writes_into_return) {
+            $method_call_node = DataFlowNode::getForAssignment('return of ' . $cased_method_id, $node_location);
+            $graph->addNode($method_call_node);
+
+            $return_type_candidate = $return_type_candidate->setParentNodes([
+                $method_call_node->id => $method_call_node,
+            ]);
+        }
+
         self::escapeReturnByArguments(
             $codebase,
             $graph,

@@ -76,6 +76,10 @@ final class ReceiverPropertyTaints
      */
     public static function addFlow(MethodStorage $storage, TaintFlowAnnotation $flow): void
     {
+        if ($flow->into_return) {
+            $storage->taint_property_writes_into_return = true;
+        }
+
         if ($flow->property !== null) {
             self::addNamedPropertyFlow($storage, $flow, $flow->property);
 
@@ -311,6 +315,31 @@ final class ReceiverPropertyTaints
             }
 
             $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
+        }
+
+        if ($storage->taint_property_writes_into_return) {
+            // the copy of the object the method returns: what the object holds, with the properties the call sets
+            $copy_node = DataFlowNode::getForAssignment('returned copy with properties', $call_location);
+            $graph->addNode($copy_node);
+
+            foreach ($receiver_parent_nodes as $parent_node) {
+                $graph->addPath($parent_node, $copy_node, '=');
+            }
+
+            self::taintWrites(
+                $statements_analyzer,
+                $graph,
+                $storage,
+                $class_storage,
+                $args,
+                $args_by_param,
+                null,
+                $copy_node,
+                $context,
+                $call_location,
+            );
+
+            return $return_type->addParentNodes([$copy_node->id => $copy_node]);
         }
 
         self::taintWrites(

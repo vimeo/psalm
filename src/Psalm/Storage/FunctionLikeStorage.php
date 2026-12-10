@@ -553,6 +553,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      */
     public array $taint_named_property_reads = [];
 
+    /**
+     * Whether the property writes above set the copy of the object a method is called on that it returns, not the
+     * object: `@psalm-flow ($value) -> return->$name`. The call then returns what its flows say, not what its body does.
+     */
+    public bool $taint_property_writes_into_return = false;
+
     /** How the arguments can be passed */
     public ?NamedArguments $named_arguments = null;
 
