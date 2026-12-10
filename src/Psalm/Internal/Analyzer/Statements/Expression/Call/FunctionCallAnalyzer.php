@@ -82,26 +82,19 @@ use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
-use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
-use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
-use Psalm\Type\Atomic\TInt;
-use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
-use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
-use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateValueOf;
-use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Reconciler;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
@@ -2942,7 +2935,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $statements_analyzer->node_data->getType($haystack_arg->value),
         );
 
-        if ($needle_type->hasObjectType() && (!$haystack_values || self::mayBeString($haystack_values))) {
+        if ($needle_type->hasObjectType() && (!$haystack_values || CastAnalyzer::mayBeString($haystack_values))) {
             CastAnalyzer::castStringAttempt(
                 $statements_analyzer,
                 $context,
@@ -2953,7 +2946,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if ($haystack_values && $haystack_values->hasObjectType() && self::mayBeString($needle_type)) {
+        if ($haystack_values && $haystack_values->hasObjectType() && CastAnalyzer::mayBeString($needle_type)) {
             CastAnalyzer::castStringAttempt(
                 $statements_analyzer,
                 $context,
@@ -3013,7 +3006,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             // compared like SORT_REGULAR does, an object is only converted to be compared to a string
             if (!$compared
-                || !self::mayBeString(Type::combineUnionTypeArray(array_column($compared, 1), null))
+                || !CastAnalyzer::mayBeString(Type::combineUnionTypeArray(array_column($compared, 1), null))
             ) {
                 return;
             }
@@ -3104,7 +3097,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             if (!$value_type
                 || !$value_type->hasObjectType()
-                || ($only_compared_to_strings && !self::mayBeString($value_type))
+                || ($only_compared_to_strings && !CastAnalyzer::mayBeString($value_type))
             ) {
                 continue;
             }
@@ -3180,7 +3173,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             foreach ($possible_flags as $flags) {
                 if ($flags === SORT_REGULAR
-                    ? self::mayBeString($value_type)
+                    ? CastAnalyzer::mayBeString($value_type)
                     : $flags === SORT_STRING || $flags === self::SORT_LOCALE_STRING || $flags === SORT_NATURAL
                 ) {
                     CastAnalyzer::castStringAttempt(
@@ -3195,42 +3188,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
             }
         }
-    }
-
-    /**
-     * Whether a value of $type may be a string, unless it is known to be something else
-     *
-     * @psalm-pure
-     */
-    private static function mayBeString(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam) {
-                if (self::mayBeString($atomic_type->as)) {
-                    return true;
-                }
-
-                continue;
-            }
-
-            if (!$atomic_type->isObjectType()
-                && !$atomic_type instanceof TInt
-                && !$atomic_type instanceof TFloat
-                && !$atomic_type instanceof TBool
-                && !$atomic_type instanceof TNull
-                && !$atomic_type instanceof TArray
-                && !$atomic_type instanceof TKeyedArray
-                && !$atomic_type instanceof TIterable
-                && !$atomic_type instanceof TResource
-                && !$atomic_type instanceof TClosedResource
-                && !$atomic_type instanceof TNever
-                && !$atomic_type instanceof TVoid
-            ) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static function checkFunctionCallPurity(

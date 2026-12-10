@@ -7765,6 +7765,19 @@ final class TaintTest extends TestCase
                     redirectToUrl(["url" => $url]);
                     redirectToEach([$url]);',
             ],
+            'dontTaintAnElementOfAnIterableOfUrls' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @param iterable<int, string> $urls */
+                    function redirectToFirst(iterable $urls): void {
+                        /** @psalm-suppress PossiblyInvalidArrayAccess */
+                        redirectTo($urls[0]);
+                    }
+
+                    redirectToFirst(["https://example.com/" . (string) $_GET["value"]]);',
+            ],
             'dontTaintSsrfAfterAPathFromTheRoot' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-sink ssrf $uri */
