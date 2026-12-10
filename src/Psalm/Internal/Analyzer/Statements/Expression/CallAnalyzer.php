@@ -574,12 +574,15 @@ abstract class CallAnalyzer
             ) !== false;
         }
 
-        $method_params = $overload !== null ? [] : $codebase->methods->getMethodParams(
+        $method_params = $overload !== null ? [] : $codebase->methods->withPseudoMethodParamTypes(
             $method_id,
-            $statements_analyzer,
-            $args,
-            $context,
-            $code_location,
+            $codebase->methods->getMethodParams(
+                $method_id,
+                $statements_analyzer,
+                $args,
+                $context,
+                $code_location,
+            ),
         );
 
         $fq_class_name = $method_id->fq_class_name;

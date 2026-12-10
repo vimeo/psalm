@@ -450,6 +450,47 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'callKeepsTheByRefParamOfAMethodItsMethodTagDeclaresByValue' => [
+                'code' => '<?php
+                    class Base {
+                        public function fill(?int &$a): object {
+                            $a = 1;
+                            return new stdClass;
+                        }
+                    }
+
+                    /**
+                     * @method stdClass fill(?int $a)
+                     */
+                    final class Child extends Base {}
+
+                    (new Child)->fill($r);',
+                'assertions' => ['$r===' => 'int|null'],
+                'ignored_issues' => ['MethodSignatureMismatch'],
+            ],
+            'callTakesTheParamsOfAMethodTagThatWidensAParentMethod' => [
+                'code' => '<?php
+                    interface ClassMetadata {}
+
+                    interface ORMClassMetadata extends ClassMetadata {
+                        public function foo(): void;
+                    }
+
+                    interface ObjectManager {
+                        /** @param class-string $className */
+                        public function getClassMetadata(string $className): ClassMetadata;
+                    }
+
+                    /**
+                     * @method ORMClassMetadata getClassMetadata(string $className)
+                     */
+                    interface EntityManagerInterface extends ObjectManager {}
+
+                    function f(EntityManagerInterface $em): void {
+                        $em->getClassMetadata(stdClass::class)->foo();
+                        $em->getClassMetadata("hello");
+                    }',
+            ],
             'overloadAcceptingTheArgumentExactlyWinsOverAStaticOneAcceptingItByCoercion' => [
                 'code' => '<?php
                     /**
@@ -2861,6 +2902,38 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callKeepsTheParamTypeOfAMethodWhoseMethodTagLeavesItUntyped' => [
+                'code' => '<?php
+                    class Base {
+                        public function get(int $a): object {
+                            return new stdClass;
+                        }
+                    }
+
+                    /**
+                     * @method stdClass get($a)
+                     */
+                    final class Child extends Base {}
+
+                    (new Child)->get("x");',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'callIsCheckedAgainstTheParamsOfAMethodTagOverridingAParentMethod' => [
+                'code' => '<?php
+                    interface ObjectManager {
+                        public function getClassMetadata(string $className): object;
+                    }
+
+                    /**
+                     * @method stdClass getClassMetadata(non-empty-string $className)
+                     */
+                    interface EntityManagerInterface extends ObjectManager {}
+
+                    function f(EntityManagerInterface $em): void {
+                        $em->getClassMetadata("");
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'methodParamWithTheByReferenceMarkerIsPassedByReference' => [
                 'code' => '<?php
                     interface I1 {}
