@@ -5807,6 +5807,25 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nullCheckOfANullsafeResultAfterTheCheckOfItsReceiverIsRedundant' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function start(): string {
+                            return "test";
+                        }
+                    }
+
+                    function f(?Foo $foo): void {
+                        $id = $foo?->start();
+
+                        if ($foo !== null && $id !== null) {
+                            echo $id;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'nullsafeResultThatIsNullableItselfMayBeNullWhereItsReceiverIsNot' => [
                 'code' => '<?php
                     final class Foo {
