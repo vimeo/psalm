@@ -1971,6 +1971,7 @@ final class ClassLikeNodeScanner
             if ($this->codebase->analysis_php_version_id >= 8_03_00
                 && !$storage->final
                 && !$stmt->isFinal()
+                && !$stmt->isPrivate()
                 && $stmt->type === null
                 && !($var_comment && $var_comment->type !== null)
             ) {
