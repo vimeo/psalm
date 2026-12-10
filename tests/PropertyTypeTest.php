@@ -9717,6 +9717,161 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Instance property A::$zz is not defined',
             ],
+            'issetInATernaryDoesNotGuardTheAssignmentOfItsResult' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        $b->zz = isset($b->zz) ? 2 : 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Instance property B::$zz is not defined',
+            ],
+            'coalesceDoesNotGuardTheAssignmentOfItsResult' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        /** @psalm-suppress UndefinedPropertyFetch, MixedOperand */
+                        $b->zz = ($b->zz ?? 0) + 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - Instance property B::$zz is not defined',
+            ],
+            'issetWhoseResultIsStoredDoesNotGuardTheAssignment' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        $n = isset($b->zz) ? 1 : 0;
+                        $b->zz = $n;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - Instance property B::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentAfterTheCheckedBranch' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            echo "found";
+                        }
+
+                        $b->zz = "x";
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25 - Instance property B::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentAfterTheBranchThatAssignedIt' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            $b->zz = "x";
+                        }
+
+                        $b->zz = "y";
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25 - Instance property B::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentOnceThePropertyIsUnset' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            unset($b->zz);
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Instance property B::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentOnceThePropertyIsUnsetInABranch' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b, bool $q): void {
+                        if (isset($b->zz)) {
+                            if ($q) {
+                                unset($b->zz);
+                            }
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29 - Instance property B::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentOnceTheObjectIsReassignedInATernary' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b, bool $q): void {
+                        if (isset($b->zz)) {
+                            $q ? $b = new B() : null;
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Instance property B::$zz is not defined',
+            ],
+            'undeclaredPropertyIsUndefinedWhereItIsAssignedAfterARead' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        /** @psalm-suppress UndefinedPropertyFetch, MixedAssignment */
+                        $old = $b->zz;
+                        $b->zz = "x";
+                        echo (string) $old;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - Instance property B::$zz is not defined',
+            ],
+            'undeclaredPropertyIsUndefinedWhereItIsAssignedAfterAComparison' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(): void {
+                            /** @psalm-suppress UndefinedThisPropertyFetch */
+                            if ($this->zz !== null) {
+                                $this->zz = "x";
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Instance property A::$zz is not defined',
+            ],
+            'undeclaredPropertyIsUndefinedAfterAnUnguardedBranchAssignedIt' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            $b->zz = "x";
+                        } else {
+                            /** @psalm-suppress UndefinedPropertyAssignment */
+                            $b->zz = "y";
+                        }
+
+                        $b->zz = "z";
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:25 - Instance property B::$zz is not defined',
+            ],
             'variablePropertyAssignmentUnderAnIntName' => [
                 'code' => '<?php
                     final class A {

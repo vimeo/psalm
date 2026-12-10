@@ -1496,6 +1496,36 @@ final class Context
     }
 
     /**
+     * The property was unset: what an isset() or a property_exists() found (see
+     * ExpressionIdentifier::getFoundPropertyId()) no longer holds, here and, as for the clauses, after a scope
+     * nested in this one that unset it
+     */
+    public function forgetFoundProperty(string $property_var_id): void
+    {
+        $this->removeVarFromConflictingClauses('#unset ' . $property_var_id);
+    }
+
+    /**
+     * What was found of a property no longer holds either once its object or the variable that names it changed
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function forgetPropertiesFoundWith(string $changed_var_id): void
+    {
+        $unset_found_id = str_starts_with($changed_var_id, '#unset ')
+            ? ExpressionIdentifier::getFoundPropertyId(substr($changed_var_id, 7))
+            : null;
+
+        foreach ($this->vars_in_scope as $var_id => $_) {
+            if (str_starts_with($var_id, '#')
+                && ($var_id === $unset_found_id || ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
+            ) {
+                unset($this->vars_in_scope[$var_id]);
+            }
+        }
+    }
+
+    /**
      * The variables bound to it by reference, which change with it
      *
      * @return list<string>
@@ -1529,7 +1559,7 @@ final class Context
     ): void {
         $this->clauses = self::filterClauses($remove_var_id, $this->clauses, $new_type, $statements_analyzer);
         $this->parent_remove_vars[$remove_var_id] = ++self::$clause_removal_count;
-
+        $this->forgetPropertiesFoundWith($remove_var_id);
 
         foreach ($this->getVarsBoundTo($remove_var_id) as $bound_var_id) {
             $this->clauses = self::filterClauses($bound_var_id, $this->clauses, $new_type, $statements_analyzer);

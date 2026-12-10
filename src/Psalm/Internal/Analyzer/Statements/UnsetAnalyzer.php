@@ -154,6 +154,7 @@ final class UnsetAnalyzer
 
                 $context->forgetMethodResultsDependingOn($var_id);
                 $context->remove($var_id);
+                $context->forgetFoundProperty($var_id);
                 // unsetting `$o->{$p}` unsets one of the properties `$p` names
                 $context->forgetPropertiesAliasedBy($var_id);
                 // "possibly assigned" also stands for "possibly unset": either way it differs from the outer scope

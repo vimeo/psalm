@@ -496,6 +496,13 @@ final class AssertionFinder
                     $if_types[$var_name] = [[new IsNotType(new TNull())]];
                 } else {
                     $if_types[$var_name] = [[new IsIsset]];
+
+                    if ($isset_var instanceof PhpParser\Node\Expr\PropertyFetch
+                        && $source instanceof StatementsAnalyzer
+                        && self::getUndeclaredPropertyId($isset_var, $this_class_name, $source) === $var_name
+                    ) {
+                        $if_types[ExpressionIdentifier::getFoundPropertyId($var_name)] = [[new Any()]];
+                    }
                 }
             } else {
                 // look for any variables we *can* use for an isset assertion
@@ -1174,21 +1181,18 @@ final class AssertionFinder
         } elseif ($function_id === 'property_exists'
             && isset($args[1])
             && $first_arg !== null
-            && $first_var_type?->isObjectType()
             && $source instanceof StatementsAnalyzer
-            && $codebase !== null
         ) {
-            $property_var_id = ExpressionIdentifier::getExtendedVarId(
+            $property_var_id = self::getUndeclaredPropertyId(
                 new VirtualPropertyFetch($first_arg->value, $args[1]->value),
                 $this_class_name,
                 $source,
             );
 
             // says nothing about the type of the property, but puts it into the scope, as isset() does
-            if ($property_var_id !== null
-                && !self::isDeclaredProperty($codebase, $first_var_type, $source->node_data->getType($args[1]->value))
-            ) {
+            if ($property_var_id !== null) {
                 $if_types[$property_var_id] = [[new Any()]];
+                $if_types[ExpressionIdentifier::getFoundPropertyId($property_var_id)] = [[new Any()]];
             }
         } elseif ($function_id === 'in_array'
             && $source instanceof StatementsAnalyzer
@@ -1245,35 +1249,51 @@ final class AssertionFinder
     }
 
     /**
-     * Whether every class the object can be of declares every property the name can be: a declared property needs
-     * no check to be there, and what is known about it is what its class says
+     * The id of a property that isset() or property_exists() checks, if a class the object can be of doesn't declare
+     * it: a declared property needs no check to be there, and what is known about it is what its class says
      */
-    private static function isDeclaredProperty(Codebase $codebase, Union $object_type, ?Union $name_type): bool
-    {
-        $names = $name_type !== null ? ExpressionIdentifier::getLiteralPropertyNames($name_type) : [];
+    private static function getUndeclaredPropertyId(
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        ?string $this_class_name,
+        StatementsAnalyzer $source,
+    ): ?string {
+        $object_type = $source->node_data->getType($stmt->var);
+
+        if ($object_type === null) {
+            return null;
+        }
+
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            $names = [$stmt->name->name];
+        } else {
+            $name_type = $source->node_data->getType($stmt->name);
+            $names = $name_type !== null ? ExpressionIdentifier::getLiteralPropertyNames($name_type) : [];
+        }
 
         if ($names === []) {
-            return false;
+            return null;
         }
+
+        $codebase = $source->getCodebase();
+        $is_declared = true;
 
         foreach ($object_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject
                 || $atomic_type->extra_types
                 || !$codebase->classExists($atomic_type->value)
             ) {
-                return false;
+                $is_declared = false;
+                break;
             }
 
             $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
 
             foreach ($names as $name) {
-                if (!isset($storage->declaring_property_ids[$name])) {
-                    return false;
-                }
+                $is_declared = $is_declared && isset($storage->declaring_property_ids[$name]);
             }
         }
 
-        return true;
+        return $is_declared ? null : ExpressionIdentifier::getExtendedVarId($stmt, $this_class_name, $source);
     }
 
     /**

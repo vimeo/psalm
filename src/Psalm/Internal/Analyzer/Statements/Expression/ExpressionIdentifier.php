@@ -205,6 +205,18 @@ final class ExpressionIdentifier
         return preg_match('/^[\w\x80-\xff.-]+$/D', $name) === 1;
     }
 
+    /**
+     * The key that is in scope where isset() or property_exists() found the undeclared property $property_var_id:
+     * unlike the property itself, which a read or a write puts in scope too. It is forgotten with the object and
+     * with the variable that names the property (see dependsOnVar()).
+     *
+     * @psalm-pure
+     */
+    public static function getFoundPropertyId(string $property_var_id): string
+    {
+        return '#found ' . $property_var_id;
+    }
+
     public static function getExtendedVarId(
         PhpParser\Node\Expr $stmt,
         ?string $this_class_name,

@@ -183,14 +183,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private ?VariableUseGraph $discarded_flow_graph = null;
 
     /**
-     * The properties that were reported as undefined where they were assigned: the assignment creates them, so
-     * finding them in scope later doesn't tell that a check found them
-     *
-     * @var array<string, true>
-     */
-    public array $undefined_assigned_property_ids = [];
-
-    /**
      * Locations of foreach values
      *
      * Used to discern ordinary UnusedVariables from UnusedForeachValues
