@@ -1103,9 +1103,6 @@
   <file src="src/Psalm/Internal/Analyzer/Statements/UnusedAssignmentRemover.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$token_list[$iter]]]></code>
-      <code><![CDATA[$token_list[$iter]]]></code>
-      <code><![CDATA[$token_list[$iter]]]></code>
-      <code><![CDATA[$token_list[$iter]]]></code>
       <code><![CDATA[$token_list[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
   </file>

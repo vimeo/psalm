@@ -3090,6 +3090,29 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'offsetOfAnUnsealedShapeByAUnionOfAListedAndAnUnlistedKeyIsEitherValue' => [
+                'code' => '<?php
+                    /** @param array{id: int, ...<string, string>} $row */
+                    function listedFirst(array $row, bool $useId): void {
+                        $key = $useId ? "id" : "name";
+                        $v = $row[$key];
+                        /** @psalm-check-type-exact $v = int|string */
+                    }
+
+                    /** @param array{id: int, ...<string, string>} $row */
+                    function unlistedFirst(array $row, bool $useId): void {
+                        $key = $useId ? "name" : "id";
+                        $v = $row[$key];
+                        /** @psalm-check-type-exact $v = int|string */
+                    }
+
+                    /** @param array{id: int, ...<string, string>}|array{id: float, ...<string, bool>} $row */
+                    function ofEitherShape(array $row, bool $useId): void {
+                        $key = $useId ? "id" : "name";
+                        $v = $row[$key];
+                        /** @psalm-check-type-exact $v = scalar */
+                    }',
+            ],
             'offsetWithAVariableKeyOfAShapeWhoseOtherKeysHoldAnyValueIsAnyValue' => [
                 'code' => '<?php
                     function getData(): array {
