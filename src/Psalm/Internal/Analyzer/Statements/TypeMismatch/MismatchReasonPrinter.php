@@ -31,16 +31,31 @@ final class MismatchReasonPrinter
     private const MAX_LINES = 5;
 
     /**
+     * The lines that explain why $input_type does not fit $container_type, to append to the message of an issue.
+     * Pass the null and false options of the comparison that found the mismatch.
+     */
+    public static function explain(
+        Codebase $codebase,
+        Union $input_type,
+        Union $container_type,
+        bool $ignore_null = true,
+        bool $ignore_false = true,
+    ): string {
+        return self::print(self::collect($codebase, $input_type, $container_type, $ignore_null, $ignore_false));
+    }
+
+    /**
      * Compares the two types once more, as the comparison that found the mismatch did, with a result that has the
      * comparators record the parts that do not fit
      *
      * @return ?non-empty-list<MismatchReason> null if the parts that do not fit are not all named
      */
-    public static function collect(
+    private static function collect(
         Codebase $codebase,
         Union $input_type,
         Union $container_type,
-        bool $ignore_false = true,
+        bool $ignore_null,
+        bool $ignore_false,
     ): ?array {
         $comparison_result = new TypeComparisonResult();
         $comparison_result->mismatch_reasons = [];
@@ -49,7 +64,7 @@ final class MismatchReasonPrinter
             $codebase,
             $input_type,
             $container_type,
-            true,
+            $ignore_null,
             $ignore_false,
             $comparison_result,
         )) {
@@ -57,18 +72,6 @@ final class MismatchReasonPrinter
         }
 
         return $comparison_result->mismatch_reasons === [] ? null : $comparison_result->mismatch_reasons;
-    }
-
-    /**
-     * The lines that explain why $input_type does not fit $container_type, to append to the message of an issue
-     */
-    public static function explain(
-        Codebase $codebase,
-        Union $input_type,
-        Union $container_type,
-        bool $ignore_false = true,
-    ): string {
-        return self::print(self::collect($codebase, $input_type, $container_type, $ignore_false));
     }
 
     /**
@@ -85,37 +88,40 @@ final class MismatchReasonPrinter
             return '';
         }
 
-        /** @var array<string, array{MismatchReason, list<string>}> the first reason of each group and its paths */
+        /** @var list<array{MismatchReason, non-empty-list<string>}> the first reason of each line and its paths */
         $groups = [];
         $leaves = self::flatten($reasons, []);
 
         foreach (MismatchKind::cases() as $kind) {
             foreach ($leaves as [$reason, $path]) {
-                if ($reason->kind === $kind) {
-                    $group_key = $kind->name . ' ' . ($reason->expected?->getId() ?? '')
-                        . ' ' . ($reason->provided?->getId() ?? '');
-
-                    $groups[$group_key] ??= [$reason, []];
-                    $groups[$group_key][1][] = $path;
+                if ($reason->kind !== $kind
+                    // the ids of two different types can read the same (a long literal is cut): such a line would
+                    // not say what differs
+                    || ($reason->expected !== null && $reason->expected->getId() === $reason->provided?->getId())
+                ) {
+                    continue;
                 }
+
+                foreach ($groups as $i => [$group_reason]) {
+                    if ($group_reason->failsLike($reason)) {
+                        $groups[$i][1][] = $path;
+
+                        continue 2;
+                    }
+                }
+
+                $groups[] = [$reason, [$path]];
             }
+        }
+
+        if ($groups === []) {
+            return '';
         }
 
         $lines = [];
 
         foreach ($groups as [$reason, $paths]) {
-            $several = count($paths) > 1;
-            $paths = implode(', ', $paths);
-
-            $lines[] = match ($reason->kind) {
-                MismatchKind::Missing => ($several ? 'keys ' . $paths . ' are' : 'key ' . $paths . ' is') . ' missing',
-                MismatchKind::PossiblyUndefined => ($several ? 'keys ' . $paths . ' are' : 'key ' . $paths . ' is')
-                    . ' possibly undefined',
-                MismatchKind::NotContained => ($several ? 'offsets ' . $paths . ' expect ' : 'offset ' . $paths
-                    . ' expects ') . ($reason->expected?->getId() ?? '') . ', ' . ($reason->provided?->getId() ?? '')
-                    . ' provided',
-                MismatchKind::Unexpected => ($several ? 'extra keys ' : 'extra key ') . $paths,
-            };
+            $lines[] = self::getLine($reason, $paths);
         }
 
         $more = count($lines) - self::MAX_LINES;
@@ -129,28 +135,60 @@ final class MismatchReasonPrinter
     }
 
     /**
+     * @param non-empty-list<string> $paths the parts that fail as $reason says
+     * @psalm-pure
+     */
+    private static function getLine(MismatchReason $reason, array $paths): string
+    {
+        $several = count($paths) > 1;
+        $paths = implode(', ', $paths);
+
+        return match ($reason->part) {
+            MismatchPart::Offset => match ($reason->kind) {
+                MismatchKind::Missing => ($several ? 'keys ' . $paths . ' are' : 'key ' . $paths . ' is') . ' missing',
+                MismatchKind::PossiblyUndefined => ($several ? 'keys ' . $paths . ' are' : 'key ' . $paths . ' is')
+                    . ' possibly undefined',
+                MismatchKind::NotContained => ($several ? 'offsets ' . $paths . ' expect ' : 'offset ' . $paths
+                    . ' expects ') . ($reason->expected?->getId() ?? '') . ', ' . ($reason->provided?->getId() ?? '')
+                    . ' provided',
+                MismatchKind::Unexpected => ($several ? 'extra keys ' : 'extra key ') . $paths,
+            },
+        };
+    }
+
+    /**
      * The reasons that name a part without naming its own parts, with their paths. A reason whose part fails by its
      * own parts is replaced by them.
      *
      * @param list<MismatchReason> $reasons
-     * @param list<string> $path the segments of the part the reasons are within
+     * @param list<MismatchReason> $within the reasons of the parts the reasons are parts of, outermost first
      * @return list<array{MismatchReason, string}>
      * @psalm-pure
      */
-    private static function flatten(array $reasons, array $path): array
+    private static function flatten(array $reasons, array $within): array
     {
         $leaves = [];
 
         foreach (self::sort($reasons) as $reason) {
-            $part_path = [...$path, self::getSegment($reason)];
-
             if ($reason->because !== null) {
-                $leaves = [...$leaves, ...self::flatten($reason->because, $part_path)];
+                $leaves = [...$leaves, ...self::flatten($reason->because, [...$within, $reason])];
 
                 continue;
             }
 
-            $leaves[] = [$reason, count($part_path) === 1 ? $part_path[0] : '[' . implode('][', $part_path) . ']'];
+            if ($within === []) {
+                $leaves[] = [$reason, self::getSegment($reason)];
+
+                continue;
+            }
+
+            $path = '';
+
+            foreach ([...$within, $reason] as $part_reason) {
+                $path .= self::getPathSegment($part_reason);
+            }
+
+            $leaves[] = [$reason, $path];
         }
 
         return $leaves;
@@ -214,12 +252,26 @@ final class MismatchReasonPrinter
     }
 
     /**
+     * The part, when it is the whole path
+     *
      * @psalm-pure
      */
     private static function getSegment(MismatchReason $reason): string
     {
         return match ($reason->part) {
             MismatchPart::Offset => self::getKey($reason->owner, $reason->name),
+        };
+    }
+
+    /**
+     * The part, as a step of a path: `['user']['zip']`
+     *
+     * @psalm-pure
+     */
+    private static function getPathSegment(MismatchReason $reason): string
+    {
+        return match ($reason->part) {
+            MismatchPart::Offset => '[' . self::getKey($reason->owner, $reason->name) . ']',
         };
     }
 

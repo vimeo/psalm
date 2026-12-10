@@ -34,4 +34,28 @@ final class MismatchReason
         public readonly ?array $because = null,
     ) {
     }
+
+    /**
+     * Whether the other reason is a part of the same kind that fails the same way, against the same types: compared
+     * as types, since the ids of two types can read the same (a long literal is cut)
+     *
+     * @psalm-mutation-free
+     */
+    public function failsLike(self $other): bool
+    {
+        return $this->kind === $other->kind
+            && $this->part === $other->part
+            && self::isSameType($this->expected, $other->expected)
+            && self::isSameType($this->provided, $other->provided);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isSameType(?Union $type, ?Union $other_type): bool
+    {
+        return $type === null || $other_type === null
+            ? $type === $other_type
+            : $type->equals($other_type, false, false, false);
+    }
 }

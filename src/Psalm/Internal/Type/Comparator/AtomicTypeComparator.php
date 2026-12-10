@@ -193,7 +193,7 @@ final class AtomicTypeComparator
                     $extra_type,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->forOtherTypes(),
                 )) {
                     return false;
                 }
@@ -205,7 +205,7 @@ final class AtomicTypeComparator
                 $container_type_part->setIntersectionTypes([]),
                 $allow_interface_equality,
                 $allow_float_int_equality,
-                $atomic_comparison_result,
+                $atomic_comparison_result?->forOtherTypes(),
             );
         }
 
@@ -684,7 +684,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->forOtherTypes(),
                 )) {
                     return false;
                 }
@@ -718,7 +718,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->forOtherTypes(),
                 )) {
                     return false;
                 }
@@ -734,7 +734,7 @@ final class AtomicTypeComparator
                 $container_type_part->as,
                 false,
                 false,
-                $atomic_comparison_result,
+                $atomic_comparison_result?->forOtherTypes(),
                 $allow_interface_equality,
             );
         }
@@ -747,7 +747,7 @@ final class AtomicTypeComparator
                     $container_as_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->forOtherTypes(),
                 )) {
                     if ($allow_interface_equality) {
                         return true;
@@ -779,7 +779,7 @@ final class AtomicTypeComparator
                     $container_as_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->forOtherTypes(),
                 )) {
                     if (!$atomic_comparison_result?->to_string_cast) {
                         return true;
@@ -807,7 +807,7 @@ final class AtomicTypeComparator
                         $container_type_part,
                         $allow_interface_equality,
                         $allow_float_int_equality,
-                        $atomic_comparison_result,
+                        $atomic_comparison_result?->forOtherTypes(),
                     )) {
                         return true;
                     }
@@ -821,7 +821,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->forOtherTypes(),
                 )) {
                     return true;
                 }
@@ -843,7 +843,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->forOtherTypes(),
                 )) {
                     return true;
                 }
@@ -919,6 +919,8 @@ final class AtomicTypeComparator
                     $atomic_comparison_result->type_coerced = $mixed_coercion;
                     // Keep the mixed-parameter detail even when another parameter rules out coercion.
                     $atomic_comparison_result->type_coerced_from_mixed = $some_failure_from_mixed;
+                    // the array may be meant for this iterable, whose failing params are not named
+                    $atomic_comparison_result->mismatch_reasons = null;
                 }
                 return $all_types_contain;
             }

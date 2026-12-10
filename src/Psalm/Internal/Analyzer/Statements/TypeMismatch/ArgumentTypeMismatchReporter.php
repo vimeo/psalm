@@ -79,7 +79,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         $message = $this->argument() . ' expects ' . $this->expected_type->getId()
             . ', but parent type ' . $this->value_type->getId() . ' provided';
         $issue = new MixedArgumentTypeCoercion(
-            $message . MismatchReasonPrinter::print($result->mismatch_reasons),
+            $message . $this->explain(),
             $this->location,
             $this->cased_method_id,
             self::getOriginLocation($this->statements_analyzer, $this->value_type, $this->location),
@@ -89,11 +89,8 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         return $issue;
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
-    protected function coercion(TypeComparisonResult $result): ?CodeIssue
+    protected function coercion(): ?CodeIssue
     {
         if ($this->value_type->hasMixed() || $this->casts_to_string) {
             return null;
@@ -102,7 +99,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         $message = $this->argument() . ' expects ' . $this->expected_type->getId()
             . ', but parent type ' . $this->value_type->getId() . ' provided';
         $issue = new ArgumentTypeCoercion(
-            $message . MismatchReasonPrinter::print($result->mismatch_reasons),
+            $message . $this->explain(),
             $this->location,
             $this->cased_method_id,
         );
@@ -128,14 +125,10 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         );
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
     {
         $type = ($this->value_type->possibly_undefined ? 'possibly undefined ' : '') . $this->value_type->getId();
-        $reasons = MismatchReasonPrinter::print($result->mismatch_reasons);
 
         if ($result->scalar_type_match_found) {
             if ($this->casts_to_string) {
@@ -143,14 +136,14 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             }
 
             $message = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but ' . $type . ' provided';
-            $issue = new InvalidScalarArgument($message . $reasons, $this->location, $this->cased_method_id);
+            $issue = new InvalidScalarArgument($message . $this->explain(), $this->location, $this->cased_method_id);
         } elseif ($possibly) {
             $message = $this->argument() . ' expects ' . $this->expected_type->getId()
                 . ', but possibly different type ' . $type . ' provided';
-            $issue = new PossiblyInvalidArgument($message . $reasons, $this->location, $this->cased_method_id);
+            $issue = new PossiblyInvalidArgument($message . $this->explain(), $this->location, $this->cased_method_id);
         } else {
             $message = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but ' . $type . ' provided';
-            $issue = new InvalidArgument($message . $reasons, $this->location, $this->cased_method_id);
+            $issue = new InvalidArgument($message . $this->explain(), $this->location, $this->cased_method_id);
         }
 
         // the reasons do not tell the issue from another one at the same place

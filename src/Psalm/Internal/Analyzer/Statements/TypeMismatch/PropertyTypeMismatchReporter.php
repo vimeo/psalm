@@ -7,7 +7,6 @@ namespace Psalm\Internal\Analyzer\Statements\TypeMismatch;
 use Override;
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Type\Comparator\MismatchReason;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\ImplicitToStringCast;
@@ -45,19 +44,16 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
 
     public function reportDeferredMismatch(bool $possibly): void
     {
-        $this->add($this->createMismatch($possibly, $this->getMismatchReasons()));
+        $this->add($this->createMismatch($possibly));
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function mixedCoercion(TypeComparisonResult $result): ?CodeIssue
     {
         $message = $this->name . ' expects \'' . $this->expected_type->getId() . '\', '
             . ' parent type `' . $this->value_type->getId() . '` provided';
         $issue = new MixedPropertyTypeCoercion(
-            $message . MismatchReasonPrinter::print($result->mismatch_reasons),
+            $message . $this->explain(),
             $this->location,
             $this->property_id,
         );
@@ -66,16 +62,13 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         return $issue;
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
-    protected function coercion(TypeComparisonResult $result): ?CodeIssue
+    protected function coercion(): ?CodeIssue
     {
         $message = $this->name . ' expects \'' . $this->expected_type->getId() . '\', '
             . ' parent type \'' . $this->value_type->getId() . '\' provided';
         $issue = new PropertyTypeCoercion(
-            $message . MismatchReasonPrinter::print($result->mismatch_reasons),
+            $message . $this->explain(),
             $this->location,
             $this->property_id,
         );
@@ -97,13 +90,10 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         );
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
     {
-        return $this->defers_mismatch ? null : $this->createMismatch($possibly, $result->mismatch_reasons);
+        return $this->defers_mismatch ? null : $this->createMismatch($possibly);
     }
 
     /**
@@ -152,13 +142,9 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         return !$this->defers_mismatch;
     }
 
-    /**
-     * @param ?list<MismatchReason> $mismatch_reasons
-     * @psalm-capabilities read-props
-     */
-    private function createMismatch(bool $possibly, ?array $mismatch_reasons): CodeIssue
+    private function createMismatch(bool $possibly): CodeIssue
     {
-        $reasons = MismatchReasonPrinter::print($mismatch_reasons);
+        $reasons = $this->explain();
 
         if ($possibly) {
             $message = $this->name . ' with declared type \'' . $this->expected_type->getId()

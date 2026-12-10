@@ -41,9 +41,6 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         parent::__construct($statements_analyzer, $value_type, $expected_type, $location);
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function mixedCoercion(TypeComparisonResult $result): ?CodeIssue
     {
@@ -57,7 +54,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
 
         $message = $this->getMoreGeneralMessage();
         $issue = new MixedReturnTypeCoercion(
-            $message . MismatchReasonPrinter::print($result->mismatch_reasons),
+            $message . $this->explain(),
             $this->location,
         );
         $issue->dupe_key = $message;
@@ -65,15 +62,12 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         return $issue;
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
-    protected function coercion(TypeComparisonResult $result): ?CodeIssue
+    protected function coercion(): ?CodeIssue
     {
         $message = $this->getMoreGeneralMessage();
         $issue = new LessSpecificReturnStatement(
-            $message . MismatchReasonPrinter::print($result->mismatch_reasons),
+            $message . $this->explain(),
             $this->location,
         );
         $issue->dupe_key = $message;
@@ -92,9 +86,6 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         return null;
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
     {
@@ -103,7 +94,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
             . '\' for ' . $this->cased_method_id;
 
         $issue = new InvalidReturnStatement(
-            $message . MismatchReasonPrinter::print($result->mismatch_reasons),
+            $message . $this->explain(),
             $this->location,
         );
         $issue->dupe_key = $message;

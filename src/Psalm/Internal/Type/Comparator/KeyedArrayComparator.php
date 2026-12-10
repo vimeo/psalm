@@ -117,9 +117,14 @@ final class KeyedArrayComparator
                                     )
                                     : null,
                             );
-                        } elseif ($named_shape) {
+                        } elseif ($named_shape && $atomic_comparison_result->mismatch_reasons !== null) {
+                            // an unsealed array has the key only if its fallback key type allows it
                             $atomic_comparison_result->addMismatchReason(
-                                MismatchKind::PossiblyUndefined,
+                                UnionTypeComparator::isContainedBy(
+                                    $codebase,
+                                    is_string($key) ? Type::getString($key) : Type::getInt(false, $key),
+                                    $input_type_part->fallback_params[0],
+                                ) ? MismatchKind::PossiblyUndefined : MismatchKind::Missing,
                                 MismatchPart::Offset,
                                 $key,
                                 $named_shape,
@@ -426,11 +431,7 @@ final class KeyedArrayComparator
 
         foreach ($reasons as $reason) {
             foreach ($other_reasons as $other_reason) {
-                if ($other_reason->kind === $reason->kind
-                    && $other_reason->part === $reason->part
-                    && $other_reason->name === $reason->name
-                    && $other_reason->expected?->getId() === $reason->expected?->getId()
-                ) {
+                if ($other_reason->name === $reason->name && $other_reason->failsLike($reason)) {
                     $common_reasons[] = $reason;
                     break;
                 }

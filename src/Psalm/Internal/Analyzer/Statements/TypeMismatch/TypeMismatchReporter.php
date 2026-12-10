@@ -6,7 +6,6 @@ namespace Psalm\Internal\Analyzer\Statements\TypeMismatch;
 
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Type\Comparator\MismatchReason;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\CodeIssue;
@@ -53,13 +52,8 @@ abstract class TypeMismatchReporter
             }
         }
 
-        if ($result->type_coerced || !$type_match_found) {
-            // the types are compared once more to have the parts that do not fit named
-            $result->mismatch_reasons = $this->getMismatchReasons();
-        }
-
         if ($result->type_coerced) {
-            $this->add($result->type_coerced_from_mixed ? $this->mixedCoercion($result) : $this->coercion($result));
+            $this->add($result->type_coerced_from_mixed ? $this->mixedCoercion($result) : $this->coercion());
         }
 
         if ($result->to_string_cast) {
@@ -125,16 +119,16 @@ abstract class TypeMismatchReporter
     }
 
     /**
-     * The parts of the value that do not fit the expected type, if each of them can be named
-     *
-     * @return ?non-empty-list<MismatchReason>
+     * The lines that name the parts of the value that do not fit the expected type, to append to the message of an
+     * issue once the issue is built: it compares the types once more
      */
-    final protected function getMismatchReasons(): ?array
+    final protected function explain(): string
     {
-        return MismatchReasonPrinter::collect(
+        return MismatchReasonPrinter::explain(
             $this->statements_analyzer->getCodebase(),
             $this->value_type,
             $this->expected_type,
+            true,
             $this->ignoresFalse(),
         );
     }
@@ -175,7 +169,7 @@ abstract class TypeMismatchReporter
     /**
      * The value is wider than the expected type
      */
-    abstract protected function coercion(TypeComparisonResult $result): ?CodeIssue;
+    abstract protected function coercion(): ?CodeIssue;
 
     /**
      * The value is an object that fits the expected type once cast to string

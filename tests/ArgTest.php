@@ -12,6 +12,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
 use function sort;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -51,6 +52,8 @@ final class ArgTest extends TestCase
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
 
         $file_path = self::$src_dir_path . 'somefile.php';
+        // two literals whose ids read the same: an id cuts a literal after 80 characters
+        $long = str_repeat('a', 81);
 
         $this->addFile(
             $file_path,
@@ -70,6 +73,44 @@ final class ArgTest extends TestCase
                 /** @param array{a: int} $x */
                 function takesA(array $x): void {}
 
+                /** @param iterable<string, int>|array{id: int, name: string} $x */
+                function takesIterableOrShape(iterable $x): void {}
+
+                /** @param array{x: "' . $long . 'A"} $x */
+                function takesLongLiteral(array $x): void {}
+
+                /** @param array{a: int, x: "' . $long . 'A"}|array{b: int, x: "' . $long . 'B"} $x */
+                function takesLongLiterals(array $x): void {}
+
+                /**
+                 * @template T as array{a: int}|iterable<string, string>
+                 * @param T $x
+                 * @return T
+                 */
+                function returnsTemplate($x): iterable {
+                    return ["a" => "no"];
+                }
+
+                /** @template T of int|string */
+                final class K {
+                    /** @param (T is int ? array{a: int} : array{b: string}) $x */
+                    public function takesConditional(array $x): void {}
+
+                    public function f(): void {
+                        $this->takesConditional(["c" => 1]);
+                    }
+                }
+
+                /** @template U of array{a: int} */
+                final class C {
+                    /** @param U $u */
+                    public function takesTemplate(array $u): void {}
+
+                    public function f(): void {
+                        $this->takesTemplate(["a" => "x"]);
+                    }
+                }
+
                 /**
                  * @param Closure(): array{a: string} $c
                  * @param Closure(array{a: string, b: int}): void $p
@@ -82,6 +123,9 @@ final class ArgTest extends TestCase
                     takesDisjoint(["type" => "a", "a" => "1"]);
                     takesAB($u);
                     takesA($unsealed);
+                    takesIterableOrShape(["id" => 1, "name" => 2, "extra" => null]);
+                    takesLongLiteral(["x" => "' . $long . 'B"]);
+                    takesLongLiterals(["a" => 1, "x" => "wrong"]);
                 }',
         );
 
@@ -89,11 +133,79 @@ final class ArgTest extends TestCase
 
         $messages = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
 
-        self::assertCount(5, $messages);
+        self::assertCount(12, $messages);
 
         foreach ($messages as $message) {
             self::assertStringNotContainsString("\n", $message);
         }
+    }
+
+    public function testShapeMismatchReasonsAreTheLinesAfterTheFirstOne(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $long = str_repeat('a', 81);
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Foo {}
+
+                /** @param array{a: int, b: int, c: int, d: int, e: int, f: int, g: string, h: string} $x */
+                function many(array $x): void {}
+
+                /** @param array{user: array{zip: int, city: string}, tags: list<string>} $x */
+                function nested(array $x): void {}
+
+                /** @param array{zeta: int, b?: int, b0: int, alpha: int, "a b": int, Foo::class: int} $x */
+                function ordered(array $x): void {}
+
+                /** @param array{x: "' . $long . 'A", y: "' . $long . 'B"} $x */
+                function longLiterals(array $x): void {}
+
+                /**
+                 * @param array{a: string, b: string, c: string, d: float, e: bool, f: null, g: int, i: int} $m
+                 * @param array{user: array{zip: string, city: string, extra: int}, tags: list<int>} $n
+                 */
+                function f(array $m, array $n): void {
+                    many($m);
+                    nested($n);
+                    ordered(["zeta" => "s", "b" => "s", "b0" => "s", "alpha" => "s", "a b" => "s", Foo::class => "s"]);
+                    longLiterals(["x" => "wrong", "y" => "wrong"]);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $cut = '\'' . str_repeat('a', 80) . '...\'';
+
+        self::assertSame(
+            [
+                'Argument 1 of many expects array{a: int, b: int, c: int, d: int, e: int, f: int, g: string, h: string},'
+                    . ' but array{a: string, b: string, c: string, d: float, e: bool, f: null, g: int, i: int} provided'
+                    . "\n  key 'h' is missing"
+                    . "\n  offsets 'a', 'b', 'c' expect int, string provided"
+                    . "\n  offset 'd' expects int, float provided"
+                    . "\n  offset 'e' expects int, bool provided"
+                    . "\n  offset 'f' expects int, null provided"
+                    . "\n  …and 2 more",
+                'Argument 1 of nested expects array{tags: list<string>, user: array{city: string, zip: int}},'
+                    . ' but array{tags: list<int>, user: array{city: string, extra: int, zip: string}} provided'
+                    . "\n  offset 'tags' expects list<string>, list<int> provided"
+                    . "\n  offset ['user']['zip'] expects int, string provided"
+                    . "\n  extra key ['user']['extra']",
+                'Argument 1 of ordered expects array{\'a b\': int, Foo::class: int, alpha: int, b0: int, b?: int,'
+                    . ' zeta: int}, but array{\'a b\': \'s\', Foo::class: \'s\', alpha: \'s\', b0: \'s\', b: \'s\','
+                    . ' zeta: \'s\'} provided'
+                    . "\n  offsets 'a b', Foo::class, 'alpha', 'b0', 'b', 'zeta' expect int, 's' provided",
+                'Argument 1 of longLiterals expects array{x: ' . $cut . ', y: ' . $cut . '},'
+                    . ' but array{x: \'wrong\', y: \'wrong\'} provided'
+                    . "\n  offset 'x' expects " . $cut . ", 'wrong' provided"
+                    . "\n  offset 'y' expects " . $cut . ", 'wrong' provided",
+            ],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
     }
 
     public function testPseudoPropertyOfAClassWithoutAMagicGetterIsReadableWithTheConfigOption(): void
@@ -2049,43 +2161,14 @@ final class ArgTest extends TestCase
                     function f(array $v): void { takes($v); }',
                 'error_message' => 'provided' . "\n" . '  keys \'a\', \'b\' are possibly undefined',
             ],
-            'shapeMismatchListsTheKeysOfALineInTheOrderOfTheExpectedType' => [
+            'shapeMismatchNamesAKeyTheFallbackOfAnUnsealedArrayRulesOutAsMissing' => [
                 'code' => '<?php
-                    final class Foo {}
-
-                    /** @param array{zeta: int, b?: int, b0: int, alpha: int, "a b": int, Foo::class: int} $x */
+                    /** @param array{a: int, ...<array-key, int>} $x */
                     function takes(array $x): void { echo count($x); }
 
-                    takes(["zeta" => "s", "b" => "s", "b0" => "s", "alpha" => "s", "a b" => "s", Foo::class => "s"]);',
-                'error_message' => 'provided' . "\n"
-                    . '  offsets \'a b\', Foo::class, \'alpha\', \'b0\', \'b\', \'zeta\' expect int, \'s\' provided',
-            ],
-            'shapeMismatchNamesNestedKeysByTheirPath' => [
-                'code' => '<?php
-                    /** @param array{user: array{zip: int, city: string}, tags: list<string>} $x */
-                    function nested(array $x): void { echo count($x); }
-
-                    /** @param array{user: array{zip: string, city: string, extra: int}, tags: list<int>} $v */
-                    function f(array $v): void { nested($v); }',
-                'error_message' => 'zip: string}} provided' . "\n"
-                    . '  offset \'tags\' expects list<string>, list<int> provided' . "\n"
-                    . '  offset [\'user\'][\'zip\'] expects int, string provided' . "\n"
-                    . '  extra key [\'user\'][\'extra',
-            ],
-            'shapeMismatchGroupsKeysThatFailAlikeAndStopsAfterFiveLines' => [
-                'code' => '<?php
-                    /** @param array{a: int, b: int, c: int, d: int, e: int, f: int, g: string, h: string} $x */
-                    function many(array $x): void { echo count($x); }
-
-                    /** @param array{a: string, b: string, c: string, d: float, e: bool, f: null, g: int, i: int} $v */
-                    function f(array $v): void { many($v); }',
-                'error_message' => 'i: int} provided' . "\n"
-                    . '  key \'h\' is missing' . "\n"
-                    . '  offsets \'a\', \'b\', \'c\' expect int, string provided' . "\n"
-                    . '  offset \'d\' expects int, float provided' . "\n"
-                    . '  offset \'e\' expects int, bool provided' . "\n"
-                    . '  offset \'f\' expects int, null provided' . "\n"
-                    . '  …and 2 more',
+                    /** @param array{b: int, ...<int, int>} $v */
+                    function f(array $v): void { takes($v); }',
+                'error_message' => 'provided' . "\n" . '  key \'a\' is missing',
             ],
             'shapeMismatchNamesTheCallableEntryNotTheShapeItReturns' => [
                 'code' => '<?php

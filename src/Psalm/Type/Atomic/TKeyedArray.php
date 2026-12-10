@@ -1210,6 +1210,7 @@ final class TKeyedArray extends Atomic
     /**
      * A key as getId() prints it, before the `?` of an optional key: `id`, `'a b'`, `Foo::class`
      *
+     * @internal
      * @psalm-mutation-free
      */
     public function getKeyId(string|int $name): string

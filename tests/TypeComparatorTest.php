@@ -37,7 +37,6 @@ use function array_diff_key;
 use function array_keys;
 use function array_map;
 use function array_reverse;
-use function count;
 use function hrtime;
 use function is_int;
 
@@ -385,29 +384,21 @@ final class TypeComparatorTest extends TestCase
             $result = new TypeComparisonResult();
             $result->mismatch_reasons = $mismatch_reasons;
 
-            $outcomes[] = [
-                UnionTypeComparator::isContainedBy(
-                    $this->project_analyzer->getCodebase(),
-                    Type::parseString($input_type_string),
-                    Type::parseString($container_type_string),
-                    false,
-                    false,
-                    $result,
-                ),
-                $result->scalar_type_match_found,
-                $result->type_coerced,
-                $result->type_coerced_from_mixed,
-                $result->type_coerced_from_as_mixed,
-                $result->type_coerced_from_scalar,
-                $result->to_string_cast,
-                $result->callable_by_reference_mismatch,
-                $result->replacement_union_type?->getId(),
-                count($result->type_variable_lower_bounds),
-                count($result->type_variable_upper_bounds),
-            ];
+            $contained = UnionTypeComparator::isContainedBy(
+                $this->project_analyzer->getCodebase(),
+                Type::parseString($input_type_string),
+                Type::parseString($container_type_string),
+                false,
+                false,
+                $result,
+            );
+
+            // everything but the reasons: the flags, the bounds and the replacement types
+            $result->mismatch_reasons = null;
+            $outcomes[] = [$contained, $result];
         }
 
-        $this->assertSame($outcomes[0], $outcomes[1]);
+        $this->assertEquals($outcomes[0], $outcomes[1]);
     }
 
     /**
@@ -441,6 +432,11 @@ final class TypeComparatorTest extends TestCase
             'array{a: array{x: int, y?: int}, y: int}',
         ];
         yield 'callable returning a shape' => ['callable(): array{a: int}', 'Closure(): array{a: string}'];
+        yield 'shape into an iterable or a shape' => [
+            'iterable<string, int>|array{id: int, name: string}',
+            'array{id: 1, name: 2, extra: null}',
+        ];
+        yield 'unsealed shape whose fallback rules out a key' => ['array{a: int}', 'array{b: int, ...<int, int>}'];
     }
 
     /**

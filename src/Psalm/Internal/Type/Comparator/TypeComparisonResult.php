@@ -56,9 +56,9 @@ final class TypeComparisonResult
      * a reason, so that the reasons never explain only some of the mismatch.
      *
      * A comparator records reasons only into a result created for the two types it compares: one that hands its
-     * result to the comparison of other types (a callable's params and return type) sets this to null first. No
-     * comparator reads it to decide its outcome or a flag, so the comparison that explains a mismatch finds the
-     * same mismatch.
+     * result to the comparison of other types (a callable's params, a template's bound, a conditional's branches)
+     * hands forOtherTypes(). No comparator reads it to decide its outcome or a flag, so the comparison that explains
+     * a mismatch finds the same mismatch.
      *
      * @var ?list<MismatchReason>
      */
@@ -142,5 +142,18 @@ final class TypeComparisonResult
         if ($this->mismatch_reasons !== null) {
             $this->mismatch_reasons[] = new MismatchReason($kind, $part, $name, $owner);
         }
+    }
+
+    /**
+     * This result, to hand to the comparison of other types than those it was created for: it stops recording
+     * reasons, as theirs would not say why its own types do not fit
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forOtherTypes(): self
+    {
+        $this->mismatch_reasons = null;
+
+        return $this;
     }
 }
