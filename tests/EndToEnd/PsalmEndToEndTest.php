@@ -1179,6 +1179,57 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringNotContainsString('Gone.php', (string) file_get_contents(self::$tmpDir . '/baseline.xml'));
     }
 
+    public function testARunOfSomeFilesLeavesTheBaselineEntriesOfIssuesOnlyAFullRunReports(): void
+    {
+        $this->runPsalmInit(1);
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm runTaintAnalysis="false" errorBaseline="baseline.xml"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        file_put_contents(self::$tmpDir . '/src/Service.php', "<?php\nclass Service\n{\n}\n");
+        file_put_contents(self::$tmpDir . '/src/Done.php', "<?php\nfinal class Done\n{\n}\n");
+        file_put_contents(
+            self::$tmpDir . '/baseline.xml',
+            '<?xml version="1.0"?><files>'
+                . '<file src="src/Service.php"><ClassMustBeFinal><code>Service</code></ClassMustBeFinal></file>'
+                . '<file src="src/Done.php"><ClassMustBeFinal><code>Done</code></ClassMustBeFinal>'
+                . '<UndefinedClass><code>Gone</code></UndefinedClass></file>'
+                . '</files>',
+        );
+
+        /**
+         * @param list<string> $args
+         * @return list<string>
+         */
+        $unused_baseline_entries = function (array $args): array {
+            $process = $this->runPsalmInTheProject(['--no-cache', '--output-format=json', ...$args]);
+
+            /** @var list<array{type: string, message: string, file_name: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $messages = [];
+            foreach ($issues as $issue) {
+                if ($issue['type'] === 'UnusedBaselineEntry') {
+                    $messages[] = basename($issue['file_name']) . ': ' . $issue['message'];
+                }
+            }
+
+            return $messages;
+        };
+
+        $this->assertSame(
+            ['Done.php: Baseline for issue "UndefinedClass" has 1 extra entry.'],
+            $unused_baseline_entries(['src/Service.php', 'src/Done.php']),
+        );
+        $this->assertSame(
+            [
+                'Done.php: Baseline for issue "ClassMustBeFinal" has 1 extra entry.',
+                'Done.php: Baseline for issue "UndefinedClass" has 1 extra entry.',
+            ],
+            $unused_baseline_entries([]),
+        );
+    }
+
     public function testPsalmWithPHPVersionOverride(): void
     {
         $this->runPsalmInit(1);
