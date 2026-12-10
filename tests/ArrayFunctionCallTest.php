@@ -9,6 +9,7 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -17,6 +18,7 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Union;
 
+use function array_column;
 use function array_map;
 use function function_exists;
 use function implode;
@@ -220,6 +222,45 @@ final class ArrayFunctionCallTest extends TestCase
         $this->assertSame($expected, self::sortedIntLiterals($merged->properties['a']));
         $this->assertSame($expected, self::sortedIntLiterals($values->fallback_params[1] ?? Type::getNever()));
         $this->assertSame($expected, self::sortedIntLiterals($context->vars_in_scope['$a']));
+    }
+
+    public function testArrayMergeOfShapesPastMaxShapedArraySizeFoldsThem(): void
+    {
+        $this->testConfig->max_shaped_array_size = 15;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int} */
+                $x = $GLOBALS["x"];
+                /** @var array{i: int, j: int, k: int, l: int, m: int, n: int, o: int, p: int} */
+                $y = $GLOBALS["y"];
+                $merged = array_merge($x, $y);
+                $possibly_empty = array_merge(["z" => true], rand(0, 1) ? $x : [], rand(0, 1) ? $y : []);',
+        );
+
+        $context = new Context();
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile('somefile.php', $context);
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertSame(
+            "non-empty-array<'a'|'b'|'c'|'d'|'e'|'f'|'g'|'h'|'i'|'j'|'k'|'l'|'m'|'n'|'o'|'p', int>",
+            $context->vars_in_scope['$merged']->getId(),
+        );
+        // only the merge of all three shapes folds; combined with the other merges, every key stays optional
+        $this->assertSame(
+            'non-empty-array{a?: int|true, b?: int|true, c?: int|true, d?: int|true, e?: int|true, f?: int|true, g?: int|true, h?: int|true, i?: int|true, j?: int|true, k?: int|true, l?: int|true, m?: int|true, n?: int|true, o?: int|true, p?: int|true, z?: int|true}',
+            $context->vars_in_scope['$possibly_empty']->getId(),
+        );
+        $this->assertNotNull($result);
+        $this->assertSame(['shaped_array.size' => 2], array_column($result['caps'], 'count', 'name'));
     }
 
     /**
@@ -2063,13 +2104,11 @@ final class ArrayFunctionCallTest extends TestCase
                             [1, 2, 3, 4, 5, 6, 7, 8],
                             ["a", "b", "c", "d", "e", "f", "g", "h"],
                         );
-                        $replaced = array_replace(
-                            [1, 2, 3, 4, 5, 6, 7, 8],
-                            [10 => "a", 11 => "b", 12 => "c", 13 => "d", 14 => "e", 15 => "f", 16 => "g", 17 => "h"],
-                        );
+                        $list = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+                        $doubled = array_merge($list, $list);
                         /** @psalm-check-type-exact $with_generic = non-empty-list<"a"|"b"|"c"|"d"|"e"|"f"|"g"|"h"|1|2|3|4|5|6|7|8|float> */
                         /** @psalm-check-type-exact $shapes_only = non-empty-list<"a"|"b"|"c"|"d"|"e"|"f"|"g"|"h"|1|2|3|4|5|6|7|8> */
-                        /** @psalm-check-type-exact $replaced = non-empty-array<0|1|2|3|4|5|6|7|10|11|12|13|14|15|16|17, "a"|"b"|"c"|"d"|"e"|"f"|"g"|"h"|1|2|3|4|5|6|7|8> */
+                        /** @psalm-check-type-exact $doubled = non-empty-list<1|2|3|4|5|6|7|8|9|10|11|12> */
                     }',
             ],
             'arrayMergeAddingNoKeyToABigShapeKeepsTheShape' => [
@@ -2086,6 +2125,124 @@ final class ArrayFunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'arrayMergeOfShapesPastTheSizeLimitKeepsThemWhenItAppendsNoItem' => [
+                'code' => '<?php
+                    /** @var array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int} */
+                    $x = $GLOBALS["x"];
+                    /** @var array{i: string, j: string, k: string, l: string, m: string, n: string, o: string, p: string} */
+                    $y = $GLOBALS["y"];
+                    $merged = array_merge($x, $y);
+                    $replaced = array_replace($x, $y);
+                    $recursive = array_merge_recursive($x, $y);
+                    $ints = array_replace(
+                        [1, 2, 3, 4, 5, 6, 7, 8],
+                        [10 => "a", 11 => "b", 12 => "c", 13 => "d", 14 => "e", 15 => "f", 16 => "g", 17 => "h"],
+                    );',
+                'assertions' => [
+                    '$merged===' => 'array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: string, j: string, k: string, l: string, m: string, n: string, o: string, p: string}',
+                    '$replaced===' => 'array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: string, j: string, k: string, l: string, m: string, n: string, o: string, p: string}',
+                    '$recursive===' => 'array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: string, j: string, k: string, l: string, m: string, n: string, o: string, p: string}',
+                    '$ints===' => 'array{0: 1, 10: \'a\', 11: \'b\', 12: \'c\', 13: \'d\', 14: \'e\', 15: \'f\', 16: \'g\', 17: \'h\', 1: 2, 2: 3, 3: 4, 4: 5, 5: 6, 6: 7, 7: 8}',
+                ],
+            ],
+            'arrayMergeOfUnpackedShapesPastTheSizeLimitKeepsThem' => [
+                'code' => '<?php
+                    /** @var array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int} */
+                    $x = $GLOBALS["x"];
+                    /** @var array{i: string, j: string, k: string, l: string, m: string, n: string, o: string, p: string} */
+                    $y = $GLOBALS["y"];
+                    /** @var list<array{i: string, j: string, k: string, l: string, m: string, n: string, o: string, p: string}> */
+                    $ys = $GLOBALS["ys"];
+                    $known = array_merge(...[$x, $y]);
+                    $unknown = array_merge($x, ...$ys);',
+                'assertions' => [
+                    '$known===' => 'array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: string, j: string, k: string, l: string, m: string, n: string, o: string, p: string}',
+                    '$unknown===' => 'array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i?: string, j?: string, k?: string, l?: string, m?: string, n?: string, o?: string, p?: string}',
+                ],
+            ],
+            'arrayMergeOfShapesPastTheSizeLimitAndAGenericArrayKeepsTheShapes' => [
+                'code' => '<?php
+                    /** @var array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int} */
+                    $x = $GLOBALS["x"];
+                    /** @var array{i: string, j: string, k: string, l: string, m: string, n: string, o: string, p: string} */
+                    $y = $GLOBALS["y"];
+                    /** @var array<string, float> */
+                    $map = $GLOBALS["map"];
+                    /** @var list<float> */
+                    $list = $GLOBALS["list"];
+                    $map_first = array_merge($map, $x, $y);
+                    $list_last = array_merge($x, $y, $list);',
+                'assertions' => [
+                    '$map_first===' => 'array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: string, j: string, k: string, l: string, m: string, n: string, o: string, p: string, ...<string, float>}',
+                    '$list_last===' => 'array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: string, j: string, k: string, l: string, m: string, n: string, o: string, p: string, ...<int, float>}',
+                ],
+            ],
+            'arrayMergeOfPossiblyEmptyShapesPastTheSizeLimitKeepsTheirKeysOptional' => [
+                'code' => '<?php
+                    /** @return array{a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a7: int, a8: int} */
+                    function a(): array {
+                        return ["a1" => 1, "a2" => 1, "a3" => 1, "a4" => 1, "a5" => 1, "a6" => 1, "a7" => 1, "a8" => 1];
+                    }
+                    /** @return array{b1: string, b2: string, b3: string, b4: string, b5: string, b6: string, b7: string, b8: string} */
+                    function b(): array {
+                        return ["b1" => "", "b2" => "", "b3" => "", "b4" => "", "b5" => "", "b6" => "", "b7" => "", "b8" => ""];
+                    }
+                    /** @param array{c: bool, a1?: int, a2?: int, a3?: int, a4?: int, a5?: int, a6?: int, a7?: int, a8?: int, b1?: string, b2?: string, b3?: string, b4?: string, b5?: string, b6?: string, b7?: string, b8?: string} $p */
+                    function takes(array $p): void {}
+                    $merged = array_merge(["c" => true], rand(0, 1) ? a() : [], rand(0, 1) ? b() : []);
+                    takes($merged);',
+                'assertions' => [
+                    '$merged===' => 'array{a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a7: int, a8: int, b1: string, b2: string, b3: string, b4: string, b5: string, b6: string, b7: string, b8: string, c: true}|array{a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a7: int, a8: int, c: true}|array{b1: string, b2: string, b3: string, b4: string, b5: string, b6: string, b7: string, b8: string, c: true}|array{c: true}',
+                ],
+            ],
+            'arrayMergeAppendingItemsToShapesPastTheSizeLimitFoldsThem' => [
+                'code' => '<?php
+                    /** @var array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int} */
+                    $x = $GLOBALS["x"];
+                    /** @var array{i: int, j: int, k: int, l: int, m: int, n: int, o: int, p: int, 0: string} */
+                    $y = $GLOBALS["y"];
+                    $list_first = array_merge([1, 2, 3, 4, 5, 6, 7, 8], $x);
+                    $mixed = array_merge($x, ["z"], $y);',
+                'assertions' => [
+                    '$list_first===' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'f\'|\'g\'|\'h\'|0|1|2|3|4|5|6|7, int>',
+                    '$mixed===' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'f\'|\'g\'|\'h\'|\'i\'|\'j\'|\'k\'|\'l\'|\'m\'|\'n\'|\'o\'|\'p\'|0|1, int|string>',
+                ],
+            ],
+            'arrayMergeAppendingItemsToAShapeInALoopDoesNotBoundItsSize' => [
+                'code' => '<?php
+                    /** @var list<int> */
+                    $iterations = $GLOBALS["iterations"];
+                    $r = ["a" => 1, "b" => 1, "c" => 1, "d" => 1, "e" => 1, "f" => 1, "g" => 1, "h" => 1];
+                    foreach ($iterations as $_) {
+                        $r = array_merge($r, [1, 2, 3, 4, 5, 6, 7, 8]);
+                    }
+                    $count = count($r);',
+                'assertions' => [
+                    '$count===' => 'int<1, max>',
+                ],
+            ],
+            'arrayMergeAppendingItemsToABigShapeInALoopDoesNotSealIt' => [
+                'code' => '<?php
+                    /** @var list<float> */
+                    $floats = $GLOBALS["floats"];
+                    $acc = ["s' . implode('" => 1, "s', range(0, 59)) . '" => 1];
+                    foreach ($floats as $float) {
+                        $acc = array_merge($acc, [$float, $float]);
+                    }
+                    $sixth = $acc[6] ?? null;',
+                'assertions' => [
+                    '$sixth===' => '1|float|null',
+                ],
+            ],
+            'arrayMergeOfAShapeWithStringAndIntKeysWithItselfKeepsIt' => [
+                'code' => '<?php
+                    /** @var array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, 0: string, 1: string, 2: string, 3: string, 4: string, 5: string, 6: string, 7: string} */
+                    $x = $GLOBALS["x"];
+                    $doubled = array_merge($x, $x);',
+                'assertions' => [
+                    '$doubled===' => 'array{0: string, 10: string, 11: string, 12: string, 13: string, 14: string, 15: string, 1: string, 2: string, 3: string, 4: string, 5: string, 6: string, 7: string, 8: string, 9: string, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int}',
+                ],
             ],
             'arrayReplaceRecursiveGenericArrays' => [
                 'code' => '<?php

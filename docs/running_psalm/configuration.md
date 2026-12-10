@@ -775,6 +775,18 @@ $d = getList();
 assert(count($d) < 500); // $d: list<int>
 ```
 
+`array_merge()`, `array_replace()` and `array_merge_recursive()` keep the shape of their result if it has no more keys than their biggest argument, or fewer than 64 keys and either fewer than 16 or fewer than twice that argument's keys. A merge that appends no item under a new int key (`array_replace()` never does) also keeps a result of up to this many keys. Psalm keeps a shape for `array_merge_recursive()` only when its arguments are string-keyed shapes that share no key. Otherwise the result is a generic array:
+```php
+/**
+ * @param array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int} $x
+ * @param array{i: int, j: int, k: int, l: int, m: int, n: int, o: int, p: int} $y
+ */
+function f(array $x, array $y): void {
+    $r = array_merge($x, $y); // array{a: int, …, p: int}; non-empty-array<'a'|…|'p', int> with maxShapedArraySize="15"
+    $l = array_merge($x, [1, 2, 3, 4, 5, 6, 7, 8]); // non-empty-array<'a'|…|'h'|0|…|7, int>
+}
+```
+
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
 #### maxDisjointShapes

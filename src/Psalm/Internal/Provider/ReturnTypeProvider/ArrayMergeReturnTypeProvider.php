@@ -8,6 +8,7 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -180,6 +181,8 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         $all_empty = true;
 
         $max_keyed_array_size = 0;
+        // whether array_merge() appends an item under a new int key: such a merge adds keys each time it runs
+        $appends_items = false;
 
         // after an array with an unknown number of int keys, the elements of the next lists land at unknown positions
         $offsets_unknown = false;
@@ -254,6 +257,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                     );
                                 } else {
                                     $generic_properties[] = $type;
+                                    $appends_items = true;
                                 }
                                 continue;
                             }
@@ -387,12 +391,15 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
         $generic_property_count = count($generic_properties);
 
-        // a merge that adds no key to its biggest shape keeps that shape whatever its size
+        // a merge that adds no key to its biggest shape keeps that shape whatever its size. One that appends no item
+        // returns the union of its arguments' keys, so running it again on its result adds no key: it keeps the shape
+        // up to maxShapedArraySize keys
         if ($generic_properties
             && ($generic_property_count <= $max_keyed_array_size
                 || ($generic_property_count < 64
                     && ($generic_property_count < $max_keyed_array_size * 2
-                        || $generic_property_count < 16)))
+                        || $generic_property_count < 16))
+                || (!$appends_items && $generic_property_count <= $codebase->config->max_shaped_array_size))
         ) {
             $objectlike = TKeyedArray::make(
                 $generic_properties,
@@ -408,6 +415,10 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
         // a shape too big to keep goes into the generic array
         if ($generic_properties) {
+            if ($generic_property_count > $codebase->config->max_shaped_array_size) {
+                Perf\Collector::cap('shaped_array.size');
+            }
+
             $shape = TKeyedArray::make($generic_properties, $class_strings ?: null);
             [$shape_key_type, $shape_value_type] = $shape instanceof TKeyedArray
                 ? [$shape->getGenericKeyType(), $shape->getGenericValueType()]
