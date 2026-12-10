@@ -580,33 +580,24 @@ final class CloneAnalyzer
             return;
         }
 
-        if (UnionTypeComparator::canBeContainedBy(
+        $possibly = UnionTypeComparator::canBeContainedBy(
             $codebase,
             $value_type,
             $declared_type,
             true,
             true,
             coerced_parts_match: true,
-        )) {
-            $message = $property_id . ' with declared type \'' . $declared_type->getId()
-                . '\' cannot be assigned possibly different type \'' . $value_type->getId() . '\'';
-            $issue = new PossiblyInvalidPropertyAssignmentValue(
-                $message . MismatchReasonPrinter::explain($codebase, $value_type, $declared_type),
-                $location,
-                $property_id,
-            );
-        } else {
-            $message = $property_id . ' with declared type \'' . $declared_type->getId()
-                . '\' cannot be assigned type \'' . $value_type->getId() . '\'';
-            $issue = new InvalidPropertyAssignmentValue(
-                $message . MismatchReasonPrinter::explain($codebase, $value_type, $declared_type),
-                $location,
-                $property_id,
-            );
-        }
+        );
+        $before = $property_id . ' with declared type \'' . $declared_type->getId()
+            . ($possibly ? '\' cannot be assigned possibly different type \'' : '\' cannot be assigned type \'');
+        $explanation = MismatchReasonPrinter::explain($codebase, $value_type, $declared_type);
+        $message = $before . $value_type->getId() . '\'' . $explanation->lines;
+        $issue = $possibly
+            ? new PossiblyInvalidPropertyAssignmentValue($message, $location, $property_id)
+            : new InvalidPropertyAssignmentValue($message, $location, $property_id);
 
         IssueBuffer::maybeAdd(
-            TypeMismatchReporter::explained($issue, $message),
+            TypeMismatchReporter::explained($issue, $explanation, $before, '\''),
             $statements_analyzer->getSuppressedIssues(),
         );
     }

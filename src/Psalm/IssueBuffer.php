@@ -9,6 +9,7 @@ use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\ExecutionEnvironment\BuildInfoCollector;
 use Psalm\Internal\ExecutionEnvironment\GitInfoCollector;
@@ -500,6 +501,7 @@ final class IssueBuffer
     {
         $issue_data = $e->toIssueData($severity);
         $issue_data->is_fixable = $is_fixable;
+        [$issue_data->headline, $issue_data->headline_outline] = TypeMismatchReporter::getHeadlines($e) ?? [null, null];
 
         return $issue_data;
     }

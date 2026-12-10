@@ -783,6 +783,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\Statements\ReturnAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\StaticAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter::class,
+        \Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchExplanation::class,
         \Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter::class,
         \Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter::class,
         \Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter::class,

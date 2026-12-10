@@ -13,6 +13,7 @@ use Psalm\Report;
 use function array_map;
 use function array_values;
 use function hash;
+use function preg_replace;
 
 /**
  * CodeClimate format
@@ -96,15 +97,11 @@ final class CodeClimateReport extends Report
      */
     private function mapToNewStructure(IssueData $issue): array
     {
-        $message = self::getMessageWithCwe($issue);
-        // the description is one line: the whole message, the lines that explain a type mismatch included, is the body
-        $description = self::getOneLineMessageWithCwe($issue);
-
         return [
             'type' => 'issue',
             'check_name' => $issue->type,
-            'description' => $description,
-            ...($description !== $message ? ['content' => ['body' => $message]] : []),
+            // a single line, as the spec requires
+            'description' => preg_replace('/\R[ \t]*/', '; ', self::getMessageWithCwe($issue)),
             'categories' => [$issue->type],
             'severity' => $this->convertSeverity($issue->severity),
             'fingerprint' => $this->calculateFingerprint($issue),

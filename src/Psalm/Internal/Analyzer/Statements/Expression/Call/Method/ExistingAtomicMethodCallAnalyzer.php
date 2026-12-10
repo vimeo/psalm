@@ -743,7 +743,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                         break;
                     }
 
-                    $reasons = MismatchReasonPrinter::explain(
+                    $explanation = MismatchReasonPrinter::explain(
                         $codebase,
                         $second_arg_type,
                         $pseudo_set_type,
@@ -753,13 +753,14 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
                     if ($union_comparison_results->type_coerced) {
-                        $message = $prop_name . ' expects \'' . $pseudo_set_type->getId() . '\', '
-                            . ' parent type `' . $second_arg_type . '` provided';
+                        $before = $prop_name . ' expects \'' . $pseudo_set_type->getId() . '\',  parent type `';
+                        $message = $before . $second_arg_type . '` provided' . $explanation->lines;
                         $issue = $union_comparison_results->type_coerced_from_mixed
-                            ? new MixedPropertyTypeCoercion($message . $reasons, $location, $property_id)
-                            : new PropertyTypeCoercion($message . $reasons, $location, $property_id);
+                            ? new MixedPropertyTypeCoercion($message, $location, $property_id)
+                            : new PropertyTypeCoercion($message, $location, $property_id);
+
                         IssueBuffer::maybeAdd(
-                            TypeMismatchReporter::explained($issue, $message),
+                            TypeMismatchReporter::explained($issue, $explanation, $before, '` provided'),
                             $statements_analyzer->getSuppressedIssues(),
                         );
                     }
@@ -773,21 +774,25 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                             true,
                             coerced_parts_match: true,
                         )) {
-                            $message = $prop_name . ' with declared type \'' . $pseudo_set_type
-                                . '\' cannot be assigned possibly different type \'' . $second_arg_type . '\'';
+                            $before = $prop_name . ' with declared type \'' . $pseudo_set_type
+                                . '\' cannot be assigned possibly different type \'';
                             $issue = new PossiblyInvalidPropertyAssignmentValue(
-                                $message . $reasons,
+                                $before . $second_arg_type . '\'' . $explanation->lines,
                                 $location,
                                 $property_id,
                             );
                         } else {
-                            $message = $prop_name . ' with declared type \'' . $pseudo_set_type
-                                . '\' cannot be assigned type \'' . $second_arg_type . '\'';
-                            $issue = new InvalidPropertyAssignmentValue($message . $reasons, $location, $property_id);
+                            $before = $prop_name . ' with declared type \'' . $pseudo_set_type
+                                . '\' cannot be assigned type \'';
+                            $issue = new InvalidPropertyAssignmentValue(
+                                $before . $second_arg_type . '\'' . $explanation->lines,
+                                $location,
+                                $property_id,
+                            );
                         }
 
                         IssueBuffer::maybeAdd(
-                            TypeMismatchReporter::explained($issue, $message),
+                            TypeMismatchReporter::explained($issue, $explanation, $before, '\''),
                             $statements_analyzer->getSuppressedIssues(),
                         );
                     }

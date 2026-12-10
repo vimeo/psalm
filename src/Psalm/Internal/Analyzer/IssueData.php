@@ -18,6 +18,12 @@ final class IssueData
 
     public readonly string $link;
 
+    /** The message without the lines that follow it to explain a type mismatch, when it has them */
+    public ?string $headline = null;
+
+    /** The headline with the entries of the value's array shape left out, when those lines name each one that fails */
+    public ?string $headline_outline = null;
+
     /**
      * @param self::SEVERITY_* $severity
      * @param ?list<DataFlowNodeData|array{label: string, entry_path_type: string}> $taint_trace
@@ -55,8 +61,6 @@ final class IssueData
         public readonly array $cwe_ids = [],
         /** Whether `--alter` can fix the issue */
         public bool $is_fixable = false,
-        /** The message without the lines that follow it to explain a type mismatch, when it has them */
-        public readonly ?string $headline = null,
     ) {
         $this->link = match (true) {
             $documentation_url !== null => $documentation_url,

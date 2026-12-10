@@ -52,23 +52,25 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
             return new MixedReturnStatement('Could not infer a return type', $this->location);
         }
 
-        $message = $this->getMoreGeneralMessage();
+        $after = $this->getMoreGeneralMessageEnd();
+        $explanation = $this->explain();
         $issue = new MixedReturnTypeCoercion(
-            $message . $this->explain(),
+            'The type \'' . $this->returned_type->getId() . $after . $explanation->lines,
             $this->location,
         );
-        return self::explained($issue, $message);
+        return self::explained($issue, $explanation, 'The type \'', $after);
     }
 
     #[Override]
     protected function coercion(): ?CodeIssue
     {
-        $message = $this->getMoreGeneralMessage();
+        $after = $this->getMoreGeneralMessageEnd();
+        $explanation = $this->explain();
         $issue = new LessSpecificReturnStatement(
-            $message . $this->explain(),
+            'The type \'' . $this->returned_type->getId() . $after . $explanation->lines,
             $this->location,
         );
-        return self::explained($issue, $message);
+        return self::explained($issue, $explanation, 'The type \'', $after);
     }
 
     /**
@@ -85,15 +87,15 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
     {
-        $message = 'The inferred type \'' . $this->value_type->getId()
-            . '\' does not match the declared return type \'' . $this->expected_type->getId()
+        $after = '\' does not match the declared return type \'' . $this->expected_type->getId()
             . '\' for ' . $this->cased_method_id;
+        $explanation = $this->explain();
 
         $issue = new InvalidReturnStatement(
-            $message . $this->explain(),
+            'The inferred type \'' . $this->value_type->getId() . $after . $explanation->lines,
             $this->location,
         );
-        return self::explained($issue, $message);
+        return self::explained($issue, $explanation, 'The inferred type \'', $after);
     }
 
     /**
@@ -149,9 +151,9 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     /**
      * @psalm-capabilities read-props
      */
-    private function getMoreGeneralMessage(): string
+    private function getMoreGeneralMessageEnd(): string
     {
-        return 'The type \'' . $this->returned_type->getId() . '\' is more general than the declared return type \''
-            . $this->expected_type->getId() . '\' for ' . $this->cased_method_id;
+        return '\' is more general than the declared return type \'' . $this->expected_type->getId() . '\' for '
+            . $this->cased_method_id;
     }
 }

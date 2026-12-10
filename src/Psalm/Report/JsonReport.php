@@ -34,6 +34,7 @@ final class JsonReport extends Report
                     $issue_data['group_key'],
                     $issue_data['is_fixable'],
                     $issue_data['headline'],
+                    $issue_data['headline_outline'],
                 );
                 return $issue_data;
             },

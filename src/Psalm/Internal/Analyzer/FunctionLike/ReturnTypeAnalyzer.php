@@ -781,18 +781,23 @@ final class ReturnTypeAnalyzer
                     if (!$union_comparison_results->type_coerced_from_mixed
                         || !$union_comparison_results->type_coerced_from_as_mixed
                     ) {
-                        $message = 'The declared return type \'' . $declared_return_type->getId() . '\' for '
-                            . $cased_method_id . ' is more specific than the inferred return type '
-                            . '\'' . $inferred_return_type->getId() . '\'';
-                        $message_with_reasons = $message
-                            . MismatchReasonPrinter::explain($codebase, $inferred_return_type, $declared_return_type);
+                        $before = 'The declared return type \'' . $declared_return_type->getId() . '\' for '
+                            . $cased_method_id . ' is more specific than the inferred return type \'';
+                        $explanation = MismatchReasonPrinter::explain(
+                            $codebase,
+                            $inferred_return_type,
+                            $declared_return_type,
+                        );
+                        $message = $before . $inferred_return_type->getId() . '\'' . $explanation->lines;
 
                         if (IssueBuffer::accepts(
                             TypeMismatchReporter::explained(
                                 $union_comparison_results->type_coerced_from_mixed
-                                    ? new MixedReturnTypeCoercion($message_with_reasons, $return_type_location)
-                                    : new MoreSpecificReturnType($message_with_reasons, $return_type_location),
-                                $message,
+                                    ? new MixedReturnTypeCoercion($message, $return_type_location)
+                                    : new MoreSpecificReturnType($message, $return_type_location),
+                                $explanation,
+                                $before,
+                                '\'',
                             ),
                             $suppressed_issues,
                         )) {
@@ -823,21 +828,23 @@ final class ReturnTypeAnalyzer
                         return null;
                     }
 
-                    $message = 'The declared return type \'' . $declared_return_type->getId()
-                        . '\' for ' . $cased_method_id
-                        . ' is incorrect, got \'' . $inferred_return_type->getId() . '\'';
+                    $before = 'The declared return type \'' . $declared_return_type->getId()
+                        . '\' for ' . $cased_method_id . ' is incorrect, got \'';
+                    $explanation = MismatchReasonPrinter::explain(
+                        $codebase,
+                        $inferred_return_type,
+                        $declared_return_type,
+                    );
 
                     if (IssueBuffer::accepts(
                         TypeMismatchReporter::explained(
                             new InvalidReturnType(
-                                $message . MismatchReasonPrinter::explain(
-                                    $codebase,
-                                    $inferred_return_type,
-                                    $declared_return_type,
-                                ),
+                                $before . $inferred_return_type->getId() . '\'' . $explanation->lines,
                                 $return_type_location,
                             ),
-                            $message,
+                            $explanation,
+                            $before,
+                            '\'',
                         ),
                         $suppressed_issues,
                         true,

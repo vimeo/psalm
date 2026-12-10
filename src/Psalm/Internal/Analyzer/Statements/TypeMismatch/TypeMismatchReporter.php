@@ -12,9 +12,12 @@ use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
+use WeakMap;
 
 use function count;
 use function reset;
+use function strlen;
+use function substr;
 
 /**
  * Reports how a value fits the type expected where it goes (an argument, a property, a returned value) once
@@ -24,6 +27,14 @@ use function reset;
  */
 abstract class TypeMismatchReporter
 {
+    /**
+     * The headline of each issue whose message explains a type mismatch, and its outline: kept out of CodeIssue, whose
+     * subclasses are the plugins'
+     *
+     * @var ?WeakMap<CodeIssue, array{string, ?string}>
+     */
+    private static ?WeakMap $headlines = null;
+
     public function __construct(
         protected readonly StatementsAnalyzer $statements_analyzer,
         protected readonly Union $value_type,
@@ -122,7 +133,7 @@ abstract class TypeMismatchReporter
      * The lines that name the parts of the value that do not fit the expected type, to append to the message of an
      * issue once the issue is built: it compares the types once more
      */
-    final protected function explain(): string
+    final protected function explain(): MismatchExplanation
     {
         return MismatchReasonPrinter::explain(
             $this->statements_analyzer->getCodebase(),
@@ -134,21 +145,43 @@ abstract class TypeMismatchReporter
     }
 
     /**
-     * Keeps the lines that explain the mismatch, which the message of the issue has after $headline, out of what
-     * identifies the issue: the key that dedupes it and its CodeClimate fingerprint
+     * Keeps the lines of $explanation, which end the message of the issue, out of what identifies the issue: the key
+     * that dedupes it and its CodeClimate fingerprint. The message has the value's type between $before and $after.
      *
      * @template T of CodeIssue
      * @param T $issue
      * @return T
      */
-    public static function explained(CodeIssue $issue, string $headline): CodeIssue
-    {
-        if ($issue->message !== $headline) {
+    public static function explained(
+        CodeIssue $issue,
+        MismatchExplanation $explanation,
+        string $before,
+        string $after,
+    ): CodeIssue {
+        if ($explanation->lines !== '') {
+            $headline = substr($issue->message, 0, -strlen($explanation->lines));
             $issue->dupe_key = $headline;
-            $issue->headline = $headline;
+
+            self::$headlines ??= new WeakMap();
+            self::$headlines[$issue] = [
+                $headline,
+                $explanation->value_type_outline === null
+                    ? null
+                    : $before . $explanation->value_type_outline . $after,
+            ];
         }
 
         return $issue;
+    }
+
+    /**
+     * The headline of the issue and its outline, if its message explains a type mismatch
+     *
+     * @return ?array{string, ?string}
+     */
+    public static function getHeadlines(CodeIssue $issue): ?array
+    {
+        return self::$headlines[$issue] ?? null;
     }
 
     /**

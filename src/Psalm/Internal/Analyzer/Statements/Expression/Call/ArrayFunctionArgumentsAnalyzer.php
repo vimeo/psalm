@@ -1620,7 +1620,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
         $parameter = 'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
             . ' expects ' . $closure_param_type->getId();
-        $reasons = MismatchReasonPrinter::explain(
+        $explanation = MismatchReasonPrinter::explain(
             $codebase,
             $input_type,
             $closure_param_type,
@@ -1630,13 +1630,18 @@ final class ArrayFunctionArgumentsAnalyzer
         $location = new CodeLocation($statements_analyzer->getSource(), $closure_arg);
 
         if ($union_comparison_results->type_coerced) {
-            $message = $parameter . ', but parent type ' . $input_type->getId() . ' provided';
+            $before = $parameter . ', but parent type ';
+            $message = $before . $input_type->getId() . ' provided' . $explanation->lines;
             $issue = $union_comparison_results->type_coerced_from_mixed
-                ? new MixedArgumentTypeCoercion($message . $reasons, $location, $method_id)
-                : new ArgumentTypeCoercion($message . $reasons, $location, $method_id);
+                ? new MixedArgumentTypeCoercion($message, $location, $method_id)
+                : new ArgumentTypeCoercion($message, $location, $method_id);
         } elseif ($union_comparison_results->scalar_type_match_found) {
-            $message = $parameter . ', but ' . $input_type->getId() . ' provided';
-            $issue = new InvalidScalarArgument($message . $reasons, $location, $method_id);
+            $before = $parameter . ', but ';
+            $issue = new InvalidScalarArgument(
+                $before . $input_type->getId() . ' provided' . $explanation->lines,
+                $location,
+                $method_id,
+            );
         } elseif (UnionTypeComparator::canBeContainedBy(
             $codebase,
             $input_type,
@@ -1645,15 +1650,23 @@ final class ArrayFunctionArgumentsAnalyzer
             true,
             coerced_parts_match: true,
         )) {
-            $message = $parameter . ', but possibly different type ' . $input_type->getId() . ' provided';
-            $issue = new PossiblyInvalidArgument($message . $reasons, $location, $method_id);
+            $before = $parameter . ', but possibly different type ';
+            $issue = new PossiblyInvalidArgument(
+                $before . $input_type->getId() . ' provided' . $explanation->lines,
+                $location,
+                $method_id,
+            );
         } else {
-            $message = $parameter . ', but ' . $input_type->getId() . ' provided';
-            $issue = new InvalidArgument($message . $reasons, $location, $method_id);
+            $before = $parameter . ', but ';
+            $issue = new InvalidArgument(
+                $before . $input_type->getId() . ' provided' . $explanation->lines,
+                $location,
+                $method_id,
+            );
         }
 
         IssueBuffer::maybeAdd(
-            TypeMismatchReporter::explained($issue, $message),
+            TypeMismatchReporter::explained($issue, $explanation, $before, ' provided'),
             $statements_analyzer->getSuppressedIssues(),
         );
     }

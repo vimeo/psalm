@@ -41,15 +41,34 @@ final class MismatchReasonPrinter
         Union $container_type,
         bool $ignore_null = true,
         bool $ignore_false = true,
-    ): string {
+    ): MismatchExplanation {
         // only the comparison of an array shape names a part that does not fit
         foreach ($container_type->getAtomicTypes() as $container_type_part) {
             if ($container_type_part instanceof TKeyedArray) {
-                return self::print(self::collect($codebase, $input_type, $container_type, $ignore_null, $ignore_false));
+                [$lines, $names_each_key] = self::getLines(
+                    self::collect($codebase, $input_type, $container_type, $ignore_null, $ignore_false),
+                );
+
+                if ($lines === []) {
+                    break;
+                }
+
+                $input_shape = $input_type->isSingleAtomic() ? $input_type->getSingleAtomic() : null;
+
+                return new MismatchExplanation(
+                    "\n  " . implode("\n  ", $lines),
+                    $names_each_key
+                        && $input_shape instanceof TKeyedArray
+                        && !$input_shape->isGenericList()
+                        && !$input_shape->is_callable
+                        && !$input_shape->hasDisjointMembers()
+                        ? ($input_shape->is_list ? 'list{…}' : 'array{…}')
+                        : null,
+                );
             }
         }
 
-        return '';
+        return new MismatchExplanation();
     }
 
     /**
@@ -83,17 +102,29 @@ final class MismatchReasonPrinter
     }
 
     /**
-     * Prints the keys that fail in the same way on one line, the lines in the order of MismatchKind's cases, and the
-     * keys of a line in the order the shape that has them prints them
-     *
      * @param ?list<MismatchReason> $reasons
      * @return string a line for each way the keys fail, each after a line break and two spaces
      * @psalm-external-mutation-free
      */
     public static function print(?array $reasons): string
     {
+        $lines = self::getLines($reasons)[0];
+
+        return $lines === [] ? '' : "\n  " . implode("\n  ", $lines);
+    }
+
+    /**
+     * Prints the keys that fail in the same way on one line, the lines in the order of MismatchKind's cases, and the
+     * keys of a line in the order the shape that has them prints them
+     *
+     * @param ?list<MismatchReason> $reasons
+     * @return array{list<string>, bool} the lines, and whether they name each key that fails
+     * @psalm-external-mutation-free
+     */
+    private static function getLines(?array $reasons): array
+    {
         if ($reasons === null || $reasons === []) {
-            return '';
+            return [[], false];
         }
 
         $leaves = [];
@@ -111,7 +142,7 @@ final class MismatchReasonPrinter
             // the ids of two different types can read the same (a long literal is cut): such a line would not say
             // what differs, and the others would not be the whole of the mismatch
             if ($expected_id !== null && $expected_id === $provided_id) {
-                return '';
+                return [[], false];
             }
 
             $line_key = $reason->kind->name . ' ' . ($expected_id ?? '') . ' ' . ($provided_id ?? '');
@@ -121,7 +152,7 @@ final class MismatchReasonPrinter
 
                 // two lines would read the same for keys that fail differently
                 if (!$groups[$i][0]->failsLike($reason)) {
-                    return '';
+                    return [[], false];
                 }
 
                 $groups[$i][1][] = $path;
@@ -134,11 +165,13 @@ final class MismatchReasonPrinter
         }
 
         $lines = [];
+        $names_each_key = true;
 
         foreach (MismatchKind::cases() as $kind) {
             foreach ($groups as [$reason, $paths]) {
                 if ($reason->kind === $kind) {
                     $lines[] = self::getLine($reason, $paths);
+                    $names_each_key = $names_each_key && count($paths) <= self::MAX_KEYS_PER_LINE;
                 }
             }
         }
@@ -148,9 +181,11 @@ final class MismatchReasonPrinter
         if ($more > 0) {
             $lines = array_slice($lines, 0, self::MAX_LINES);
             $lines[] = '…and ' . $more . ' more';
+
+            return [$lines, false];
         }
 
-        return "\n  " . implode("\n  ", $lines);
+        return [$lines, $names_each_key];
     }
 
     /**
