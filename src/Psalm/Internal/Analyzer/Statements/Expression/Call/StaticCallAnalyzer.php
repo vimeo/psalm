@@ -384,6 +384,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $statements_analyzer->node_data->setType($stmt, Type::getMixed());
         }
 
+        if ($statements_analyzer->node_data->getType($stmt)?->isNever()) {
+            ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
+        }
+
         return true;
     }
 

@@ -1511,7 +1511,8 @@ final class AtomicPropertyFetchAnalyzer
                         || $codebase->classlike_storage_provider->get($intersection_type->value)->final;
                 } elseif ($intersection_type instanceof TNamedObject
                     && (in_array($intersection_type->value, ['UnitEnum', 'BackedEnum'], true)
-                        || in_array('UnitEnum', $codebase->getParentInterfaces($intersection_type->value)))
+                        || in_array('UnitEnum', $codebase->getParentInterfaces($intersection_type->value))
+                        || $codebase->classlikes->enumExists($intersection_type->value))
                 ) {
                     $intersects_with_enum = true;
                 }
