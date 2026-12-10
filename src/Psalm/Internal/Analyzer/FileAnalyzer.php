@@ -388,7 +388,7 @@ class FileAnalyzer extends SourceAnalyzer
      * depth
      *
      * @return list<PhpParser\Node\Stmt\ClassLike>
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     public static function getClassLikesDeclaredInBlocks(PhpParser\Node\Stmt $stmt): array
     {
