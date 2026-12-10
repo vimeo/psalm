@@ -2295,7 +2295,8 @@ final class ClassLikes
      * The methods appearing in $classlike_storage, under their name, with the id and storage of the method that
      * declares them and the storage of its class-like
      *
-     * @return Generator<string, array{MethodIdentifier, MethodStorage, ClassLikeStorage}, mixed, void>
+     * @return Generator<lowercase-string, array{MethodIdentifier, MethodStorage, ClassLikeStorage}, mixed, void>
+     * @psalm-capabilities read-props
      */
     private function getOwnMethods(ClassLikeStorage $classlike_storage): Generator
     {
