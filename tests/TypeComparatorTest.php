@@ -442,7 +442,6 @@ final class TypeComparatorTest extends TestCase
         $this->analyzeFile($file_path, new Context());
 
         $outcomes = [];
-        $lines = '';
 
         foreach ([null, []] as $mismatch_reasons) {
             $result = new TypeComparisonResult();
