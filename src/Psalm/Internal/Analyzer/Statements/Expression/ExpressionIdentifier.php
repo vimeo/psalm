@@ -117,10 +117,10 @@ final class ExpressionIdentifier
             && $stmt->class instanceof PhpParser\Node\Name
         ) {
             if (count($stmt->class->getParts()) === 1
-                && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+                && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
             ) {
                 // `static` may be a subclass redeclaring the property: it is not the property of `self`
-                if (!$this_class_name || strtolower($stmt->class->getFirst()) === 'static') {
+                if (!$this_class_name || strtolower($stmt->class->toString()) === 'static') {
                     $fq_class_name = $stmt->class->getFirst();
                 } else {
                     $fq_class_name = $this_class_name;
@@ -254,7 +254,7 @@ final class ExpressionIdentifier
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $stmt->dim->name instanceof PhpParser\Node\Identifier
                     && $stmt->dim->class instanceof PhpParser\Node\Name
-                    && $stmt->dim->class->getFirst() === 'static'
+                    && $stmt->dim->class->toString() === 'static'
                 ) {
                     $offset = 'static::' . $stmt->dim->name;
                 } elseif ($stmt->dim

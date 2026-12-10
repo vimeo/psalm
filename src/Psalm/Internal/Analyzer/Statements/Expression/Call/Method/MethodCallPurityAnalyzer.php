@@ -634,7 +634,7 @@ final class MethodCallPurityAnalyzer
                 && ((ReturnAnalyzer::mustReturnThis($statements_analyzer->getCodebase(), $method_storage, $method_id)
                         && !$method_storage->is_static
                         && $stmt->class instanceof PhpParser\Node\Name
-                        && strtolower($stmt->class->getFirst()) === 'parent')
+                        && strtolower($stmt->class->toString()) === 'parent')
                     || self::returnsThisArgument(
                         $statements_analyzer->getCodebase(),
                         $method_storage,
@@ -647,7 +647,7 @@ final class MethodCallPurityAnalyzer
             self::RETURNS_THIS_MEMBER,
             $stmt->getAttribute(self::RETURNS_THIS_MEMBER, true) === true
                 && $stmt->class instanceof PhpParser\Node\Name
-                && strtolower($stmt->class->getFirst()) === 'parent'
+                && strtolower($stmt->class->toString()) === 'parent'
                 && ReturnAnalyzer::findThisMemberStorage(
                     $statements_analyzer->getCodebase(),
                     $method_storage,

@@ -784,7 +784,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return $class_name->toString();
         }
 
-        if (in_array($class_name->getFirst(), ['self', 'static', 'parent'], true)) {
+        if (in_array($class_name->toString(), ['self', 'static', 'parent'], true)) {
             return $class_name->getFirst();
         }
 

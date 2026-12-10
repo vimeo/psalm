@@ -336,7 +336,7 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         if ($stmt->class instanceof PhpParser\Node\Name) {
-            if (!in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)) {
+            if (!in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)) {
                 $aliases = $statements_analyzer->getAliases();
 
                 $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
@@ -419,7 +419,7 @@ final class NewAnalyzer extends CallAnalyzer
         if ($fq_class_name) {
             if ($codebase->alter_code
                 && $stmt->class instanceof PhpParser\Node\Name
-                && !in_array($stmt->class->getFirst(), ['parent', 'static'])
+                && !in_array($stmt->class->toString(), ['parent', 'static'])
             ) {
                 $codebase->classlikes->handleClassLikeReferenceInMigration(
                     $codebase,
@@ -826,7 +826,7 @@ final class NewAnalyzer extends CallAnalyzer
         $args = $stmt->getArgs();
 
         // `new static` keeps the caller's, any other `new` instantiates the class it names
-        $is_new_static = strtolower($stmt->class->getFirst()) === 'static';
+        $is_new_static = strtolower($stmt->class->toString()) === 'static';
 
         self::applyAssertionsToContext(
             $stmt->class,
