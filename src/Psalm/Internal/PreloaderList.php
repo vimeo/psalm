@@ -1037,6 +1037,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayFilterReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayFindReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayFirstLastReturnTypeProvider::class,
+        \Psalm\Internal\Provider\ReturnTypeProvider\ArrayFlipReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayIntersectKeyReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayKeyFirstLastReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider::class,

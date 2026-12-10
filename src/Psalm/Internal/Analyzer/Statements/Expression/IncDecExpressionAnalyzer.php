@@ -204,7 +204,7 @@ final class IncDecExpressionAnalyzer
      *
      * @return list<PhpParser\Node\Expr>
      */
-    private static function getOperands(PhpParser\Node\Expr $var): array
+    public static function getOperands(PhpParser\Node\Expr $var): array
     {
         $operands = [];
 
