@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\DocComment;
@@ -69,11 +70,15 @@ use Psalm\Node\VirtualNode;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 
+use function array_all;
+use function array_filter;
 use function count;
 use function in_array;
 use function ltrim;
@@ -111,11 +116,14 @@ final class ExpressionAnalyzer
             return true;
         }
 
-        if (self::dispatchBeforeExpressionAnalysis($stmt, $context, $statements_analyzer) === false) {
+        $codebase = $statements_analyzer->getCodebase();
+        $event_dispatcher = $codebase->config->eventDispatcher;
+
+        if ($event_dispatcher->before_expression_checks !== []
+            && self::dispatchBeforeExpressionAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
+        ) {
             return false;
         }
-
-        $codebase = $statements_analyzer->getCodebase();
 
         $suppressed_issues = $from_stmt === null ? self::addDocblockSuppressions($statements_analyzer, $stmt) : [];
 
@@ -199,7 +207,9 @@ final class ExpressionAnalyzer
             }
         }
 
-        if (self::dispatchAfterExpressionAnalysis($stmt, $context, $statements_analyzer) === false) {
+        if ($event_dispatcher->after_expression_checks !== []
+            && self::dispatchAfterExpressionAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
+        ) {
             return false;
         }
 
@@ -280,12 +290,20 @@ final class ExpressionAnalyzer
         if (count($atomic_types) > 1
             && !(isset($atomic_types['mixed']) && $atomic_types['mixed']::class === TMixed::class)
         ) {
+            // when one of the ints of a union may be 0 or not, all of them are: they are compared like one int type
+            $ints = array_filter($atomic_types, static fn(Atomic $atomic): bool => $atomic instanceof TInt);
+            $ints_are_exclusive = array_all(
+                $ints,
+                static fn(Atomic $int): bool => $int->isTruthy() || $int->isFalsy(),
+            );
+
             $has_truthy_or_falsy_exclusive_type = false;
             $both_types = $type->getBuilder();
             foreach ($both_types->getAtomicTypes() as $key => $atomic_type) {
-                if ($atomic_type->isTruthy()
-                    || $atomic_type->isFalsy()
-                    || $atomic_type instanceof TBool) {
+                if ($atomic_type instanceof TInt
+                    ? $ints_are_exclusive
+                    : $atomic_type->isTruthy() || $atomic_type->isFalsy() || $atomic_type instanceof TBool
+                ) {
                     $both_types->removeType($key);
                     $has_truthy_or_falsy_exclusive_type = true;
                 }
@@ -623,11 +641,14 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ErrorSuppress) {
+            $was_error_suppressing = $context->error_suppressing;
             $context->error_suppressing = true;
-            if (self::analyze($statements_analyzer, $stmt->expr, $context) === false) {
+            $analyzed = self::analyze($statements_analyzer, $stmt->expr, $context);
+            // a nested @ must not end the suppression of an enclosing one
+            $context->error_suppressing = $was_error_suppressing;
+            if ($analyzed === false) {
                 return false;
             }
-            $context->error_suppressing = false;
 
             $expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
@@ -835,9 +856,8 @@ final class ExpressionAnalyzer
         PhpParser\Node\Expr $expr,
         Context $context,
         StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
-
         $event = new BeforeExpressionAnalysisEvent(
             $expr,
             $context,
@@ -863,9 +883,8 @@ final class ExpressionAnalyzer
         PhpParser\Node\Expr $expr,
         Context $context,
         StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
-
         $event = new AfterExpressionAnalysisEvent(
             $expr,
             $context,

@@ -47,6 +47,19 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
+     * Whether the storage was built from this declaration. The scanner skips a declaration under a guard it knows
+     * to be false (`if (\PHP_VERSION_ID >= 80000)` at PHP 7.4) and takes the function from another one, e.g. in
+     * the `else`.
+     */
+    public function isStorageDeclaration(): bool
+    {
+        $stmt_location = $this->storage->stmt_location;
+
+        return $stmt_location === null
+            || $stmt_location->raw_file_start === (int) $this->function->getAttribute('startFilePos');
+    }
+
+    /**
      * @return non-empty-lowercase-string
      * @throws UnexpectedValueException if function is closure or arrow function.
      * @psalm-mutation-free
@@ -99,7 +112,9 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
             $config = Config::getInstance();
             $function_context->collect_exceptions = $config->check_for_throws_docblock;
 
-            if ($function_analyzer = $statements_analyzer->getFunctionAnalyzer($fq_function_name)) {
+            $function_analyzer = $statements_analyzer->getFunctionAnalyzer($fq_function_name);
+
+            if ($function_analyzer && $function_analyzer->getFunctionNode() === $stmt) {
                 $function_analyzer->analyze(
                     $function_context,
                     $statements_analyzer->node_data,

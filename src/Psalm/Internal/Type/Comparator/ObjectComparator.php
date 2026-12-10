@@ -113,12 +113,12 @@ final class ObjectComparator
 
             $any_inputs_contained = false;
 
-            $container_type_is_interface = $intersection_container_type_lower
+            $container_type_is_interface = $allow_interface_equality
+                && $intersection_container_type_lower
                 && $codebase->interfaceExists($intersection_container_type_lower);
 
             foreach ($intersection_input_types as $input_type_key => $intersection_input_type) {
-                if ($allow_interface_equality
-                    && $container_type_is_interface
+                if ($container_type_is_interface
                     && !isset($intersection_container_types[$input_type_key])
                 ) {
                     $any_inputs_contained = true;
@@ -300,6 +300,20 @@ final class ObjectComparator
             );
         }
 
+        // an object with __invoke() is a callable-object, of the signature of its __invoke()
+        if ($intersection_container_type instanceof TCallableObject
+            && $intersection_input_type instanceof TNamedObject
+            && CallableTypeComparator::getInvokeMember($codebase, $intersection_input_type) !== null
+        ) {
+            return $intersection_container_type->callable === null
+                || CallableTypeComparator::isNotExplicitlyCallableTypeCallable(
+                    $codebase,
+                    $intersection_input_type,
+                    $intersection_container_type->callable,
+                    $atomic_comparison_result,
+                );
+        }
+
         if ($intersection_container_type_lower === $intersection_input_type_lower) {
             if ($container_was_static && !$input_was_static) {
                 if ($atomic_comparison_result) {
@@ -341,12 +355,9 @@ final class ObjectComparator
             return true;
         }
 
-        $input_type_is_interface = $codebase->interfaceExists($intersection_input_type_lower);
-        $container_type_is_interface = $codebase->interfaceExists($intersection_container_type_lower);
-
         if ($allow_interface_equality
-            && $container_type_is_interface
-            && $input_type_is_interface
+            && $codebase->interfaceExists($intersection_container_type_lower)
+            && $codebase->interfaceExists($intersection_input_type_lower)
         ) {
             return true;
         }
@@ -370,7 +381,7 @@ final class ObjectComparator
             return true;
         }
 
-        if ($input_type_is_interface
+        if ($codebase->interfaceExists($intersection_input_type_lower)
             && $codebase->interfaceExtends(
                 $intersection_input_type_lower,
                 $intersection_container_type_lower,

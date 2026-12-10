@@ -408,6 +408,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $template_result->template_types += $function_call_info->function_storage->template_types ?: [];
             }
 
+            // the `__invoke()` call of an invoked object counted the arguments already
+            $analyzer = $codebase->analyzer;
+            $file_path = $statements_analyzer->getFilePath();
+            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
             ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->getArgs(),
@@ -416,6 +421,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
                 $template_result,
             );
+
+            if ($function_call_info->arguments_counted) {
+                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+            }
         }
 
         $context->inside_assert = $was_inside_assert;
@@ -576,6 +585,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $context->vars_in_scope[$call_var_id] = $stmt_type;
                 }
 
+                // read as a variable is: a condition reports a check of it that always or never holds
+                $context->cond_referenced_var_ids[$call_var_id] = true;
+
                 $stmt->setAttribute('memoizable', true);
             }
 
@@ -585,15 +597,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context->has_returned = true;
             }
 
-            $event = new AfterEveryFunctionCallAnalysisEvent(
-                $stmt,
-                $function_call_info->function_id,
-                $context,
-                $statements_analyzer->getSource(),
-                $codebase,
-            );
-
-            $config->eventDispatcher->dispatchAfterEveryFunctionCallAnalysis($event);
+            if ($config->eventDispatcher->after_every_function_checks !== []) {
+                $config->eventDispatcher->dispatchAfterEveryFunctionCallAnalysis(
+                    new AfterEveryFunctionCallAnalysisEvent(
+                        $stmt,
+                        $function_call_info->function_id,
+                        $context,
+                        $statements_analyzer->getSource(),
+                        $codebase,
+                    ),
+                );
+            }
 
             if ($is_first_class_callable) {
                 self::checkDeprecatedOrInternalFunction(
@@ -876,7 +890,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * @param CapabilitySet $capabilities
      * @param array<string, true> $kept_memoized_results memoized results the callables cannot change
      */
-    private static function forgetWhatCallablesMayWrite(
+    public static function forgetWhatCallablesMayWrite(
         Context $context,
         Config $config,
         int $capabilities,
@@ -1024,10 +1038,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $statements_analyzer->node_data->startTrial();
             IssueBuffer::startRecording();
 
+            // the call's arguments were counted already
+            $analyzer = $statements_analyzer->getCodebase()->analyzer;
+            $file_path = $statements_analyzer->getFilePath();
+            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
             try {
                 ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
                 $parent_nodes = $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
             } finally {
+                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
                 IssueBuffer::clearRecordingLevel();
                 IssueBuffer::stopRecording();
                 $statements_analyzer->node_data->rollbackTrial();
@@ -1276,6 +1296,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         return $method_storages;
     }
 
+    /**
+     * PHP falls back to the global function only for an unqualified name that `use function` doesn't import
+     */
+    private static function canBeGlobalFunction(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $function_name,
+    ): bool {
+        return $function_name->isUnqualified()
+            && !isset($statements_analyzer->getAliases()->functions[strtolower($function_name->getFirst())]);
+    }
+
     private static function handleNamedFunction(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
@@ -1305,9 +1336,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             strtolower($function_call_info->function_id),
         );
 
-        if (!$namespaced_function_exists
-            && !$function_name instanceof PhpParser\Node\Name\FullyQualified
-        ) {
+        if (!$namespaced_function_exists && self::canBeGlobalFunction($statements_analyzer, $function_name)) {
             $function_call_info->in_call_map = InternalCallMapHandler::inCallMap($original_function_id);
             $function_call_info->is_stubbed = $codebase_functions->hasStubbedFunction($original_function_id);
 
@@ -1349,15 +1378,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $is_predefined = true;
 
-        $is_maybe_root_function = !$function_name instanceof PhpParser\Node\Name\FullyQualified
-            && count($function_name->getParts()) === 1;
-
         $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
 
         if (!$function_call_info->in_call_map) {
             $predefined_functions = $codebase->config->getPredefinedFunctions();
             $is_predefined = isset($predefined_functions[strtolower($original_function_id)])
                 || isset($predefined_functions[strtolower($function_call_info->function_id)]);
+
+            $is_maybe_root_function = self::canBeGlobalFunction($statements_analyzer, $function_name);
 
             $function_is_missing = $context->check_functions
                 ? self::checkFunctionExists(
@@ -2239,7 +2267,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && isset($context->vars_in_scope['$this'])
                 && !self::isStaticClosure($statements_analyzer, $closure)
             ) {
-                $context->removeMutableObjectVars(false, Capabilities::WRITE_THIS_PROPS, object_var_id: '$this');
+                // a property the constructor initialised stays initialised: the initialisation pass only forgets
+                // the memoized results of the methods, as after a callable that may write `$this`
+                $context->removeMutableObjectVars(
+                    $context->collect_initializations,
+                    Capabilities::WRITE_THIS_PROPS,
+                    object_var_id: '$this',
+                );
             }
 
             $closure_capabilities &= ~Capabilities::RECEIVER_LOCAL;
@@ -2535,6 +2569,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ))
                 ) {
                     $has_valid_function_call_type = true;
+                    // the `__invoke()` call of a callable-object without a signature doesn't analyse the arguments
+                    $function_call_info->arguments_counted = !$var_type_part instanceof TCallableObject
+                        || $var_type_part->callable !== null;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
                         $stmt,
@@ -2641,6 +2678,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 ) {
                     $invalid_function_call_types[] = (string)$var_type_part;
                 } else {
+                    $function_call_info->arguments_counted = true;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
                         $stmt,
@@ -2774,6 +2812,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if (!isset($suppressed_issues['InternalMethod'])) {
             $statements_analyzer->removeSuppressedIssues(['InternalMethod']);
+        }
+
+        // what `__invoke` returns from global state, the call returns
+        if ($fake_method_call->getAttribute(GlobalStateAnalyzer::ATTRIBUTE) === true) {
+            $real_stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
         }
 
         $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call);

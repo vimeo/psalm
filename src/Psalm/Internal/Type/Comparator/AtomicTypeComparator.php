@@ -86,6 +86,21 @@ final class AtomicTypeComparator
         bool $allow_float_int_equality = true,
         ?TypeComparisonResult $atomic_comparison_result = null,
     ): bool {
+        // an object of the same class without intersections is contained, unless only the container is static
+        if ($input_type_part::class === TNamedObject::class
+            && $container_type_part::class === TNamedObject::class
+            && $input_type_part->value === $container_type_part->value
+            && !$input_type_part->extra_types
+            && !$container_type_part->extra_types
+            && ($input_type_part->is_static || !$container_type_part->is_static)
+        ) {
+            if ($atomic_comparison_result) {
+                $atomic_comparison_result->to_string_cast = false;
+            }
+
+            return true;
+        }
+
         // a rigid template of a callable type stands for any type its bound allows: it is contained by what contains
         // its whole bound or a type it is intersected with, and contains only itself (see ObjectComparator) and what
         // any type contains
@@ -890,9 +905,9 @@ final class AtomicTypeComparator
                         continue;
                     }
 
-                    $array_comparison_result = new TypeComparisonResult();
-
                     if (!$input_param->isNever()) {
+                        $array_comparison_result = new TypeComparisonResult();
+
                         if (!UnionTypeComparator::isContainedBy(
                             $codebase,
                             $input_param,
@@ -1035,16 +1050,19 @@ final class AtomicTypeComparator
         // an object `is_callable()` found callable, of a class or interface not declaring __invoke() itself
         if ($container_type_part instanceof TCallable
             && $input_type_part instanceof TNamedObject
-            && isset($input_type_part->extra_types['callable-object'])
+            && $input_type_part->extra_types
+            && CallableTypeComparator::getInvokeMember($codebase, $input_type_part) === null
         ) {
-            return self::isContainedBy(
-                $codebase,
-                $input_type_part->extra_types['callable-object'],
-                $container_type_part,
-                $allow_interface_equality,
-                $allow_float_int_equality,
-                $atomic_comparison_result,
-            );
+            foreach ($input_type_part->extra_types as $extra_type) {
+                if ($extra_type instanceof TCallableObject) {
+                    return CallableTypeComparator::isContainedBy(
+                        $codebase,
+                        $extra_type,
+                        $container_type_part,
+                        $atomic_comparison_result,
+                    );
+                }
+            }
         }
 
         if ($container_type_part instanceof TCallable &&
@@ -1551,7 +1569,7 @@ final class AtomicTypeComparator
     /**
      * @psalm-mutation-free
      */
-    private static function canBeTheEmptyArray(Atomic $type): bool
+    public static function canBeTheEmptyArray(Atomic $type): bool
     {
         return $type::class === TArray::class
             || ($type instanceof TKeyedArray && !$type->isNonEmpty());
@@ -1749,10 +1767,10 @@ final class AtomicTypeComparator
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
-        $container_is_generic = $container_type_part instanceof TGenericObject
-            || $container_type_part instanceof TIterable;
-
         if (!$container_type_part->extra_types) {
+            $container_is_generic = $container_type_part instanceof TGenericObject
+                || $container_type_part instanceof TIterable;
+
             if (!$container_is_generic) {
                 return true;
             }

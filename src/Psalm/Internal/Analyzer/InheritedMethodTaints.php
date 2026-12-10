@@ -50,6 +50,8 @@ final class InheritedMethodTaints
         $codebase = $statements_analyzer->getCodebase();
 
         if ($codebase->taint_flow_graph === null
+            // a call in a file the taint analysis ignores adds nothing to its graph (see StatementsAnalyzer)
+            || !$codebase->config->trackTaintsInPath($statements_analyzer->getFilePath())
             || strtolower($class) === $declaring_method_id->fq_class_name
             || !$codebase->classlike_storage_provider->has($class)
             || !$codebase->classlike_storage_provider->has($declaring_method_id->fq_class_name)

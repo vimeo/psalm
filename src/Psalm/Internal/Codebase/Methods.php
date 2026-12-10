@@ -174,22 +174,45 @@ final class Methods
                 );
             }
 
+            $referenced_method_ids = [];
+
             if ((string) $method_id !== (string) $declaring_method_id
                 && $class_storage->user_defined
-                && isset($class_storage->potential_declaring_method_ids[$method_name])
+                && isset($class_storage->inherited_method_sources[$method_name])
             ) {
-                foreach ($class_storage->potential_declaring_method_ids[$method_name] as $potential_id => $_) {
-                    $codebase->addReferenceToFunctionLike(
-                        strtolower($potential_id),
-                        $code_location,
-                        $calling_context,
-                        $is_used,
-                        $source_file_path,
-                    );
+                $inheriting_storage = $class_storage;
+                $visited_classes = [];
+
+                // Every level looks up the called name: a trait alias renames the method only for the class using it.
+                while (isset($inheriting_storage->inherited_method_sources[$method_name])) {
+                    [$source_fq_class_name, $source_method_name]
+                        = explode('::', $inheriting_storage->inherited_method_sources[$method_name])
+                        + [1 => $method_name];
+                    $inheriting_fq_class_name = strtolower($inheriting_storage->name);
+                    $visited_classes[$inheriting_fq_class_name] = true;
+
+                    $referenced_method_ids[$inheriting_fq_class_name . '::' . $source_method_name] = true;
+                    $referenced_method_ids[$source_fq_class_name . '::' . $source_method_name] = true;
+
+                    if (isset($visited_classes[$source_fq_class_name])) {
+                        break;
+                    }
+
+                    try {
+                        $inheriting_storage = $this->classlike_storage_provider->get($source_fq_class_name);
+                    } catch (InvalidArgumentException) {
+                        // a deleted file broke the chain: the called method is still the declaring one
+                        $referenced_method_ids[strtolower((string) $declaring_method_id)] = true;
+                        break;
+                    }
                 }
             } else {
+                $referenced_method_ids[strtolower((string) $declaring_method_id)] = true;
+            }
+
+            foreach ($referenced_method_ids as $referenced_method_id => $_) {
                 $codebase->addReferenceToFunctionLike(
-                    strtolower((string) $declaring_method_id),
+                    $referenced_method_id,
                     $code_location,
                     $calling_context,
                     $is_used,
@@ -527,10 +550,10 @@ final class Methods
         $appearing_method_id = $this->getAppearingMethodId($method_id);
 
         if (!$appearing_method_id) {
-            $class_storage = $this->classlike_storage_provider->get($original_fq_class_name);
-
-            if ($class_storage->abstract && isset($class_storage->overridden_method_ids[$original_method_name])) {
-                $appearing_method_id = reset($class_storage->overridden_method_ids[$original_method_name]);
+            if ($original_class_storage->abstract
+                && isset($original_class_storage->overridden_method_ids[$original_method_name])
+            ) {
+                $appearing_method_id = reset($original_class_storage->overridden_method_ids[$original_method_name]);
                 assert($appearing_method_id !== false);
             } else {
                 return null;
@@ -666,7 +689,7 @@ final class Methods
             return $return_type_candidate;
         }
 
-        $class_storage = $this->classlike_storage_provider->get($appearing_fq_class_name);
+        $class_storage = $appearing_fq_class_storage;
 
         $storage = $this->getStorage($declaring_method_id);
 
