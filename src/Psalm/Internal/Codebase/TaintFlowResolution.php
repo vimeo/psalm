@@ -1031,12 +1031,26 @@ final class TaintFlowResolution
     private array $reported_flows = [];
 
     /**
-     * Node => node an edge of it leads to instead of a chain of pass-through nodes (see contractPassThroughNodes()) =>
-     * [the nodes of the chain, the path type ids of the edges from each of them to the next]
+     * Node => node an edge of it leads to past a chain of pass-through nodes (see contractPassThroughNodes()) => the
+     * first node of the chain
      *
-     * @var array<string, array<string, array{list<string>, list<int>}>>
+     * @var array<string, array<string, string>>
      */
     private array $skipped_chains = [];
+
+    /**
+     * Pass-through node (see isPassThroughNode()) => the node its edge leads to
+     *
+     * @var array<string, string>
+     */
+    private array $pass_through_next = [];
+
+    /**
+     * Pass-through node => the path type id of its edge
+     *
+     * @var array<string, int>
+     */
+    private array $pass_through_path_types = [];
 
     /**
      * @param array<string, array<string, Path>> $forward_edges
@@ -1109,6 +1123,8 @@ final class TaintFlowResolution
         }
 
         unset($sink_reachable);
+
+        $this->contractPassThroughNodes();
 
         // Each round walks the states reached, or given more taints, in the previous one. The states are
         // finitely many: there is an entry per unspecialized node entered and per convergence, a filter per
@@ -1260,7 +1276,6 @@ final class TaintFlowResolution
 
         $this->computeObservableDepths($reverse);
         $this->computeTaintAddingReachable($reverse);
-        $this->contractPassThroughNodes();
 
         return $sink_reachable;
     }
@@ -1306,43 +1321,50 @@ final class TaintFlowResolution
     }
 
     /**
-     * A flow goes through a pass-through node (see getPassThroughStep()) as if the edges to it led to where its single
+     * A flow goes through a pass-through node (see isPassThroughNode()) as if the edges to it led to where its single
      * edge leads. The edges to such a node are made edges to the end of the chain of pass-through nodes they start (see
      * $skipped_chains) and remove the taints the chain removes, so that no state is made for the nodes of the chain:
      * where many flows meet, each node of the chain would hold a state for each of them, and a convergence (see
-     * enterConvergence()) of each key. The node keeps its edge, for the entries walked from it.
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * enterConvergence()) of each key. A pass-through node keeps its edge, for the entries walked from it.
      */
     private function contractPassThroughNodes(): void
     {
-        $edges = $this->forward_edges;
+        /** @var array<string, true> $checked the nodes found not to be pass-through nodes */
+        $checked = [];
 
-        /** @var array<string, array{string, int, int}|false> $steps */
-        $steps = [];
+        // pass-through node => the end of its chain (null in a cycle), and the taints the chain removes
+        /** @var array<string, ?string> $chain_ends */
+        $chain_ends = [];
 
-        /** @var array<string, array{string, list<string>, list<int>, int}|false> $chains */
-        $chains = [];
+        /** @var array<string, int> $chain_removed */
+        $chain_removed = [];
 
-        foreach ($edges as $from_id => $destinations) {
+        $rewritten = [];
+
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            if (count($destinations) === 1 && $this->isPassThroughNode($from_id, $checked)) {
+                continue;
+            }
+
             $changed = false;
 
             foreach ($destinations as $to_id => $path) {
-                $chain = $chains[$to_id] ??= $this->getSkippedChain($to_id, $edges, $steps);
+                $end_id = $this->getChainEnd($to_id, $checked, $chain_ends, $chain_removed);
 
-                if ($chain === false) {
+                if ($end_id === null || $end_id === $from_id || isset($destinations[$end_id])) {
                     continue;
                 }
 
-                [$end_id, $nodes, $path_types, $removed_taints] = $chain;
+                $removed_taints = $chain_removed[$to_id];
 
-                if ($end_id === $from_id || isset($destinations[$end_id])) {
-                    continue;
-                }
-
-                // What a decoder gives back depends on the taints its edge removes (see walkEdges()), but the edge of a
-                // decoder leads to the return of a function-like, which is no pass-through node.
                 if ($removed_taints !== 0) {
+                    // what a decoder gives back depends on the taints its edge removes (see walkEdges())
+                    if (isset($this->decoded_taints[$this->path_type_ids[$path->type]
+                        ?? $this->getPathTypeId($path->type)])
+                    ) {
+                        continue;
+                    }
+
                     $path = new Path(
                         $path->type,
                         $path->length,
@@ -1354,7 +1376,7 @@ final class TaintFlowResolution
 
                 unset($destinations[$to_id]);
                 $destinations[$end_id] = $path;
-                $this->skipped_chains[$from_id][$end_id] = [$nodes, $path_types];
+                $this->skipped_chains[$from_id][$end_id] = $to_id;
                 $changed = true;
             }
 
@@ -1363,61 +1385,92 @@ final class TaintFlowResolution
                     ksort($destinations, SORT_STRING);
                 }
 
-                $this->forward_edges[$from_id] = $destinations;
+                $rewritten[$from_id] = $destinations;
             }
+        }
+
+        foreach ($rewritten as $from_id => $destinations) {
+            $this->forward_edges[$from_id] = $destinations;
         }
     }
 
     /**
-     * The chain of pass-through nodes starting at $id: the node it ends at, its nodes, the path types of their edges
-     * and the taints these remove; false if $id is no pass-through node, or for a cycle
+     * The end of the chain of pass-through nodes starting at node $id, if it is one, and not in a cycle: records it,
+     * and the taints the chain removes, for each node of the chain
      *
-     * @param array<string, array<string, Path>> $edges
-     * @param array<string, array{string, int, int}|false> $steps
-     * @param-out array<string, array{string, int, int}|false> $steps
-     * @return array{string, list<string>, list<int>, int}|false
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @param array<string, true> $checked
+     * @param array<string, ?string> $chain_ends
+     * @param array<string, int> $chain_removed
      */
-    private function getSkippedChain(string $id, array $edges, array &$steps): array|false
+    private function getChainEnd(string $id, array &$checked, array &$chain_ends, array &$chain_removed): ?string
     {
+        if (array_key_exists($id, $chain_ends)) {
+            return $chain_ends[$id];
+        }
+
         $nodes = [];
-        $path_types = [];
-        $removed_taints = 0;
         $seen = [];
+        $end_id = $id;
 
-        while (($step = $steps[$id] ??= $this->getPassThroughStep($id, $edges[$id] ?? [])) !== false) {
-            if (isset($seen[$id])) {
-                return false;
+        while (!array_key_exists($end_id, $chain_ends) && $this->isPassThroughNode($end_id, $checked)) {
+            if (isset($seen[$end_id])) {
+                foreach ($nodes as $node_id) {
+                    $chain_ends[$node_id] = null;
+                }
+
+                return null;
             }
 
-            $seen[$id] = true;
-            $nodes[] = $id;
-            [$id, $path_types[], $removed] = $step;
-            $removed_taints |= $removed;
+            $seen[$end_id] = true;
+            $nodes[] = $end_id;
+            $end_id = $this->pass_through_next[$end_id];
         }
 
-        return $nodes === [] ? false : [$id, $nodes, $path_types, $removed_taints];
+        if ($nodes === []) {
+            return null;
+        }
+
+        $removed_taints = 0;
+
+        if (array_key_exists($end_id, $chain_ends)) {
+            $removed_taints = $chain_removed[$end_id] ?? 0;
+            $end_id = $chain_ends[$end_id];
+        }
+
+        for ($i = count($nodes) - 1; $i >= 0; $i--) {
+            $node_id = $nodes[$i];
+            $removed_taints |= $this->forward_edges[$node_id][$this->pass_through_next[$node_id]]->removed_taints;
+            $chain_ends[$node_id] = $end_id;
+            $chain_removed[$node_id] = $removed_taints;
+        }
+
+        return $end_id;
     }
 
     /**
-     * The node the single edge of node $id leads to, the path type of that edge and the taints it removes, if $id is
-     * a pass-through node: that edge is plain (it observes, opens and closes no assignment, and adds, decodes and
-     * restores no taint) and leads to no sink, the node is no sink, source, property, global, shared state,
-     * specialized node or exit, and has a location. The fetches past it observe what they observe past the node it
-     * leads to (see computeObservableDepths()).
+     * Whether node $id is a pass-through node, recording where its edge leads if so: that edge is single and plain (it
+     * observes, opens and closes no assignment, and adds, decodes and restores no taint) and leads to no sink, the node
+     * is no sink, source, property, global, shared state, specialized node or exit, and has a location. The fetches
+     * past it observe what they observe past the node it leads to (see computeObservableDepths()).
      *
-     * @param array<string, Path> $destinations the edges of $id
-     * @return array{string, int, int}|false
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @param array<string, true> $checked
      */
-    private function getPassThroughStep(string $id, array $destinations): array|false
+    private function isPassThroughNode(string $id, array &$checked): bool
     {
-        if (count($destinations) !== 1) {
+        if (isset($this->pass_through_next[$id])) {
+            return true;
+        }
+
+        if (isset($checked[$id]) || !isset($this->forward_edges[$id]) || count($this->forward_edges[$id]) !== 1) {
             return false;
         }
 
-        $to_id = (string) array_key_first($destinations);
-        $path = $destinations[$to_id];
+        $to_id = array_key_first($this->forward_edges[$id]);
+        $path = $this->forward_edges[$id][$to_id];
+        $path_type = $this->path_type_ids[$path->type] ?? $this->getPathTypeId($path->type);
+
+        // the edges to a node no row registers are dropped (see prepareGraph())
+        $row = $this->nodes[$id] ?? null;
 
         if ($path->added_taints !== 0
             || $path->restored_taints !== 0
@@ -1426,33 +1479,25 @@ final class TaintFlowResolution
             || isset($this->sources[$id])
             || isset($this->shared_state[$id])
             || isset($this->specializations[$id])
-        ) {
-            return false;
-        }
-
-        $path_type = $this->path_type_ids[$path->type] ?? $this->getPathTypeId($path->type);
-
-        if ($this->path_type_effects[$path_type] !== [-1, null, -1, -1, null, false]
+            || $this->path_type_effects[$path_type] !== [-1, null, -1, -1, null, false]
             || isset($this->decoded_taints[$path_type])
             || isset($this->array_conversion_path_types[$path_type])
             || isset($this->overwrite_path_types[$path_type])
-        ) {
-            return false;
-        }
-
-        // the edges to a node no row registers are dropped (see prepareGraph())
-        $row = $this->nodes[$id] ?? null;
-
-        if ($row === null
+            || $row === null
             || !$this->table->hasLocation($row)
             || $this->table->getSpecializationKey($id, $row) !== null
             || !$this->isWalkedFrom($row)
             || DataFlowNode::isPropertyOrGlobal($id)
         ) {
+            $checked[$id] = true;
+
             return false;
         }
 
-        return [$to_id, $path_type, $path->removed_taints];
+        $this->pass_through_next[$id] = $to_id;
+        $this->pass_through_path_types[$id] = $path_type;
+
+        return true;
     }
 
     /**
@@ -1463,7 +1508,7 @@ final class TaintFlowResolution
      */
     private function scopeSlotThroughChain(int $open_assignments, string $from_id, string $to_id): int
     {
-        foreach ($this->skipped_chains[$from_id][$to_id][0] as $node_id) {
+        for ($id = $this->skipped_chains[$from_id][$to_id]; $id !== $to_id; $id = $this->pass_through_next[$id]) {
             $slot = $this->open_assignment_slots[$open_assignments];
 
             // the nodes of the chain have a location: only an element slot can change there
@@ -1471,7 +1516,7 @@ final class TaintFlowResolution
                 break;
             }
 
-            $open_assignments = $this->scopeSlot($open_assignments, $slot, $node_id);
+            $open_assignments = $this->scopeSlot($open_assignments, $slot, $id);
         }
 
         return $open_assignments;
@@ -2443,6 +2488,15 @@ final class TaintFlowResolution
         $open_assignments = $this->truncateOpenAssignments($open_assignments, $node_id);
         $slot = $this->open_assignment_slots[$open_assignments];
 
+        // the edge taken may skip a chain of pass-through nodes (see contractPassThroughNodes())
+        if ($slot >= 0
+            && $path_type !== -1
+            && isset($this->skipped_chains[$from_id = $this->state_nodes[$predecessor]][$node_id])
+        ) {
+            $open_assignments = $this->scopeSlotThroughChain($open_assignments, $from_id, $node_id);
+            $slot = $this->open_assignment_slots[$open_assignments];
+        }
+
         if ($slot >= 0 || $slot === self::INHERITED_SLOT) {
             $open_assignments = $this->scopeSlot($open_assignments, $slot, $node_id);
         }
@@ -2816,9 +2870,7 @@ final class TaintFlowResolution
             $this->reach(
                 $to_id,
                 $this->getAnywhereFilter($context, $closed, true),
-                isset($this->skipped_chains[$from_id][$to_id])
-                    ? $this->scopeSlotThroughChain($this->addOverwrite($open_assignments, $path_type), $from_id, $to_id)
-                    : $this->addOverwrite($open_assignments, $path_type),
+                $this->addOverwrite($open_assignments, $path_type),
                 $kept,
                 $added,
                 $predecessor,
@@ -2877,10 +2929,6 @@ final class TaintFlowResolution
                     $this->addEntrySink($context, $to_id, $from_id, $predecessor, $link, $kept, $added);
                 }
             }
-        }
-
-        if (isset($this->skipped_chains[$from_id][$to_id])) {
-            $next_open_assignments = $this->scopeSlotThroughChain($next_open_assignments, $from_id, $to_id);
         }
 
         $this->reach($to_id, $context, $next_open_assignments, $kept, $added, $predecessor, $link, $path_type);
@@ -5301,20 +5349,24 @@ final class TaintFlowResolution
 
             if ($path_type !== -1 && !$stable_origin) {
                 $to_id = $this->state_nodes[$state];
-                $skipped_chain = $this->skipped_chains[$this->state_nodes[$predecessor]][$to_id] ?? null;
+                $skipped_id = $this->skipped_chains[$this->state_nodes[$predecessor]][$to_id] ?? null;
 
-                if ($skipped_chain === null) {
+                if ($skipped_id === null) {
                     $steps[] = [$to_id, $path_type];
                 } else {
                     // the edge skips a chain of pass-through nodes (see contractPassThroughNodes())
-                    [$skipped_nodes, $skipped_path_types] = $skipped_chain;
-                    $steps[] = [$to_id, $skipped_path_types[count($skipped_path_types) - 1]];
+                    $skipped_steps = [[$skipped_id, $path_type]];
 
-                    for ($i = count($skipped_nodes) - 1; $i > 0; $i--) {
-                        $steps[] = [$skipped_nodes[$i], $skipped_path_types[$i - 1]];
+                    for (; $skipped_id !== $to_id; $skipped_id = $this->pass_through_next[$skipped_id]) {
+                        $skipped_steps[] = [
+                            $this->pass_through_next[$skipped_id],
+                            $this->pass_through_path_types[$skipped_id],
+                        ];
                     }
 
-                    $steps[] = [$skipped_nodes[0], $path_type];
+                    for ($i = count($skipped_steps) - 1; $i >= 0; $i--) {
+                        $steps[] = $skipped_steps[$i];
+                    }
                 }
             }
 

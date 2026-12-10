@@ -472,7 +472,7 @@ final class TaintTest extends TestCase
             foreach ($issue->taint_trace ?? [] as $node) {
                 $nodes[] = $node instanceof DataFlowNodeData
                     ? $node->label . ' (' . $node->line_from . ')'
-                    : (string) $node['label'];
+                    : $node['label'];
             }
 
             $traces[] = $issue->type . ': ' . implode(' -> ', $nodes);
@@ -483,6 +483,7 @@ final class TaintTest extends TestCase
 
     /**
      * @return iterable<string, array{string, list<string>, bool}>
+     * @psalm-pure
      */
     public static function providerPassThroughNodes(): iterable
     {
@@ -27379,6 +27380,26 @@ final class TaintTest extends TestCase
                     parse_str((string) $_GET["value"], $result);
                     echo (string) $result["key"];',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintParseStrResultOfAValueKeepingOnlyTaintsTheNextAssignmentRemoves' => [
+                // parse_str() decodes what the escapes removed, whatever the assignments of its result remove after it
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @psalm-taint-escape shell
+                     * @psalm-taint-escape header
+                     * @psalm-impure
+                     */
+                    function clean(string $s): string {
+                        return $s;
+                    }
+
+                    function run(): void {
+                        parse_str(clean((string) $_GET["value"]), $result);
+                        /** @var numeric-string $command */
+                        $command = $result;
+                        shell_exec($command);
+                    }',
+                'error_message' => 'TaintedShell',
             ],
             'taintArrayUnshiftedValue' => [
                 'code' => '<?php // --taint-analysis
