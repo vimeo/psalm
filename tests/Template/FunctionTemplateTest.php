@@ -6241,6 +6241,19 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'anonymousClassInFunctionStillSeesFunctionTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TF
+                     * @param TF $x
+                     */
+                    function outer($x): object {
+                        return new class {
+                            /** @param TF $v */
+                            public function n($v): void {}
+                        };
+                    }',
+            ],
         ];
     }
 
@@ -8242,6 +8255,20 @@ final class FunctionTemplateTest extends TestCase
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'namedClassInFunctionCannotUseFunctionTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TF
+                     * @param TF $x
+                     */
+                    function outer($x): void {
+                        final class Nested {
+                            /** @param TF $v */
+                            public function n($v): void {}
+                        }
+                    }',
+                'error_message' => 'UndefinedDocblockClass',
             ],
         ];
     }
