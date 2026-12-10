@@ -2796,6 +2796,19 @@ final class MethodSignatureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'coercibleIterablePartOfAParamDoesNotHideAPartTheImplementerLacks' => [
+                'code' => '<?php
+                    interface I {
+                        /** @param string|iterable<int> $values */
+                        public function combine($values): void;
+                    }
+
+                    final class C implements I {
+                        /** @param list<int>|Traversable<int>|bool $values */
+                        public function combine($values): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch',
+            ],
             'mismatchOfNativeParamTypesIsReportedWithTheTypesAsDeclared' => [
                 'code' => '<?php
                     abstract class X {

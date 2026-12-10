@@ -162,6 +162,7 @@ final class UnionTypeComparator
 
 
             if ($input_type_part instanceof TIterable) {
+                $iterable_comparison_result = $union_comparison_result ? new TypeComparisonResult() : null;
                 $iterable_contained = self::isIterablePartContainedBy(
                     $codebase,
                     $input_type_part,
@@ -169,16 +170,38 @@ final class UnionTypeComparator
                     $compare_iterable_directly,
                     $ignore_null,
                     $ignore_false,
-                    $union_comparison_result,
+                    $iterable_comparison_result,
                     $allow_interface_equality,
                     $allow_float_int_equality,
                 );
 
+                if ($union_comparison_result && $iterable_comparison_result) {
+                    $union_comparison_result->addTypeVariableBounds($iterable_comparison_result);
+                }
+
                 if ($iterable_contained === false) {
-                    return false;
+                    if (!$iterable_comparison_result) {
+                        return false;
+                    }
+
+                    $failed_parts[] = [
+                        'coerced' => $iterable_comparison_result->type_coerced === true,
+                        'to_string_cast' => false,
+                        'coerced_from_mixed' => $iterable_comparison_result->type_coerced_from_mixed === true,
+                        'coerced_from_scalar' => false,
+                        'coerced_from_as_mixed' => $iterable_comparison_result->type_coerced_from_as_mixed === true,
+                        'scalar_match' => false,
+                        'missing_shape_fields' => null,
+                    ];
+
+                    continue;
                 }
 
                 if ($iterable_contained) {
+                    if ($union_comparison_result && $iterable_comparison_result?->to_string_cast) {
+                        $union_comparison_result->to_string_cast = true;
+                    }
+
                     continue;
                 }
             }
@@ -978,6 +1001,26 @@ final class UnionTypeComparator
                         && AtomicTypeComparator::isContainedBy($codebase, $input_type_part, new TFalse())))
             ) {
                 continue;
+            }
+
+            // an iterable fits a container as its array and Traversable forms do, each maybe in another part
+            if ($coerced_parts_match && $input_type_part instanceof TIterable) {
+                $iterable_comparison_result = new TypeComparisonResult();
+
+                self::isIterableContainedBy(
+                    $codebase,
+                    $input_type_part,
+                    $container_type,
+                    $ignore_null,
+                    $ignore_false,
+                    $iterable_comparison_result,
+                    false,
+                    true,
+                );
+
+                if ($iterable_comparison_result->type_coerced) {
+                    $matching_input_keys[$input_type_part->getKey()] = true;
+                }
             }
 
             $input_type_parts[] = $input_type_part;
