@@ -102,7 +102,6 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_combine;
 use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
@@ -142,6 +141,8 @@ use const SORT_NUMERIC;
  */
 abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 {
+    use HasSuppressedIssues;
+
     private const MAGIC_METHODS_WITH_REQUIRED_PARAMS = [
         '__call',
         '__callstatic',
@@ -154,11 +155,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ];
 
     protected Codebase $codebase;
-
-    /**
-     * @var array<string>
-     */
-    protected array $suppressed_issues;
 
     protected bool $is_static = false;
 
@@ -3566,45 +3562,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     public function getCodebase(): Codebase
     {
         return $this->codebase;
-    }
-
-    /**
-     * Get a list of suppressed issues
-     *
-     * @return array<string>
-     */
-    #[Override]
-    public function getSuppressedIssues(): array
-    {
-        return $this->suppressed_issues;
-    }
-
-    /**
-     * @param array<array-key, string> $new_issues
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function addSuppressedIssues(array $new_issues): void
-    {
-        if (isset($new_issues[0])) {
-            $new_issues = array_combine($new_issues, $new_issues);
-        }
-
-        $this->suppressed_issues = $new_issues + $this->suppressed_issues;
-    }
-
-    /**
-     * @param array<array-key, string> $new_issues
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function removeSuppressedIssues(array $new_issues): void
-    {
-        if (isset($new_issues[0])) {
-            $new_issues = array_combine($new_issues, $new_issues);
-        }
-
-        $this->suppressed_issues = array_diff_key($this->suppressed_issues, $new_issues);
     }
 
     /**

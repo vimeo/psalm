@@ -130,7 +130,6 @@ final class CastAnalyzer
                     TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->getCodebase(), $maybe_type),
                     $stmt->expr,
                     'int',
-                    true,
                 );
             } else {
                 $type = Type::getInt();
@@ -158,7 +157,6 @@ final class CastAnalyzer
                     TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->getCodebase(), $maybe_type),
                     $stmt->expr,
                     'float',
-                    true,
                 );
             } else {
                 $type = Type::getFloat();
@@ -436,7 +434,6 @@ final class CastAnalyzer
         Union $stmt_type,
         PhpParser\Node\Expr $stmt,
         string $target,
-        bool $explicit_cast = false,
     ): Union {
         $codebase = $statements_analyzer->getCodebase();
 
@@ -523,7 +520,7 @@ final class CastAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
-        } elseif ($explicit_cast && !$castable_types) {
+        } elseif (!$castable_types) {
             // todo: emit error here
         }
 

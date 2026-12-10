@@ -87,28 +87,21 @@ final class FileManipulationBuffer
     }
 
     /**
+     * Removes the code at $code_location, and the blank line before it if there is one
+     *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public static function addForCodeLocation(
-        CodeLocation $code_location,
-        string $replacement_text,
-        bool $swallow_newlines = false,
-    ): void {
+    public static function removeCodeLocation(CodeLocation $code_location): void
+    {
         $bounds = $code_location->getSnippetBounds();
 
-        if ($swallow_newlines) {
-            $project_analyzer = ProjectAnalyzer::getInstance();
+        $file_contents = ProjectAnalyzer::getInstance()->getCodebase()->getFileContents($code_location->file_path);
 
-            $codebase = $project_analyzer->getCodebase();
-
-            $file_contents = $codebase->getFileContents($code_location->file_path);
-
-            if ($bounds[0] >= 2
-                && ($file_contents[$bounds[0] - 1] ?? null) === "\n"
-                && ($file_contents[$bounds[0] - 2] ?? null) === "\n"
-            ) {
-                $bounds[0] -= 2;
-            }
+        if ($bounds[0] >= 2
+            && ($file_contents[$bounds[0] - 1] ?? null) === "\n"
+            && ($file_contents[$bounds[0] - 2] ?? null) === "\n"
+        ) {
+            $bounds[0] -= 2;
         }
 
         self::add(
@@ -117,7 +110,7 @@ final class FileManipulationBuffer
                 new FileManipulation(
                     $bounds[0],
                     $bounds[1],
-                    $replacement_text,
+                    '',
                 ),
             ],
         );

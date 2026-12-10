@@ -1201,7 +1201,6 @@ final class NewAnalyzer extends CallAnalyzer
 
         if (!$method_storage) {
             $method_source = DataFlowNode::getForCallableReturn(
-                'builtin',
                 $fq_class_name . '::__construct',
                 $storage->isExternalMutationFree() ? $code_location : null,
             );
