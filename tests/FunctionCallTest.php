@@ -24,6 +24,22 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'filterInputDefaultIsNotUsedForAValueOfTheWrongShape' => [
+                'code' => '<?php
+                    $page = filter_input(INPUT_GET, "page", FILTER_VALIDATE_INT, ["options" => ["default" => 1]]);
+                    $both_shapes = filter_input(
+                        INPUT_GET,
+                        "page",
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY | FILTER_REQUIRE_SCALAR],
+                    );',
+                'assertions' => [
+                    '$page===' => 'false|int',
+                    '$both_shapes===' => '1|false',
+                ],
+                'ignored_issues' => ['RedundantFlag'],
+                'php_version' => '8.0',
+            ],
             'filterVarDefaultIsNotUsedForAValueOfTheWrongShape' => [
                 'code' => '<?php
                     /** @return array<string> */
@@ -54,6 +70,11 @@ final class FunctionCallTest extends TestCase
                         FILTER_VALIDATE_INT,
                         ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY],
                     );
+                    $required_array_from_either = filter_var(
+                        getEither(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
                     $required_scalar_from_array = filter_var(
                         getArray(),
                         FILTER_VALIDATE_INT,
@@ -73,6 +94,7 @@ final class FunctionCallTest extends TestCase
                     '$null_on_failure===' => 'null',
                     '$required_array_from_string===' => 'false',
                     '$required_array_from_nullable===' => 'false',
+                    '$required_array_from_either===' => '1|array<array-key, int>|false',
                     '$required_scalar_from_array===' => 'false',
                     '$forced_array===' => 'array<array-key, int>',
                 ],
