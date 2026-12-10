@@ -402,7 +402,6 @@ final class ReturnAnalyzer
                 if ($declared_return_type
                     && $declared_return_type->hasUnconstrainedMixed()
                     && $storage->signature_return_type
-                    && !$storage->has_yield
                 ) {
                     $declared_return_type = $storage->signature_return_type;
                 }
@@ -507,7 +506,6 @@ final class ReturnAnalyzer
                         // a conditional return type with a mixed branch
                         if (!$storage->signature_return_type
                             || $storage->signature_return_type->hasUnconstrainedMixed()
-                            || $storage->has_yield
                         ) {
                             return;
                         }

@@ -4079,6 +4079,22 @@ final class ConditionalReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'NullableReturnStatement',
             ],
+            'conditionalReturnTypeWithAMixedBranchOfATraitMethodDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    trait T {
+                        /**
+                         * @return ($k is null ? int : mixed)
+                         */
+                        public function get(?string $k): int {
+                            return $k === null ? 1 : null;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'error_message' => 'InvalidNullableReturnType',
+            ],
             'conditionalReturnTypeWithAMixedBranchDoesNotTakeAStringForANativeInt' => [
                 'code' => '<?php
                     declare(strict_types=1);

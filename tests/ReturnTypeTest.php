@@ -650,6 +650,16 @@ final class ReturnTypeTest extends TestCase
                         return "b";
                     }',
             ],
+            'mixedDocblockReturnTypeOfAGenerator' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function gen(): Generator {
+                        yield 1;
+                        return 1;
+                    }',
+            ],
             'generatorMethodThatThrowsInInfiniteLoop' => [
                 'code' => '<?php
                     class A {
@@ -3957,6 +3967,27 @@ final class ReturnTypeTest extends TestCase
                         return $a["x"];
                     }',
                 'error_message' => 'MixedReturnStatement',
+            ],
+            'mixedDocblockReturnTypeOfATraitMethodDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    trait T {
+                        /**
+                         * @return mixed
+                         */
+                        public function a(): int {
+                            return null;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'error_message' => 'InvalidNullableReturnType',
+            ],
+            'mixedDocblockReturnTypeOfAnArrowFunctionDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    $f = /** @return mixed */ fn(): int => null;',
+                'error_message' => 'NullableReturnStatement',
             ],
             'mixedUnionDocblockReturnTypeDoesNotTakeAStringForANativeInt' => [
                 'code' => '<?php
