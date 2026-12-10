@@ -61,7 +61,8 @@ final class TableReport extends Report
             $chunks = [];
 
             foreach (explode("\n", $this->escapeControlCharacters(self::getMessageWithCwe($issue_data))) as $line) {
-                foreach (mb_str_split($line, 70, 'UTF-8') as $chunk) {
+                // mb_str_split() gives no chunk for an empty line
+                foreach ($line === '' ? [''] : mb_str_split($line, 70, 'UTF-8') as $chunk) {
                     $chunks[] = strtr($chunk, ['<' => '\\<', '\\>' => '\\\\>']);
                 }
             }

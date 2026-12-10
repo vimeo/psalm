@@ -806,6 +806,21 @@ final class ReportOutputTest extends TestCase
         $this->assertStringContainsString("|   offset '" . $key . " |", $output);
     }
 
+    public function testTableReportKeepsTheBlankLinesOfAMessage(): void
+    {
+        $table_report_options = new ReportOptions();
+        $table_report_options->format = Report::TYPE_TABLE;
+        $table_report_options->use_color = false;
+
+        $this->assertMatchesRegularExpression(
+            '/\| a +\|\n(\| +){4}\|\n(\| +){3}\| b +\|/',
+            $this->toUnixLineEndings(IssueBuffer::getOutput(
+                ['somefile.php' => [self::getMismatchIssueData("a\n\nb")]],
+                $table_report_options,
+            )),
+        );
+    }
+
     public function testCodeClimateFingerprintIsTheSameWhateverTheLinesThatFollowTheFirstOneOfTheMessage(): void
     {
         $codeclimate_report_options = new ReportOptions();
