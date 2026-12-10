@@ -2919,9 +2919,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         array $haystack_param,
         array $needle_param,
     ): void {
-        $haystack_arg = self::getSearchArg($stmt, ...$haystack_param);
-        $needle_arg = self::getSearchArg($stmt, ...$needle_param);
-        $strict_arg = self::getSearchArg($stmt, 2, 'strict');
+        $args = $stmt->getArgs();
+        $haystack_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, ...$haystack_param, stop_at_unpack: false);
+        $needle_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, ...$needle_param, stop_at_unpack: false);
+        $strict_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 2, 'strict', stop_at_unpack: false);
 
         if (!$haystack_arg || !$needle_arg) {
             return;
@@ -2974,7 +2975,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         string $function_id,
     ): void {
         if ($function_id === 'strval') {
-            $value_arg = self::getSearchArg($stmt, 0, 'value');
+            $value_arg = ArgumentsAnalyzer::getArgByPositionOrName($stmt->getArgs(), 0, 'value', stop_at_unpack: false);
             $value_type = $value_arg ? $statements_analyzer->node_data->getType($value_arg->value) : null;
 
             if ($value_arg && $value_type && $value_type->hasObjectType()) {
@@ -3039,7 +3040,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if (isset(self::SORT_FLAGS_DEFAULTS[$function_id])) {
             $flags = self::SORT_FLAGS_DEFAULTS[$function_id];
-            $flags_arg = self::getSearchArg($stmt, 1, 'flags');
+            $flags_arg = ArgumentsAnalyzer::getArgByPositionOrName($stmt->getArgs(), 1, 'flags', stop_at_unpack: false);
 
             if ($flags_arg) {
                 $flags_type = $statements_analyzer->node_data->getType($flags_arg->value);
@@ -3058,7 +3059,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
 
             $only_compared_to_strings = $flags === SORT_REGULAR;
-            $array_arg = self::getSearchArg($stmt, 0, 'array');
+            $array_arg = ArgumentsAnalyzer::getArgByPositionOrName($stmt->getArgs(), 0, 'array', stop_at_unpack: false);
             $array_args = $array_arg ? [$array_arg] : [];
         } elseif (isset(self::STRING_CONVERTED_VALUES_ARGS[$function_id])) {
             $converted_args = self::STRING_CONVERTED_VALUES_ARGS[$function_id];
@@ -3072,7 +3073,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $array_args = [];
 
                 foreach ($converted_args as [$offset, $name]) {
-                    $array_arg = self::getSearchArg($stmt, $offset, $name);
+                    $array_arg = ArgumentsAnalyzer::getArgByPositionOrName(
+                        $stmt->getArgs(),
+                        $offset,
+                        $name,
+                        stop_at_unpack: false,
+                    );
 
                     if ($array_arg) {
                         $array_args[] = $array_arg;
@@ -3225,23 +3231,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return false;
-    }
-
-    /**
-     * @psalm-capabilities read-props
-     */
-    private static function getSearchArg(
-        PhpParser\Node\Expr\FuncCall $stmt,
-        int $offset,
-        string $name,
-    ): ?PhpParser\Node\Arg {
-        foreach ($stmt->getArgs() as $i => $arg) {
-            if ($arg->name ? $arg->name->name === $name : $i === $offset) {
-                return $arg;
-            }
-        }
-
-        return null;
     }
 
     private static function checkFunctionCallPurity(
