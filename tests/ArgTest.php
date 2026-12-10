@@ -549,6 +549,21 @@ final class ArgTest extends TestCase
 
                     foo("first", ...$rest);',
             ],
+            'unpackListOfAnyLengthLikeAnArray' => [
+                'code' => '<?php
+                    function echoThings(string $first, string ...$rest): void {
+                        echo $first;
+                    }
+
+                    /**
+                     * @param list<string> $list
+                     * @param array<int, string> $array
+                     */
+                    function f(array $list, array $array): void {
+                        echoThings(...$list);
+                        echoThings(...$array);
+                    }',
+            ],
             'useNamedArguments' => [
                 'code' => '<?php
                     class CustomerData {
@@ -2524,6 +2539,16 @@ final class ArgTest extends TestCase
                     PHP,
                 'error_message' => 'InvalidReturnStatement',
                 'error_levels' => ['MixedArgumentTypeCoercion', 'MixedReturnTypeCoercion'],
+            ],
+            'unpackSealedListWithAnOptionalItem' => [
+                'code' => '<?php
+                    function two(string $a, string $b): void {}
+
+                    /** @param list{0: string, 1?: string} $list */
+                    function f(array $list): void {
+                        two(...$list);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Argument 2 of two expects string, but possibly undefined string provided',
             ],
         ];
     }
