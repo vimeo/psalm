@@ -109,8 +109,10 @@ final class KeyedArrayComparator
                     }
                 }
 
-                // an unsealed input may hold the key, with a value of the type of its other items
-                if ($input_type_part instanceof TKeyedArray
+                // an unsealed input may hold the key, with a value of the type of its other items (a sealed
+                // container compares them as a whole below)
+                if (!$container_sealed
+                    && $input_type_part instanceof TKeyedArray
                     && $input_type_part->fallback_params !== null
                     && UnionTypeComparator::isContainedBy(
                         $codebase,
