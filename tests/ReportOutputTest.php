@@ -22,6 +22,7 @@ use function assert;
 use function file_get_contents;
 use function ini_set;
 use function json_decode;
+use function mb_check_encoding;
 use function ob_end_clean;
 use function ob_start;
 use function preg_replace;
@@ -784,6 +785,25 @@ final class ReportOutputTest extends TestCase
             EOF,
             $this->toUnixLineEndings(IssueBuffer::getOutput($issues_data, $table_report_options)),
         );
+    }
+
+    public function testTableReportCutsALineOfAMessageBetweenCharacters(): void
+    {
+        // the 70th character of the reason line is the two-byte `é`
+        $key = str_repeat('a', 59) . 'é';
+        $issues_data = ['somefile.php' => [self::getMismatchIssueData(
+            'Argument 1 of f expects array{"' . $key . '": int}, but array{"' . $key . '": \'s\'} provided'
+                . "\n  offset '" . $key . "' expects int, 's' provided",
+        )]];
+
+        $table_report_options = new ReportOptions();
+        $table_report_options->format = Report::TYPE_TABLE;
+        $table_report_options->use_color = false;
+
+        $output = IssueBuffer::getOutput($issues_data, $table_report_options);
+
+        $this->assertTrue(mb_check_encoding($output, 'UTF-8'));
+        $this->assertStringContainsString("|   offset '" . $key . " |", $output);
     }
 
     public function testCodeClimateFingerprintIsTheSameWhateverTheLinesThatFollowTheFirstOneOfTheMessage(): void

@@ -11,7 +11,7 @@ use Symfony\Component\Console\Output\BufferedOutput;
 
 use function explode;
 use function implode;
-use function str_split;
+use function mb_str_split;
 use function strtr;
 
 /**
@@ -57,11 +57,11 @@ final class TableReport extends Report
             // Not OutputFormatter::escape(): older symfony/console releases leave adjacent brackets (`<<`) unescaped.
             // A literal `\>` is escaped too, since the formatter unescapes it. Escaping is per chunk, so a cut can't
             // separate a `\` from the `<` it escapes. Each line of the message (a reason of a type mismatch) starts
-            // a chunk.
+            // a chunk, and a chunk is cut after 70 characters, so that a cut can't split a UTF-8 character.
             $chunks = [];
 
             foreach (explode("\n", $this->escapeControlCharacters(self::getMessageWithCwe($issue_data))) as $line) {
-                foreach (str_split($line, 70) as $chunk) {
+                foreach (mb_str_split($line, 70, 'UTF-8') as $chunk) {
                     $chunks[] = strtr($chunk, ['<' => '\\<', '\\>' => '\\\\>']);
                 }
             }
