@@ -3160,7 +3160,7 @@ final class SwitchTypeTest extends TestCase
                                 break;
                         }
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
             ],
             'groupedCasesWithALabelTheSubjectCannotBe' => [
                 'code' => '<?php
