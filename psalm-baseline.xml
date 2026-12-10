@@ -186,7 +186,6 @@
   <file src="src/Psalm/Internal/Analyzer/ClassAnalyzer.php">
     <ImplicitToStringCast>
       <code><![CDATA[$analyzed_method_id]]></code>
-      <code><![CDATA[$const->name]]></code>
       <code><![CDATA[$prop->name]]></code>
     </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
@@ -308,11 +307,6 @@
       <code><![CDATA[$this->storage->template_types]]></code>
       <code><![CDATA[strpos($cased_method_id, '__destruct')]]></code>
     </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/InterfaceAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$const->name]]></code>
-    </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Internal/Analyzer/MethodAnalyzer.php">
     <ImplicitToStringCast>
@@ -1108,9 +1102,6 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/UnusedAssignmentRemover.php">
     <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$token_list[$iter]]]></code>
-      <code><![CDATA[$token_list[$iter]]]></code>
-      <code><![CDATA[$token_list[$iter]]]></code>
       <code><![CDATA[$token_list[$iter]]]></code>
       <code><![CDATA[$token_list[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
@@ -1933,11 +1924,6 @@
       <code><![CDATA[$statements_source->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayMergeReturnTypeProvider.php">
-    <InvalidArgument>
-      <code><![CDATA[$class_strings ?: null]]></code>
-    </InvalidArgument>
-  </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayReduceReturnTypeProvider.php">
     <ImplicitToStringCast>
       <code><![CDATA[$array_arg_atomic_type->type_params[1]]]></code>
@@ -2587,11 +2573,6 @@
     </ImmutableDependency>
   </file>
   <file src="src/Psalm/Storage/Assertion/IsType.php">
-    <ImmutableDependency>
-      <code><![CDATA[#[Override]]]></code>
-    </ImmutableDependency>
-  </file>
-  <file src="src/Psalm/Storage/Assertion/NonEmptyCountable.php">
     <ImmutableDependency>
       <code><![CDATA[#[Override]]]></code>
     </ImmutableDependency>

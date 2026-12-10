@@ -908,7 +908,7 @@ final class BinaryOperationTest extends TestCase
                     $overflow = $max + $a;',
                 'assertions' => [
                     '$plusRange===' => 'int<2, max>',
-                    '$minusRange===' => 'int<-3, max>',
+                    '$minusRange===' => '-3|-1|int<1, max>',
                     '$overflow===' => '2|4|float(9.223372036854776E+18)',
                 ],
             ],
@@ -935,7 +935,7 @@ final class BinaryOperationTest extends TestCase
 
                     $difference = $a - $b;',
                 'assertions' => [
-                    '$difference===' => 'int<-5870, max>',
+                    '$difference===' => '-5870|-5840|-5810|-5780|-5750|-5720|int<-5690, -5000>|int<0, max>',
                 ],
             ],
             'concatOfAMixedAndAUnionOfStringLiterals' => [
@@ -3099,7 +3099,7 @@ final class BinaryOperationTest extends TestCase
                         $i -= -2;
                     }',
                 'assertions' => [
-                    '$i' => 'int<0, max>',
+                    '$i===' => '0|int<2, max>',
                 ],
             ],
             'plusAssignOfAStableLiteralVariableInALoopStillWidens' => [
@@ -3110,7 +3110,7 @@ final class BinaryOperationTest extends TestCase
                         $x += $s;
                     }',
                 'assertions' => [
-                    '$x' => 'int<0, max>',
+                    '$x===' => '0|int<2, max>',
                 ],
             ],
             'minusAssignOfAStableLiteralVariableInALoopStillWidens' => [
@@ -3121,7 +3121,7 @@ final class BinaryOperationTest extends TestCase
                         $x -= $s;
                     }',
                 'assertions' => [
-                    '$x' => 'int<min, 0>',
+                    '$x===' => '0|int<min, -2>',
                 ],
             ],
             'plusAssignOfAZeroOrOneInALoopKeepsTheLowerBound' => [
