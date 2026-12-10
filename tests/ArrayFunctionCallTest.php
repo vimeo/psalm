@@ -4048,6 +4048,30 @@ final class ArrayFunctionCallTest extends TestCase
                     '$l===' => "list{'a', 'b'}",
                 ],
             ],
+            'arrayColumnOfShapeRowsWithAnOptionalIndexColumn' => [
+                'code' => '<?php
+                    /** @var list<array{k?: string, v: string}> $rows */
+                    $rows = [];
+                    $a = array_column($rows, "v", "k");
+
+                    /** @var array{array{k?: "x", v: string}} $sealed */
+                    $sealed = [];
+                    $b = array_column($sealed, "v", "k");
+
+                    /** @var list<array{k: string, v: string}> $required */
+                    $required = [];
+                    $c = array_column($required, "v", "k");
+
+                    /** @var array{array{k: "x", v: string}} $sealed_required */
+                    $sealed_required = [];
+                    $d = array_column($sealed_required, "v", "k");',
+                'assertions' => [
+                    '$a===' => 'array<int|string, string>',
+                    '$b===' => "non-empty-array<'x'|int, string>",
+                    '$c===' => 'array<string, string>',
+                    '$d===' => 'array{x: string}',
+                ],
+            ],
             'arrayColumnOfShapeRowsWithAnOptionalValueColumn' => [
                 'code' => '<?php
                     /** @var array{array{v: "a"}, array{v?: "b"}} $last */
