@@ -214,6 +214,18 @@ final class MissingMethodCallHandler
 
                 self::checkMagicCallArgs($statements_analyzer, $codebase, $stmt, $method_id, $context);
 
+                // __call() runs on the object: what it writes to it is typed with the object's template params
+                $call_template_params = ClassTemplateParamCollector::collect(
+                    $codebase,
+                    $codebase->methods->getClassLikeStorageForMethod(
+                        new MethodIdentifier($class_storage->name, '__call'),
+                    ),
+                    $class_storage,
+                    '__call',
+                    $lhs_type_part,
+                    $lhs_var_id === '$this',
+                ) ?? [];
+
                 self::analyzeMagicCallPurity(
                     $statements_analyzer,
                     $codebase,
@@ -226,8 +238,8 @@ final class MissingMethodCallHandler
                     $context,
                     $config,
                     $result,
-                    new TemplateResult([], []),
-                    [],
+                    new TemplateResult([], $call_template_params),
+                    $call_template_params,
                     [],
                 );
 
