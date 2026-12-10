@@ -172,22 +172,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     return true;
                 }
             } else {
-                $aliases = $statements_analyzer->getAliases();
-
-                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
+                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameReference(
+                    $statements_analyzer,
                     $stmt->class,
-                    $aliases,
+                    $context,
                 );
-
-                if ($context->calling_method_id
-                    && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
-                ) {
-                    $codebase->addReferenceToUseAlias(
-                        $stmt->class->getFirst(),
-                        $statements_analyzer->getFilePath(),
-                        $context,
-                    );
-                }
 
                 if ($context->isPhantomClass($fq_class_name)) {
                     self::analyzeMethodName($statements_analyzer, $stmt, $context);

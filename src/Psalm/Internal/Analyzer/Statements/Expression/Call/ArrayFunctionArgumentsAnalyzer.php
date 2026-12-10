@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -40,10 +41,8 @@ use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Type;
 use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
-use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -51,9 +50,6 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
-use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TObject;
-use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -216,13 +212,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     $atomic->is_list,
                     $atomic->from_docblock,
                 );
-            } elseif ($atomic instanceof Scalar
-                || $atomic instanceof TObject
-                || $atomic instanceof TNamedObject
-                || $atomic instanceof TNull
-                || $atomic instanceof TResource
-                || $atomic instanceof TClosedResource
-            ) {
+            } elseif (AtomicKind::isNeverArray($atomic)) {
                 $types = [...$types, ...array_values($value_out_type->getAtomicTypes())];
             } else {
                 // An unresolved value may contain arrays that the recursive walk would descend into.
@@ -1549,13 +1539,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
                         $key_types = [...$key_types, ...$nested_types[0]];
                         $value_types = [...$value_types, ...$nested_types[1]];
-                    } elseif ($value_atomic instanceof Scalar
-                        || $value_atomic instanceof TObject
-                        || $value_atomic instanceof TNamedObject
-                        || $value_atomic instanceof TNull
-                        || $value_atomic instanceof TResource
-                        || $value_atomic instanceof TClosedResource
-                    ) {
+                    } elseif (AtomicKind::isNeverArray($value_atomic)) {
                         $value_types[] = $value_atomic;
                         $passes_key = true;
                     } else {

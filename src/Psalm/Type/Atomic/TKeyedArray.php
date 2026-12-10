@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -1072,13 +1073,7 @@ final class TKeyedArray extends Atomic
      */
     private static function isLiteralValue(Atomic $type): bool
     {
-        return ($type instanceof TLiteralString && !$type instanceof TLiteralClassString)
-            || $type instanceof TLiteralInt
-            || $type instanceof TLiteralFloat
-            || $type instanceof TTrue
-            || $type instanceof TFalse
-            || $type instanceof TNull
-            || $type instanceof TEnumCase;
+        return AtomicKind::isSingleValue($type) && !$type instanceof TLiteralClassString;
     }
 
     /**

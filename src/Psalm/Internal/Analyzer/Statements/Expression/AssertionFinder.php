@@ -40,6 +40,7 @@ use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\TypeExpander;
@@ -2183,7 +2184,7 @@ final class AssertionFinder
     /**
      * Whether the expression is the literal `true` or `false` (either if `$value` is null)
      */
-    private static function isBoolLiteral(PhpParser\Node\Expr $expr, ?bool $value = null): bool
+    public static function isBoolLiteral(PhpParser\Node\Expr $expr, ?bool $value = null): bool
     {
         if (!$expr instanceof PhpParser\Node\Expr\ConstFetch) {
             return false;
@@ -4239,15 +4240,7 @@ final class AssertionFinder
      */
     public static function getComparand(Atomic $type, string $operand_id): ?string
     {
-        return $type instanceof TLiteralInt
-            || $type instanceof TLiteralFloat
-            || $type instanceof TLiteralString
-            || $type instanceof TEnumCase
-            || $type instanceof TNull
-            || $type instanceof TTrue
-            || $type instanceof TFalse
-            ? null
-            : $operand_id;
+        return AtomicKind::isSingleValue($type) ? null : $operand_id;
     }
 
     /**
@@ -4726,18 +4719,9 @@ final class AssertionFinder
 
         $atomic = $needle_type->getSingleAtomic();
 
-        if ($atomic instanceof TNull
-            || $atomic instanceof TFalse
-            || $atomic instanceof TTrue
-            || $atomic instanceof TLiteralInt
-            || $atomic instanceof TLiteralString
-            || $atomic instanceof TEnumCase
-            || ($atomic instanceof TLiteralFloat && !is_nan($atomic->value))
-        ) {
-            return $atomic;
-        }
-
-        return null;
+        return AtomicKind::isSingleValue($atomic) && !($atomic instanceof TLiteralFloat && is_nan($atomic->value))
+            ? $atomic
+            : null;
     }
 
     /**

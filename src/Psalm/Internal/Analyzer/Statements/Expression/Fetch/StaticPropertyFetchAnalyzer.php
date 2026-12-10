@@ -88,22 +88,7 @@ final class StaticPropertyFetchAnalyzer
                 return true;
             }
         } else {
-            $aliases = $statements_analyzer->getAliases();
-
-            $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
-                $stmt->class,
-                $aliases,
-            );
-
-            if ($context->calling_method_id
-                && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
-            ) {
-                $codebase->addReferenceToUseAlias(
-                    $stmt->class->getFirst(),
-                    $statements_analyzer->getFilePath(),
-                    $context,
-                );
-            }
+            $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameReference($statements_analyzer, $stmt->class, $context);
 
             if ($context->isPhantomClass($fq_class_name)) {
                 return true;
