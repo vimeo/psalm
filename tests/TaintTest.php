@@ -6915,6 +6915,32 @@ final class TaintTest extends TestCase
                         echo (string) $row->name;
                     }',
             ],
+            'propertyAssignedUnderAnyNameInTheBodyIsNoStaticProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        /** @var array<string, string> */
+                        private static array $classes = [];
+
+                        /** @param array<string, string> $values */
+                        public function __construct(array $values) {
+                            foreach ($values as $name => $value) {
+                                $this->$name = $value;
+                            }
+                        }
+
+                        public static function register(string $name, string $class): void {
+                            self::$classes[$name] = $class;
+                        }
+
+                        public static function show(string $name): void {
+                            echo self::$classes[$name];
+                        }
+                    }
+
+                    new Row(["classes" => (string) $_GET["x"]]);
+                    Row::register("a", "b");
+                    Row::show("a");',
+            ],
             'propertiesAssignedFromAnArrayUnderItsKeysAreNotTheOthers' => [
                 'code' => '<?php
                     final class Row {
