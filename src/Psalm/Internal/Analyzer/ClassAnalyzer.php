@@ -602,24 +602,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         );
                     }
 
-                    $const_id = strtolower($this->fq_class_name) . '::' . $const->name;
-
-                    foreach ($codebase->class_constants_to_rename as $original_const_id => $new_const_name) {
-                        if ($const_id === $original_const_id) {
-                            $file_manipulations = [
-                                new FileManipulation(
-                                    (int) $const->name->getAttribute('startFilePos'),
-                                    (int) $const->name->getAttribute('endFilePos') + 1,
-                                    $new_const_name,
-                                ),
-                            ];
-
-                            FileManipulationBuffer::add(
-                                $this->getFilePath(),
-                                $file_manipulations,
-                            );
-                        }
-                    }
+                    $this->renameClassConstant($codebase, $const);
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\EnumCase) {
                 $case_storage = $storage->enum_cases[$stmt->name->name] ?? null;

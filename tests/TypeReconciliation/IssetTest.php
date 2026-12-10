@@ -25,6 +25,40 @@ final class IssetTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    public function testIssetOfAnOffsetOfAnOffsetThatMayBeMixedReportsTheWriteOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function save(array $args, array $values): void {
+                $args = array_merge(["data" => []], $args);
+                foreach ($args["data"] as $id => $_) {
+                }
+                foreach ($values as $id => $value) {
+                    if (!isset($args["data"][$id])) {
+                    }
+                    if (!isset($args["data"][$id]["value"])) {
+                        $args["data"][$id]["value"] = $value;
+                    }
+                }
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'MixedArrayAssignment') {
+                $issues[] = $issue->line_from . ': ' . $issue->message;
+            }
+        }
+
+        self::assertSame(
+            ['10: Cannot access array value on mixed variable $args[\'data\'][$id]'],
+            $issues,
+        );
+    }
+
     public function testIssetOfANullsafePropertyOffsetOfANonNullableReceiverIsOneRedundantCondition(): void
     {
         $this->testConfig->throw_exception = false;
@@ -216,6 +250,135 @@ final class IssetTest extends TestCase
             ],
             $issues,
         );
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerMixedIssuesOfATracedOffsetOfAMixedValue')]
+    public function testMixedIssuesOfATracedOffsetOfAMixedValue(string $code, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from;
+        }
+
+        sort($issues);
+
+        self::assertSame($expected_issues, $issues);
+    }
+
+    /**
+     * Only what the mixed value itself gives is reported: the offsets known of it stay known
+     *
+     * @psalm-pure
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function providerMixedIssuesOfATracedOffsetOfAMixedValue(): iterable
+    {
+        yield 'siblingsAfterAConditionOnIt' => [
+            '<?php
+                    final class R {
+                        public function render(array $a): string { return ""; }
+                    }
+
+                    function f(array $form, string $key, R $r): void {
+                        $module = $form[$key];
+                        $module["#requires"] = array_filter((array) $module["#requires"]);
+                        $module["#required_by"] = array_filter((array) $module["#required_by"]);
+
+                        if (!empty($module["#requires"])) {
+                            $module["requires"] = $r->render(["#items" => $module["#requires"]]);
+                        }
+
+                        $rb = $module["#required_by"];
+                        /** @psalm-check-type-exact $rb = array<array-key, non-empty-mixed> */;
+                    }',
+            [
+                'MixedArrayAccess 8:69',
+                'MixedArrayAccess 9:72',
+                'MixedArrayAssignment 8:25',
+                'MixedArrayAssignment 9:25',
+                'MixedAssignment 7:25',
+            ],
+        ];
+
+        yield 'siblingsInTheOtherBranches' => [
+            '<?php
+                    function inAnElseif(array $form, string $key, bool $c): void {
+                        $module = $form[$key];
+                        $module["#requires"] = array_filter((array) $module["#requires"]);
+                        $module["#required_by"] = array_filter((array) $module["#required_by"]);
+
+                        if ($c) {
+                        } elseif (!empty($module["#requires"])) {
+                            $rb = $module["#required_by"];
+                            /** @psalm-check-type-exact $rb = array<array-key, non-empty-mixed> */;
+                        }
+                    }
+
+                    function inAnElse(array $form, string $key): void {
+                        $module = $form[$key];
+                        $module["#requires"] = array_filter((array) $module["#requires"]);
+                        $module["#required_by"] = array_filter((array) $module["#required_by"]);
+
+                        if (empty($module["#requires"])) {
+                        } else {
+                            $rb = $module["#required_by"];
+                            /** @psalm-check-type-exact $rb = array<array-key, non-empty-mixed> */;
+                        }
+                    }',
+            [
+                'MixedArrayAccess 16:69',
+                'MixedArrayAccess 17:72',
+                'MixedArrayAccess 4:69',
+                'MixedArrayAccess 5:72',
+                'MixedArrayAssignment 16:25',
+                'MixedArrayAssignment 17:25',
+                'MixedArrayAssignment 4:25',
+                'MixedArrayAssignment 5:25',
+                'MixedAssignment 15:25',
+                'MixedAssignment 3:25',
+            ],
+        ];
+
+        yield 'nestedWritesAfterAnIssetOfASiblingOffset' => [
+            '<?php
+                    function f(array $form, callable $callable, bool $c): void {
+                        $element = $form;
+                        foreach ($element["#after_build"] ?? [] as $cb) {
+                            $element = $callable($element);
+                        }
+
+                        if (isset($element["#type"]) && $element["#type"] == "file") {
+                            echo 1;
+                        }
+
+                        if (isset($element["#type"]) && $element["#type"] == "form") {
+                            if ($c) {
+                                $element["#attributes"]["enctype"] = "multipart/form-data";
+                            }
+
+                            $element["#attached"]["drupalSettings"]["x"] = true;
+                        }
+                    }',
+            [
+                'MixedArrayAssignment 14:33',
+                'MixedArrayAssignment 17:29',
+                'MixedArrayAssignment 17:29',
+                'MixedAssignment 4:68',
+                'MixedAssignment 5:29',
+            ],
+        ];
     }
 
     public function testIssetNarrowingOfObjectShapeIsForgottenAfterACallWhenPropertiesAreForgotten(): void
@@ -3803,6 +3966,85 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
+            ],
+            'mixedValueCheckedWithIssetInAnElseifCanBeFetchedFrom' => [
+                'code' => '<?php
+                    function f(mixed $config): void {
+                        if (isset($config["driver"]) && $config["driver"] === "file") {
+                        } elseif (isset($config["driver"]) && $config["driver"] === "dynamodb") {
+                            /** @psalm-check-type-exact $config = ArrayAccess|array{driver: "dynamodb", ...<array-key, mixed>} */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'checkOfAnOffsetOfAValueThatMayBeMixedKeepsItsOtherOffsets' => [
+                'code' => '<?php
+                    /** @return int|false */
+                    function read(string $data) {
+                        return strlen($data) ?: false;
+                    }
+
+                    /** @return array|false */
+                    function pageHeader() {
+                        return rand(0, 1) ? ["number" => 1] : false;
+                    }
+
+                    function f(array $info, string $data): void {
+                        $header = pageHeader();
+                        $info["pages"][$header["number"]] = $header;
+                        $info["pages"]["theora"]["numerator"] = read($data);
+                        $info["pages"]["theora"]["denominator"] = read($data);
+
+                        if ($info["pages"]["theora"]["denominator"] > 0) {
+                            $numerator = $info["pages"]["theora"]["numerator"];
+                            $denominator = $info["pages"]["theora"]["denominator"];
+                            /** @psalm-check-type-exact $numerator = int|false */;
+                            /** @psalm-check-type-exact $denominator = int<1, max> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedArrayOffset', 'MixedAssignment', 'PossiblyInvalidArrayAccess'],
+            ],
+            'instanceofOfAnOffsetOfAMixedValueCheckedWithIssetNarrowsIt' => [
+                'code' => '<?php
+                    interface D {}
+
+                    function intKey(array $config, int $mode): void {
+                        if (isset($config["x"][$mode])) {
+                            if ($config["x"][$mode] instanceof D) {
+                                $d = $config["x"][$mode];
+                                /** @psalm-check-type-exact $d = D */;
+                            }
+                        }
+                    }
+
+                    function stringKey(array $config, string $key): void {
+                        if (isset($config["x"][$key])) {
+                            if ($config["x"][$key] instanceof D) {
+                                $d = $config["x"][$key];
+                                /** @psalm-check-type-exact $d = D */;
+                            }
+                        }
+                    }
+
+                    function inAnElseif(array $config, int $mode, bool $c): void {
+                        if (isset($config["x"][$mode])) {
+                            if ($c) {
+                            } elseif ($config["x"][$mode] instanceof D) {
+                                $d = $config["x"][$mode];
+                                /** @psalm-check-type-exact $d = D */;
+                            }
+                        }
+                    }
+
+                    function inATernary(array $config, int $mode): ?D {
+                        if (isset($config["x"][$mode])) {
+                            return $config["x"][$mode] instanceof D ? $config["x"][$mode] : null;
+                        }
+                        return null;
+                    }',
             ],
             'parentOfAnIntOffsetCheckedWithIssetMayBeAString' => [
                 'code' => '<?php

@@ -1063,6 +1063,20 @@ final class AtomicTypeComparator
             );
         }
 
+        // an object of a class is a callable object only through its __invoke(), like for a callable
+        if ($container_type_part instanceof TCallableObject
+            && $input_type_part instanceof TNamedObject
+        ) {
+            return self::isContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part->callable ?? new TCallable(),
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result,
+            );
+        }
+
         if ($container_type_part instanceof TObject
             && $input_type_part instanceof TNamedObject
         ) {
@@ -1544,7 +1558,7 @@ final class AtomicTypeComparator
     /**
      * @psalm-mutation-free
      */
-    private static function canBeTheEmptyArray(Atomic $type): bool
+    public static function canBeTheEmptyArray(Atomic $type): bool
     {
         return $type::class === TArray::class
             || ($type instanceof TKeyedArray && !$type->isNonEmpty());

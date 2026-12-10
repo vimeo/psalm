@@ -140,6 +140,7 @@ final class ElseIfAnalyzer
             $else_context,
             $codebase,
             false,
+            $if_conditional_scope->pre_condition_vars_in_scope,
         );
 
         $entry_clauses = [];
@@ -299,7 +300,7 @@ final class ElseIfAnalyzer
                         )
                             && !array_key_exists($var_id, $newly_reconciled_var_ids)
                             && !array_key_exists($var_id, $cond_referenced_var_ids)
-                            && !Reconciler::narrowingKeepsProperty(
+                            && !Reconciler::narrowingKeepsDescendant(
                                 $statements_analyzer->getCodebase(),
                                 $types_before[$changed_var_id] ?? null,
                                 $elseif_context->vars_in_scope[$changed_var_id] ?? null,

@@ -2111,6 +2111,7 @@ final class ArgumentsAnalyzer
                     $context,
                     $template_result,
                     $method_id instanceof MethodIdentifier ? $method_id : null,
+                    $self_fq_class_name,
                     $in_call_map ? null : $function_storage,
                     $code_location,
                     $specialize_taint,
@@ -2190,6 +2191,7 @@ final class ArgumentsAnalyzer
                 $context,
                 $template_result,
                 $method_id instanceof MethodIdentifier ? $method_id : null,
+                $self_fq_class_name,
                 $in_call_map ? null : $function_storage,
                 $code_location,
                 $specialize_taint,
@@ -2391,8 +2393,12 @@ final class ArgumentsAnalyzer
             $code_location,
         );
 
-        if ($template_result && $function_storage && $function_storage->template_defaults) {
-            TemplateDefaults::bindUninferred($template_result, $function_storage, $codebase);
+        if ($template_result && $function_storage) {
+            TemplateDefaults::bindUninferredToInferredBounds($template_result, $function_storage, $codebase);
+
+            if ($function_storage->template_defaults) {
+                TemplateDefaults::bindUninferred($template_result, $function_storage, $codebase);
+            }
         }
 
         return null;
@@ -2515,6 +2521,7 @@ final class ArgumentsAnalyzer
         Context $context,
         ?TemplateResult $template_result,
         ?MethodIdentifier $method_identifier,
+        ?string $self_fq_class_name,
         ?FunctionLikeStorage $function_storage,
         CodeLocation $call_location,
         bool $specialize_taint,
@@ -2692,14 +2699,13 @@ final class ArgumentsAnalyzer
 
             // the declared types as the caller sees them, with e.g. the class constants, int-masks and
             // type aliases resolved, as for the other parameters
-            $self_class = $function_storage instanceof MethodStorage ? $function_storage->defining_fqcln : null;
-            $static_class = $method_identifier->fq_class_name ?? $self_class;
+            $static_class = $method_identifier?->fq_class_name;
 
             $by_ref_type = $by_ref_type
-                ? TypeExpander::expandUnion($codebase, $by_ref_type, $self_class, $static_class, null)
+                ? TypeExpander::expandUnion($codebase, $by_ref_type, $self_fq_class_name, $static_class, null)
                 : Type::getMixed();
             $by_ref_out_type = $by_ref_out_type
-                ? TypeExpander::expandUnion($codebase, $by_ref_out_type, $self_class, $static_class, null)
+                ? TypeExpander::expandUnion($codebase, $by_ref_out_type, $self_fq_class_name, $static_class, null)
                 : $by_ref_type;
 
             if ($argument_offset === 0
@@ -2906,6 +2912,28 @@ final class ArgumentsAnalyzer
         foreach ($function_params as $offset => $param) {
             if ($param->name === $param_name) {
                 return isset($args[$offset]) && $args[$offset]->name === null ? $args[$offset] : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The argument passed for the parameter at $position called $name: by its name, or by its position if it isn't
+     * named. Null if it isn't passed or an argument before it is unpacked
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-mutation-free
+     */
+    public static function getArgByPositionOrName(array $args, int $position, string $name): ?PhpParser\Node\Arg
+    {
+        foreach ($args as $i => $arg) {
+            if ($arg->unpack) {
+                return null;
+            }
+
+            if ($arg->name !== null ? $arg->name->name === $name : $i === $position) {
+                return $arg;
             }
         }
 

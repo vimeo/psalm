@@ -23,9 +23,13 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
 use Psalm\Node\Expr\BinaryOp\VirtualEqual;
+use Psalm\Node\Expr\BinaryOp\VirtualGreater;
+use Psalm\Node\Expr\BinaryOp\VirtualGreaterOrEqual;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\BinaryOp\VirtualNotEqual;
 use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
+use Psalm\Node\Expr\BinaryOp\VirtualSmaller;
+use Psalm\Node\Expr\BinaryOp\VirtualSmallerOrEqual;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualBooleanNot;
 use Psalm\Node\Expr\VirtualConstFetch;
@@ -329,6 +333,21 @@ final class FormulaGenerator
                     $codebase,
                     $inside_negation,
                     $cache,
+                );
+            }
+
+            $opposite_comparison = self::getOppositeComparison($conditional->expr);
+
+            if ($opposite_comparison !== null) {
+                return self::getFormula(
+                    $conditional_object_id,
+                    spl_object_id($conditional->expr),
+                    $opposite_comparison,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
                 );
             }
 
@@ -1167,7 +1186,8 @@ final class FormulaGenerator
         }
 
         return array_map(
-            static fn(Clause $clause): Clause => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id),
+            static fn(Clause $clause): Clause
+                => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id, []),
             $clauses,
         );
     }
@@ -1270,6 +1290,7 @@ final class FormulaGenerator
             $set_clause = $clause->forgetItemsOfMixedVars(
                 array_diff_key($mixed_vars, $clause->possibilities),
                 $conditional_object_id,
+                [],
             );
 
             if ($set_clause !== $clause && !$set_clause->wedge) {
@@ -1322,8 +1343,9 @@ final class FormulaGenerator
         }
 
         if (!$negated) {
-            // the negation of `empty($a[$b[0]])` has clauses its formula has not
-            return self::isEmptyOfOffsetWithoutId($conditional, $this_class_name, $source);
+            // the negations of `empty($a[$b[0]])` and `$a > $b` have clauses their formulas have not
+            return self::isEmptyOfOffsetWithoutId($conditional, $this_class_name, $source)
+                || self::getOppositeComparison($conditional) !== null;
         }
 
         $formula = self::getFormula(
@@ -1488,6 +1510,37 @@ final class FormulaGenerator
         return $conditional instanceof PhpParser\Node\Expr\Empty_
             && $conditional->expr instanceof PhpParser\Node\Expr\ArrayDimFetch
             && ExpressionIdentifier::getExtendedVarId($conditional->expr, $this_class_name, $source) === null;
+    }
+
+    /**
+     * The comparison that holds when an order comparison of two variables is false (`$a <= $b` for `$a > $b`).
+     * The bounds the comparison takes from the int type of the other operand can't be negated, so the negation is
+     * the formula of this comparison.
+     */
+    private static function getOppositeComparison(PhpParser\Node\Expr $conditional): ?PhpParser\Node\Expr\BinaryOp
+    {
+        if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp
+            || !$conditional->left instanceof PhpParser\Node\Expr\Variable
+            || !$conditional->right instanceof PhpParser\Node\Expr\Variable
+        ) {
+            return null;
+        }
+
+        $left = $conditional->left;
+        $right = $conditional->right;
+        $attributes = $conditional->getAttributes();
+
+        return match (true) {
+            $conditional instanceof PhpParser\Node\Expr\BinaryOp\Greater
+                => new VirtualSmallerOrEqual($left, $right, $attributes),
+            $conditional instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
+                => new VirtualSmaller($left, $right, $attributes),
+            $conditional instanceof PhpParser\Node\Expr\BinaryOp\Smaller
+                => new VirtualGreaterOrEqual($left, $right, $attributes),
+            $conditional instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
+                => new VirtualGreater($left, $right, $attributes),
+            default => null,
+        };
     }
 
     /**

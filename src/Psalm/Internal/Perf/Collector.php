@@ -259,6 +259,9 @@ final class Collector
 
     private static int $pool_mark_ns = 0;
 
+    /** When the last step of the pool ended */
+    private static int $pool_step_ns = 0;
+
     /** The CPU time of the terminated children of the main process when the pool started */
     private static int $pool_cpu_us = 0;
 
@@ -573,7 +576,7 @@ final class Collector
             'workers' => [],
         ];
         self::$pool_cpu_us = self::cpuUs(1);
-        self::$pool_mark_ns = self::nowNs();
+        self::$pool_mark_ns = self::$pool_step_ns = self::nowNs();
         self::$payload_sum = null;
         self::$payload_max = 0;
     }
@@ -582,7 +585,18 @@ final class Collector
     public static function poolStep(string $step): void
     {
         if (self::$pool !== null) {
-            self::$pool[$step] = self::sincePoolMark();
+            // the results of the workers that are done can be merged meanwhile, which moves the pool mark
+            $now_ns = self::nowNs();
+            self::$pool[$step] = intdiv($now_ns - self::$pool_step_ns, 1_000);
+            self::$pool_step_ns = self::$pool_mark_ns = $now_ns;
+        }
+    }
+
+    /** Called when the parent starts to read the result of a worker that is done, while others may still run */
+    public static function collectStart(): void
+    {
+        if (self::$pool !== null) {
+            self::$pool_mark_ns = self::nowNs();
         }
     }
 
