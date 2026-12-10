@@ -1062,6 +1062,49 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         }
     }
 
+    public function testSetBaselineIsAnErrorWhenTheConfigForbidsAddingBaselineEntries(): void
+    {
+        $this->runPsalmInit(1);
+        $config = str_replace(
+            '<psalm',
+            '<psalm runTaintAnalysis="false" allowAddBaselineEntries="false"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        );
+        file_put_contents(self::$tmpDir . '/psalm.xml', $config);
+
+        $process = $this->runPsalmInTheProject(['--no-cache', '--set-baseline=psalm-baseline.xml']);
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertSame(
+            'Cannot create the baseline: the config sets allowAddBaselineEntries="false". Fix the issues instead;'
+                . ' --update-baseline removes the fixed ones from the baseline' . PHP_EOL,
+            $process->getErrorOutput(),
+        );
+        $this->assertFileDoesNotExist(self::$tmpDir . '/psalm-baseline.xml');
+        $this->assertSame($config, file_get_contents(self::$tmpDir . '/psalm.xml'));
+    }
+
+    public function testUpdateBaselineRemovesFixedIssuesWhenTheConfigForbidsAddingBaselineEntries(): void
+    {
+        $this->runPsalmInit(1);
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm runTaintAnalysis="false" allowAddBaselineEntries="false" errorBaseline="baseline.xml"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        file_put_contents(
+            self::$tmpDir . '/baseline.xml',
+            '<?xml version="1.0"?><files><file src="src/Gone.php"><UndefinedClass>'
+                . '<code>Missing</code></UndefinedClass></file></files>',
+        );
+
+        $process = $this->runPsalmInTheProject(['--no-cache', '--update-baseline']);
+
+        $this->assertSame(2, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringContainsString('Baseline updated: 1 fixed issue removed', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Gone.php', (string) file_get_contents(self::$tmpDir . '/baseline.xml'));
+    }
+
     public function testPsalmWithPHPVersionOverride(): void
     {
         $this->runPsalmInit(1);

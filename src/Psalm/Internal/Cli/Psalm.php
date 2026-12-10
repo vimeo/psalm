@@ -341,6 +341,15 @@ final class Psalm
                 fwrite(STDERR, 'Only one baseline file can be created at a time' . PHP_EOL);
                 exit(1);
             }
+
+            if (!$config->allow_add_baseline_entries) {
+                fwrite(
+                    STDERR,
+                    'Cannot create the baseline: the config sets allowAddBaselineEntries="false". Fix the issues'
+                        . ' instead; --update-baseline removes the fixed ones from the baseline' . PHP_EOL,
+                );
+                exit(1);
+            }
         }
 
         // creating or updating the baseline is maintenance, so it doesn't check the type coverage
