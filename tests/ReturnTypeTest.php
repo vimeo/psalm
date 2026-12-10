@@ -2122,6 +2122,26 @@ final class ReturnTypeTest extends TestCase
                         return $a;
                     }',
             ],
+            'compareNonEmptyArrayOfOneLiteralKeyToAShapeWithThatKey' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<"from", bool> $a
+                     * @return array{from: bool}
+                     */
+                    function foo(array $a) : array {
+                        return $a;
+                    }',
+            ],
+            'compareNonEmptyArrayOfLiteralKeysToANonEmptyShape' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<"from"|"to", bool> $a
+                     * @return non-empty-array{from?: bool, to?: bool}
+                     */
+                    function foo(array $a) : array {
+                        return $a;
+                    }',
+            ],
             'returnStaticThis' => [
                 'code' => '<?php
                     namespace Foo;
