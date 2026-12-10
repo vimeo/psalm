@@ -3310,9 +3310,9 @@ final class ConstantTest extends TestCase
                     $pos = A::POS;
                     $plus = A::PLUS;',
                 'assertions' => [
-                    '$neg===' => 'int<min, -1>',
-                    '$pos===' => 'int<1, max>',
-                    '$plus===' => 'int<min, -1>',
+                    '$neg===' => 'int<min, -2147483647>',
+                    '$pos===' => 'int<2147483647, max>',
+                    '$plus===' => 'int<min, -2147483647>',
                 ],
             ],
             'overflowingOperationInClassConstantMayBeAFloat' => [
@@ -4248,7 +4248,7 @@ final class ConstantTest extends TestCase
                     $min = PHP_INT_MIN;
                 ',
                 'assertions' => [
-                    '$min===' => 'int<min, -1>',
+                    '$min===' => 'int<min, -2147483648>',
                 ],
             ],
             'phpIntMinInClassConstantIsNegative' => [
@@ -4259,7 +4259,7 @@ final class ConstantTest extends TestCase
                     $min = A::MIN;
                 ',
                 'assertions' => [
-                    '$min===' => 'int<min, -1>',
+                    '$min===' => 'int<min, -2147483648>',
                 ],
             ],
             'phpDebugAndPhpZtsAreZeroOrOneBeforePhp84' => [
