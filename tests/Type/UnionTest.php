@@ -190,6 +190,9 @@ final class UnionTest extends TestCase
         $first = Type::parseString("callable-object(): '{$long}1'")->getSingleAtomic();
         $second = Type::parseString("callable-object(): '{$long}2'")->getSingleAtomic();
 
+        $this->assertInstanceOf(TCallableObject::class, $first);
+        $this->assertInstanceOf(TCallableObject::class, $second);
+
         $template = new TTemplateParam('T', Type::getMixed(), 'fn-f');
         $callable_object = new TCallableObject();
 
