@@ -437,6 +437,18 @@ final class TypeComparatorTest extends TestCase
             'array{id: 1, name: 2, extra: null}',
         ];
         yield 'unsealed shape whose fallback rules out a key' => ['array{a: int}', 'array{b: int, ...<int, int>}'];
+        yield 'shapes of which one fits a shape' => [
+            'array{t: string, a: int, b: int}',
+            'array{t: "x", a: int, b: int}|array{t: "y", a: int}',
+        ];
+        yield 'shapes of which one fits a shape once split' => [
+            'array{b: int}',
+            'array{t: "x", b: string}|array{b?: int}',
+        ];
+        yield 'shape with an extra key and a value of the wrong type' => [
+            'array{id: int, ...<int, int>}',
+            'array{id: int, typo: string}',
+        ];
     }
 
     /**

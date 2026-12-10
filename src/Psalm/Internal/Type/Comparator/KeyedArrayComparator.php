@@ -24,6 +24,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTraitString;
@@ -34,6 +35,7 @@ use function array_keys;
 use function array_values;
 use function count;
 use function in_array;
+use function is_int;
 use function is_string;
 use function strcasecmp;
 use function strlen;
@@ -254,7 +256,7 @@ final class KeyedArrayComparator
             $value_type = $value_type->setPossiblyUndefined(true);
 
             foreach ($input_properties as $key => $input_property_type) {
-                if (!self::isPartContainedBy(
+                $key_is_contained = self::isPartContainedBy(
                     $codebase,
                     is_string($key) ? Type::getString($key) : Type::getInt(false, $key),
                     $key_type,
@@ -264,9 +266,8 @@ final class KeyedArrayComparator
                     $input_type_part instanceof TKeyedArray ? $input_type_part : null,
                     $key,
                     true,
-                )) {
-                    $all_types_contain = false;
-                }
+                );
+                $reasons = $atomic_comparison_result?->mismatch_reasons;
 
                 if (!self::isPartContainedBy(
                     $codebase,
@@ -279,6 +280,15 @@ final class KeyedArrayComparator
                     $key,
                 )) {
                     $all_types_contain = false;
+                }
+
+                if (!$key_is_contained) {
+                    $all_types_contain = false;
+
+                    // the value type of the fallback is not that of a key the container rules out
+                    if ($atomic_comparison_result) {
+                        $atomic_comparison_result->mismatch_reasons = $reasons;
+                    }
                 }
             }
         }
@@ -339,10 +349,13 @@ final class KeyedArrayComparator
         // the reasons every input shape that fits no container shape gives: those of one of them would read as those
         // of the whole input
         $failed_shapes_reasons = null;
+        $fitting_shapes = [];
 
         foreach ($input_shapes as $input_shape) {
             // the same union of shapes handed on as it is
             if (in_array($input_shape, $container_shapes, true)) {
+                $fitting_shapes[] = $input_shape;
+
                 continue;
             }
 
@@ -371,6 +384,7 @@ final class KeyedArrayComparator
                     }
 
                     $atomic_comparison_result?->addTypeVariableBounds($shape_comparison);
+                    $fitting_shapes[] = $input_shape;
 
                     continue 2;
                 }
@@ -407,6 +421,8 @@ final class KeyedArrayComparator
                     $atomic_comparison_result->addTypeVariableBounds($cast_comparison);
                 }
 
+                $fitting_shapes[] = $input_shape;
+
                 continue;
             }
 
@@ -427,6 +443,8 @@ final class KeyedArrayComparator
                     $atomic_comparison_result->addTypeVariableBounds($split_comparison);
                 }
 
+                $fitting_shapes[] = $input_shape;
+
                 continue;
             }
 
@@ -446,10 +464,59 @@ final class KeyedArrayComparator
         }
 
         if ($atomic_comparison_result && $failed_shapes_reasons !== null) {
-            $atomic_comparison_result->mismatch_reasons = $failed_shapes_reasons;
+            $atomic_comparison_result->mismatch_reasons = $failed_shapes_reasons === []
+                ? null
+                : self::getReasonsOfTheValue($failed_shapes_reasons, $fitting_shapes);
         }
 
         return $all_contained;
+    }
+
+    /**
+     * The reasons the shapes that do not fit give, as they hold for a value that may also be one of the shapes that
+     * fit: a key those have is only possibly undefined, and a reason about the value of a key they have would name
+     * only a part of its type, so there are no reasons then.
+     *
+     * @param non-empty-list<MismatchReason> $reasons
+     * @param list<TKeyedArray> $fitting_shapes
+     * @return ?non-empty-list<MismatchReason>
+     * @psalm-pure
+     */
+    private static function getReasonsOfTheValue(array $reasons, array $fitting_shapes): ?array
+    {
+        if ($fitting_shapes === []) {
+            return $reasons;
+        }
+
+        $reasons_of_the_value = [];
+
+        foreach ($reasons as $reason) {
+            $fitting_shapes_have_key = false;
+
+            foreach ($fitting_shapes as $fitting_shape) {
+                if (isset($fitting_shape->properties[$reason->name]) || $fitting_shape->fallback_params !== null) {
+                    $fitting_shapes_have_key = true;
+
+                    break;
+                }
+            }
+
+            if (!$fitting_shapes_have_key) {
+                $reasons_of_the_value[] = $reason;
+            } elseif ($reason->kind === MismatchKind::Missing) {
+                $reasons_of_the_value[] = new MismatchReason(
+                    MismatchKind::PossiblyUndefined,
+                    $reason->name,
+                    $reason->owner,
+                );
+            } elseif ($reason->kind === MismatchKind::NotContained) {
+                return null;
+            } else {
+                $reasons_of_the_value[] = $reason;
+            }
+        }
+
+        return $reasons_of_the_value;
     }
 
     /**
@@ -481,7 +548,7 @@ final class KeyedArrayComparator
             $codebase,
             $input_type_part->disjoint_shapes_beside_empty ?? $input_type_part->getDisjointShapes(),
             [$container_type_part],
-            true,
+            $container_type_part->getMinCount() === 0,
             $allow_interface_equality,
             $shapes_comparison,
         );
@@ -535,11 +602,13 @@ final class KeyedArrayComparator
                     && !$fallback_key_part instanceof TDependentGetClass
                     && !$fallback_key_part instanceof TDependentGetType
                     && !$fallback_key_part instanceof TDependentGetDebugType
-                        => $literal_key !== null && !UnionTypeComparator::isContainedBy(
-                            $codebase,
-                            $literal_key,
-                            new Union([$fallback_key_part]),
-                        ),
+                        // a numeric string key is cast to an int
+                        => (is_int($key) && !$fallback_key_part instanceof TNumericString)
+                            || ($literal_key !== null && !UnionTypeComparator::isContainedBy(
+                                $codebase,
+                                $literal_key,
+                                new Union([$fallback_key_part]),
+                            )),
                 default => false,
             };
 
@@ -695,7 +764,7 @@ final class KeyedArrayComparator
      * @param bool $check_parent_type whether a parent type given for the part is a coercion, as for a declared entry;
      *                                an extra entry or a fallback is compared as the value of an `array<K, V>`
      * @param ?TKeyedArray $named_shape the shape that names the part by $key, if a mismatch of it is to be named
-     * @param bool $is_key whether the part is $key itself, which the container does not allow if it does not fit
+     * @param bool $is_key whether the part is $key itself, compared with the container's fallback key type
      */
     private static function isPartContainedBy(
         Codebase $codebase,
@@ -756,7 +825,11 @@ final class KeyedArrayComparator
             if (!$named_shape || $atomic_comparison_result->mismatch_reasons === null) {
                 $reason = null;
             } elseif ($is_key) {
-                $reason = new MismatchReason(MismatchKind::Unexpected, $key, $named_shape);
+                // the comparison may reject a key the fallback key type allows: a class string, a key too long
+                // for a literal type
+                $reason = self::canFallbackHaveKey($codebase, $named_shape, $key, $container_part)
+                    ? null
+                    : new MismatchReason(MismatchKind::Unexpected, $key, $named_shape);
             } else {
                 $reason = new MismatchReason(
                     MismatchKind::NotContained,

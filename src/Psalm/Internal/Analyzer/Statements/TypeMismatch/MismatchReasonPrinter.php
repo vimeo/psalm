@@ -101,7 +101,7 @@ final class MismatchReasonPrinter
 
         /** @var list<array{MismatchReason, non-empty-list<string>}> the first reason of each line and its paths */
         $groups = [];
-        /** @var array<string, list<int>> the groups whose reasons print as the same line, by that line */
+        /** @var array<string, int> the group of each line, by the line without its keys */
         $groups_by_line = [];
 
         foreach ($leaves as [$reason, $path]) {
@@ -116,15 +116,20 @@ final class MismatchReasonPrinter
 
             $line_key = $reason->kind->name . ' ' . ($expected_id ?? '') . ' ' . ($provided_id ?? '');
 
-            foreach ($groups_by_line[$line_key] ?? [] as $i) {
-                if ($groups[$i][0]->failsLike($reason)) {
-                    $groups[$i][1][] = $path;
+            if (isset($groups_by_line[$line_key])) {
+                $i = $groups_by_line[$line_key];
 
-                    continue 2;
+                // two lines would read the same for keys that fail differently
+                if (!$groups[$i][0]->failsLike($reason)) {
+                    return '';
                 }
+
+                $groups[$i][1][] = $path;
+
+                continue;
             }
 
-            $groups_by_line[$line_key][] = count($groups);
+            $groups_by_line[$line_key] = count($groups);
             $groups[] = [$reason, [$path]];
         }
 
