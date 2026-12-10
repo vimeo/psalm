@@ -926,16 +926,16 @@ final class EmptyTest extends TestCase
                     '$less_false===' => 'non-empty-string',
                 ],
             ],
-            'SKIPPED-countWithLiteralIntVariable' => [ // #8163
+            'countWithLiteralIntVariable' => [
                 'code' => '<?php
                     $c = 1;
                     /** @var list<int> */
                     $arr = [1];
                     assert(count($arr) === $c);
                 ',
-                'assertions' => ['$arr===' => 'non-empty-list<int>'],
+                'assertions' => ['$arr===' => 'list{int}'],
             ],
-            'SKIPPED-countWithIntRange' => [ // #8163
+            'countWithIntRange' => [
                 'code' => '<?php
                     /** @var int<1, max> */
                     $c = 1;
@@ -945,7 +945,7 @@ final class EmptyTest extends TestCase
                 ',
                 'assertions' => ['$arr===' => 'non-empty-list<int>'],
             ],
-            'countEmptyWithIntRange' => [ // #8163
+            'countEmptyWithIntRange' => [
                 'code' => '<?php
                     /** @var int<0, max> */
                     $c = 1;
