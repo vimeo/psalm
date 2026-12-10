@@ -2151,6 +2151,14 @@ final class TemplateStandinTypeReplacer
 
             $first_template = $mapped_type_atomic_types[0];
 
+            // an argument is typed in the scope of the caller: a class template in it is the caller's, which only
+            // shares its name with the template of the class called when the caller is a method of that class
+            if (!str_starts_with($first_template->defining_class, 'fn-')
+                && self::isBoundByArgumentsOnly($template_types[$param_name][$defining_class])
+            ) {
+                return $mapped_type;
+            }
+
             return self::getRootTemplateType(
                 $template_types,
                 $first_template->param_name,
@@ -2161,6 +2169,21 @@ final class TemplateStandinTypeReplacer
         }
 
         return null;
+    }
+
+    /**
+     * @param non-empty-list<TemplateBound> $bounds
+     * @psalm-mutation-free
+     */
+    private static function isBoundByArgumentsOnly(array $bounds): bool
+    {
+        foreach ($bounds as $bound) {
+            if ($bound->arg_offset === null) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
