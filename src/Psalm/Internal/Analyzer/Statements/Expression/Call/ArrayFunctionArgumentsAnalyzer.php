@@ -615,7 +615,7 @@ final class ArrayFunctionArgumentsAnalyzer
                         $arg_value_type,
                     );
                 } else {
-                    if ($objectlike_list) {
+                    if ($objectlike_list instanceof TKeyedArray) {
                         $prepended_types[] = $arg_value_type ?? Type::getMixed();
 
                         $by_ref_type = new Union([$objectlike_list->setProperties(
