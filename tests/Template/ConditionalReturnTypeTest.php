@@ -591,6 +591,37 @@ final class ConditionalReturnTypeTest extends TestCase
                         return $k === null ? 1 : null;
                     }',
             ],
+            'conditionalReturnTypeWithAMixedBranchTakesWhatTheSignatureAllows' => [
+                'code' => '<?php
+                    /**
+                     * @return ($k is null ? int : mixed)
+                     */
+                    function conditional(?string $k): ?int {
+                        return $k === null ? 1 : null;
+                    }',
+            ],
+            'conditionalReturnTypeWithAMixedBranchAndAMixedSignatureTakesNull' => [
+                'code' => '<?php
+                    /**
+                     * @return ($k is null ? int : mixed)
+                     */
+                    function conditional(?string $k): mixed {
+                        return $k === null ? 1 : null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnTypeWithAMixedBranchInAGenerator' => [
+                'code' => '<?php
+                    /**
+                     * @return ($k is null ? Generator<int, int, mixed, int> : mixed)
+                     */
+                    function conditional(?string $k): Generator {
+                        yield 1;
+                        return 1;
+                    }',
+            ],
             'conditionalReturnTypeWithIntersectionInIfBranch' => [
                 'code' => '<?php
                     /**
@@ -4037,6 +4068,29 @@ final class ConditionalReturnTypeTest extends TestCase
                         return $k === null ? 1 : null;
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'conditionalReturnTypeWithAMixedBranchDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return ($k is null ? int : mixed)
+                     */
+                    function conditional(?string $k): int {
+                        return $k === null ? 1 : null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'conditionalReturnTypeWithAMixedBranchDoesNotTakeAStringForANativeInt' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+                    final class Config {
+                        /**
+                         * @return ($k is null ? int : mixed)
+                         */
+                        public static function get(?string $k): int {
+                            return $k === null ? 1 : "a";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'conditionalOfAnImplementationOnPartOfTheGuidesValuesIsComparedByBothBranches' => [
                 'code' => '<?php

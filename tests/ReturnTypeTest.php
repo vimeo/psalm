@@ -3938,6 +3938,37 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'mixedDocblockReturnTypeDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(): int {
+                        return null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'mixedDocblockReturnTypeReportsAMixedValueForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(array $a): int {
+                        return $a["x"];
+                    }',
+                'error_message' => 'MixedReturnStatement',
+            ],
+            'mixedUnionDocblockReturnTypeDoesNotTakeAStringForANativeInt' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+                    /**
+                     * @return int|mixed
+                     */
+                    function a(): int {
+                        return "a";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'moreSpecificReturnType' => [
                 'code' => '<?php
                     class A {}
