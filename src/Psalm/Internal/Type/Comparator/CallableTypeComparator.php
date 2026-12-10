@@ -175,6 +175,7 @@ final class CallableTypeComparator
         ?array &$reasons = null,
     ): bool {
         $input_variadic_param_idx = null;
+        $param_not_passed = false;
 
         if ($input_type_part->params !== null && $container_type_part->params !== null) {
             foreach ($input_type_part->params as $i => $input_param) {
@@ -199,7 +200,13 @@ final class CallableTypeComparator
                         break;
                     }
 
+                    // a param that may be left out ends the params the callable needs, unless it is among those after
+                    // one that is never passed, which are each named
                     if ($input_param->is_optional) {
+                        if ($param_not_passed) {
+                            continue;
+                        }
+
                         break;
                     }
 
@@ -207,7 +214,7 @@ final class CallableTypeComparator
                         return false;
                     }
 
-                    // the expected callable passes no argument for this param, nor for those after it
+                    // the expected callable passes no argument for this param
                     $reasons[] = new MismatchReason(
                         MismatchKind::Missing,
                         self::getParamName($input_param, $i),
@@ -218,8 +225,9 @@ final class CallableTypeComparator
                         false,
                         MismatchPart::CallableParam,
                     );
+                    $param_not_passed = true;
 
-                    break;
+                    continue;
                 }
 
                 // a callee that takes the argument by reference can't be called with a value: it is a subtype all the
@@ -293,7 +301,7 @@ final class CallableTypeComparator
                     $container_param->type,
                 );
 
-                // the line of a reason the variadic param already gives is printed once
+                // a line of a reason the variadic param already gives is printed once
                 if ($reason !== null) {
                     $reasons[] = $reason;
                 }
