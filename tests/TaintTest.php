@@ -8529,6 +8529,27 @@ final class TaintTest extends TestCase
 
                     echo show($_GET["id"]);',
             ],
+            'nullableObjectIdConvertedToAStringHoldsNoInput' => [
+                'code' => '<?php // --taint-analysis
+                    final class Banner {
+                        public ?MongoDB\BSON\ObjectId $campaign_id = null;
+                    }
+
+                    /** @psalm-taint-source input */
+                    function getCampaignId(): ?MongoDB\BSON\ObjectId {
+                        return null;
+                    }
+
+                    function setCampaign(Banner $banner): void {
+                        $banner->campaign_id = getCampaignId();
+                    }
+
+                    function redirect(Banner $banner): void {
+                        // null converts to "", an ObjectId to its 24 hexadecimal digits
+                        header("Location: /campaign/" . (string) $banner->campaign_id . "/");
+                        header("Location: /campaign/{$banner->campaign_id}/");
+                    }',
+            ],
             'objectIdBuiltFromInputHoldsNoInput' => [
                 'code' => '<?php // --taint-analysis
                     // the constructor throws unless it gets 24 hexadecimal digits
@@ -13065,6 +13086,22 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintTheStringConversionOfANullableObjectWhoseToStringReturnsItsTaints' => [
+                'code' => '<?php // --taint-analysis
+                    final class Name {
+                        public function __construct(public string $value) {}
+                        public function __toString(): string {
+                            return $this->value;
+                        }
+                    }
+
+                    function show(?Name $name): void {
+                        echo "Hello " . (string) $name;
+                    }
+
+                    show(rand(0, 1) ? null : new Name((string) $_GET["name"]));',
+                'error_message' => 'TaintedHtml',
+            ],
             'anUnboundTemplateIsStillTaintedNoSql' => [
                 'code' => '<?php
                     /** @psalm-taint-sink nosql $filter */
