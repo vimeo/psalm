@@ -447,7 +447,7 @@ final class KeyedArrayComparator
         }
 
         $literal_key = is_string($key) && strlen($key) < Config::getInstance()->max_string_length
-            ? new Union([new TLiteralString($key)])
+            ? new Union([TLiteralString::make($key)])
             : null;
 
         foreach ($fallback_key_type->getAtomicTypes() as $fallback_key_part) {
