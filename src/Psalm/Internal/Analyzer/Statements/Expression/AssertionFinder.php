@@ -5203,21 +5203,13 @@ final class AssertionFinder
             $lesser_expr = $conditional->left;
         }
 
-        // only plain variables: evaluating anything else (assignments, calls, magic getters, ArrayAccess)
-        // may change the other operand after its value was read, e.g. `($a = $hi) > ($a = $lo)`
-        if (!$greater_expr instanceof PhpParser\Node\Expr\Variable
-            || !$lesser_expr instanceof PhpParser\Node\Expr\Variable
-        ) {
-            return [];
-        }
-
         $strict = $conditional instanceof Greater || $conditional instanceof Smaller;
 
         $if_types = [];
 
         $lesser_min = self::getIntBound($source, $lesser_expr, true);
         if ($lesser_min !== null
-            && ($var_name = ExpressionIdentifier::getExtendedVarId($greater_expr, $this_class_name, $source)) !== null
+            && ($var_name = self::getBoundedVarId($greater_expr, $conditional, $this_class_name, $source)) !== null
         ) {
             $if_types[$var_name][] = [
                 $strict ? new IsGreaterThan($lesser_min, false) : new IsGreaterThanOrEqualTo($lesser_min, false),
@@ -5226,7 +5218,7 @@ final class AssertionFinder
 
         $greater_max = self::getIntBound($source, $greater_expr, false);
         if ($greater_max !== null
-            && ($var_name = ExpressionIdentifier::getExtendedVarId($lesser_expr, $this_class_name, $source)) !== null
+            && ($var_name = self::getBoundedVarId($lesser_expr, $conditional, $this_class_name, $source)) !== null
         ) {
             $if_types[$var_name][] = [
                 $strict ? new IsLessThan($greater_max, false) : new IsLessThanOrEqualTo($greater_max, false),
@@ -5234,6 +5226,38 @@ final class AssertionFinder
         }
 
         return $if_types ? [$if_types] : [];
+    }
+
+    /**
+     * The variable an operand of the comparison is, unless the other operand, evaluated after it, writes it: the
+     * compared value is then no longer the variable's, e.g. `$a > ($a = $lo)`. Anything else than a plain variable
+     * (an assignment, a call, a magic getter, ArrayAccess) may also change what it is compared with.
+     *
+     * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
+     */
+    private static function getBoundedVarId(
+        PhpParser\Node\Expr $operand,
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        ?string $this_class_name,
+        StatementsAnalyzer $source,
+    ): ?string {
+        if (!$operand instanceof PhpParser\Node\Expr\Variable
+            || ($var_id = ExpressionIdentifier::getExtendedVarId($operand, $this_class_name, $source)) === null
+        ) {
+            return null;
+        }
+
+        if ($operand === $conditional->left
+            && isset(FormulaGenerator::getAssignedVarIds(
+                $conditional->right,
+                $this_class_name,
+                $source->node_data,
+            )[$var_id])
+        ) {
+            return null;
+        }
+
+        return $var_id;
     }
 
     /**
