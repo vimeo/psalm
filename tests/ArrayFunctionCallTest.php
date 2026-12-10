@@ -5382,6 +5382,48 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedArgument'],
             ],
+            'arrayPushOfUnpackedValuesAppendsToAShapedList' => [
+                'code' => '<?php
+                    /** @param list<string> $more */
+                    function f(array $more): void {
+                        $a = [1, 2];
+                        array_push($a, 3, ...$more);
+                        /** @psalm-check-type-exact $a = list{1, 2, 3, ...<string>} */
+                    }',
+            ],
+            'arrayPushAfterUnpackedValuesKeepsArgumentOrder' => [
+                'code' => '<?php
+                    /** @param list<string> $more */
+                    function f(array $more): void {
+                        $a = [1];
+                        array_push($a, ...$more, ...[true]);
+                        array_push($a, ...$more, null);
+                        /** @psalm-check-type-exact $a = list{1, null|string|true, ...<null|string|true>} */
+                    }',
+            ],
+            'arrayPushOfUnpackedValuesToAListWithOptionalItems' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0: int, 1?: int} $a
+                     * @param list<string> $more
+                     */
+                    function f(array $a, array $more): void {
+                        array_push($a, true, ...$more);
+                        /** @psalm-check-type-exact $a = list{0: int, 1: int|true, 2?: string|true, ...<string>} */
+                    }',
+            ],
+            'arrayPushOfUnpackedValuesOnEmptyArray' => [
+                'code' => '<?php
+                    /** @param list<string> $more */
+                    function f(array $more): void {
+                        $a = [];
+                        array_push($a, ...$more);
+                        /** @psalm-check-type-exact $a = list<string> */
+                        $b = [];
+                        array_push($b, ...$more, 1);
+                        /** @psalm-check-type-exact $b = list{0: 1|string, 1?: 1|string, ...<1|string>} */
+                    }',
+            ],
             'arrayUnshiftOfMixedOnAListKeepsAList' => [
                 'code' => '<?php
                     function unshift(callable $get): void {
