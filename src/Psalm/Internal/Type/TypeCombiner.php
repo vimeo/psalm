@@ -3116,26 +3116,31 @@ final class TypeCombiner
         ) {
             $array_value_type = $combination->array_type_params[1];
 
-            $array_keys = [];
-            foreach ($combination->array_type_params[0]->getAtomicTypes() as $atomic_key_type) {
-                if ($atomic_key_type instanceof TLiteralString) {
-                    $array_keys[$atomic_key_type->value] = true;
-                }
+            $literal_keys = [];
+            foreach ($combination->array_type_params[0]->getLiteralStrings() as $literal_key_type) {
+                $literal_keys[$literal_key_type->value] = true;
             }
 
-            // the array holds one of its keys at least, and none of the other keys of the shapes
+            // the array holds a key of its own for sure only when it has a single one
+            $array_may_lack_each_key = count($literal_keys) > 1;
+
+            // the array holds no key outside its key type: the other keys of the shapes may be missing
             foreach ($combination->objectlike_entries as $key => $objectlike_entry) {
-                if (!isset($array_keys[$key])) {
+                if (!isset($literal_keys[$key])) {
                     $combination->objectlike_entries[$key] = $objectlike_entry->setPossiblyUndefined(true);
                 }
             }
 
-            foreach ($array_keys as $key => $_) {
+            foreach ($literal_keys as $key => $_) {
                 $objectlike_entry = $combination->objectlike_entries[$key] ?? null;
+                // a shape that lists no such key may still hold it in its fallback
+                if ($objectlike_entry === null && $combination->fallbackKeyContains($key)) {
+                    $objectlike_entry = $combination->objectlike_value_type->setPossiblyUndefined(true);
+                }
 
-                $combination->objectlike_entries[$key] = $objectlike_entry
+                $combination->objectlike_entries[$key] = $objectlike_entry !== null
                     ? Type::combineUnionTypes($objectlike_entry, $array_value_type)
-                        ->setPossiblyUndefined($objectlike_entry->possibly_undefined || count($array_keys) > 1)
+                        ->setPossiblyUndefined($objectlike_entry->possibly_undefined || $array_may_lack_each_key)
                     : $array_value_type->setPossiblyUndefined(true);
             }
 
