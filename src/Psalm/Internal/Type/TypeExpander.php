@@ -140,9 +140,10 @@ final class TypeExpander
 
     /**
      * Of each codebase, by declared param type: whether it holds `static`, and its expansions by the other arguments
-     * of expandParamType(); false for a type holding a type variable, whose bounds keep growing
+     * of expandParamType(), true for the type itself, which as a value would keep its own key alive; false for a type
+     * holding a type variable, whose bounds keep growing
      *
-     * @var ?WeakMap<Codebase, WeakMap<Union, array{bool, array<string, Union>}|false>>
+     * @var ?WeakMap<Codebase, WeakMap<Union, array{bool, array<string, Union|true>}|false>>
      */
     private static ?WeakMap $param_type_expansions = null;
 
@@ -195,7 +196,7 @@ final class TypeExpander
                 . "\0" . ($final ? '1' : '0');
 
             if (isset($memo[1][$key])) {
-                return $memo[1][$key];
+                return $memo[1][$key] === true ? $param_type : $memo[1][$key];
             }
         } else {
             $key = null;
@@ -214,7 +215,7 @@ final class TypeExpander
         );
 
         if ($memo !== false && $key !== null) {
-            $memo[1][$key] = $expanded;
+            $memo[1][$key] = $expanded === $param_type ? true : $expanded;
             $expansions[$param_type] = $memo;
         }
 

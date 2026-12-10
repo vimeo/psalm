@@ -14,12 +14,14 @@ use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Tests\TestCase;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
+use WeakReference;
 
 use function getcwd;
 
@@ -107,6 +109,37 @@ final class TypeExpanderTest extends TestCase
         $expanded = TypeExpander::expandUnion($this->codebase, $type, null, null, null);
 
         $this->assertSame('array<int, $T:int|string>', $expanded->getId());
+    }
+
+    public function testParamTypeHoldingATypeVariableIsExpandedWithItsNewBounds(): void
+    {
+        $bounds = new TypeVariableBounds([new TemplateBound(Type::getInt())]);
+        $type = new Union([
+            new TArray([Type::getInt(), new Union([new TTypeVariable('$T', $bounds)])]),
+        ]);
+        $this->assertSame(
+            'array<int, $T:int>',
+            TypeExpander::expandParamType($this->codebase, $type, null, null, null, false)->getId(),
+        );
+
+        $bounds->lower_bounds[] = new TemplateBound(Type::getString());
+
+        $expanded = TypeExpander::expandParamType($this->codebase, $type, null, null, null, false);
+
+        $this->assertSame('array<int, $T:int|string>', $expanded->getId());
+    }
+
+    public function testParamTypeExpandedToItselfIsFreedWithoutCycleCollection(): void
+    {
+        $type = new Union([new TInt()]);
+        $reference = WeakReference::create($type);
+
+        $this->assertSame($type, TypeExpander::expandParamType($this->codebase, $type, null, null, null, false));
+        $this->assertSame($type, TypeExpander::expandParamType($this->codebase, $type, null, null, null, false));
+
+        unset($type);
+
+        $this->assertNull($reference->get());
     }
 
     public function testKeepsANeverBoundTypeVariableNextToAnUnchangedPart(): void
