@@ -625,12 +625,7 @@ final class ArgumentsAnalyzer
         $keys = array_keys($unpacked_atomic->properties);
 
         // integer keys that are not a list's pass as many arguments as there are keys, in the order of the shape
-        if (array_all($keys, static fn(int|string $key): bool => is_int($key))
-            && array_all(
-                $unpacked_atomic->properties,
-                static fn(Union $property): bool => !$property->possibly_undefined,
-            )
-        ) {
+        if (array_all($keys, static fn(int|string $key): bool => is_int($key))) {
             return [null, count($keys)];
         }
 
