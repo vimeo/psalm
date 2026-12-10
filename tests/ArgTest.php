@@ -2197,6 +2197,40 @@ final class ArgTest extends TestCase
                     function f(array $v): void { takes($v); }',
                 'error_message' => 'provided' . "\n" . '  key Foo::class is possibly undefined' . "\n" . '  extra key \'x',
             ],
+            'shapeMismatchNamesAClassStringKeyALiteralFallbackMayHaveAsPossiblyUndefined' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array{A::class: int, b: int, ...<array-key, int>} $x */
+                    function takes(array $x): void { echo count($x); }
+
+                    /** @param array{b: int, ...<"A", int>} $v */
+                    function f(array $v): void { takes($v); }',
+                'error_message' => 'provided' . "\n" . '  key A::class is possibly undefined',
+            ],
+            'shapeMismatchNamesAKeyTooLongForALiteralTypeAsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{' . str_repeat('a', 1000) . ': int, b: int, ...<array-key, int>} $x */
+                    function takes(array $x): void { echo count($x); }
+
+                    /** @param array{b: int, ...<lowercase-string, int>} $v */
+                    function f(array $v): void { takes($v); }',
+                'error_message' => 'provided' . "\n" . '  key \'' . str_repeat('a', 1000) . '\' is possibly undefined',
+            ],
+            'shapeMismatchWithAClassStringKeyTooLongForALiteralTypeIsReported' => [
+                'code' => '<?php
+                    final class A' . str_repeat('a', 999) . ' {}
+
+                    /** @param array{A' . str_repeat('a', 999) . '::class: int, b: int, ...<array-key, int>} $x */
+                    function takes($x): void {}
+
+                    /** @param array{b: int, ...<string, int>} $v */
+                    function f(array $v): void { takes($v); }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:56 - Argument 1 of takes'
+                    . ' expects array{A' . str_repeat('a', 999) . '::class: int, b: int, ...<array-key, int>},'
+                    . ' but array{b: int, ...<string, int>} provided' . "\n"
+                    . '  key A' . str_repeat('a', 999) . '::class is possibly undefined',
+            ],
             'shapeMismatchNamesTheCallableEntryNotTheShapeItReturns' => [
                 'code' => '<?php
                     /** @param array{cb: callable(): array{a: int}} $x */

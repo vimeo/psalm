@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TDependentGetClass;
@@ -18,9 +18,11 @@ use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
-use Psalm\Type\Atomic\TIntMaskOf;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
@@ -30,8 +32,8 @@ use Psalm\Type\Union;
 use function array_keys;
 use function count;
 use function in_array;
-use function is_int;
 use function is_string;
+use function strlen;
 
 /**
  * @internal
@@ -430,8 +432,9 @@ final class KeyedArrayComparator
     }
 
     /**
-     * Whether an unsealed array may have a key it does not declare, given its fallback key type. Only a key type of
-     * ints and strings constrained by their values (not a class, a template, key-of<T>…) can rule the key out.
+     * Whether an unsealed array may have a key it does not declare, through its fallback key type. It may unless each
+     * part of the key type is proven to exclude the PHP value of the key: a class-string key, a key too long for a
+     * literal type, a class string, a template, key-of<T>… prove nothing.
      */
     private static function canFallbackHaveKey(
         Codebase $codebase,
@@ -439,31 +442,43 @@ final class KeyedArrayComparator
         int|string $key,
         Union $fallback_key_type,
     ): bool {
+        if (isset($named_shape->class_strings[$key])) {
+            return true;
+        }
+
+        $literal_key = is_string($key) && strlen($key) < Config::getInstance()->max_string_length
+            ? new Union([new TLiteralString($key)])
+            : null;
+
         foreach ($fallback_key_type->getAtomicTypes() as $fallback_key_part) {
-            if (!($fallback_key_part instanceof TArrayKey
-                || ($fallback_key_part instanceof TInt && !$fallback_key_part instanceof TIntMaskOf)
-                || ($fallback_key_part instanceof TString
+            $excludes_key = match (true) {
+                $fallback_key_part instanceof TLiteralInt => $fallback_key_part->value !== $key,
+                $fallback_key_part instanceof TIntRange => is_string($key) || !$fallback_key_part->contains($key),
+                $fallback_key_part instanceof TInt => is_string($key),
+                $fallback_key_part instanceof TLiteralClassString => false,
+                // a numeric string is cast to an int key
+                $fallback_key_part instanceof TLiteralString => $fallback_key_part->value !== (string) $key,
+                $fallback_key_part instanceof TString
                     && !$fallback_key_part instanceof TClassString
-                    && !$fallback_key_part instanceof TLiteralClassString
                     && !$fallback_key_part instanceof TCallableString
                     && !$fallback_key_part instanceof TTraitString
                     && !$fallback_key_part instanceof TDependentGetClass
                     && !$fallback_key_part instanceof TDependentGetType
-                    && !$fallback_key_part instanceof TDependentGetDebugType))
-            ) {
+                    && !$fallback_key_part instanceof TDependentGetDebugType
+                        => $literal_key !== null && !UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $literal_key,
+                            new Union([$fallback_key_part]),
+                        ),
+                default => false,
+            };
+
+            if (!$excludes_key) {
                 return true;
             }
         }
 
-        return UnionTypeComparator::isContainedBy(
-            $codebase,
-            match (true) {
-                is_int($key) => Type::getInt(false, $key),
-                isset($named_shape->class_strings[$key]) => new Union([new TLiteralClassString($key)]),
-                default => Type::getString($key),
-            },
-            $fallback_key_type,
-        );
+        return false;
     }
 
     /**
