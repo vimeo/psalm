@@ -1845,6 +1845,8 @@ final class Populator
         array $dependent_classlikes,
         string $parent_interface_lc,
     ): ?ClassLikeStorage {
+        $named_parent_interface_lc = $parent_interface_lc;
+
         try {
             $parent_interface_lc = strtolower(
                 $this->classlikes->getUnAliasedName(
@@ -1857,6 +1859,16 @@ final class Populator
 
             $storage->invalid_dependencies[$parent_interface_lc] = true;
             return null;
+        }
+
+        // The parent was named by a class_alias() that is only scanned after this interface
+        if ($named_parent_interface_lc !== $parent_interface_lc) {
+            unset(
+                $storage->parent_interfaces[$named_parent_interface_lc],
+                $storage->direct_interface_parents[$named_parent_interface_lc],
+            );
+            $storage->parent_interfaces[$parent_interface_lc] = $parent_interface_storage->name;
+            $storage->direct_interface_parents[$parent_interface_lc] = $parent_interface_storage->name;
         }
 
         $this->populateInterfaceData($storage, $parent_interface_storage, $storage_provider, $dependent_classlikes);
