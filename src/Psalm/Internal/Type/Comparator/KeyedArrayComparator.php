@@ -110,6 +110,21 @@ final class KeyedArrayComparator
             );
         }
 
+        if ($atomic_comparison_result?->mismatch_reasons !== null
+            && $container_type_part instanceof TKeyedArray
+            && $container_type_part->isGenericList()
+            && $input_type_part instanceof TKeyedArray
+            && $input_type_part->isGenericList()
+        ) {
+            return self::areGenericListsContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+            );
+        }
+
         $container_sealed = $container_type_part instanceof TKeyedArray
             && $container_type_part->fallback_params === null;
 
@@ -573,6 +588,46 @@ final class KeyedArrayComparator
         }
 
         $atomic_comparison_result->mismatch_reasons = $reasons === [] ? null : $reasons;
+
+        return false;
+    }
+
+    /**
+     * Compares two generic lists, as the comparison that does not explain a mismatch does. Their entries are compared
+     * as the first one and as the others: the reasons are those of their values, compared as the generic arrays the
+     * lists are.
+     */
+    private static function areGenericListsContainedBy(
+        Codebase $codebase,
+        TKeyedArray $input_type_part,
+        TKeyedArray $container_type_part,
+        bool $allow_interface_equality,
+        TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        if (self::isContainedBy(
+            $codebase,
+            $input_type_part,
+            $container_type_part,
+            $allow_interface_equality,
+            $atomic_comparison_result->stopRecordingReasons(),
+        )) {
+            return true;
+        }
+
+        $arrays_comparison = new TypeComparisonResult();
+        $arrays_comparison->mismatch_reasons = [];
+
+        ArrayTypeComparator::isContainedBy(
+            $codebase,
+            $input_type_part->getGenericArrayType(),
+            $container_type_part->getGenericArrayType(),
+            $allow_interface_equality,
+            $arrays_comparison,
+        );
+
+        $atomic_comparison_result->mismatch_reasons = $arrays_comparison->mismatch_reasons === []
+            ? null
+            : $arrays_comparison->mismatch_reasons;
 
         return false;
     }

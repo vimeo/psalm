@@ -17,6 +17,7 @@ use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 
+use function array_keys;
 use function count;
 
 /**
@@ -203,6 +204,9 @@ final class GenericTypeComparator
             }
 
             $param_comparison_result = new TypeComparisonResult();
+            if ($atomic_comparison_result?->mismatch_reasons !== null && !$contravariant && !$input_is_star) {
+                $param_comparison_result->mismatch_reasons = [];
+            }
 
             if (!UnionTypeComparator::isContainedBy(
                 $codebase,
@@ -239,7 +243,25 @@ final class GenericTypeComparator
                 }
 
                 if ($atomic_comparison_result) {
-                    $atomic_comparison_result->mergeFailedPart($param_comparison_result);
+                    $atomic_comparison_result->mergeFailedPart(
+                        $param_comparison_result,
+                        // a `*` is no type to name, and a param whose failure doesn't count is no reason
+                        $atomic_comparison_result->mismatch_reasons !== null
+                            && !$input_is_star
+                            && ($container_was_iterable || !$param_comparison_result->type_coerced_from_as_mixed)
+                            ? self::getParamReason(
+                                $codebase,
+                                $container_type_part,
+                                $container_was_iterable,
+                                $i,
+                                $contravariant ? MismatchKind::NotAccepted : MismatchKind::NotContained,
+                                // compared the other way round for a contravariant param
+                                $contravariant ? $input_param : $container_param,
+                                $contravariant ? $container_param : $input_param,
+                                $param_comparison_result->mismatch_reasons,
+                            )
+                            : null,
+                    );
 
                     if ($container_was_iterable) {
                         $atomic_comparison_result->type_coerced_from_as_mixed = false;
@@ -268,6 +290,7 @@ final class GenericTypeComparator
 
                     if ($atomic_comparison_result) {
                         $atomic_comparison_result->type_coerced = $atomic_comparison_result->type_coerced !== false;
+                        $atomic_comparison_result->stopRecordingReasons();
                     }
                 }
             } elseif (!$input_type_part instanceof TIterable
@@ -316,6 +339,24 @@ final class GenericTypeComparator
 
                                 if ($atomic_comparison_result) {
                                     $atomic_comparison_result->type_coerced = false;
+
+                                    if ($atomic_comparison_result->mismatch_reasons !== null) {
+                                        $reason = self::getParamReason(
+                                            $codebase,
+                                            $container_type_part,
+                                            $container_was_iterable,
+                                            $i,
+                                            MismatchKind::NotIdentical,
+                                            $container_param,
+                                            $input_param,
+                                        );
+
+                                        if ($reason === null) {
+                                            $atomic_comparison_result->stopRecordingReasons();
+                                        } else {
+                                            $atomic_comparison_result->mismatch_reasons[] = $reason;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -340,6 +381,7 @@ final class GenericTypeComparator
             )
         ) {
             $all_types_contain = false;
+            $atomic_comparison_result?->stopRecordingReasons();
         }
 
         if ($atomic_comparison_result
@@ -361,6 +403,54 @@ final class GenericTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * The reason a type param does not fit, named by the template of the container's class at its offset, or as the
+     * keys or the values of an iterable; null when there is no name to give it
+     *
+     * @param TGenericObject|TIterable $container_type_part
+     * @param ?list<MismatchReason> $because
+     * @psalm-capabilities read-props
+     */
+    private static function getParamReason(
+        Codebase $codebase,
+        Atomic $container_type_part,
+        bool $container_was_iterable,
+        int $offset,
+        MismatchKind $kind,
+        Union $expected,
+        Union $provided,
+        ?array $because = null,
+    ): ?MismatchReason {
+        if ($container_was_iterable || $container_type_part instanceof TIterable) {
+            // the last param of the Traversable an iterable stands for is its purity
+            $part = match ($offset) {
+                0 => MismatchPart::Keys,
+                1 => MismatchPart::Values,
+                default => null,
+            };
+            $name = $offset;
+        } else {
+            $part = MismatchPart::TemplateParam;
+            $name = $codebase->classlike_storage_provider->has($container_type_part->value)
+                ? array_keys($codebase->classlike_storage_provider->get($container_type_part->value)->template_types
+                    ?? [])[$offset] ?? null
+                : null;
+        }
+
+        return $part === null || $name === null
+            ? null
+            : new MismatchReason(
+                $kind,
+                $name,
+                $container_type_part,
+                $expected,
+                $provided,
+                $because === [] ? null : $because,
+                false,
+                $part,
+            );
     }
 
     /**

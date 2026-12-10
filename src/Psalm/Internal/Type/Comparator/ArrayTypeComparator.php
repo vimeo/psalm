@@ -108,6 +108,14 @@ final class ArrayTypeComparator
             return false;
         }
 
+        // the keys and the values of a generic array are named in the reasons of a mismatch: those of the generic
+        // array a shape or a class-string-map is compared as are not its own
+        $named_array = $container_type_part instanceof TArray
+            && !$input_type_part instanceof TClassStringMap
+            && $atomic_comparison_result?->mismatch_reasons !== null
+            ? $container_type_part
+            : null;
+
         if ($container_type_part instanceof TKeyedArray) {
             $container_type_part = $container_type_part->getGenericArrayType();
         }
@@ -170,6 +178,9 @@ final class ArrayTypeComparator
 
             foreach ($i === 1 && $input_values !== null ? $input_values : [$input_param] as $input_part) {
                 $param_comparison_result = new TypeComparisonResult();
+                if ($named_array && $input_values === null) {
+                    $param_comparison_result->mismatch_reasons = [];
+                }
 
                 if (!UnionTypeComparator::isContainedBy(
                     $codebase,
@@ -180,7 +191,24 @@ final class ArrayTypeComparator
                     $param_comparison_result,
                     $allow_interface_equality,
                 )) {
-                    $atomic_comparison_result?->mergeFailedPart($param_comparison_result);
+                    $atomic_comparison_result?->mergeFailedPart(
+                        $param_comparison_result,
+                        // the values of a shape compared one by one are no values of the generic array
+                        $named_array && $input_values === null && !$param_comparison_result->type_coerced_from_as_mixed
+                            ? new MismatchReason(
+                                MismatchKind::NotContained,
+                                $i,
+                                $named_array,
+                                $container_param,
+                                $input_part,
+                                $param_comparison_result->mismatch_reasons === []
+                                    ? null
+                                    : $param_comparison_result->mismatch_reasons,
+                                false,
+                                $i === 0 ? MismatchPart::Keys : MismatchPart::Values,
+                            )
+                            : null,
+                    );
 
                     if (!$param_comparison_result->type_coerced_from_as_mixed) {
                         $all_types_contain = false;
@@ -200,8 +228,13 @@ final class ArrayTypeComparator
         if ($container_type_part instanceof TNonEmptyArray
             && !$input_type_part instanceof TNonEmptyArray
         ) {
-            if ($all_types_contain && $atomic_comparison_result) {
-                $atomic_comparison_result->type_coerced = true;
+            if ($atomic_comparison_result) {
+                if ($all_types_contain) {
+                    $atomic_comparison_result->type_coerced = true;
+                }
+
+                // the input may hold no values
+                $atomic_comparison_result->stopRecordingReasons();
             }
 
             return false;
