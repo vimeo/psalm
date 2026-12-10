@@ -20,7 +20,7 @@ Measuring costs some CPU itself, from 0 to about 10 %; the upper end is reached 
 
 ## The profile
 
-Times are integer microseconds (`_us`), sizes integer bytes (`_bytes`).
+Times are integer microseconds (`_us`), sizes integer bytes (`_bytes`). Every `start_us` counts from `env.start_unix_ns`, the time the run started in nanoseconds since the Unix epoch.
 
 |Key|Content|
 |---|---|
