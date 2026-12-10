@@ -836,7 +836,8 @@ final class TypeParser
                 }
             }
 
-            $potential_values = [...$new_values, ...$potential_values];
+            // as it goes, else values sharing bits make 2^n of them
+            $potential_values = array_values(array_unique([...$new_values, ...$potential_values]));
         }
 
         array_unshift($potential_values, 0);
@@ -1642,7 +1643,7 @@ final class TypeParser
         }
 
         return new Union(
-            self::getComputedIntsFromMask($potential_ints, $from_docblock),
+            IntMask::getSets($potential_ints, $from_docblock),
             ['int_mask_bits' => $int_mask_bits],
         );
     }

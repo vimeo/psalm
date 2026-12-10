@@ -276,6 +276,55 @@ final class IntMaskComparisonTest extends TestCase
                         return $m === 0 || $m === 7 || ($m & 2) === 2;
                     }',
             ],
+            'intMaskOfManyFlagsIsTheirRange' => [
+                'code' => '<?php
+                    final class Flag {
+                        public const A = 1;
+                        public const B = 2;
+                        public const C = 4;
+                        public const D = 8;
+                        public const E = 16;
+                        public const F = 32;
+                        public const G = 64;
+                        public const H = 128;
+                        public const I = 256;
+                        public const J = 512;
+                        public const K = 1024;
+                    }
+
+                    /** @return int-mask-of<Flag::*> */
+                    function maskOf(): int {
+                        return 0;
+                    }
+
+                    /** @return int-mask<Flag::A, Flag::B, Flag::C, Flag::D, Flag::E, Flag::F, Flag::G, Flag::H, Flag::I, Flag::J> */
+                    function maskOfConstants(): int {
+                        return 0;
+                    }
+
+                    /** @var int-mask<1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048> $literals */
+                    $literals = 0;
+                    $of = maskOf();
+                    $constants = maskOfConstants();
+                    $combined = $of | maskOf();
+                    /** @var int-mask<-1, 2, 4, 8, 16, 32, 64, 128, 256, 512> $negative */
+                    $negative = 0;',
+                'assertions' => [
+                    '$literals===' => 'int<0, 4095>',
+                    '$of===' => 'int<0, 2047>',
+                    '$constants===' => 'int<0, 1023>',
+                    '$combined===' => 'int<0, 2047>',
+                    '$negative===' => 'int',
+                ],
+            ],
+            'intMaskOfValuesSharingBitsListsTheirSets' => [
+                'code' => '<?php
+                    /** @var int-mask<1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31> $m */
+                    $m = 0;',
+                'assertions' => [
+                    '$m===' => '0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31',
+                ],
+            ],
             'intMaskOfLiteralUnionIsIntMask' => [
                 'code' => '<?php
                     /** @var int-mask-of<1|2|4> $m */
