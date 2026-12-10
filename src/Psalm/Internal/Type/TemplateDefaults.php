@@ -300,7 +300,9 @@ final class TemplateDefaults
         }
 
         if ($atomic::class === TClassString::class && $atomic->as_type !== null) {
-            return $atomic->setAs($atomic->as, self::bindNestedBareUses($atomic->as_type, $codebase, $binding));
+            $as_type = self::bindNestedBareUses($atomic->as_type, $codebase, $binding);
+
+            return $as_type instanceof TNamedObject ? $atomic->setAs($atomic->as, $as_type) : $atomic;
         }
 
         if (!$atomic instanceof TGenericObject && !$atomic instanceof TArray && !$atomic instanceof TIterable) {
