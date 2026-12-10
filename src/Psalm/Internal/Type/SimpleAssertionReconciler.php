@@ -87,6 +87,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
+use UnexpectedValueException;
 
 use function array_all;
 use function array_filter;
@@ -107,9 +108,12 @@ use function is_numeric;
 use function ksort;
 use function max;
 use function min;
+use function str_contains;
+use function str_starts_with;
 use function strlen;
 use function strpos;
 use function strtolower;
+use function substr;
 
 /**
  * This class receives a known type and an assertion (probably coming from AssertionFinder). The goal is to refine
@@ -2873,6 +2877,12 @@ final class SimpleAssertionReconciler extends Reconciler
             ) {
                 $callable_types[] = $type;
                 $redundant = false;
+            } elseif ($type::class === TLiteralString::class
+                && $code_location !== null
+                && self::isUserFunction($codebase, $type->value, $code_location)
+            ) {
+                $callable_types[] = $type;
+                $redundant = false;
             } elseif ($type instanceof TArray || $type instanceof TKeyedArray) {
                 $callable_array = self::getCallableArray($codebase, $type);
 
@@ -2943,6 +2953,34 @@ final class SimpleAssertionReconciler extends Reconciler
             $suppressed_issues,
             $failed_reconciliation,
         );
+    }
+
+    /**
+     * Whether the string names a function declared in userland that is visible from the given location
+     */
+    private static function isUserFunction(Codebase $codebase, string $name, CodeLocation $code_location): bool
+    {
+        $function_id = strtolower($name);
+        if (str_starts_with($function_id, '\\')) {
+            $function_id = substr($function_id, 1);
+        }
+
+        if ($function_id === '' || str_contains($function_id, '::')) {
+            return false;
+        }
+
+        try {
+            $codebase->functions->getStorage(
+                null,
+                $function_id,
+                $code_location->file_path,
+                $code_location->file_path,
+            );
+        } catch (UnexpectedValueException) {
+            return false;
+        }
+
+        return true;
     }
 
     /**

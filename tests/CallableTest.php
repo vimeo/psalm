@@ -279,6 +279,29 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'isCallableKeepsTheNameOfAUserDefinedFunction' => [
+                'code' => '<?php
+                    function handle(): void {}
+
+                    $cb = "handle";
+                    if (is_callable($cb)) {
+                        $cb();
+                    }',
+            ],
+            'isCallableKeepsUserDefinedFunctionsInAUnionOfNames' => [
+                'code' => '<?php
+                    function handle(string $s): int {
+                        return strlen($s);
+                    }
+
+                    /** @param "handle"|"strlen" $name */
+                    function f(string $name): void {
+                        if (is_callable($name)) {
+                            /** @psalm-check-type-exact $name = "handle"|"strlen" */;
+                            $name("a");
+                        }
+                    }',
+            ],
             'callOfACallableArrayOrMethodStringReturnsWhatTheMethodReturns' => [
                 'code' => '<?php
                     final class A {
