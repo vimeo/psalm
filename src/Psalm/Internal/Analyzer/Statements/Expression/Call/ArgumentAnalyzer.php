@@ -1208,21 +1208,25 @@ final class ArgumentAnalyzer
             return TKeyedArray::make($properties, null, null, true);
         }
 
-        $positional_properties = [];
-        $required_before = 0;
+        $positional_properties = $properties;
 
-        foreach ($properties as $offset => $property) {
-            // the item is at the position of its offset, or before it by one for each optional item left out
-            for ($position = $required_before; $position <= $offset; $position++) {
-                $positional_properties[$position] = Type::combineUnionTypes(
-                    $positional_properties[$position] ?? null,
-                    $property->setPossiblyUndefined($position >= $required_count),
-                );
+        foreach ($properties as $position => $positional_property) {
+            $required_before = 0;
+
+            // an item after the position is at it when enough of the optional items before the item are left out
+            foreach ($properties as $offset => $property) {
+                if ($offset > $position && $required_before <= $position) {
+                    $positional_property = Type::combineUnionTypes($positional_property, $property);
+                }
+
+                if (!$property->possibly_undefined) {
+                    $required_before++;
+                }
             }
 
-            if (!$property->possibly_undefined) {
-                $required_before++;
-            }
+            $positional_properties[$position] = $positional_property->setPossiblyUndefined(
+                $position >= $required_count,
+            );
         }
 
         return TKeyedArray::make($positional_properties, null, null, true);
