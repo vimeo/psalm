@@ -494,7 +494,7 @@ final class ReturnAnalyzer
                         );
                     }
 
-                    if ($local_return_type->isMixed() && $local_return_type->hasUnconstrainedMixed()) {
+                    if ($local_return_type->hasUnconstrainedMixed()) {
                         return;
                     }
 
