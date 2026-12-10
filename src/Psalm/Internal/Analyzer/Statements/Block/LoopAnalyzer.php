@@ -2751,10 +2751,10 @@ final class LoopAnalyzer
         foreach ((new NodeFinder)->findInstanceOf($nodes, PhpParser\Node::class) as $node) {
             // what an annotation checks or traces (`@psalm-check-type $a = int`)
             foreach ($node->getComments() as $comment) {
-                if (preg_match_all('/\$([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)/', $comment->getText(), $matches)) {
-                    foreach ($matches[1] as $name) {
-                        $var_ids['$' . $name] = true;
-                    }
+                preg_match_all('/\$([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)/', $comment->getText(), $matches);
+
+                foreach ($matches[1] ?? [] as $name) {
+                    $var_ids['$' . $name] = true;
                 }
             }
 
