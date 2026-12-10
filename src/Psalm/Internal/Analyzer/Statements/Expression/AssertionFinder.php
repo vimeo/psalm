@@ -496,13 +496,6 @@ final class AssertionFinder
                     $if_types[$var_name] = [[new IsNotType(new TNull())]];
                 } else {
                     $if_types[$var_name] = [[new IsIsset]];
-
-                    if ($isset_var instanceof PhpParser\Node\Expr\PropertyFetch
-                        && $source instanceof StatementsAnalyzer
-                        && self::getUndeclaredPropertyId($isset_var, $this_class_name, $source) === $var_name
-                    ) {
-                        $if_types[ExpressionIdentifier::getFoundPropertyId($var_name)] = [[new Any()]];
-                    }
                 }
             } else {
                 // look for any variables we *can* use for an isset assertion
@@ -1181,6 +1174,7 @@ final class AssertionFinder
         } elseif ($function_id === 'property_exists'
             && isset($args[1])
             && $first_arg !== null
+            && $first_var_type?->isObjectType()
             && $source instanceof StatementsAnalyzer
         ) {
             $property_var_id = self::getUndeclaredPropertyId(

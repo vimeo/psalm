@@ -254,6 +254,18 @@ class Reconciler
                 continue;
             }
 
+            // what an isset() that holds on its own found of a property is there (see getFoundPropertyId())
+            if (str_contains($key, '->') && !str_ends_with($key, ']') && !str_ends_with($key, ')')) {
+                foreach ($new_type_parts as $new_type_part_parts) {
+                    if (count($new_type_part_parts) === 1 && reset($new_type_part_parts) instanceof IsIsset) {
+                        $found_id = ExpressionIdentifier::getFoundPropertyId($key);
+                        $existing_types[$found_id] = Type::getMixed();
+                        $changed_var_ids[$found_id] = true;
+                        break;
+                    }
+                }
+            }
+
             $has_negation = false;
             $has_isset = false;
             $has_inverted_isset = false;

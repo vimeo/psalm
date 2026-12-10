@@ -1837,6 +1837,20 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'issetGuardsTheAssignmentOfAnUndeclaredPropertyOfANullableObject' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(?B $b): void {
+                        if (isset($b->zz)) {
+                            $b->zz = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
             'propertyExistsGuardsTheAssignmentUnderSeveralLiteralNames' => [
                 'code' => '<?php
                     final class A {
@@ -9615,6 +9629,17 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Instance property A::$zz is not defined',
             ],
+            'propertyExistsDoesNotGuardTheReadOfAPropertyOfAMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $address */
+                    function f($address): void {
+                        /** @psalm-suppress MixedArgument */
+                        if (property_exists($address, "personal") && $address->personal) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'MixedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:70 - Cannot fetch property on mixed var $address',
+            ],
             'propertyExistsDoesNotMakeADeclaredPropertyAccessible' => [
                 'code' => '<?php
                     class B {
@@ -9781,6 +9806,25 @@ final class PropertyTypeTest extends TestCase
                         $b->zz = "y";
                     }',
                 'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25 - Instance property B::$zz is not defined',
+            ],
+            'issetOfAnUndeclaredPropertyThatFailedIsRedundantWhenItFailsAgain' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b, B $c): int {
+                        if (isset($b->zz) && isset($c->zz)) {
+                            return 1;
+                        } elseif (isset($b->zz) && !isset($c->zz)) {
+                            return 2;
+                        } elseif (!isset($b->zz) && isset($c->zz)) {
+                            return 3;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:35 - $b->zz is not isset has already been asserted',
             ],
             'issetDoesNotGuardTheAssignmentOnceThePropertyIsUnset' => [
                 'code' => '<?php
