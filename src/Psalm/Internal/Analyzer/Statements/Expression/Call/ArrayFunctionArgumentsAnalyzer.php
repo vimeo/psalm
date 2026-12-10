@@ -633,7 +633,7 @@ final class ArrayFunctionArgumentsAnalyzer
                                     new TNonEmptyArray(
                                         [
                                             $new_offset_type,
-                                            $arg_value_type,
+                                            $arg_value_type ?? Type::getMixed(),
                                         ],
                                     ),
                                 ],
