@@ -35,6 +35,8 @@ use function in_array;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
+use function strrpos;
+use function substr;
 
 /**
  * @internal
@@ -100,8 +102,18 @@ final class AndAnalyzer
             $codebase,
         );
 
+        // an assignment to an offset also changes the arrays that hold it
+        $left_assigned_offset_holders = [];
+        foreach ($left_context->assigned_var_ids as $var_id => $_) {
+            while (($offset_pos = strrpos($var_id, '[')) !== false) {
+                $var_id = substr($var_id, 0, $offset_pos);
+                $left_assigned_offset_holders[$var_id] = true;
+            }
+        }
+
         foreach ($left_context->vars_in_scope as $var_id => $type) {
             if (isset($left_context->assigned_var_ids[$var_id])
+                || isset($left_assigned_offset_holders[$var_id])
                 // the property of an isset() that asks whether it was set (see InstancePropertyFetchAnalyzer)
                 || ($type->ignore_isset
                     && !isset($context->vars_in_scope[$var_id])

@@ -72,6 +72,47 @@ final class AssignmentInConditionalTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'offsetAssignedInTheLeftOfAndChangesItsArrayForTheRightAndTheBody' => [
+                'code' => '<?php
+                    function nextId(): int {
+                        return rand(1, 100);
+                    }
+
+                    /** @param array{id: int} $row */
+                    function save(array $row): void {
+                        echo $row["id"];
+                    }
+
+                    function rightOperand(): bool {
+                        $row = [];
+
+                        return ($row["id"] = nextId()) && count($row) === 1;
+                    }
+
+                    function nestedOffset(): bool {
+                        $row = [];
+
+                        return ($row["a"]["b"] = nextId()) && count($row) === 1;
+                    }
+
+                    function body(bool $dry_run): void {
+                        $row = [];
+                        if (($row["id"] = nextId()) && !$dry_run) {
+                            save($row);
+                        }
+                    }
+
+                    function elseBranch(bool $c): void {
+                        $row = [];
+                        if (($row["id"] = nextId()) > 5 && $c) {
+                            /** @psalm-check-type-exact $row = array{id: int<6, max>} */
+                            echo 1;
+                        } else {
+                            /** @psalm-check-type-exact $row = array{id: int} */
+                            echo 2;
+                        }
+                    }',
+            ],
             'variableAssignedInThePossiblySkippedOperandOfAnAndHasItsType' => [
                 'code' => '<?php
                     function check(string $s): bool {
