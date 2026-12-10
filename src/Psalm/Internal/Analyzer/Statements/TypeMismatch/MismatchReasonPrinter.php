@@ -200,6 +200,8 @@ final class MismatchReasonPrinter
         $groups = [];
         /** @var array<string, int> the group of each line, by the line without its keys */
         $groups_by_line = [];
+        /** @var array<string, array<string, true>> the paths each line names */
+        $paths_by_line = [];
 
         foreach ($leaves as [$reason, $path, $within]) {
             $expected_id = $reason->expected?->getId();
@@ -214,8 +216,9 @@ final class MismatchReasonPrinter
             $names_offset = self::isOffset($reason->part);
             $path = $path === [] ? '' : self::getPath($path, $within !== null);
 
-            // a part is printed with its path on a line of its own: only offsets share a line
-            $line_key = $reason->kind->name
+            // a part is printed with its path on a line of its own, and the values of an array share a line only
+            // with other values
+            $line_key = $reason->kind->name . ' ' . $reason->part->name
                 . ' ' . ($within === null ? '' : self::getName($within))
                 . ' ' . ($names_offset ? '' : self::getName($reason) . ' ' . $path)
                 . ' ' . ($expected_id ?? '') . ' ' . ($provided_id ?? '');
@@ -228,7 +231,9 @@ final class MismatchReasonPrinter
                     return [[], false];
                 }
 
-                if ($names_offset) {
+                // a variadic param fails the same way for each argument passed to it
+                if (!isset($paths_by_line[$line_key][$path])) {
+                    $paths_by_line[$line_key][$path] = true;
                     $groups[$i][2][] = $path;
                 }
 
@@ -236,6 +241,7 @@ final class MismatchReasonPrinter
             }
 
             $groups_by_line[$line_key] = count($groups);
+            $paths_by_line[$line_key] = [$path => true];
             $groups[] = [$reason, $within, [$path]];
         }
 
@@ -295,7 +301,7 @@ final class MismatchReasonPrinter
      * The line of a type param, the keys of an array, a parameter or the return type of a callable, within the
      * offsets of $path
      *
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     private static function getPartLine(MismatchReason $reason, string $path): string
     {
@@ -335,18 +341,24 @@ final class MismatchReasonPrinter
     }
 
     /**
-     * How many arguments the callable passes
+     * How many arguments the callable passes: at most one for each of its params, when some may be left out
      *
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     private static function getArgumentsPassed(Atomic $callable): string
     {
-        $count = $callable instanceof TCallable || $callable instanceof TClosure ? count($callable->params ?? []) : 0;
+        $params = $callable instanceof TCallable || $callable instanceof TClosure ? $callable->params ?? [] : [];
+        $count = count($params);
+        $some_optional = false;
 
-        return match ($count) {
-            0 => 'no argument is passed',
-            1 => 'only 1 argument is passed',
-            default => 'only ' . $count . ' arguments are passed',
+        foreach ($params as $param) {
+            $some_optional = $some_optional || $param->is_optional;
+        }
+
+        return match (true) {
+            $count === 0 => 'no argument is passed',
+            $count === 1 => ($some_optional ? 'at most' : 'only') . ' 1 argument is passed',
+            default => ($some_optional ? 'at most ' : 'only ') . $count . ' arguments are passed',
         };
     }
 

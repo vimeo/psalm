@@ -191,6 +191,8 @@ final class GenericTypeComparator
                 continue;
             }
 
+            $declared_container_param = $container_param;
+
             // a generator that ends without a value returns null, whether its TReturn is written void or null
             if ($i === 3
                 && $container_type_part instanceof TGenericObject
@@ -256,7 +258,7 @@ final class GenericTypeComparator
                                 $i,
                                 $contravariant ? MismatchKind::NotAccepted : MismatchKind::NotContained,
                                 // compared the other way round for a contravariant param
-                                $contravariant ? $input_param : $container_param,
+                                $contravariant ? $input_param : $declared_container_param,
                                 $contravariant ? $container_param : $input_param,
                                 $param_comparison_result->mismatch_reasons,
                             )
