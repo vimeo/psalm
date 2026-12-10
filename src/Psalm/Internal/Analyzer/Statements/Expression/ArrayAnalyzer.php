@@ -44,6 +44,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_map;
+use function array_push;
 use function count;
 use function filter_var;
 use function is_int;
@@ -275,7 +276,7 @@ final class ArrayAnalyzer
 
                     $bad_types[] = $atomic_key_type;
 
-                    $good_types = [...$good_types, ...ArrayFetchAnalyzer::getOffsetCastTypes($atomic_key_type)];
+                    array_push($good_types, ...ArrayFetchAnalyzer::getOffsetCastTypes($atomic_key_type));
                 }
             }
 

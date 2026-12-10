@@ -113,6 +113,7 @@ use function array_all;
 use function array_keys;
 use function array_map;
 use function array_pop;
+use function array_push;
 use function array_values;
 use function assert;
 use function count;
@@ -3571,7 +3572,7 @@ final class ArrayFetchAnalyzer
             ) {
                 $bad_types[] = $atomic_key_type;
 
-                $good_types = [...$good_types, ...self::getOffsetCastTypes($atomic_key_type)];
+                array_push($good_types, ...self::getOffsetCastTypes($atomic_key_type));
             }
         }
 
