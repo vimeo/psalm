@@ -42,6 +42,7 @@ use UnexpectedValueException;
 use function array_diff_key;
 use function array_filter;
 use function array_flip;
+use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
@@ -56,6 +57,7 @@ use function is_numeric;
 use function is_string;
 use function max;
 use function min;
+use function preg_match_all;
 use function reset;
 use function sort;
 use function spl_object_id;
@@ -63,6 +65,7 @@ use function str_contains;
 use function str_starts_with;
 use function strcspn;
 use function strrpos;
+use function strtolower;
 use function substr;
 
 use const PHP_INT_MAX;
@@ -393,6 +396,13 @@ final class LoopAnalyzer
 
                 $loop_scope->iteration_count++;
 
+                // reading a type parameter of an object made before the loop (`$a = $box->value`) gets what the last
+                // pass bound it to, which no variable shows
+                $skippable_var_ids = $overwritten_first_var_ids
+                    && self::haveBoundsGrown($bounds_at_kept_pass_start, $type_variable_tracker->snapshotBounds())
+                        ? []
+                        : $overwritten_first_var_ids;
+
                 $has_changes = $loop_scope->iterations_are_closure_calls && self::addTypesAtClosureReturns(
                     $statements_analyzer,
                     $loop_scope,
@@ -472,7 +482,7 @@ final class LoopAnalyzer
                                 || count($pre_loop_context->clauses) !== $clause_count
                                 || ((!isset($pass_start_types[$var_id])
                                         || !self::startTheSame($next_type, $pass_start_types[$var_id]))
-                                    && !self::isOverwrittenFirst($var_id, $overwritten_first_var_ids))
+                                    && !self::isOverwrittenFirst($var_id, $skippable_var_ids))
                             ) {
                                 $has_changes = true;
                             }
@@ -480,7 +490,7 @@ final class LoopAnalyzer
                     } else {
                         // the next iteration starts with what this one left in the variable (see below)
                         if (self::isLoopVar($var_id)
-                            && !self::isOverwrittenFirst($var_id, $overwritten_first_var_ids)
+                            && !self::isOverwrittenFirst($var_id, $skippable_var_ids)
                             && (!isset($loop_var_types_at_start[$var_id])
                                 || !self::startTheSame(
                                     $type->setPossiblyUndefined(false),
@@ -550,7 +560,7 @@ final class LoopAnalyzer
 
                         // only a `continue` defines it
                         if (self::isLoopVar($var_id)
-                            && !self::isOverwrittenFirst($var_id, $overwritten_first_var_ids)
+                            && !self::isOverwrittenFirst($var_id, $skippable_var_ids)
                             && (!isset($loop_var_types_at_start[$var_id])
                                 || !self::startTheSame(
                                     $type->setPossiblyUndefined(false),
@@ -2675,6 +2685,15 @@ final class LoopAnalyzer
      */
     private static function getVarsOverwrittenFirst(array $pre_conditions, array $stmts, array $post_expressions): array
     {
+        if (!array_filter(
+            $stmts,
+            static fn(PhpParser\Node\Stmt $stmt): bool => $stmt instanceof PhpParser\Node\Stmt\Expression
+                && $stmt->expr instanceof PhpParser\Node\Expr\Assign
+                && $stmt->expr->var instanceof PhpParser\Node\Expr\Variable,
+        )) {
+            return [];
+        }
+
         $seen_var_ids = [];
         $by_ref_var_ids = [];
 
@@ -2729,7 +2748,16 @@ final class LoopAnalyzer
      */
     private static function addMentionedVarIds(array $nodes, array &$var_ids, array &$by_ref_var_ids): bool
     {
-        foreach ((new NodeFinder)->find($nodes, static fn(PhpParser\Node $node): bool => true) as $node) {
+        foreach ((new NodeFinder)->findInstanceOf($nodes, PhpParser\Node::class) as $node) {
+            // what an annotation checks or traces (`@psalm-check-type $a = int`)
+            foreach ($node->getComments() as $comment) {
+                if (preg_match_all('/\$([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)/', $comment->getText(), $matches)) {
+                    foreach ($matches[1] as $name) {
+                        $var_ids['$' . $name] = true;
+                    }
+                }
+            }
+
             if ($node instanceof PhpParser\Node\Expr\Variable) {
                 if (!is_string($node->name)) {
                     return false;
@@ -2742,10 +2770,10 @@ final class LoopAnalyzer
                 || $node instanceof PhpParser\Node\Stmt\Label
                 || ($node instanceof PhpParser\Node\Expr\FuncCall
                     && $node->name instanceof PhpParser\Node\Name
-                    && in_array(
-                        $node->name->toLowerString(),
+                    // `use function compact as capture;`
+                    && array_intersect(
+                        [$node->name->toLowerString(), strtolower((string) $node->name->getAttribute('resolvedName'))],
                         ['compact', 'extract', 'get_defined_vars', 'parse_str', 'mb_parse_str', 'func_get_args'],
-                        true,
                     ))
             ) {
                 return false;
@@ -2770,6 +2798,22 @@ final class LoopAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * @param array<string, array{int, int}> $from
+     * @param array<string, array{int, int}> $to
+     * @psalm-pure
+     */
+    private static function haveBoundsGrown(array $from, array $to): bool
+    {
+        foreach ($from as $name => [$lower, $upper]) {
+            if (isset($to[$name]) && ($to[$name][0] > $lower || $to[$name][1] > $upper)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

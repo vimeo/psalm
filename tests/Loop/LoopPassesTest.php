@@ -24,11 +24,8 @@ final class LoopPassesTest extends TestCase
     }
 
     #[DataProvider('providerLoops')]
-    public function testPassesOverTheLoopBody(
-        string $code,
-        int $expected_passes,
-        ?int $expected_passes_with_taint_analysis = null,
-    ): void {
+    public function testPassesOverTheLoopBody(string $code, int $expected_passes): void
+    {
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
         $this->addFile($file_path, $code);
         $this->analyzeFile($file_path, new Context());
@@ -39,19 +36,28 @@ final class LoopPassesTest extends TestCase
     /**
      * The data-flow nodes of a type are new at each pass: they don't count as a change
      */
-    #[DataProvider('providerLoops')]
-    public function testPassesOverTheLoopBodyWithTaintAnalysis(
-        string $code,
-        int $expected_passes,
-        ?int $expected_passes_with_taint_analysis = null,
-    ): void {
+    #[DataProvider('providerLoopsWithTaintAnalysis')]
+    public function testPassesOverTheLoopBodyWithTaintAnalysis(string $code, int $expected_passes): void
+    {
         $this->project_analyzer->trackTaintedInputs();
 
-        $this->testPassesOverTheLoopBody($code, $expected_passes_with_taint_analysis ?? $expected_passes);
+        $this->testPassesOverTheLoopBody($code, $expected_passes);
     }
 
     /**
-     * @return iterable<string, array{0: string, 1: int, 2?: int}>
+     * @return iterable<string, array{string, int}>
+     * @psalm-pure
+     */
+    public static function providerLoopsWithTaintAnalysis(): iterable
+    {
+        foreach (self::providerLoops() as $name => [$code, $expected_passes]) {
+            // the data-flow nodes `$this->name` gets from the call are new at each pass
+            yield $name => [$code, $name === 'thisPropertyPassedToACall' ? 2 : $expected_passes];
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, int}>
      * @psalm-pure
      */
     public static function providerLoops(): iterable
@@ -74,7 +80,6 @@ final class LoopPassesTest extends TestCase
                     }
                 }',
             1,
-            2,
         ];
         yield 'staticPropertyPassedToACall' => [
             '<?php
@@ -302,10 +307,10 @@ final class LoopPassesTest extends TestCase
 
                 function f(): void {
                     while (rand(0, 1)) {
-                        $n = 1;
+                        $n ??= 1;
                         while (rand(0, 1)) {
                             counted();
-                            $previous = rand(0, $n);
+                            $previous = rand(0, $n + ($previous ?? 0));
                             if ($previous) {
                                 break;
                             }

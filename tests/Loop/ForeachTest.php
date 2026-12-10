@@ -716,6 +716,32 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'variableCheckedByAnAnnotationBeforeEachIterationOverwritesItHoldsWhatThePreviousOneAssigned' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $x = 0;
+                        foreach ($list as $_) {
+                            /** @psalm-check-type-exact $x = 0|1 */;
+                            $x = 1;
+                        }
+                    }',
+            ],
+            'variableReadByAnAliasOfCompactBeforeEachIterationOverwritesItHoldsWhatThePreviousOneAssigned' => [
+                'code' => '<?php
+                    use function compact as capture;
+
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $x = 0;
+                        $result = ["x" => 0];
+                        foreach ($list as $_) {
+                            $result = capture("x");
+                            $x = "s";
+                        }
+                        /** @psalm-check-type-exact $result = array{x: "s"|0} */;
+                    }',
+            ],
             'foreachValueByReferenceNarrowedByABreakChangesTheArray' => [
                 'code' => '<?php
                     /** @param list<list<int|string>> $lists */
@@ -5240,6 +5266,33 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossibleRawObjectIteration',
+            ],
+            'foreachGenericPropertyReadBeforeItIsAssignedHoldsWhatThePreviousIterationAssigned' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    function takesInt(int $i): void {}
+
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $box = new Box(0);
+                        $a = $c = 0;
+
+                        foreach ($list as $_) {
+                            $a = $box->value;
+                            $box->value = $c;
+                            $c = true;
+                        }
+
+                        takesInt($a);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:34 - Argument 1 of takesInt expects int, but 0|true provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'foreachOverANullableIntReportsTheInt' => [
                 'code' => <<<'PHP'
