@@ -18,6 +18,7 @@ use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\RedundantFlag;
 use Psalm\IssueBuffer;
 use Psalm\Type;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
@@ -589,8 +590,8 @@ final class FilterUtils
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            // FILTER_REQUIRE_ARRAY will make PHP ignore FILTER_FORCE_ARRAY
-            return $fails_type;
+            // no value has both shapes, and the "default" option isn't used for a value of the wrong shape
+            return self::getFailsNotSetType($flags_int_used, self::throwsOnFailure($codebase, $flags_int_used))[0];
         }
 
         return null;
@@ -1748,6 +1749,19 @@ final class FilterUtils
             );
         }
 
+        $has_the_wrong_shape = $in_array_recursion ? null : self::hasTheWrongShape($flags_int_used, $input_type);
+        if ($has_the_wrong_shape !== null) {
+            // the "default" option isn't used for a value of the wrong shape
+            $shape_fails_type = self::getFailsNotSetType(
+                $flags_int_used,
+                self::throwsOnFailure($codebase, $flags_int_used),
+            )[0];
+
+            $return_type = $has_the_wrong_shape
+                ? $shape_fails_type
+                : Type::combineUnionTypes($return_type, $shape_fails_type, $codebase);
+        }
+
         if ($in_array_recursion && $input_type->possibly_undefined) {
             $return_type = $return_type->setPossiblyUndefined(true);
         } elseif (!$in_array_recursion && $not_set_type && $input_type->possibly_undefined) {
@@ -1772,6 +1786,45 @@ final class FilterUtils
         }
 
         return $return_type;
+    }
+
+    /**
+     * Whether the value is an array where the flags want a scalar, or a scalar where they want an array: true when
+     * it always is, false when it can be, null when it never is
+     *
+     * @psalm-mutation-free
+     */
+    private static function hasTheWrongShape(int $flags_int_used, Union $input_type): ?bool
+    {
+        $array_required = self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY);
+
+        if (!$array_required
+            && self::hasFlag($flags_int_used, FILTER_FORCE_ARRAY)
+            && !self::hasFlag($flags_int_used, FILTER_REQUIRE_SCALAR)
+        ) {
+            return null;
+        }
+
+        $can_be_wrong = false;
+        $always_wrong = true;
+
+        foreach ($input_type->getAtomicTypes() as $atomic_type) {
+            $is_array = $atomic_type instanceof TArray || $atomic_type instanceof TKeyedArray;
+
+            if ($atomic_type instanceof TMixed || $array_required !== $is_array) {
+                $can_be_wrong = true;
+            }
+
+            if ($array_required ? !$atomic_type instanceof Scalar && !$atomic_type instanceof TNull : !$is_array) {
+                $always_wrong = false;
+            }
+        }
+
+        if (!$can_be_wrong) {
+            return null;
+        }
+
+        return $always_wrong;
     }
 
     /**

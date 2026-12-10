@@ -24,6 +24,61 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'filterVarDefaultIsNotUsedForAValueOfTheWrongShape' => [
+                'code' => '<?php
+                    /** @return array<string> */
+                    function getArray(): array { return ["2"]; }
+                    function getString(): string { return "2"; }
+                    function getNullable(): ?string { return null; }
+                    function getMixed(): mixed { return 2; }
+                    /** @return string|array<string> */
+                    function getEither() { return "2"; }
+
+                    $from_array = filter_var(getArray(), FILTER_VALIDATE_INT, ["options" => ["default" => 1]]);
+                    $from_string = filter_var(getString(), FILTER_VALIDATE_INT, ["options" => ["default" => 1]]);
+                    $from_nullable = filter_var(getNullable(), FILTER_VALIDATE_INT, ["options" => ["default" => 1]]);
+                    $from_mixed = filter_var(getMixed(), FILTER_VALIDATE_INT, ["options" => ["default" => 1]]);
+                    $from_either = filter_var(getEither(), FILTER_VALIDATE_INT, ["options" => ["default" => 1]]);
+                    $null_on_failure = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_BOOL,
+                        ["options" => ["default" => true], "flags" => FILTER_NULL_ON_FAILURE],
+                    );
+                    $required_array_from_string = filter_var(
+                        getString(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_array_from_nullable = filter_var(
+                        getNullable(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_scalar_from_array = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_SCALAR],
+                    );
+                    $forced_array = filter_var(
+                        getEither(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_FORCE_ARRAY],
+                    );',
+                'assertions' => [
+                    '$from_array===' => 'false',
+                    '$from_string===' => 'int',
+                    '$from_nullable===' => 'int',
+                    '$from_mixed===' => 'false|int',
+                    '$from_either===' => 'false|int',
+                    '$null_on_failure===' => 'null',
+                    '$required_array_from_string===' => 'false',
+                    '$required_array_from_nullable===' => 'false',
+                    '$required_scalar_from_array===' => 'false',
+                    '$forced_array===' => 'array<array-key, int>',
+                ],
+                'ignored_issues' => ['RedundantFlag'],
+                'php_version' => '8.0',
+            ],
             'arrayIsListOfAnArrayKeyedByATemplateIsAListOfItsValues' => [
                 'code' => '<?php
                     /**
