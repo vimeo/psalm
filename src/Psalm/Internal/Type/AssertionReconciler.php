@@ -612,6 +612,7 @@ final class AssertionReconciler extends Reconciler
                 $suppressed_issues,
                 $failed_reconciliation,
                 $inside_loop,
+                $statements_analyzer->getFilePath(),
             );
 
             if ($simply_reconciled_type) {

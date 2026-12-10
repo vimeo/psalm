@@ -100,6 +100,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         int &$failed_reconciliation = Reconciler::RECONCILIATION_EMPTY,
         bool $is_equality = false,
         bool $inside_loop = false,
+        ?string $file_path = null,
     ): ?Union {
         $old_var_type_string = $existing_var_type->getId();
 
@@ -449,6 +450,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $existing_var_type,
                 $codebase,
                 $assertion_type,
+                $file_path ?? $code_location?->file_path,
             );
         }
 
@@ -459,11 +461,13 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         Union $existing_var_type,
         Codebase $codebase,
         TCallable $assertion_type,
+        ?string $file_path,
     ): Union {
         $existing_var_type = $existing_var_type->getBuilder();
         foreach ($existing_var_type->getAtomicTypes() as $atomic_key => $type) {
             if ($type instanceof TLiteralString
-                && InternalCallMapHandler::inCallMap($type->value)
+                && (InternalCallMapHandler::inCallMap($type->value)
+                    || ($file_path !== null && $codebase->functions->isDeclaredForFile($type->value, $file_path)))
             ) {
                 $existing_var_type->removeType($atomic_key);
                 continue;

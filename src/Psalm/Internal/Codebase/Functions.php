@@ -179,6 +179,25 @@ final class Functions
     }
 
     /**
+     * Whether a file knows the function as a stubbed one or as one declared in code it can see
+     */
+    public function isDeclaredForFile(string $function_id, string $file_path): bool
+    {
+        $function_id = strtolower($function_id);
+
+        if ($function_id !== '' && $function_id[0] === '\\') {
+            $function_id = substr($function_id, 1);
+        }
+
+        if (isset(self::$stubbed_functions[$function_id])) {
+            return true;
+        }
+
+        return $this->file_storage_provider->has($file_path)
+            && isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id]);
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void

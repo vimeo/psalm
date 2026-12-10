@@ -155,6 +155,53 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'isCallableKeepsALiteralNamingAUserFunction' => [
+                'code' => '<?php
+                    function handle(int $x): int { return $x; }
+
+                    $cb = "handle";
+                    $result = is_callable($cb) ? $cb(1) : null;
+
+                    /**
+                     * @param "handle"|"strlen"|"nope" $name
+                     * @return "handle"|"strlen"
+                     */
+                    function callableNames(string $name): string {
+                        if (is_callable($name)) {
+                            return $name;
+                        }
+
+                        return "strlen";
+                    }
+
+                    /**
+                     * @param "handle"|"strlen"|"nope" $name
+                     * @return "nope"
+                     */
+                    function otherNames(string $name): string {
+                        if (!is_callable($name)) {
+                            return $name;
+                        }
+
+                        return "nope";
+                    }
+
+                    /**
+                     * @template T of "handle"|"nope"
+                     * @param T $name
+                     * @return "handle"
+                     */
+                    function callableNameOfATemplate(string $name): string {
+                        if (is_callable($name)) {
+                            return $name;
+                        }
+
+                        return "handle";
+                    }',
+                'assertions' => [
+                    '$result===' => 'int|null',
+                ],
+            ],
             'invokableObjectGivenForAnIntersectionWithACallableSignature' => [
                 'code' => '<?php
                     final class CountedInt implements Countable {
@@ -6221,6 +6268,16 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'isCallableOnALiteralNamingNoFunctionIsNeverTrue' => [
+                'code' => '<?php
+                    function handle(): void {}
+
+                    $cb = "handel";
+                    if (is_callable($cb)) {
+                        $cb();
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'invokableObjectOfAnotherSignatureGivenForAnIntersectionWithACallable' => [
                 'code' => '<?php
                     final class CountedString implements Countable {

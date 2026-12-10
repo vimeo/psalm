@@ -148,6 +148,7 @@ final class NegatedAssertionReconciler extends Reconciler
             $failed_reconciliation,
             $is_equality,
             $inside_loop,
+            $statements_analyzer->getFilePath(),
         );
 
         if ($simple_negated_type) {
