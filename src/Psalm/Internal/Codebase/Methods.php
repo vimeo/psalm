@@ -572,6 +572,12 @@ final class Methods
                 if ($original_class_storage->enum_cases === []) {
                     return Type::getEmptyArray();
                 }
+
+                // past the size of the shapes array literals get, a shape of every case is slow to read
+                if (count($original_class_storage->enum_cases) > $codebase->config->max_shaped_array_size) {
+                    return Type::getNonEmptyList(new Union([new TNamedObject($original_class_storage->name)]));
+                }
+
                 $types = [];
 
                 foreach ($original_class_storage->enum_cases as $case_name => $_) {
