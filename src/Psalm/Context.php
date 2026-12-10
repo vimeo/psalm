@@ -293,6 +293,11 @@ final class Context
     public bool $inside_return = false;
 
     /**
+     * The expression the `return` analyzed returns, while it is analyzed
+     */
+    public ?PhpParser\Node\Expr $returned_expr = null;
+
+    /**
      * Whether or not we're inside a throw
      */
     public bool $inside_throw = false;

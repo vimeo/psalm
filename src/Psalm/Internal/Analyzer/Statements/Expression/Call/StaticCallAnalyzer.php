@@ -952,6 +952,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $context,
                     $node_location,
                     $return_type_candidate,
+                    null,
+                    $context->returned_expr === $stmt,
                 );
             }
         }

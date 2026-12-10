@@ -310,6 +310,12 @@ See [Properties set and got by name](taint_flow.md#properties-set-and-got-by-nam
 Each property is set to, or returned under, its name as a key of the array.
 See [Properties set and got by name](taint_flow.md#properties-set-and-got-by-name)
 
+## `@psalm-flow ( <arg>, [ <arg>, ] ) -> $this-><method>()-><name>` and `@psalm-flow $this-><method>()-><name> -> return`
+
+The flows of `$this-><name>` and `$this->{key}` into and out of the properties of the object the method `<method>` of
+the object returns, like `$this->getInfo()->$name`. See
+[Properties set and got by name](taint_flow.md#properties-set-and-got-by-name)
+
 ## `@psalm-flow ( <arg>, [ <arg>, ] ) -> $this-><property>[<key>]` and `@psalm-flow $this-><property>[<key>] -> return`
 
 `<property>` is the name of the property, like `vars`. The optional `[<key>]` is the element of that array property

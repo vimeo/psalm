@@ -11803,6 +11803,138 @@ final class TaintTest extends TestCase
                         echo $bag->get("1");
                     }',
             ],
+            'propertySetByNameThroughAGetterDoesNotTaintTheOtherProperties' => [
+                'code' => '<?php
+                    final class Info {
+                        public string $about = "";
+                        public string $other = "";
+                    }
+
+                    abstract class Profile {
+                        public string $title = "";
+
+                        abstract public function getInfo(): Info;
+
+                        /**
+                         * @psalm-flow ($value) -> $this->$name
+                         * @psalm-flow ($value) -> $this->getInfo()->$name
+                         */
+                        abstract public function set(string $name, string $value): void;
+
+                        /**
+                         * @psalm-flow $this->$name -> return
+                         * @psalm-flow $this->getInfo()->$name -> return
+                         */
+                        abstract public function get(string $name): string;
+                    }
+
+                    function save(Profile $profile): void {
+                        $profile->set("about", (string) $_GET["x"]);
+                    }
+
+                    function show(Profile $profile, Info $info): void {
+                        echo $profile->title;
+                        echo $profile->get("title");
+                        echo $info->other;
+                        echo $profile->getInfo()->other;
+                    }',
+            ],
+            'propertySetByNameForwardedInTheBodyOfASetterByNameDoesNotTaintTheOtherProperties' => [
+                'code' => '<?php
+                    final class Info {
+                        public string $about = "";
+                        public string $other = "";
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    class Model {
+                        public string $title = "";
+                        public string $body = "";
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Profile extends Model {
+                        private const OWN = ["title" => true, "body" => true];
+
+                        public function getInfo(): Info {
+                            return new Info();
+                        }
+
+                        /**
+                         * @psalm-flow ($value) -> $this->$name
+                         * @psalm-flow ($value) -> $this->getInfo()->$name
+                         */
+                        #[Override]
+                        public function set(string $name, string $value): void {
+                            if (array_key_exists($name, self::OWN)) {
+                                parent::set($name, $value);
+                            } else {
+                                $this->getInfo()->set($name, $value);
+                            }
+                        }
+
+                        /**
+                         * @psalm-flow $this->$name -> return
+                         * @psalm-flow $this->getInfo()->$name -> return
+                         */
+                        #[Override]
+                        public function get(string $name): string {
+                            if (array_key_exists($name, self::OWN)) {
+                                return parent::get($name);
+                            }
+
+                            return $this->getInfo()->get($name);
+                        }
+                    }
+
+                    function save(Profile $profile): void {
+                        $profile->set("title", (string) $_GET["x"]);
+                        $profile->set("about", (string) $_GET["x"]);
+                    }
+
+                    function show(Profile $profile, Info $info): void {
+                        echo $profile->body;
+                        echo $profile->get("body");
+                        echo $info->other;
+                        echo $info->get("other");
+                    }',
+            ],
+            'propertiesSetUnderSeveralNamesNotDeclaredKeepTheirNames' => [
+                'code' => '<?php
+                    final class Bag {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function save(Bag $bag): void {
+                        foreach (["first", "second"] as $name) {
+                            $bag->set($name, (string) $_GET[$name]);
+                        }
+                    }
+
+                    function show(Bag $bag): void {
+                        echo $bag->get("third");
+                    }',
+            ],
             'propertySetByNameDoesNotTaintTheOtherProperties' => [
                 'code' => '<?php
                     final class Model {
@@ -20495,6 +20627,202 @@ final class TaintTest extends TestCase
                     /** @psalm-taint-sink (string) $content */
                     function render(string $content): void {}',
                 'error_message' => 'must be a conditional',
+            ],
+            'propertySetByNameThroughAGetterTaintsThePropertyOfTheObjectItReturns' => [
+                'code' => '<?php
+                    final class Info {
+                        public string $about = "";
+                    }
+
+                    abstract class Profile {
+                        abstract public function getInfo(): Info;
+
+                        /** @psalm-flow ($value) -> $this->getInfo()->$name */
+                        abstract public function set(string $name, string $value): void;
+                    }
+
+                    function save(Profile $profile): void {
+                        $profile->set("about", (string) $_GET["x"]);
+                    }
+
+                    function show(Info $info): void {
+                        echo $info->about;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertySetByAConstructorThroughAGetterIsTainted' => [
+                'code' => '<?php
+                    final class Info {
+                        public string $about = "";
+                    }
+
+                    abstract class Profile {
+                        /** @psalm-flow ($values) -> $this->getInfo()->{key} */
+                        public function __construct(array $values) {}
+
+                        abstract public function getInfo(): Info;
+                    }
+
+                    final class Doctor extends Profile {
+                        #[Override]
+                        public function getInfo(): Info {
+                            return new Info();
+                        }
+                    }
+
+                    function save(): void {
+                        new Doctor(["about" => (string) $_GET["x"]]);
+                    }
+
+                    function show(Info $info): void {
+                        echo $info->about;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyGotByNameThroughAGetterIsTainted' => [
+                'code' => '<?php
+                    final class Info {
+                        public string $about = "";
+                    }
+
+                    abstract class Profile {
+                        abstract public function getInfo(): Info;
+
+                        /** @psalm-flow $this->getInfo()->$name -> return */
+                        abstract public function get(string $name): string;
+                    }
+
+                    function save(Info $info): void {
+                        $info->about = (string) $_GET["x"];
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->get("about");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertySetByNameOnEitherObjectTaintsBoth' => [
+                'code' => '<?php
+                    final class Info {
+                        public string $about = "";
+                    }
+
+                    abstract class Profile {
+                        public string $about = "";
+
+                        abstract public function getInfo(): Info;
+
+                        /**
+                         * @psalm-flow ($value) -> $this->$name
+                         * @psalm-flow ($value) -> $this->getInfo()->$name
+                         */
+                        abstract public function set(string $name, string $value): void;
+                    }
+
+                    function save(Profile $profile): void {
+                        $profile->set("about", (string) $_GET["x"]);
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->about;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertySetUnderAnotherNameInTheBodyOfASetterByNameIsTainted' => [
+                'code' => '<?php
+                    class Model {
+                        public string $title = "";
+                        public string $body = "";
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+                    }
+
+                    final class Article extends Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        #[Override]
+                        public function set(string $name, string $value): void {
+                            parent::set("body", $value);
+                        }
+                    }
+
+                    function save(Article $article): void {
+                        $article->set("title", (string) $_GET["x"]);
+                    }
+
+                    function show(Article $article): void {
+                        echo $article->body;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertySetByNameInTheBodyOfASetterNotDeclaringItIsTainted' => [
+                'code' => '<?php
+                    final class Info {
+                        public string $about = "";
+                    }
+
+                    abstract class Profile {
+                        public string $title = "";
+
+                        abstract public function getInfo(): Info;
+
+                        /**
+                         * @psalm-flow ($value) -> $this->$name
+                         * @psalm-flow ($value) -> $this->getInfo()->$name
+                         */
+                        abstract public function set(string $name, string $value): void;
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function setOwn(string $name, string $value): void {
+                            $this->set($name, $value);
+                        }
+                    }
+
+                    function save(Profile $profile): void {
+                        $profile->setOwn("title", (string) $_GET["x"]);
+                    }
+
+                    function show(Info $info): void {
+                        echo $info->about;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertySetUnderOneOfSeveralNamesNotDeclaredIsTainted' => [
+                'code' => '<?php
+                    final class Bag {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function save(Bag $bag): void {
+                        foreach (["first", "second"] as $name) {
+                            $bag->set($name, (string) $_GET[$name]);
+                        }
+                    }
+
+                    function show(Bag $bag): void {
+                        echo $bag->get("second");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyFlowThroughAGetterNotReturningAnObjectIsReported' => [
+                'code' => '<?php
+                    abstract class Profile {
+                        abstract public function getInfo(): string;
+
+                        /** @psalm-flow ($value) -> $this->getInfo()->$name */
+                        abstract public function set(string $name, string $value): void;
+                    }
+
+                    function save(Profile $profile): void {
+                        $profile->set("about", (string) $_GET["x"]);
+                    }',
+                'error_message' => 'InvalidDocblock',
             ],
             'propertySetByNameIsReadByAFetchOfIt' => [
                 'code' => '<?php

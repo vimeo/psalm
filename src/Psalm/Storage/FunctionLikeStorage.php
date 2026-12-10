@@ -553,6 +553,15 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      */
     public array $taint_named_property_reads = [];
 
+    /**
+     * The flows into and out of the properties of the objects a method of the object a method is called on returns,
+     * by the lowercase name of that method: `@psalm-flow ($value) -> $this->getInfo()->$name`,
+     * `$this->getInfo()->$name -> return`. Each holds them as a method holds those of `$this`.
+     *
+     * @var array<lowercase-string, MethodStorage>
+     */
+    public array $taint_getter_property_flows = [];
+
     /** How the arguments can be passed */
     public ?NamedArguments $named_arguments = null;
 

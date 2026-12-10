@@ -483,6 +483,31 @@ function show(Model $model): void {
   the loop.
 + For a class with [`@psalm-taint-specialize`](index.md#specializing-classes), properties
   are tracked per object.
++ `$this->getInfo()->` in place of `$this->` names the properties of the object a method of the object returns:
+  `($value) -> $this->getInfo()->$name`, `$this->getInfo()->$name -> return`, and the same with `*` and `{key}`. The
+  method takes no arguments, and returns objects of classes whose objects share their taints. For a model that keeps
+  some of its properties in another object, a method setting or getting a property that may be in either declares
+  both flows, so the value reaches the property of both:
+
+  ```php
+  /**
+   * @psalm-flow ($value) -> $this->$name
+   * @psalm-flow ($value) -> $this->getInfo()->$name
+   */
+  public function set(string $name, mixed $value): void {
+      if (array_key_exists($name, self::OWN)) {
+          parent::set($name, $value);
+      } else {
+          $this->getInfo()->set($name, $value);
+      }
+  }
+  ```
+
++ In the body of a method declaring these flows, a call setting or getting a property by name on `$this`, or on what
+  `$this->getInfo()` returns, that is given the method's own parameters, unchanged, sets and returns what the method
+  declares, for each of its calls: the call in the body adds no flow of its own, where the name would be any. That
+  holds for a call getting a property only when the method returns what it returns. A call given other values, or
+  setting what the method doesn't declare, keeps its flows.
 
 ### Properties held in an array property
 

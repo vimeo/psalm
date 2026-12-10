@@ -224,6 +224,8 @@ final class ReturnAnalyzer
             // a `return` of a file included in the returned expression must not end that expression's use
             $was_inside_return = $context->inside_return;
             $context->inside_return = true;
+            $was_returned_expr = $context->returned_expr;
+            $context->returned_expr = $stmt->expr;
 
             if ($stmt->expr instanceof PhpParser\Node\Expr\Closure
                 || $stmt->expr instanceof PhpParser\Node\Expr\ArrowFunction
@@ -237,6 +239,7 @@ final class ReturnAnalyzer
 
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
                 $context->inside_return = $was_inside_return;
+                $context->returned_expr = $was_returned_expr;
                 $context->has_returned = true;
 
                 return;
@@ -277,6 +280,7 @@ final class ReturnAnalyzer
             }
 
             $context->inside_return = $was_inside_return;
+            $context->returned_expr = $was_returned_expr;
         } else {
             $stmt_type = Type::getVoid();
         }

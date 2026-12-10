@@ -1190,6 +1190,10 @@ final class MethodCallReturnTypeFetcher
             $context,
             $node_location,
             $return_type_candidate,
+            $var_expr,
+            $context->returned_expr instanceof PhpParser\Node\Expr\MethodCall
+                && $context->returned_expr->var === $var_expr
+                && $context->returned_expr->name === $name_expr,
         );
 
         $added_taints |= $result_added_taints;

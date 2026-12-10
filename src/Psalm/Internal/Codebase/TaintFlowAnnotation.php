@@ -45,7 +45,10 @@ use function trim;
  *   property): a call sets the property `data` of the object it is called on, or the element of that array property
  *   under the key given to a parameter, or under any key;
  * - `$this->data -> return`, `$this->data[$key] -> return`, `$this->data[*] -> return` (PROPERTY_READ of a named
- *   property): a call returns that property, or its element under the key given to a parameter, or any of them.
+ *   property): a call returns that property, or its element under the key given to a parameter, or any of them;
+ * - the PROPERTY_WRITE and PROPERTY_READ flows of `$this->$name`, `$this->*` and `$this->{key}` with
+ *   `$this->getInfo()->` in place of `$this->` (`($value) -> $this->getInfo()->$name`): they set and return the
+ *   properties of the objects the method `getInfo()` of the object a call is on returns, not those of that object.
  *
  * Writing the arrow as `-(path-type)->` gives the kind of the path its taints take (`arg` otherwise), except for the
  * flows by key and those of elements, whose paths are those of the keys. It may be steps taken one after another, and
@@ -71,7 +74,11 @@ final class TaintFlowAnnotation
 
     private const STORE_REGEX = '/^([A-Za-z_\\\\][\w\\\\]*)::\$(\w+)\[(?:\*|\$(\w+)(\[\*\])?)\]((?:\[[^\]]*\])*)$/';
 
-    private const PROPERTY_REGEX = '/^\$this->(?:\*|\$(\w+)|(\{key\})|([A-Za-z_]\w*)(?:\[(?:(\*)|\$(\w+))\])?)$/';
+    private const PROPERTY_REGEX
+        = '/^\$this->(?:([A-Za-z_]\w*)\(\)->)?(?:\*|\$(\w+)|(\{key\})|([A-Za-z_]\w*)(?:\[(?:(\*)|\$(\w+))\])?)$/';
+
+    /** `$this->getInfo()->`, whose arrows are not those between the sides of a flow */
+    private const GETTER_REGEX = '/\$this->([A-Za-z_]\w*)\(\)->/';
 
     private const PATH_TYPE_REGEX = '/-\(([a-z\-+|]+)\)->/';
 
@@ -95,6 +102,8 @@ final class TaintFlowAnnotation
      *                                       (`$this->data[$key]`)
      * @param bool $any_element whether the flow is of any element of $property (`$this->data[*]`)
      * @param ?non-empty-string $callable_param the parameter the callables a CALLABLE_ARGUMENTS flow calls are given to
+     * @param ?non-empty-string $getter the method of `$this` returning the objects whose properties a PROPERTY_WRITE or
+     *                                  a PROPERTY_READ sets or returns (`$this->getInfo()->$name`), null for `$this`
      * @psalm-mutation-free
      */
     private function __construct(
@@ -113,6 +122,7 @@ final class TaintFlowAnnotation
         public readonly ?string $element_key = null,
         public readonly bool $any_element = false,
         public readonly ?string $callable_param = null,
+        public readonly ?string $getter = null,
     ) {
     }
 
@@ -134,10 +144,17 @@ final class TaintFlowAnnotation
             $flow = (string) preg_replace(self::PATH_TYPE_REGEX, '->', $flow);
         }
 
-        // the arrow of `$this->$name` is not one between the sides
+        // the arrows of `$this->$name` and `$this->getInfo()->$name` are not ones between the sides
         $sides = array_map(
-            static fn(string $side): string => str_replace('$this>', '$this->', trim($side)),
-            explode('->', str_replace('$this->', '$this>', $flow)),
+            static fn(string $side): string => str_replace(
+                '$this>',
+                '$this->',
+                (string) preg_replace('/\$this>([A-Za-z_]\w*)\(\)>/', '$this>$1()->', trim($side)),
+            ),
+            explode(
+                '->',
+                str_replace('$this->', '$this>', (string) preg_replace(self::GETTER_REGEX, '$this>$1()>', $flow)),
+            ),
         );
 
         if (str_starts_with($flow, 'proxy')) {
@@ -339,14 +356,16 @@ final class TaintFlowAnnotation
             return null;
         }
 
+        $getter = $matches[1] ?? '';
         // `$this->{key}` is read into `return[key]`, through the paths of the keys, as the elements of a property are
-        $by_key = ($matches[2] ?? '') !== '';
-        $property_name = $matches[3] ?? '';
-        $any_element = ($matches[4] ?? '') !== '';
-        $element_key = $matches[5] ?? '';
+        $by_key = ($matches[3] ?? '') !== '';
+        $property_name = $matches[4] ?? '';
+        $any_element = ($matches[5] ?? '') !== '';
+        $element_key = $matches[6] ?? '';
         $of_element = $any_element || $element_key !== '';
         if (($kind === self::PROPERTY_READ && $by_key !== $returns_by_key)
             || (($by_key || $of_element) && $has_path_type)
+            || ($getter !== '' && $property_name !== '')
         ) {
             return null;
         }
@@ -358,7 +377,7 @@ final class TaintFlowAnnotation
             }
         }
 
-        $name = $matches[1] ?? '';
+        $name = $matches[2] ?? '';
 
         return new self(
             $kind,
@@ -369,6 +388,33 @@ final class TaintFlowAnnotation
             property: $property_name === '' ? null : $property_name,
             element_key: $element_key === '' ? null : $element_key,
             any_element: $any_element,
+            getter: $getter === '' ? null : $getter,
+        );
+    }
+
+    /**
+     * The flow of a property of `$this` this flow of a property of the objects a getter returns is
+     *
+     * @psalm-mutation-free
+     */
+    public function withoutGetter(): self
+    {
+        return new self(
+            $this->kind,
+            $this->path_type,
+            $this->sources,
+            $this->store_class,
+            $this->store_property,
+            $this->store_key,
+            $this->store_key_is_list,
+            $this->other_key_params,
+            $this->proxy_function,
+            $this->proxy_returns,
+            $this->property_by_key,
+            $this->property,
+            $this->element_key,
+            $this->any_element,
+            $this->callable_param,
         );
     }
 
@@ -392,6 +438,6 @@ final class TaintFlowAnnotation
             . ' "(...) -> Store::$data[$key]",'
             . ' "Store::$data[$key] -> return", "(...) -> $this->$name", "$this->$name -> return",'
             . ' "(...) -> $this->{key}", "$this->{key} -> return[key]", "(...) -> $this->data[$key]",'
-            . ' "$this->data[$key] -> return" nor "proxy ..."';
+            . ' "$this->data[$key] -> return", one of those with "$this->getInfo()->" for "$this->", nor "proxy ..."';
     }
 }
