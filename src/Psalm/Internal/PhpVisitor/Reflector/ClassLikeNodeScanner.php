@@ -893,7 +893,6 @@ final class ClassLikeNodeScanner
             $storage->sealed_properties = $docblock_info->sealed_properties;
             $storage->sealed_methods = $docblock_info->sealed_methods;
 
-
             if ($docblock_info->inheritors) {
                 try {
                     $storage->inheritors = TypeParser::parseTokens(
@@ -916,7 +915,6 @@ final class ClassLikeNodeScanner
                     );
                 }
             }
-
 
             if ($docblock_info->properties) {
                 foreach ($docblock_info->properties as $property) {
@@ -1021,7 +1019,6 @@ final class ClassLikeNodeScanner
                     );
                 }
             }
-
 
             $storage->deprecated = $docblock_info->deprecated;
             $storage->named_arguments = $docblock_info->named_arguments;
@@ -2068,7 +2065,6 @@ final class ClassLikeNodeScanner
             }
         }
 
-
         if (!isset($storage->enum_cases[$stmt->name->name])) {
             $deprecated = false;
             $taint_source_types = 0;
@@ -2810,7 +2806,7 @@ final class ClassLikeNodeScanner
 
                 if (isset($template_names[$type_token[0]])
                     && !in_array($type_token[0], array_column($bound_templates, 0), true)
-                    && !self::isShapeKey($type_tokens, $i)
+                    && !TypeTokenizer::isShapeKey($type_tokens, $i)
                 ) {
                     throw new DocblockParseException(
                         'Type alias ' . $type_alias . ' cannot use the template ' . $type_token[0] . ' of its class',
@@ -2822,25 +2818,6 @@ final class ClassLikeNodeScanner
         }
 
         return $type_alias_tokens;
-    }
-
-    /**
-     * Whether the token at $i names a key of an array or object shape (`array{T: int}`), not a type
-     *
-     * @param list<array{0: string, 1: int, 2?: string}> $type_tokens
-     * @psalm-pure
-     */
-    private static function isShapeKey(array $type_tokens, int $i): bool
-    {
-        $previous = $type_tokens[$i - 1][0] ?? null;
-
-        if ($previous !== '{' && $previous !== ',') {
-            return false;
-        }
-
-        $next = $type_tokens[$i + 1][0] ?? null;
-
-        return $next === ':' || ($next === '?' && ($type_tokens[$i + 2][0] ?? null) === ':');
     }
 
     /**

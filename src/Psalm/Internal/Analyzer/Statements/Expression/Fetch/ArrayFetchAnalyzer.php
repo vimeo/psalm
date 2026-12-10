@@ -2535,7 +2535,8 @@ final class ArrayFetchAnalyzer
                 $can_be_int = true;
             } elseif ($key_atomic_type instanceof TLiteralString) {
                 $can_be_string = true;
-                $can_be_int = $can_be_int || (string) (int) $key_atomic_type->value === $key_atomic_type->value;
+                $can_be_int = $can_be_int
+                    || ArrayAnalyzer::getLiteralArrayKeyInt($key_atomic_type->value) !== false;
             } elseif ($key_atomic_type instanceof TClassString) {
                 $can_be_string = true;
             } else {
@@ -2698,10 +2699,13 @@ final class ArrayFetchAnalyzer
 
                     $properties[$key_value->value] = $type->fallback_params[1];
 
-                    $array_access_type = $offset_possibly_missing && $context->inside_by_ref_offset
-                        // PHP creates the missing offset, as null
-                        ? Type::combineUnionTypes($type->fallback_params[1], Type::getNull())
-                        : $type->fallback_params[1];
+                    $array_access_type = Type::combineUnionTypes(
+                        $array_access_type,
+                        $offset_possibly_missing && $context->inside_by_ref_offset
+                            // PHP creates the missing offset, as null
+                            ? Type::combineUnionTypes($type->fallback_params[1], Type::getNull())
+                            : $type->fallback_params[1],
+                    );
                 } elseif ($hasMixed) {
                     $has_valid_offset = true;
 

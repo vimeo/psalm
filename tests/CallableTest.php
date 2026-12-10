@@ -5907,6 +5907,39 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'objectWithInvokeIsACallableObject' => [
+                'code' => '<?php
+                    /** @param object&callable(int): string $handler */
+                    function dispatchTyped(object $handler): void {}
+
+                    /** @param callable-object $handler */
+                    function dispatch(object $handler): void {}
+
+                    interface I {}
+
+                    abstract class Base {
+                        abstract public function __invoke(int $a): string;
+                    }
+
+                    final class Child extends Base {
+                        public function __invoke(int $a): string {
+                            return (string) $a;
+                        }
+                    }
+
+                    function f(I $i, Base $b, Closure $c): void {
+                        if (is_callable($i)) {
+                            dispatch($i);
+                        }
+                        dispatch($c);
+                        dispatchTyped($b);
+                        dispatchTyped(new Child());
+                        dispatchTyped(fn (int $a): string => (string) $a);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callableObjectWithASignatureIsWrittenAsPsalmPrintsIt' => [
                 'code' => '<?php
                     /** @param callable-object(int): string $o */
@@ -6284,6 +6317,42 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35 - Argument 1 of'
                     . ' takesPure expects callable[pure], but parent type callable-object provided',
+            ],
+            'objectWithoutInvokeForACallableObject' => [
+                'code' => '<?php
+                    /** @param callable-object $handler */
+                    function dispatch(object $handler): void {}
+
+                    class NotCallable {}
+
+                    dispatch(new NotCallable());',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - Argument 1 of'
+                    . ' dispatch expects callable-object, but NotCallable provided',
+            ],
+            'objectWithoutInvokeReturnedAsACallableObject' => [
+                'code' => '<?php
+                    final class NotCallable {}
+
+                    /** @return callable-object */
+                    function make(): object {
+                        return new NotCallable();
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'objectWithInvokeOfAnotherSignatureForACallableObject' => [
+                'code' => '<?php
+                    /** @param object&callable(int): string $handler */
+                    function dispatch(object $handler): void {}
+
+                    final class WrongSignature {
+                        /** @return list<int> */
+                        public function __invoke(string $a, string $b): array {
+                            return [strlen($a), strlen($b)];
+                        }
+                    }
+
+                    dispatch(new WrongSignature());',
+                'error_message' => 'Argument 1 of dispatch expects callable-object(int):string, but WrongSignature provided',
             ],
             'interfaceAndCallableOfAnotherSignatureForACallable' => [
                 'code' => '<?php
