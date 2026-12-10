@@ -893,7 +893,6 @@ abstract class Type
 
         if ($held === null
             || $held::class !== $literal::class
-            || $held->getId() !== $literal->getId()
             || $held->from_docblock !== $literal->from_docblock
             || count($types) >= $literal_limit
         ) {
@@ -1234,10 +1233,10 @@ abstract class Type
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): TTemplateKeyOf|TTemplateValueOf|null {
-        if ($type_1->isSingleAtomic() && !self::hasTemplateKeyOrValueOf($type_2)) {
+        if ($type_1->isSingleAtomic() && !UnionTypeComparator::hasTemplateKeyOrValueOf($type_2)) {
             $template_of = $type_1->getSingleAtomic();
             $other_type = $type_2;
-        } elseif ($type_2->isSingleAtomic() && !self::hasTemplateKeyOrValueOf($type_1)) {
+        } elseif ($type_2->isSingleAtomic() && !UnionTypeComparator::hasTemplateKeyOrValueOf($type_1)) {
             $template_of = $type_2->getSingleAtomic();
             $other_type = $type_1;
         } else {
@@ -1294,20 +1293,6 @@ abstract class Type
                 $narrowed_template,
                 $template_of->from_docblock,
             );
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function hasTemplateKeyOrValueOf(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateKeyOf || $atomic_type instanceof TTemplateValueOf) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
@@ -1484,6 +1469,17 @@ abstract class Type
 
         if ($array_iterable_intersection !== null) {
             return $array_iterable_intersection;
+        }
+
+        if ($type_1_atomic instanceof TString
+            && $type_2_atomic instanceof TString
+            && StringRefinement::get($type_1_atomic) !== null
+            && StringRefinement::get($type_2_atomic) !== null
+        ) {
+            // e.g. literal-string and lowercase-string are literal-string, as Psalm has no type for both
+            return $type_2_atomic instanceof TNonspecificLiteralString
+                ? StringRefinement::intersectAsserted($type_2_atomic, $type_1_atomic)
+                : StringRefinement::intersectAsserted($type_1_atomic, $type_2_atomic);
         }
 
         if (($type_1_atomic instanceof TNonspecificLiteralString

@@ -133,7 +133,7 @@ final class PowReturnTypeProvider implements FunctionReturnTypeProviderInterface
 
         if ($second_arg_literal === 0) {
             if ($first_arg_is_int) {
-                return Type::getInt(true, 1);
+                return Type::getInt(false, 1);
             }
             if ($first_arg_is_float) {
                 return Type::getFloat(1.0);
@@ -142,7 +142,7 @@ final class PowReturnTypeProvider implements FunctionReturnTypeProviderInterface
         if ($first_arg_literal === 0 && !$second_arg_can_be_negative) {
             // 0 ** 0 is 1, so the result is only 0 when the exponent is known to be positive
             if ($second_arg_is_int && $second_arg_is_positive) {
-                return Type::getInt(true, 0);
+                return Type::getInt(false, 0);
             }
             if ($second_arg_literal !== null && $second_arg_literal > 0) {
                 return Type::getFloat(0.0);
@@ -151,7 +151,7 @@ final class PowReturnTypeProvider implements FunctionReturnTypeProviderInterface
         if ($first_arg_literal !== 0 && $first_arg_literal !== null && $second_arg_literal !== null) {
             $result = $first_arg_literal ** $second_arg_literal;
 
-            return is_int($result) ? Type::getInt(true, $result) : Type::getFloat($result);
+            return is_int($result) ? Type::getInt(false, $result) : Type::getFloat($result);
         }
         if ($first_arg_is_int && $second_arg_is_int) {
             if ($second_arg_is_negative) {

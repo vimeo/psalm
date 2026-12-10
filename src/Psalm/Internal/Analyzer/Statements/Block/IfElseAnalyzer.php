@@ -107,8 +107,6 @@ final class IfElseAnalyzer
             }
         }
 
-        $branch_point = $context->branch_point ?: (int) $stmt->getAttribute('startFilePos');
-
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_clauses = $context->clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;
@@ -120,6 +118,8 @@ final class IfElseAnalyzer
                 : null;
 
         try {
+            $branch_point = $context->branch_point ?: (int) $stmt->getAttribute('startFilePos');
+
             $if_conditional_scope = self::analyzeCondition(
                 $statements_analyzer,
                 $stmt,
@@ -164,7 +164,7 @@ final class IfElseAnalyzer
             $pre_cond_clauses,
             $pre_cond_reconciled_clauses,
             $pre_cond_remove_vars,
-            $assigned_in_conditional_var_ids,
+            $if_conditional_scope,
         );
 
         $if_scope->reasonable_clauses = $if_context->clauses;
@@ -213,10 +213,12 @@ final class IfElseAnalyzer
 
         // we calculate the vars redefined in a hypothetical else statement to determine
         // which vars of the if we can safely change
-        $pre_assignment_else_redefined_vars = array_intersect_key(
-            $temp_else_context->getRedefinedVars($context->vars_in_scope, true),
-            $changed_var_ids,
-        );
+        $pre_assignment_else_redefined_vars = $changed_var_ids
+            ? array_intersect_key(
+                $temp_else_context->getRedefinedVars($context->vars_in_scope, true),
+                $changed_var_ids,
+            )
+            : [];
 
         // check the if
         if (IfAnalyzer::analyze(

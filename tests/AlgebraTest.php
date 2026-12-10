@@ -237,6 +237,52 @@ final class AlgebraTest extends TestCase
         ));
     }
 
+    public function testNegateFormulaOfOneClauseKeepsContradictoryUnitClauses(): void
+    {
+        $is_int = new IsType(new TInt());
+        $is_not_int = new IsNotType(new TInt());
+
+        $formula = [
+            new Clause(['$a' => [(string)$is_int => $is_int, (string)$is_not_int => $is_not_int]], 1, 1),
+        ];
+
+        $this->assertSame(
+            ['$a is not int', '$a is int'],
+            self::clauseStrings(Algebra::negateFormula($formula)),
+        );
+    }
+
+    public function testNegateFormulaOfOneClauseDropsDuplicateNegations(): void
+    {
+        $formula = [
+            new Clause(
+                [
+                    '$a' => ['!falsy' => new Truthy(), 'truthy' => new Truthy()],
+                    '$b' => ['!falsy' => new Truthy()],
+                ],
+                1,
+                1,
+            ),
+        ];
+
+        $this->assertSame(['!$a', '!$b'], self::clauseStrings(Algebra::negateFormula($formula)));
+    }
+
+    public function testNegateFormulaOfOneClauseOfMoreThanMaxFormulaClausesUnknownPossibilities(): void
+    {
+        // simplifyCNF() returns more than MAX_FORMULA_CLAUSES clauses of unknown expressions as they are
+        $possibilities = ['*a0' => ['!falsy' => new Truthy(), 'truthy' => new Truthy()]];
+
+        foreach (range(1, Algebra::MAX_FORMULA_CLAUSES) as $i) {
+            $possibilities['*a' . $i] = ['!falsy' => new Truthy()];
+        }
+
+        $this->assertCount(
+            Algebra::MAX_FORMULA_CLAUSES + 2,
+            Algebra::negateFormula([new Clause($possibilities, 1, 1)]),
+        );
+    }
+
     public function testDistinctSyntheticConditionsUseIdsOutsideTheObjectIdRange(): void
     {
         $first = Algebra::negateFormula([])[0];

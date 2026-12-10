@@ -237,7 +237,6 @@ final class TypeComparatorTest extends TestCase
             TypeTokenizer::PSALM_RESERVED_WORDS,
             $basic_generic_types,
             [
-                'open-resource' => true, // unverifiable
                 'non-empty-countable' => true, // bit weird, maybe a bug?
             ],
             [

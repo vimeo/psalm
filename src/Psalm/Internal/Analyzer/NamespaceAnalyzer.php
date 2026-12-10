@@ -62,8 +62,6 @@ final class NamespaceAnalyzer extends SourceAnalyzer
             self::$public_namespace_constants[strtolower($this->namespace_name)] = [];
         }
 
-        $codebase = $this->getCodebase();
-
         foreach ($this->namespace->stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
                 $leftover_stmts[] = $stmt;
@@ -124,6 +122,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         }
 
         if ($leftover_stmts && $analyze_statements) {
+            $codebase = $this->getCodebase();
             $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
             $file_context = $this->source->context;
 
