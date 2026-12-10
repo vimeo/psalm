@@ -227,7 +227,46 @@ When `true`, disables wildcard suppression of all issues with `@psalm-suppress a
   memoizeMethodCallResults="[bool]"
 >
 ```
-When `true`, the results of method calls without arguments passed are [memoized](https://en.wikipedia.org/wiki/Memoization) between repeated calls of that method on a given object. Defaults to `false`.
+When `true`, Psalm assumes that calling a method without arguments again on the same variable returns what the first call returned, whatever the method does. Defaults to `false`.
+
+Psalm already remembers the result for methods that can't change their object: methods of [immutable](../annotating_code/supported_annotations.md#psalm-immutable) classes, methods annotated `@psalm-capabilities read-props` (see the [purity model](../annotating_code/purity_model.md)), and private or final methods whose body doesn't write properties. It forgets that result after a call that may change the object. With `rememberPropertyAssignmentsAfterCall="false"`, it remembers results for immutable classes only. This option adds every other method, without checking what it does:
+
+```php
+<?php
+class User {
+    public function __construct(private ?string $email) {}
+    public function getEmail(): ?string { return $this->email; }
+}
+
+function send(User $user): string {
+    if ($user->getEmail() !== null) {
+        return $user->getEmail(); // NullableReturnStatement, no issue with memoizeMethodCallResults="true"
+    }
+    return '';
+}
+```
+
+It is off by default because it hides real bugs: Psalm reuses the first result even when the method returns something else on each call.
+
+```php
+<?php
+class Queue {
+    /** @var list<string> */
+    private array $items = [];
+    public function pop(): ?string { return array_pop($this->items); }
+}
+
+function take(Queue $queue): string {
+    if ($queue->pop() !== null) {
+        return $queue->pop(); // can return null, but no issue with memoizeMethodCallResults="true"
+    }
+    return '';
+}
+```
+
+Like the results Psalm remembers by default, these are forgotten after a call in between that may change the object.
+
+Prefer making `User` final or annotating `getEmail()` with `@psalm-capabilities read-props`: Psalm then remembers its result without this option. Enable it for a codebase with many such getters you can't annotate, if you accept the missed issues.
 
 #### hoistConstants
 
@@ -236,7 +275,7 @@ When `true`, the results of method calls without arguments passed are [memoized]
   hoistConstants="[bool]"
 >
 ```
-When `true`, constants defined in a function in a file are assumed to be available when requiring that file, and not just when calling that function. Defaults to `false` (i.e. constants defined in functions will *only* be available for use when that function is called)
+When `true`, constants defined in a function in a file are assumed to be available when requiring that file, and not just when calling that function, and constants declared with `const` are assumed to be available from the start of their file, so code that uses one before its declaration isn't reported. Defaults to `false` (i.e. constants defined in functions will *only* be available for use when that function is called, and a `const` only from its declaration on)
 
 #### addParamDefaultToDocblockType
 
@@ -395,7 +434,7 @@ When `true`, Psalm will treat all functions declared in scanned files as availab
 >
 ```
 
-When `true`, Psalm will treat all constants declared in scanned files as available to all files, even if they aren't loaded by the Composer autoloader (useful for legacy codebases which make heavy use of `require`/`include`, instead of Composer's autoloader). Defaults to `false`.
+When `true`, Psalm will treat all constants declared in scanned files as available to all files, even if they aren't loaded by the Composer autoloader (useful for legacy codebases which make heavy use of `require`/`include`, instead of Composer's autoloader). Defaults to `false`. The constants of a namespace (`namespace Lib; const LIMIT = 5;`) are available to all files either way.
 
 #### findUnusedPsalmSuppress
 ```xml
@@ -724,6 +763,18 @@ Please note that changing this setting might introduce unwanted side effects and
 This setting controls the maximum size of shaped arrays that will be transformed into a shaped `array{key1: "value", key2: T}` type during Psalm analysis.
 Arrays bigger than this value (100 by default) will be transformed in a generic `non-empty-array` type, instead.
 
+A `count()` check on a list adds at most this many keys to its shape:
+```php
+/** @return list<int> */
+function getList(): array {
+    return [];
+}
+$c = getList();
+assert(count($c) < 3);   // $c: list{0?: int, 1?: int}
+$d = getList();
+assert(count($d) < 500); // $d: list<int>
+```
+
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
 #### longScanWarning
@@ -847,7 +898,7 @@ Optional. Same format as `<projectFiles>`. Directories Psalm should load but not
 Optional. A list of extensions to search over. See [Checking non-PHP files](checking_non_php_files.md) to understand how to extend this.
 
 #### &lt;enableExtensions&gt;
-Optional. A list of extensions to enable. By default, only extensions required by your composer.json will be enabled.
+Optional. Extensions the project uses besides those `composer.json` declares, so that [MissingExtensionRequirement](issues/MissingExtensionRequirement.md) doesn't report their use.
 ```xml
 <enableExtensions>
   <extension name="decimal"/>
@@ -857,12 +908,7 @@ Optional. A list of extensions to enable. By default, only extensions required b
 ```
 
 #### &lt;disableExtensions&gt;
-Optional. A list of extensions to disable. By default, only extensions required by your composer.json will be enabled.
-```xml
-<disableExtensions>
-  <extension name="gmp"/>
-</disableExtensions>
-```
+Deprecated, and ignored. Psalm loads the stub of an extension it has one for (`stubs/extensions`) when the code uses one of its classes, functions or constants (the language server loads all of them), whether or not `composer.json` requires the extension.
 
 #### &lt;plugins&gt;
 Optional. A list of `<plugin filename="path_to_plugin.php" />` entries. See the [Plugins](plugins/using_plugins.md) section for more information.
@@ -927,7 +973,7 @@ plugins add, so that an annotation a stub gets wrong isn't silently dropped.
 
 Psalm also ships stubs for some libraries, loaded when your code uses them (see [loadLibraryStubs](#loadlibrarystubs)).
 
-Note: some extension stubs are already built into Psalm, and can be enabled by requiring the extension in your `composer.json` or by using the [enableExtensions](https://psalm.dev/docs/running_psalm/configuration/#enableextensions) config key.  
+Psalm also ships stubs for some extensions, loaded when your code uses them (see [disableExtensions](#disableextensions)).
 
 #### &lt;ignoreExceptions&gt;
 Optional. A list of exceptions to not report for `checkForThrowsDocblock` or `checkForThrowsInGlobalScope`. The `class` tag will make Psalm ignore only instances of the specified class, while `classAndDescendants` will make Psalm also ignore subclasses. If an exception has `onlyGlobalScope` set to `true`, only `checkForThrowsInGlobalScope` is ignored for that exception, e.g.
@@ -976,12 +1022,13 @@ The example above declares global variables as shown below
     - `data` e.g. like `["id" => "123", "title" => "Nice"]`
 
 #### &lt;forbiddenFunctions&gt;
-Optional. Allows you to specify a list of functions that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type.
+Optional. Allows you to specify a list of functions and methods that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type. A method is written `Class::method` and matches calls on that class and on its subclasses that inherit the method, `new` for `Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. Calls Psalm cannot resolve to a declared method (`__call`, `[$object, 'method']()`, `call_user_func()`) are not reported. `message` replaces the default issue message.
 
 ```xml
 <forbiddenFunctions>
   <function name="var_dump" />
-  <function name="dd" />
+  <function name="dd" message="Remove debugging calls." />
+  <function name="Some\Class::evil" message="Use Some\Thing\Else::good() instead." />
 </forbiddenFunctions>
 ```
 

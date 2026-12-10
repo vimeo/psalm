@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
@@ -26,6 +27,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
+use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\VariableUseGraph;
@@ -49,6 +51,7 @@ use Psalm\Issue\PossiblyNullPropertyAssignment;
 use Psalm\Issue\PropertyTypeCoercion;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
@@ -61,10 +64,14 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
@@ -72,10 +79,14 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_map;
 use function array_merge;
 use function array_pop;
+use function array_unique;
+use function array_values;
 use function count;
 use function explode;
+use function implode;
 use function in_array;
 use function reset;
 use function str_ends_with;
@@ -101,6 +112,7 @@ final class InstancePropertyAssignmentAnalyzer
         Context $context,
         bool $direct_assignment = true,
         bool $modifies_value = false,
+        bool $object_analyzed = false,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
 
@@ -193,6 +205,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $prop_name,
                 $var_id,
                 $modifies_value,
+                object_analyzed: $object_analyzed,
             );
         }
 
@@ -205,9 +218,171 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
+        if (!$assigned_properties || $assignment_value_type->hasMixed()) {
+            return;
+        }
+
+        if ($codebase->store_node_types
+            && !$context->collect_initializations
+            && count($assigned_properties) === 1
+        ) {
+            $codebase->analyzer->addNodeType(
+                $statements_analyzer->getFilePath(),
+                $stmt->name,
+                $assigned_properties[0]->property_type->getId(),
+            );
+        }
+
+        self::checkAssignedProperties(
+            $statements_analyzer,
+            $stmt,
+            $assignment_value,
+            $assignment_value_type,
+            $context,
+            $assigned_properties,
+            $var_id,
+        );
+    }
+
+    /**
+     * Checks an assignment under a name that can be one of several (`$object->$name = ...`, with `$name` of a type
+     * like `'a'|'b'` or `int`) against each property of those names. $stmt->var is already analysed. The flows are
+     * those of a property of any name (DynamicPropertyTaints), and no property is narrowed to the value.
+     *
+     * The name and the value often come from the same item (`foreach ($values as $name => $value)`), which the types
+     * don't tell: the value is checked against what any of those properties takes.
+     *
+     * @param non-empty-list<array{string, Union}> $prop_names the names, with the type `__set()` would get each as
+     */
+    public static function analyzeUnderPossibleNames(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        array $prop_names,
+        ?PhpParser\Node\Expr $assignment_value,
+        Union $assignment_value_type,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $modifies_value = $assignment_value instanceof PhpParser\Node\Expr\BinaryOp
+            && !$assignment_value instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            && $assignment_value->left === $stmt;
+
+        $assigned_properties = [];
+
+        foreach ($prop_names as [$prop_name, $name_arg_type]) {
+            $var_id = null;
+
+            $assigned_properties = [
+                ...$assigned_properties,
+                ...self::analyzeRegularAssignment(
+                    $statements_analyzer,
+                    $stmt,
+                    $assignment_value,
+                    $context,
+                    true,
+                    $codebase,
+                    $assignment_value_type,
+                    $prop_name,
+                    $var_id,
+                    $modifies_value,
+                    new VirtualPipeValue($name_arg_type, $stmt->name->getAttributes()),
+                ),
+            ];
+        }
+
         if (!$assigned_properties) {
             return;
         }
+
+        $name_for_message = null;
+
+        if (count($prop_names) > 1) {
+            $name_for_message = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer)
+                ?? implode('|', array_unique(array_map(
+                    static fn(AssignedProperty $property): string => $property->id,
+                    $assigned_properties,
+                )));
+
+            $property_type = null;
+
+            foreach ($assigned_properties as $assigned_property) {
+                $property_type = Type::combineUnionTypes(
+                    $property_type,
+                    $assigned_property->property_type,
+                    $codebase,
+                );
+            }
+
+            $assigned_properties = [
+                new AssignedProperty($property_type, $assigned_properties[0]->id, $assignment_value_type),
+            ];
+        }
+
+        self::checkAssignedProperties(
+            $statements_analyzer,
+            $stmt,
+            $assignment_value,
+            $assignment_value_type,
+            $context,
+            $assigned_properties,
+            null,
+            $name_for_message,
+        );
+    }
+
+    /**
+     * The names a property fetch whose name isn't an identifier can have, with the type `__set()` gets each as: a
+     * name of int type is that of no declared property, and is given as `{int}`. Empty if the name can be any string.
+     *
+     * @return list<array{string, Union}>
+     */
+    public static function getPossiblePropertyNames(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+    ): array {
+        if ($stmt->name instanceof PhpParser\Node\Identifier
+            || !($name_type = $statements_analyzer->node_data->getType($stmt->name))
+        ) {
+            return [];
+        }
+
+        $names = [];
+
+        foreach ($name_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TLiteralString) {
+                $name = $atomic_type->value;
+                $names[$name] = [$name, Type::getString($name)];
+            } elseif ($atomic_type instanceof TLiteralInt) {
+                $name = (string)$atomic_type->value;
+                $names[$name] = [$name, Type::getString($name)];
+            } elseif ($atomic_type instanceof TInt) {
+                $name = '{' . $atomic_type->getId() . '}';
+                $names[$name] = [$name, Type::getNumericString()];
+            } else {
+                return [];
+            }
+        }
+
+        return count($names) > self::MAX_POSSIBLE_PROPERTY_NAMES ? [] : array_values($names);
+    }
+
+    private const MAX_POSSIBLE_PROPERTY_NAMES = 8;
+
+    /**
+     * @param non-empty-list<AssignedProperty> $assigned_properties
+     */
+    private static function checkAssignedProperties(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch|PropertyItem $stmt,
+        ?PhpParser\Node\Expr $assignment_value,
+        Union $assignment_value_type,
+        Context $context,
+        array $assigned_properties,
+        ?string $var_id,
+        ?string $name_for_message = null,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
 
         if ($assignment_value_type->hasMixed()) {
             return;
@@ -222,17 +397,6 @@ final class InstancePropertyAssignmentAnalyzer
             $assignment_value ?? $stmt,
             $context->include_location,
         );
-
-        if ($codebase->store_node_types
-            && !$context->collect_initializations
-            && count($assigned_properties) === 1
-        ) {
-            $codebase->analyzer->addNodeType(
-                $statements_analyzer->getFilePath(),
-                $stmt->name,
-                $assigned_properties[0]->property_type->getId(),
-            );
-        }
 
         $can_narrow_property = true;
         foreach ($assigned_properties as $assigned_property) {
@@ -287,7 +451,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $assignment_type,
                 $class_property_type,
                 $assignment_location,
-                $var_id ?? $assigned_property->id,
+                $var_id ?? $name_for_message ?? $assigned_property->id,
                 $assigned_property->id,
                 $context->strict_types,
                 true,
@@ -561,6 +725,13 @@ final class InstancePropertyAssignmentAnalyzer
                 ExpressionAnalyzer::analyze($statements_analyzer, $prop->default, $context);
 
                 if ($prop_default_type = $statements_analyzer->node_data->getType($prop->default)) {
+                    self::taintPropertyDefault(
+                        $statements_analyzer,
+                        $context->self . '::$' . $prop->name->name,
+                        $prop_default_type,
+                        $stmt->isStatic(),
+                    );
+
                     self::analyze(
                         $statements_analyzer,
                         $prop,
@@ -571,6 +742,33 @@ final class InstancePropertyAssignmentAnalyzer
                     );
                 }
             }
+        }
+    }
+
+    /**
+     * The default value of a property holds the taints of the constants it is made of
+     */
+    private static function taintPropertyDefault(
+        StatementsAnalyzer $statements_analyzer,
+        string $property_id,
+        Union $default_type,
+        bool $is_static,
+    ): void {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null || $default_type->parent_nodes === []) {
+            return;
+        }
+
+        $property_node = DataFlowNode::getForPropertyFetch($property_id);
+        $graph->addNode($property_node);
+
+        if ($is_static) {
+            $graph->addSharedState($property_node);
+        }
+
+        foreach ($default_type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $property_node, 'property-assignment');
         }
     }
 
@@ -586,11 +784,11 @@ final class InstancePropertyAssignmentAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-
-        $data_flow_graph = $statements_analyzer->data_flow_graph;
-
         if ($class_storage->specialize_instance) {
+            $codebase = $statements_analyzer->getCodebase();
+
+            $data_flow_graph = $statements_analyzer->data_flow_graph;
+
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $stmt->var,
                 null,
@@ -700,6 +898,13 @@ final class InstancePropertyAssignmentAnalyzer
                 $context,
                 $var_property_id,
             );
+            NativeClassTaintAnalyzer::taintPropertyAssignment(
+                $statements_analyzer,
+                $stmt,
+                $class_storage,
+                $assignment_value_type,
+                $context,
+            );
         }
     }
 
@@ -713,6 +918,17 @@ final class InstancePropertyAssignmentAnalyzer
         Context $context,
         ?string $var_property_id,
     ): void {
+        if ($statements_analyzer->taint_flow_graph
+            && $stmt instanceof PropertyFetch
+            && NativeClassTaintAnalyzer::hasProperties($class_storage)
+        ) {
+            if (!$statements_analyzer->variable_use_graph) {
+                return;
+            }
+
+            $graph = $statements_analyzer->variable_use_graph;
+        }
+
         $codebase = $statements_analyzer->getCodebase();
 
         $property_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
@@ -945,13 +1161,19 @@ final class InstancePropertyAssignmentAnalyzer
         string $prop_name,
         ?string &$var_id,
         bool $modifies_value,
+        ?Expr $possible_name_arg = null,
+        bool $object_analyzed = false,
     ): array {
-        $was_inside_general_use = $context->inside_general_use;
-        $context->inside_general_use = true;
+        // the caller may have analysed the object already, along with a name that isn't an identifier: doing it again
+        // would apply the side effects of the expression (`$objects[$i++]`) twice
+        if (!$object_analyzed && $possible_name_arg === null) {
+            $was_inside_general_use = $context->inside_general_use;
+            $context->inside_general_use = true;
 
-        ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context);
+            ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context);
 
-        $context->inside_general_use = $was_inside_general_use;
+            $context->inside_general_use = $was_inside_general_use;
+        }
 
         $lhs_type = $statements_analyzer->node_data->getType($stmt->var);
 
@@ -975,6 +1197,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         // `$this->$name = ...` and `$this->{'name'} = ...` assign the property their literal name resolves to
         if ($var_id === null
+            && $possible_name_arg === null
             && $lhs_var_id !== null
             && !$stmt->name instanceof PhpParser\Node\Identifier
             && ExpressionIdentifier::isLiteralPropertyNameOfVarId($prop_name)
@@ -1085,6 +1308,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $has_valid_assignment_type,
                 $has_regular_setter,
                 $modifies_value,
+                $possible_name_arg,
             );
 
             if ($assigned_property) {
@@ -1171,6 +1395,7 @@ final class InstancePropertyAssignmentAnalyzer
         bool &$has_valid_assignment_type,
         bool &$has_regular_setter,
         bool $modifies_value,
+        ?Expr $possible_name_arg,
     ): ?AssignedProperty {
         if ($lhs_type_part instanceof TNull) {
             return null;
@@ -1207,8 +1432,16 @@ final class InstancePropertyAssignmentAnalyzer
             )
         ) {
             if ($var_id) {
-                if ($lhs_type_part instanceof TNamedObject &&
-                    strtolower($lhs_type_part->value) === 'stdclass'
+                if (($lhs_type_part instanceof TNamedObject
+                        && strtolower($lhs_type_part->value) === 'stdclass')
+                    || ($lhs_type_part instanceof TObjectWithProperties
+                        && (isset($lhs_type_part->properties[$prop_name])
+                            // a shape of `(object) [...]` describes a stdClass, which holds any property as assigned
+                            || array_any(
+                                $lhs_type_part->getIntersectionTypes(),
+                                static fn(Atomic $type): bool => $type instanceof TNamedObject
+                                    && strtolower($type->value) === 'stdclass',
+                            )))
                 ) {
                     $context->vars_in_scope[$var_id] = $assignment_value_type;
                 } else {
@@ -1437,7 +1670,7 @@ final class InstancePropertyAssignmentAnalyzer
             $has_magic_setter = true;
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-            if ($var_id) {
+            if ($var_id || $possible_name_arg !== null) {
                 if (isset($class_storage->pseudo_property_set_types['$' . $prop_name])) {
                     $class_property_type = TypeExpander::expandUnion(
                         $codebase,
@@ -1447,9 +1680,29 @@ final class InstancePropertyAssignmentAnalyzer
                         $class_storage->parent_class,
                     );
 
+                    $localizing_type_part = self::getLocalizingTypePart(
+                        $statements_analyzer,
+                        $codebase,
+                        $context,
+                        $lhs_var_id,
+                        $lhs_type_part,
+                        $fq_class_name,
+                    );
+
+                    if ($localizing_type_part !== null) {
+                        $class_property_type = AtomicPropertyFetchAnalyzer::localizePropertyType(
+                            $codebase,
+                            $class_property_type,
+                            $localizing_type_part,
+                            $class_storage,
+                            $class_storage,
+                            true,
+                        );
+                    }
+
                     $has_regular_setter = true;
 
-                    if (!$context->collect_initializations) {
+                    if (!$context->collect_initializations && $possible_name_arg === null) {
                         self::taintProperty(
                             $statements_analyzer,
                             $stmt,
@@ -1460,10 +1713,32 @@ final class InstancePropertyAssignmentAnalyzer
                         );
                     }
 
+                    // a value the property can't be read as isn't what a read gives: `__set()` stored something else
+                    $read_type = null;
+                    if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
+                        $declared_read_type = AtomicPropertyFetchAnalyzer::getPseudoPropertyReadType(
+                            $codebase,
+                            $class_storage,
+                            $prop_name,
+                            $lhs_type_part,
+                            null,
+                        );
+
+                        if (!UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $assignment_value_type,
+                            $declared_read_type,
+                        )) {
+                            $read_type = $declared_read_type;
+                        }
+                    }
+
                     return new AssignedProperty(
                         $class_property_type,
                         $property_id,
                         $assignment_value_type,
+                        $read_type !== null,
+                        $read_type,
                     );
                 }
             }
@@ -1477,8 +1752,24 @@ final class InstancePropertyAssignmentAnalyzer
                     $statements_analyzer,
                     $stmt,
                     $lhs_type_part,
+                    $possible_name_arg ?? new VirtualString($prop_name, $stmt->name->getAttributes()),
+                    // a foreach assigns an item of the expression, not its value, and the value of a write under
+                    // several names is analysed once
+                    $possible_name_arg === null
+                        && $statements_analyzer->node_data->getType($assignment_value) === $assignment_value_type
+                        ? $assignment_value
+                        : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
+                );
+            } elseif ($assignment_value === null
+                && isset($class_storage->declaring_method_ids['__set'])
+            ) {
+                DynamicPropertyTaints::taintMagicAssignment(
+                    $statements_analyzer,
+                    $stmt,
+                    $lhs_type_part,
                     $prop_name,
-                    $assignment_value,
+                    $assignment_value_type,
+                    $context,
                 );
             }
 
@@ -1486,8 +1777,10 @@ final class InstancePropertyAssignmentAnalyzer
              * If we have an explicit list of all allowed magic properties on the class, and we're
              * not in that list, fall through
              */
-            if ($var_id === null || !$class_storage->hasSealedProperties($codebase->config)) {
-                if (!$context->collect_initializations) {
+            if (($var_id === null && $possible_name_arg === null)
+                || !$class_storage->hasSealedProperties($codebase->config)
+            ) {
+                if (!$context->collect_initializations && $possible_name_arg === null) {
                     self::taintProperty(
                         $statements_analyzer,
                         $stmt,
@@ -1557,6 +1850,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         if ($statements_analyzer->data_flow_graph
             && !$context->collect_initializations
+            && $possible_name_arg === null
         ) {
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
@@ -1596,6 +1890,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         if ($codebase->store_node_types
             && !$context->collect_initializations
+            && $possible_name_arg === null
         ) {
             $codebase->analyzer->addNodeReference(
                 $statements_analyzer->getFilePath(),
@@ -1623,7 +1918,9 @@ final class InstancePropertyAssignmentAnalyzer
             false,
         );
 
-        PropertyAccessAnalyzer::handleRename($statements_analyzer, $stmt, $declaring_property_class, $prop_name);
+        if ($possible_name_arg === null) {
+            PropertyAccessAnalyzer::handleRename($statements_analyzer, $stmt, $declaring_property_class, $prop_name);
+        }
 
         $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_property_class);
 
@@ -1868,15 +2165,10 @@ final class InstancePropertyAssignmentAnalyzer
             true,
         );
 
-        $template_result = new TemplateResult(
-            $class_template_params ?: [],
-            [],
-        );
-
         if ($class_template_params) {
             $fleshed_out_type = TemplateStandinTypeReplacer::replace(
                 $fleshed_out_type,
-                $template_result,
+                new TemplateResult($class_template_params, []),
                 $codebase,
                 null,
                 null,
@@ -1956,7 +2248,7 @@ final class InstancePropertyAssignmentAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PropertyFetch $stmt,
         TNamedObject $lhs_type_part,
-        string $prop_name,
+        Expr $name,
         Expr $assignment_value,
     ): void {
         if ($var_id) {
@@ -1969,12 +2261,8 @@ final class InstancePropertyAssignmentAnalyzer
             $context->removePossibleReference($var_id);
         }
 
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         // `__set` is called on this part of the receiver's type only
-        $receiver_type = $old_data_provider->getType($stmt->var);
+        $receiver_type = $statements_analyzer->node_data->getType($stmt->var);
         $statements_analyzer->node_data->setType(
             $stmt->var,
             $receiver_type?->setTypes([$lhs_type_part]) ?? new Union([$lhs_type_part]),
@@ -1984,12 +2272,7 @@ final class InstancePropertyAssignmentAnalyzer
             $stmt->var,
             new VirtualIdentifier('__set', $stmt->name->getAttributes()),
             [
-                new VirtualArg(
-                    new VirtualString(
-                        $prop_name,
-                        $stmt->name->getAttributes(),
-                    ),
-                ),
+                new VirtualArg($name),
                 new VirtualArg(
                     $assignment_value,
                 ),
@@ -2003,6 +2286,8 @@ final class InstancePropertyAssignmentAnalyzer
             false,
         );
 
-        $statements_analyzer->node_data = $old_data_provider;
+        if ($receiver_type !== null) {
+            $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
+        }
     }
 }

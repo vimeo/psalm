@@ -29,10 +29,17 @@ class TNamedObject extends Atomic
 
     public string $value;
 
+    /**
+     * Whether a late static type is bound already, so that the object a method is called on doesn't bind it
+     * again: `X&static` of a signature is unbound until a call binds it, the one constructed for the analysed code
+     * (`$this`, `static::class`, `new static`) is bound from the start
+     */
     public bool $is_static_resolved = false;
 
     /**
      * @param string $value the name of the object
+     * @param bool $is_static a late static type of the analysed code, bound from the start: build the one of a
+     *                        signature with setIsStatic(true, false)
      * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $extra_types
      */
     public function __construct(
@@ -50,6 +57,7 @@ class TNamedObject extends Atomic
         }
 
         $this->value = $value;
+        $this->is_static_resolved = $is_static;
         $this->extra_types = $extra_types;
         parent::__construct($from_docblock);
     }

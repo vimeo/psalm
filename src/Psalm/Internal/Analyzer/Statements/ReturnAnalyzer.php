@@ -55,13 +55,14 @@ use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
+use function array_map;
 use function array_values;
 use function explode;
 use function strtolower;
@@ -71,87 +72,6 @@ use function strtolower;
  */
 final class ReturnAnalyzer
 {
-    /**
-     * Inside `if ($a === 15)` the variable `$a` of type `T` is `T as 15`: returning the literal `15`
-     * returns the value of `$a`, which is a `T`. The bound of `T` must be `int`: `==` narrows the same way as `===`,
-     * and a string or a float can be loosely equal to the literal without being identical to it.
-     */
-    private static function getTemplateParamEqualToLiteral(
-        Union $literal_type,
-        Context $context,
-        StatementsAnalyzer $statements_analyzer,
-    ): ?Union {
-        $source = $statements_analyzer->getSource();
-
-        if (!$source instanceof FunctionLikeAnalyzer) {
-            return null;
-        }
-
-        $declared_return_type = $source->getFunctionLikeStorage($statements_analyzer)->return_type;
-
-        if ($declared_return_type === null) {
-            return null;
-        }
-
-        $template_type_map = $statements_analyzer->getTemplateTypeMap() ?? [];
-
-        if (!$literal_type->isSingleAtomic()) {
-            return null;
-        }
-
-        $literal = $literal_type->getSingleAtomic();
-
-        if (!$literal instanceof TLiteralInt) {
-            return null;
-        }
-
-        foreach ($context->vars_in_scope as $var_type) {
-            if ($var_type->isSingleAtomic()
-                && !$var_type->possibly_undefined
-                && ($template_param = $var_type->getSingleAtomic()) instanceof TTemplateParam
-                && $template_param->as->getId() === $literal_type->getId()
-                && ($bound = $template_type_map[$template_param->param_name][$template_param->defining_class] ?? null)
-                && $bound->isInt()
-            ) {
-                foreach ($declared_return_type->getAtomicTypes() as $declared_atomic) {
-                    if ($declared_atomic instanceof TTemplateParam
-                        && $declared_atomic->param_name === $template_param->param_name
-                        && $declared_atomic->defining_class === $template_param->defining_class
-                    ) {
-                        return $var_type;
-                    }
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * @param bool $substitute_template_param whether a literal equal to a template variable is that variable
-     */
-    private static function getReturnedType(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr $expr,
-        Context $context,
-        bool $substitute_template_param,
-    ): ?Union {
-        $expr_type = $statements_analyzer->node_data->getType($expr);
-
-        if ($expr_type === null || !$substitute_template_param) {
-            return $expr_type;
-        }
-
-        $template_type = self::getTemplateParamEqualToLiteral($expr_type, $context, $statements_analyzer);
-
-        if ($template_type === null) {
-            return $expr_type;
-        }
-
-        // the value is the literal's, so is where it comes from: only its type is the variable's
-        return $template_type->setParentNodes($expr_type->parent_nodes);
-    }
-
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Return_ $stmt,
@@ -203,15 +123,7 @@ final class ReturnAnalyzer
         }
 
         // what a closure wrote to a variable it captures by reference stays written when it returns
-        $closure = $statements_analyzer->getSource();
-
-        if ($closure instanceof ClosureAnalyzer) {
-            foreach ($context->captured_by_ref as $var_id => $_) {
-                if (isset($context->vars_in_scope[$var_id])) {
-                    $closure->captured_by_ref_types_at_return[$var_id][] = $context->vars_in_scope[$var_id];
-                }
-            }
-        }
+        ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
 
         ConstructorExits::record($statements_analyzer, $context);
     }
@@ -223,7 +135,6 @@ final class ReturnAnalyzer
     ): void {
         $doc_comment = $stmt->getDocComment();
 
-        $var_comments = [];
         $var_comment_type = null;
 
         $source = $statements_analyzer->getSource();
@@ -234,6 +145,8 @@ final class ReturnAnalyzer
             $file_storage_provider = $codebase->file_storage_provider;
 
             $file_storage = $file_storage_provider->get($statements_analyzer->getFilePath());
+
+            $var_comments = [];
 
             try {
                 $var_comments = $codebase->config->disable_var_parsing
@@ -329,7 +242,7 @@ final class ReturnAnalyzer
                 return;
             }
 
-            $stmt_expr_type = self::getReturnedType($statements_analyzer, $stmt->expr, $context, !$var_comment_type);
+            $stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
             if ($var_comment_type) {
                 $stmt_type = $var_comment_type;
@@ -351,7 +264,9 @@ final class ReturnAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
 
-                    $stmt_type = Type::getNever();
+                    $stmt_type = $stmt_type->isFromTypeVariable()
+                        ? Type::getNever()->setParentNodes($stmt_type->parent_nodes)->setFromTypeVariable(true)
+                        : Type::getNever();
                 }
 
                 if ($stmt_type->isVoid()) {
@@ -434,21 +349,11 @@ final class ReturnAnalyzer
                     $context,
                 );
 
-                if ($storage instanceof MethodStorage
-                    // the purity of the calls, telling which of them return `$this`, is only analyzed then
-                    && !$context->collect_initializations
-                    && !MethodCallPurityAnalyzer::isReceiverThis($stmt->expr)
-                    && self::mustReturnThis($codebase, $storage, MethodIdentifier::wrap($cased_method_id))
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidReturnStatement(
-                            'The declared return type \'$this\' for ' . $cased_method_id
-                                . ' requires returning $this, but this may return another object',
-                            new CodeLocation($source, $stmt->expr),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
+                if ($storage instanceof MethodStorage) {
+                    self::checkReturnsThis($statements_analyzer, $stmt->expr, $storage, $cased_method_id, $context);
                 }
+
+                self::checkReturnsFresh($statements_analyzer, $stmt->expr, $storage, $cased_method_id, $context);
 
                 if ($storage instanceof MethodStorage && $context->self) {
                     $self_class = $context->self;
@@ -493,7 +398,7 @@ final class ReturnAnalyzer
                     $declared_return_type = $storage->signature_return_type;
                 }
 
-                if ($declared_return_type && !$declared_return_type->hasMixed()) {
+                if ($declared_return_type && !$declared_return_type->hasUnconstrainedMixed()) {
                     $local_return_type = $source->getLocalReturnType(
                         $declared_return_type,
                         $storage instanceof MethodStorage && $storage->final,
@@ -539,7 +444,14 @@ final class ReturnAnalyzer
                         }
                     }
 
-                    if ($stmt_type->hasMixed()) {
+                    // a non-empty-mixed value for a non-empty-mixed return type is not a mixed one
+                    $non_empty_mixed_fits = $stmt_type->hasMixed()
+                        && $local_return_type->hasMixed()
+                        && !$stmt_type->hasUnconstrainedMixed()
+                        && !$local_return_type->hasUnconstrainedMixed()
+                        && UnionTypeComparator::isContainedBy($codebase, $stmt_type, $local_return_type);
+
+                    if ($stmt_type->hasMixed() && !$non_empty_mixed_fits) {
                         if ($local_return_type->isVoid() || $local_return_type->isNever()) {
                             if (IssueBuffer::accepts(
                                 new InvalidReturnStatement(
@@ -582,7 +494,7 @@ final class ReturnAnalyzer
                         );
                     }
 
-                    if ($local_return_type->isMixed()) {
+                    if ($local_return_type->isMixed() && $local_return_type->hasUnconstrainedMixed()) {
                         return;
                     }
 
@@ -720,6 +632,42 @@ final class ReturnAnalyzer
     }
 
     /**
+     * The callers of a function-like declaring `@psalm-return-fresh` may mutate what it returns: it must be a new
+     * object nothing else holds, or a value holding no object
+     */
+    private static function checkReturnsFresh(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        FunctionLikeStorage $storage,
+        string $cased_method_id,
+        Context $context,
+    ): void {
+        if (!$storage->returns_fresh
+            // a generator function returns the generator, which is always new, not what its `return` gives
+            || $storage->has_yield
+            || $context->collect_initializations
+        ) {
+            return;
+        }
+
+        // the type of the expression, not that of a `@var` above the statement
+        $type = $statements_analyzer->node_data->getType($expr);
+
+        if ($type === null || $type->reference_free || $type->holdsNoObject()) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InvalidReturnStatement(
+                $cased_method_id . ' declares @psalm-return-fresh, but this may return an object that something else '
+                    . 'holds',
+                new CodeLocation($statements_analyzer->getSource(), $expr),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
      * The body of a method of a trait is analyzed as one of each class using it: what it returns is returned by
      * the calls of the method on that class (see FunctionLikeAnalyzer::getBodyMethodId()). Its value is not
      * checked against the return type, except for a value returned by a generator through a declared type
@@ -743,6 +691,10 @@ final class ReturnAnalyzer
 
         $storage = $source->getFunctionLikeStorage($statements_analyzer);
         $cased_method_id = $source->getCorrectlyCasedMethodId($context->self);
+
+        if ($stmt->expr) {
+            self::checkReturnsFresh($statements_analyzer, $stmt->expr, $storage, $cased_method_id, $context);
+        }
 
         if ($stmt->expr && $storage->location) {
             self::handleTaints(
@@ -935,6 +887,143 @@ final class ReturnAnalyzer
         return false;
     }
 
+    private static function checkReturnsThis(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        MethodStorage $storage,
+        string $cased_method_id,
+        Context $context,
+    ): void {
+        // the purity of the calls, telling which of them return `$this`, is only analyzed then
+        if ($context->collect_initializations || MethodCallPurityAnalyzer::isReceiverThis($expr)) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $method_id = MethodIdentifier::wrap($cased_method_id);
+        $declared_type = self::mustReturnThis($codebase, $storage, $method_id)
+            ? '$this'
+            : self::returnsOtherThanThisMember($statements_analyzer, $expr, $storage, $method_id);
+
+        if ($declared_type !== null) {
+            IssueBuffer::maybeAdd(
+                new InvalidReturnStatement(
+                    'The declared return type \'' . $declared_type . '\' for ' . $cased_method_id
+                        . ' requires returning $this, but this may return another object',
+                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * The method, or the first overridden method, whose docblock return type has `$this` as one member of a union
+     *
+     * @psalm-mutation-free
+     */
+    public static function findThisMemberStorage(
+        Codebase $codebase,
+        MethodStorage $storage,
+        MethodIdentifier $method_id,
+    ): ?MethodStorage {
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+
+        foreach ($class_storage->overridden_method_ids[$method_id->method_name] ?? [] as $overridden_method_id) {
+            if ($storage->this_member_return_type !== null) {
+                break;
+            }
+
+            $storage = $codebase->methods->getStorage($overridden_method_id);
+        }
+
+        return $storage->this_member_return_type !== null ? $storage : null;
+    }
+
+    /**
+     * The declared docblock return type, if the return may give back an object that only its `$this` member
+     * accepts. A ternary, `??` or `match` is read by branch.
+     */
+    private static function returnsOtherThanThisMember(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        MethodStorage $storage,
+        MethodIdentifier $method_id,
+    ): ?string {
+        $codebase = $statements_analyzer->getCodebase();
+        $declaring_storage = self::findThisMemberStorage($codebase, $storage, $method_id);
+
+        if ($declaring_storage?->return_type === null) {
+            return null;
+        }
+
+        $other_members = $declaring_storage->return_type->getBuilder();
+        $other_members->removeType('static');
+        $class = $method_id->fq_class_name;
+        $other_members = TypeExpander::expandUnion(
+            $codebase,
+            $other_members->freeze(),
+            $class,
+            $class,
+            $codebase->classlike_storage_provider->get($class)->parent_class,
+            expand_templates: true,
+        );
+
+        return self::mayReturnObjectOutside($statements_analyzer, $expr, $other_members)
+            ? $declaring_storage->this_member_return_type
+            : null;
+    }
+
+    private static function mayReturnObjectOutside(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Union $other_members,
+    ): bool {
+        if ($expr instanceof PhpParser\Node\Expr\Throw_ || MethodCallPurityAnalyzer::isReceiverThis($expr)) {
+            return false;
+        }
+
+        $branches = match (true) {
+            $expr instanceof PhpParser\Node\Expr\Ternary => [$expr->if ?? $expr->cond, $expr->else],
+            $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce => [$expr->left, $expr->right],
+            $expr instanceof PhpParser\Node\Expr\Match_ => array_map(static fn($arm) => $arm->body, $expr->arms),
+            default => null,
+        };
+
+        if ($branches !== null) {
+            return array_any(
+                $branches,
+                static fn(PhpParser\Node\Expr $branch): bool
+                    => self::mayReturnObjectOutside($statements_analyzer, $branch, $other_members),
+            );
+        }
+
+        $type = $statements_analyzer->node_data->getType($expr);
+        $class = $statements_analyzer->getFQCLN();
+        $returns_this_member = $expr->getAttribute(MethodCallPurityAnalyzer::RETURNS_THIS_MEMBER) === true;
+
+        return $type !== null && array_any(
+            TypeExpander::expandUnion(
+                $statements_analyzer->getCodebase(),
+                $type,
+                null,
+                null,
+                null,
+                expand_templates: true,
+            )->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => ($atomic instanceof TNamedObject || $atomic instanceof TObject)
+                // what a call giving back its receiver returns of its class is the receiver
+                && !($returns_this_member
+                    && $atomic instanceof TNamedObject
+                    && ($atomic->is_static || $atomic->value === $class))
+                && !UnionTypeComparator::isContainedBy(
+                    $statements_analyzer->getCodebase(),
+                    new Union([$atomic]),
+                    $other_members,
+                ),
+        );
+    }
+
     private static function handleTaints(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Return_ $stmt,
@@ -966,8 +1055,9 @@ final class ReturnAnalyzer
         $expr_removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
         // what is added to it makes the calls of the function a source (see taintUsingStorage())
-        $storage->added_taints |= $codebase->config->eventDispatcher->dispatchAddTaints($event)
-            & ~$expr_removed_taints;
+        $expr_added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event) & ~$expr_removed_taints;
+        $storage->returned_taints |= $expr_added_taints;
+        $storage->added_taints |= $expr_added_taints;
 
         if ($inferred_type->parent_nodes) {
             // what the returned value cannot hold, given its type or the native return type PHP enforces
@@ -1039,7 +1129,10 @@ final class ReturnAnalyzer
         /** @var TClosure|TCallable $parent_callable_return_type */
         $parent_callable_return_type = $parent_fn_storage->return_type->getSingleAtomic();
 
-        if ($parent_callable_return_type->params === null && $parent_callable_return_type->return_type === null) {
+        // a generic callable takes any type its templates allow: it types no parameter of the closure
+        if (($parent_callable_return_type->params === null && $parent_callable_return_type->return_type === null)
+            || $parent_callable_return_type->templates !== null
+        ) {
             return;
         }
 

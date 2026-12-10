@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\Internal\Fork;
 
 use Amp\Parallel\Worker\TaskFailureException;
+use Amp\Parallel\Worker\TaskFailureThrowable;
 use Override;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -13,19 +14,43 @@ use Psalm\Internal\Fork\TaskCrashedException;
 use Psalm\Progress\VoidProgress;
 use Psalm\Tests\TestConfig;
 use Revolt\EventLoop;
+use Revolt\EventLoop\Driver\StreamSelectDriver;
 use RuntimeException;
 
+use function Amp\async;
+use function Amp\delay;
+use function array_fill;
+use function bin2hex;
 use function extension_loaded;
+use function fread;
+use function fwrite;
 use function gc_collect_cycles;
 use function getmypid;
+use function glob;
+use function mkdir;
 use function posix_kill;
+use function random_bytes;
+use function rmdir;
 use function sort;
+use function stream_set_blocking;
+use function stream_socket_pair;
+use function strlen;
+use function substr;
 use function substr_count;
+use function sys_get_temp_dir;
+use function touch;
+use function unlink;
 
 use const PHP_EOL;
+use const STREAM_IPPROTO_IP;
+use const STREAM_PF_UNIX;
+use const STREAM_SOCK_STREAM;
 
 final class PoolTest extends TestCase
 {
+    /** @var list<string> */
+    private array $temp_dirs = [];
+
     #[Override]
     protected function setUp(): void
     {
@@ -34,6 +59,20 @@ final class PoolTest extends TestCase
         if (!extension_loaded('pcntl') || !extension_loaded('posix')) {
             $this->markTestSkipped('Pool forks with pcntl and checks processes with posix');
         }
+    }
+
+    #[Override]
+    protected function tearDown(): void
+    {
+        foreach ($this->temp_dirs as $dir) {
+            foreach ($this->listFiles($dir . '/*') as $file) {
+                unlink($file);
+            }
+            rmdir($dir);
+        }
+        $this->temp_dirs = [];
+
+        parent::tearDown();
     }
 
     public function testWorkersAreGoneBeforeTheirResultsAreHandedBack(): void
@@ -48,6 +87,66 @@ final class PoolTest extends TestCase
 
         $this->assertCount(2, $pids);
         $this->assertNotContains(getmypid(), $pids);
+    }
+
+    public function testResultsAreHandedBackAsTheyArrive(): void
+    {
+        $dir = $this->createTempDir();
+        $pool = new Pool(3, 1000.0, new VoidProgress());
+
+        $results = [];
+        foreach ($pool->runAllThenKill(new FirstOneFinishesTask($dir, 3)) as $result) {
+            // the other workers finish only once a first result is handed back
+            touch($dir . '/go');
+            $results[] = $result;
+        }
+
+        $this->assertSame(['first', 'waited', 'waited'], $results);
+    }
+
+    public function testAResultLargerThanAChunkArrivesWhole(): void
+    {
+        $length = 3 * 1024 * 1024 + 5;
+        $pool = new Pool(2, 1000.0, new VoidProgress());
+
+        $results = [];
+        foreach ($pool->runAllThenKill(new LargeResultTask($length)) as $result) {
+            $results[] = $result;
+        }
+
+        $this->assertSame([LargeResultTask::create($length), LargeResultTask::create($length)], $results);
+    }
+
+    public function testTheWorkersAreGoneWhenTheCallerStopsEarly(): void
+    {
+        $dir = $this->createTempDir();
+        $pool = new Pool(3, 1000.0, new VoidProgress());
+
+        $results = $pool->runAllThenKill(new FirstOneFinishesTask($dir, 3));
+        $this->assertSame('first', $results->current());
+        unset($results);
+
+        // the futures of the workers that were killed while they waited fail, and must not be reported
+        delay(0.1);
+        $this->assertWorkersAreGone($dir, 3);
+    }
+
+    public function testTheWorkersAreGoneWhenOneFails(): void
+    {
+        $dir = $this->createTempDir();
+        $pool = new Pool(3, 1000.0, new VoidProgress());
+
+        try {
+            foreach ($pool->runAllThenKill(new FirstOneFinishesTask($dir, 3, true)) as $_) {
+                $this->fail('a result was handed back');
+            }
+            $this->fail('the failure was not thrown');
+        } catch (TaskFailureThrowable $e) {
+            $this->assertSame('the first worker fails', $e->getOriginalMessage());
+        }
+
+        delay(0.1);
+        $this->assertWorkersAreGone($dir, 3);
     }
 
     public function testEveryResultOfAFreshPoolReachesTheParent(): void
@@ -71,6 +170,42 @@ final class PoolTest extends TestCase
 
         sort($done);
         $this->assertSame(['a', 'b', 'c', 'd', 'e', 'f'], $done);
+    }
+
+    #[RunInSeparateProcess]
+    public function testTheWorkersDoNotReadTheInputOfTheParent(): void
+    {
+        EventLoop::setDriver(new StreamSelectDriver());
+
+        $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        $this->assertIsArray($sockets);
+        [$input, $output] = $sockets;
+        stream_set_blocking($input, false);
+        $received = '';
+
+        // like the language server, which forks while its event loop reads its input
+        async(static function () use ($input, $output, &$received): void {
+            $reader = EventLoop::onReadable($input, static function () use ($input, &$received): void {
+                $received .= (string) fread($input, 8192);
+            });
+
+            $pool = new Pool(2, 1000.0, new VoidProgress());
+            $pool->run(
+                array_fill(0, 200, 'a'),
+                ThrowOnBoomTask::class,
+                static function () use ($output): void {
+                    fwrite($output, 'x');
+                },
+            );
+            foreach ($pool->runAllThenKill(new ReportPidTask()) as $_) {
+                // reads it all
+            }
+
+            delay(0.1);
+            EventLoop::cancel($reader);
+        })->await();
+
+        $this->assertSame(200, strlen($received));
     }
 
     public function testATaskThatFailsIsReportedOnce(): void
@@ -148,5 +283,35 @@ final class PoolTest extends TestCase
         unset($e);
         gc_collect_cycles();
         EventLoop::run();
+    }
+
+    private function createTempDir(): string
+    {
+        $dir = sys_get_temp_dir() . '/psalm-pool-test-' . bin2hex(random_bytes(8));
+        mkdir($dir, 0700);
+        $this->temp_dirs[] = $dir;
+
+        return $dir;
+    }
+
+    private function assertWorkersAreGone(string $dir, int $count): void
+    {
+        $files = $this->listFiles($dir . '/pid.*');
+        $this->assertCount($count, $files);
+        foreach ($files as $file) {
+            $pid = (int) substr($file, strlen($dir . '/pid.'));
+            $this->assertFalse(posix_kill($pid, 0), "worker $pid is still running");
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function listFiles(string $pattern): array
+    {
+        $files = glob($pattern);
+        $this->assertIsArray($files);
+
+        return $files;
     }
 }

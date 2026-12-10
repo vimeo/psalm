@@ -5,23 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Internal\Cli;
 
 use AssertionError;
-use Psalm\Config;
 use Psalm\Exception\UnsupportedIssueToFixException;
-use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CliUtils;
-use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Preloader;
-use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
-use Psalm\Internal\Provider\FileStorageCacheProvider;
-use Psalm\Internal\Provider\ProjectCacheProvider;
-use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\IssueBuffer;
 use Psalm\Report;
-use Psalm\Report\ReportOptions;
 
 use function array_filter;
 use function array_key_exists;
@@ -245,8 +236,6 @@ final class Psalter
         // If Xdebug is enabled, restart without it
         CliUtils::createRestarter('PSALTER')->check();
 
-        Preloader::preload();
-
         $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null);
 
         $path_to_config = CliUtils::getPathToConfig($options);
@@ -269,53 +258,33 @@ final class Psalter
             chdir($current_dir);
         }
         
-        $in_ci = CliUtils::runningInCI();
+        $plugins = [];
 
-        $threads = Psalm::getThreads($options, $config, false);
-        $scanThreads = Psalm::getThreads($options, $config, true);
+        if (isset($options['plugin'])) {
+            $plugins = $options['plugin'];
 
-        if ($config->cache_directory === null) {
-            $providers = new Providers(
-                new FileProvider(),
-            );
-        } else {
-            $providers = new Providers(
-                new FileProvider(),
-                null,
-                new FileStorageCacheProvider($config, Composer::getLockFile($current_dir)),
-                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir)),
-                null,
-                new ProjectCacheProvider(),
-            );
+            if (!is_array($plugins)) {
+                $plugins = [$plugins];
+            }
         }
 
-        $progress = CliUtils::getAlterProgress($options, $in_ci);
+        // before the caches, which are keyed on the plugins
+        /** @var string $plugin_path */
+        foreach ($plugins as $plugin_path) {
+            $config->addPluginPath($plugin_path);
+        }
 
-        $stdout_report_options = new ReportOptions();
-        $stdout_report_options->use_color = CliUtils::useColor($options, true);
-        $stdout_report_options->in_ci = $in_ci;
-
-        $project_analyzer = new ProjectAnalyzer(
+        $project_analyzer = CliUtils::createAlterProjectAnalyzer(
             $config,
-            $providers,
-            $stdout_report_options,
-            [],
-            $threads,
-            $scanThreads,
-            $progress,
+            $options,
+            $current_dir,
+            CliUtils::runningInCI(),
         );
+        $file_provider = $project_analyzer->getCodebase()->file_provider;
 
         if (array_key_exists('list-supported-issues', $options)) {
             echo implode(',', $project_analyzer->getAllIssuesToFix()) . PHP_EOL;
             exit();
-        }
-
-        if (array_key_exists('debug-by-line', $options)) {
-            $project_analyzer->debug_lines = true;
-        }
-
-        if (array_key_exists('debug-emitted-issues', $options)) {
-            $config->debug_emitted_issues = true;
         }
 
         if (array_key_exists('issues', $options)) {
@@ -335,10 +304,8 @@ final class Psalter
             $keyed_issues = [];
         }
 
-        CliUtils::initPhpVersion($options, $config, $project_analyzer);
-
         if (isset($options['codeowner'])) {
-            $codeowner_files = self::loadCodeowners($providers, $current_dir);
+            $codeowner_files = self::loadCodeowners($file_provider, $current_dir);
 
             $desired_codeowners = is_array($options['codeowner']) ? $options['codeowner'] : [$options['codeowner']];
 
@@ -383,21 +350,6 @@ final class Psalter
             }
 
             ParsedDocblock::addNewLineBetweenAnnotations($doc_block_add_new_line_before_return);
-        }
-
-        $plugins = [];
-
-        if (isset($options['plugin'])) {
-            $plugins = $options['plugin'];
-
-            if (!is_array($plugins)) {
-                $plugins = [$plugins];
-            }
-        }
-
-        /** @var string $plugin_path */
-        foreach ($plugins as $plugin_path) {
-            Config::getInstance()->addPluginPath($plugin_path);
         }
 
         $find_unused_code = array_key_exists('find-unused-code', $options);
@@ -445,7 +397,7 @@ final class Psalter
                     if (!is_dir($path_to_check)) {
                         $files_to_update[] = (string) realpath($path_to_check);
                     } else {
-                        foreach ($providers->file_provider->getFilesInDir($path_to_check, ['php']) as $php_file_path) {
+                        foreach ($file_provider->getFilesInDir($path_to_check, ['php']) as $php_file_path) {
                             $files_to_update[] = $php_file_path;
                         }
                     }
@@ -463,7 +415,7 @@ final class Psalter
     }
 
     /** @return array<string, array<int, string>> */
-    private static function loadCodeowners(Providers $providers, string $root_dir): array
+    private static function loadCodeowners(FileProvider $file_provider, string $root_dir): array
     {
         if (file_exists($root_dir . '/CODEOWNERS')) {
             $codeowners_file_path = (string) realpath($root_dir . '/CODEOWNERS');
@@ -519,7 +471,7 @@ final class Psalter
                     $codeowner_files[$path] = $owners;
                 }
             } else {
-                foreach ($providers->file_provider->getFilesInDir($path, ['php']) as $php_file_path) {
+                foreach ($file_provider->getFilesInDir($path, ['php']) as $php_file_path) {
                     $codeowner_files[$php_file_path] = $owners;
                 }
             }

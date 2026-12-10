@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImpurePropertyAssignment;
@@ -101,11 +102,18 @@ final class InstancePropertyFetchAnalyzer
         $context->inside_general_use = true;
 
         if (!$stmt->name instanceof PhpParser\Node\Identifier) {
+            // the name is read even in isset mode
+            $was_inside_isset = $context->inside_isset;
+            $context->inside_isset = false;
+
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context) === false) {
                 $context->inside_general_use = $was_inside_general_use;
+                $context->inside_isset = $was_inside_isset;
 
                 return false;
             }
+
+            $context->inside_isset = $was_inside_isset;
         }
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context) === false) {
@@ -131,11 +139,15 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer,
         );
 
-        $var_id = ExpressionIdentifier::getExtendedVarId(
-            $stmt,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            $var_id = $stmt_var_id !== null ? $stmt_var_id . '->' . $stmt->name->name : null;
+        } else {
+            $var_id = ExpressionIdentifier::getExtendedVarId(
+                $stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+        }
 
         if ($var_id && $context->hasVariable($var_id)) {
             self::handleScopedProperty(
@@ -258,7 +270,18 @@ final class InstancePropertyFetchAnalyzer
                 }
             }
 
-            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                $stmt->name instanceof PhpParser\Node\Identifier
+                    ? Type::getMixed()
+                    : DynamicPropertyTaints::getFetchedType(
+                        $statements_analyzer,
+                        $stmt,
+                        $stmt->name,
+                        $stmt_var_type,
+                        $context,
+                    ),
+            );
 
             if ($codebase->store_node_types
                 && !$context->collect_initializations
@@ -709,6 +732,14 @@ final class InstancePropertyFetchAnalyzer
                     if ($declaring_property_class) {
                         $declaring_class_storage = $codebase->classlike_storage_provider->get(
                             $declaring_property_class,
+                        );
+
+                        AtomicPropertyFetchAnalyzer::checkWriteOnlyVirtualPropertyRead(
+                            $statements_analyzer,
+                            $stmt,
+                            $property_id,
+                            $declaring_class_storage->properties[$stmt->name->name] ?? null,
+                            $declaring_class_storage,
                         );
 
                         PropertyAccessAnalyzer::checkDeprecation(

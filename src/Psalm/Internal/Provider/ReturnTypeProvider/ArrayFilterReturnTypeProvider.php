@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\AssertionReconciler;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\InvalidReturnType;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualVariable;
@@ -58,7 +59,6 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
         $context = $event->getContext();
-        $code_location = $event->getCodeLocation();
         if (!$statements_source instanceof StatementsAnalyzer
             || !$call_args
         ) {
@@ -90,41 +90,44 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             $key_type = $first_arg_array->getGenericKeyType();
 
             if (!isset($call_args[1]) && $first_arg_array->fallback_params === null) {
-                $had_one = count($first_arg_array->properties) === 1;
+                $filtered_shapes = [];
 
-                $new_properties = array_filter(
-                    array_map(
-                        static function ($keyed_type) use ($statements_source, $context) {
-                            $prev_keyed_type = $keyed_type;
+                // each shape keeps its own keys
+                foreach ($first_arg_array->getDisjointShapes() as $shape) {
+                    $new_properties = array_filter(
+                        array_map(
+                            static function ($keyed_type) use ($statements_source, $context) {
+                                $prev_keyed_type = $keyed_type;
 
-                            $keyed_type = AssertionReconciler::reconcile(
-                                new Truthy(),
-                                $keyed_type,
-                                '',
-                                $statements_source,
-                                $context->inside_loop,
-                                [],
-                                null,
-                                $statements_source->getSuppressedIssues(),
-                            );
+                                $keyed_type = AssertionReconciler::reconcile(
+                                    new Truthy(),
+                                    $keyed_type,
+                                    '',
+                                    $statements_source,
+                                    $context->inside_loop,
+                                    [],
+                                    null,
+                                    $statements_source->getSuppressedIssues(),
+                                );
 
-                            return $keyed_type->setPossiblyUndefined(!$prev_keyed_type->isAlwaysTruthy());
-                        },
-                        $first_arg_array->properties,
-                    ),
-                    static fn($keyed_type) => !$keyed_type->isNever(),
-                );
+                                return $keyed_type->setPossiblyUndefined(!$prev_keyed_type->isAlwaysTruthy());
+                            },
+                            $shape->properties,
+                        ),
+                        static fn($keyed_type) => !$keyed_type->isNever(),
+                    );
 
-                if (!$new_properties) {
-                    return Type::getEmptyArray();
+                    $filtered_shapes[] = $new_properties
+                        ? TKeyedArray::make(
+                            $new_properties,
+                            null,
+                            $shape->fallback_params,
+                            $shape->is_list && count($shape->properties) === 1,
+                        )
+                        : Type::getEmptyArrayAtomic();
                 }
 
-                return new Union([TKeyedArray::make(
-                    $new_properties,
-                    null,
-                    $first_arg_array->fallback_params,
-                    $first_arg_array->is_list && $had_one,
-                )]);
+                return TypeCombiner::combine($filtered_shapes, $statements_source->getCodebase());
             }
         }
 
@@ -291,7 +294,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                     IssueBuffer::maybeAdd(
                         new InvalidReturnType(
                             'No return type could be found in the closure passed to array_filter',
-                            $code_location,
+                            $event->getCodeLocation(),
                         ),
                         $statements_source->getSuppressedIssues(),
                     );
@@ -312,8 +315,6 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                         && $stmt instanceof PhpParser\Node\Stmt\Return_
                         && $stmt->expr
                     ) {
-                        $codebase = $statements_source->getCodebase();
-
                         $cond_object_id = spl_object_id($stmt->expr);
 
                         try {
@@ -323,7 +324,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                                 $stmt->expr,
                                 $context->self,
                                 $statements_source,
-                                $codebase,
+                                $statements_source->getCodebase(),
                             );
                         } catch (ComplicatedExpressionException) {
                             $filter_clauses = [];

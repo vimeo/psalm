@@ -10,6 +10,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
 use function count;
@@ -75,26 +76,26 @@ abstract class TypeMismatchReporter
      */
     final public function reportNullAndFalse(): bool
     {
-        if (!$this->acceptsNull()) {
+        if ($this->value_type->isNullable() && !$this->acceptsNull()) {
             if ($this->value_type->isNull()) {
                 $this->add($this->nullIssue());
 
                 return true;
             }
 
-            if ($this->value_type->isNullable() && !$this->value_type->ignore_nullable_issues) {
+            if (!$this->value_type->ignore_nullable_issues) {
                 $this->add($this->possiblyNullIssue());
             }
         }
 
-        if (!$this->acceptsFalse()) {
+        if ($this->value_type->isFalsable() && !$this->acceptsFalse()) {
             if ($this->value_type->isFalse()) {
                 $this->add($this->falseIssue());
 
                 return true;
             }
 
-            if ($this->value_type->isFalsable() && !$this->value_type->ignore_falsable_issues) {
+            if (!$this->value_type->ignore_falsable_issues) {
                 $this->add($this->possiblyFalseIssue());
             }
         }
@@ -196,14 +197,32 @@ abstract class TypeMismatchReporter
 
     protected function acceptsNull(): bool
     {
-        return $this->expected_type->isNullable();
+        return $this->expected_type->isNullable() || $this->expectsTypeVariable();
     }
 
     protected function acceptsFalse(): bool
     {
         return $this->expected_type->isFalsable()
             || isset($this->expected_type->getAtomicTypes()['bool'])
-            || $this->expected_type->hasScalar();
+            || $this->expected_type->hasScalar()
+            || $this->expectsTypeVariable();
+    }
+
+    /**
+     * A null or false value against a type variable is recorded as its bound by UnionTypeComparator, and checked
+     * against the variable's upper bound there
+     *
+     * @psalm-capabilities read-props
+     */
+    final protected function expectsTypeVariable(): bool
+    {
+        foreach ($this->expected_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTypeVariable) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     final protected function add(?CodeIssue $issue): void

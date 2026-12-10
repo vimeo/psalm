@@ -219,7 +219,7 @@ $users->save(2, new DateTime()); // InvalidArgument
 
 ## Template constraints
 
-`@template T of Type` only allows `Type` and its subtypes for `T`. Inside the function or class, a `T` value can be used as a `Type`. A template without a constraint allows any type.
+`@template T of Type` only allows `Type` and its subtypes for `T`. Inside the function or class, a `T` value can be used as a `Type`. A template without a constraint allows any type, except for a function template without default: its constraint is the native type of its `@param T` parameters if they all have the same one, or else the native return type if the function has `@return T`.
 
 ```php
 <?php
@@ -246,6 +246,30 @@ interface Repository {}
 
 /** @param Repository<DateTime> $dates */ // InvalidTemplateParam
 function f(Repository $dates): void {}
+
+/**
+ * @template T
+ * @param T $value
+ * @return T
+ */
+function id(int|string $value): int|string {
+    return $value;
+}
+
+$a = id(5); // 5
+id(1.5); // InvalidScalarArgument
+
+/**
+ * @template T
+ * @param class-string<T> $class
+ * @return T
+ */
+function load(string $class, int $id): Model {
+    throw new RuntimeException("No $class with id $id");
+}
+
+$user = load(User::class, 1); // User
+load(DateTime::class, 1); // InvalidArgument
 ```
 
 A templated class written without type arguments stands for its constraints: `Repository` is `Repository<Model>`, and a `Repository<User>` is not a `Repository<Model>` (see [Template covariance](#template-covariance)). Only a template without a constraint accepts every type argument there. To accept every `Repository`, use a [star projection](#star-projection).
@@ -854,6 +878,30 @@ function f(Box $cats, Box $animals): void {
 ```
 
 Both fit a `Box<*>` parameter. A keyword that contradicts `@template-covariant` or `@template-contravariant` is reported as [InvalidTemplateParam](../running_psalm/issues/InvalidTemplateParam.md), and one in `@extends`, `@implements` or `@use` as [InvalidDocblock](../running_psalm/issues/InvalidDocblock.md).
+
+The keyword comes once, before a type argument of a class:
+
+```php
+<?php
+/** @param list<covariant Animal> $a */
+function a(array $a): void {} // InvalidDocblock: list is not a class
+
+/** @param Box<object|covariant Animal> $b */
+function b(Box $b): void {} // InvalidDocblock: not before the argument
+
+/** @param Box<covariant Animal|stdClass> $c */
+function c(Box $c): void {} // no issue
+```
+
+`invariant` is the argument as written, so `Box<invariant Animal>` is `Box<Animal>`. It follows the same placement rules, and also fits a builtin generic such as `list<invariant Animal>`:
+
+```php
+<?php
+/** @param Box<invariant Animal> $a */
+function a(Box $a): void {
+    /** @psalm-check-type-exact $a = Box<Animal> */
+}
+```
 
 ## Builtin templated classes and interfaces
 

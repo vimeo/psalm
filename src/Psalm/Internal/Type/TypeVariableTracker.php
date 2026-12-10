@@ -8,6 +8,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\IncompatibleTypeParameters;
@@ -108,7 +109,7 @@ final class TypeVariableTracker
                 $bound->pos = $pos;
                 $bound->suppressed_issues = $suppressed_issues;
                 $bound->recorded_order = $recorded_order;
-                $this->bounds[$name]->lower_bounds[] = $bound;
+                $this->bounds[$name]->addLowerBound($bound);
             }
         }
 
@@ -209,6 +210,10 @@ final class TypeVariableTracker
     public static function resolveTypeVariables(Union $type, ?Codebase $codebase): Union
     {
         $resolved = self::doResolveTypeVariables($type, $codebase, []);
+
+        if (LeafTypes::isLeafUnion($resolved)) {
+            return $resolved;
+        }
 
         // A variable minted for an empty construction stands for `never`
         // wherever it is nested as well: a `list<T>` read off an empty
@@ -312,10 +317,26 @@ final class TypeVariableTracker
         foreach (array_reverse($all_bounds, true) as $name => $bounds) {
             $nested_bounds = [];
 
+            $upper_bounds = $bounds->upper_bounds;
+
+            // a bound that names the variable itself (`T of Comparable<T>`) is checked for what the variable holds
+            if ($bounds->lower_bounds) {
+                foreach ($upper_bounds as $i => $upper_bound) {
+                    $visitor = new ContainsTypeVariableVisitor($name);
+                    $visitor->traverseArray([$upper_bound->type]);
+
+                    if ($visitor->matches()) {
+                        $resolved_bound = clone $upper_bound;
+                        (new TypeVariableResolver($codebase, false, false, false))->traverse($resolved_bound->type);
+                        $upper_bounds[$i] = $resolved_bound;
+                    }
+                }
+            }
+
             self::reconcileLowerBoundsWithUpperBounds(
                 $codebase,
                 [...$bounds->lower_bounds, ...$nested_lower_bounds[$name] ?? []],
-                [...$bounds->upper_bounds, ...$nested_upper_bounds[$name] ?? []],
+                [...$upper_bounds, ...$nested_upper_bounds[$name] ?? []],
                 $fallback_location,
                 $suppressed_issues,
                 $nested_bounds,

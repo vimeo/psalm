@@ -16,8 +16,10 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAss
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
@@ -25,6 +27,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
@@ -78,6 +81,12 @@ final class MethodCallPurityAnalyzer
     /** Set on a method call that gives back the caller's own `$this` */
     private const RETURNS_THIS = 'returns_this';
 
+    /**
+     * Set on a call on the caller's own `$this` of a method with `$this` as a member of its return type, as `?$this`.
+     * Callers don't treat the result as their receiver.
+     */
+    public const RETURNS_THIS_MEMBER = 'returns_this_member';
+
     /** Stands in for a template that a conditional return type gives back as it is */
     private const RETURNED_TEMPLATE = 'returned ';
 
@@ -98,6 +107,18 @@ final class MethodCallPurityAnalyzer
         // $stmt->var->getAttribute('pure', false)
         return $statements_analyzer->node_data->isPureCompatible($var)
             || $var->getAttribute('external_mutation_free', false);
+    }
+
+    /**
+     * Whether the method may hand over the receiver, which is not `$this`
+     */
+    private static function handsOverReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $var,
+        MethodStorage $method_storage,
+    ): bool {
+        return !self::isReceiverThis($var)
+            && ObjectHandOffAnalyzer::handsOverThis($statements_analyzer, $method_storage);
     }
 
     /**
@@ -381,7 +402,22 @@ final class MethodCallPurityAnalyzer
     ): bool {
         $return_type = $storage->return_type;
 
-        if ($return_type === null) {
+        if ($return_type === null || $storage->template_types === null) {
+            return false;
+        }
+
+        // only an argument that is `$this` can give `$this` back: check that before resolving a conditional return type
+        $has_this_arg = false;
+
+        foreach ($args as $arg) {
+            if (self::isReceiverThis($arg->value)) {
+                $has_this_arg = true;
+
+                break;
+            }
+        }
+
+        if (!$has_this_arg) {
             return false;
         }
 
@@ -566,7 +602,7 @@ final class MethodCallPurityAnalyzer
     public static function resetReturnsThis(Expr\StaticCall $stmt): void
     {
         $attributes = $stmt->getAttributes();
-        unset($attributes[self::RETURNS_THIS]);
+        unset($attributes[self::RETURNS_THIS], $attributes[self::RETURNS_THIS_MEMBER]);
         $stmt->setAttributes($attributes);
     }
 
@@ -576,6 +612,7 @@ final class MethodCallPurityAnalyzer
     public static function forwardReturnsThis(Expr\MethodCall $forwarded_call, Expr\StaticCall $stmt): void
     {
         $stmt->setAttribute(self::RETURNS_THIS, $forwarded_call->getAttribute(self::RETURNS_THIS, false) === true);
+        $stmt->setAttribute(self::RETURNS_THIS_MEMBER, $forwarded_call->getAttribute(self::RETURNS_THIS_MEMBER));
     }
 
     /**
@@ -604,6 +641,18 @@ final class MethodCallPurityAnalyzer
                         $stmt->getArgs(),
                         $template_result,
                     )),
+        );
+
+        $stmt->setAttribute(
+            self::RETURNS_THIS_MEMBER,
+            $stmt->getAttribute(self::RETURNS_THIS_MEMBER, true) === true
+                && $stmt->class instanceof PhpParser\Node\Name
+                && strtolower($stmt->class->getFirst()) === 'parent'
+                && ReturnAnalyzer::findThisMemberStorage(
+                    $statements_analyzer->getCodebase(),
+                    $method_storage,
+                    $method_id,
+                ) !== null,
         );
     }
 
@@ -637,6 +686,11 @@ final class MethodCallPurityAnalyzer
         );
         $callee_capabilities = $provided_capabilities
             ?? CallPurityResolver::getOwnCapabilities($codebase, $method_storage, $template_result);
+        // what the method writes to the receiver after handing it over, which is not exclusively the caller's then
+        $callee_capabilities |= ObjectHandOffAnalyzer::getWritesAfterHandOff(
+            self::handsOverReceiver($statements_analyzer, $stmt->var, $method_storage),
+            $callee_capabilities,
+        );
 
         $method_capabilities = self::getMethodCapabilities(
             $statements_analyzer,
@@ -656,6 +710,13 @@ final class MethodCallPurityAnalyzer
                     || self::returnsThisArgument($codebase, $method_storage, $stmt->getArgs(), $template_result)),
         );
 
+        $stmt->setAttribute(
+            self::RETURNS_THIS_MEMBER,
+            $stmt->getAttribute(self::RETURNS_THIS_MEMBER, true) === true
+                && self::isReceiverThis($stmt->var)
+                && ReturnAnalyzer::findThisMemberStorage($codebase, $method_storage, $method_id) !== null,
+        );
+
         $receiver_capabilities = $method_capabilities;
 
         // @psalm-purity-from-template: the call also needs the capabilities of the closures the
@@ -672,6 +733,7 @@ final class MethodCallPurityAnalyzer
             $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
         );
         $method_capabilities |= $template_capabilities;
+
 
         $inferred_template_capabilities = self::getInferredTemplateCapabilities(
             $statements_analyzer,
@@ -741,6 +803,8 @@ final class MethodCallPurityAnalyzer
                 : null,
             self::receiverAllowsInternalMutations($statements_analyzer, $stmt->var),
         );
+
+        ObjectHandOffAnalyzer::analyzeCall($statements_analyzer, $context, $method_storage, $args, $stmt->var);
 
         // the callee's level does not include what its purity templates are bound to here
         if ($inferred_template_capabilities !== Capabilities::NONE) {
@@ -874,16 +938,19 @@ final class MethodCallPurityAnalyzer
             $context->resetMutatedStaticProperties(
                 $method_storage->static_property_mutations,
                 $method_id->fq_class_name,
-                $codebase->methods->getAppearingMethodId($method_id)?->fq_class_name ?? $method_id->fq_class_name,
+                $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
                 $codebase,
             );
         }
 
+        $this_property_mutations = $method_storage->this_property_mutations
+            ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities);
+
         if (!$config->remember_property_assignments_after_call
-            && ($method_capabilities & (Capabilities::WRITE_PROPS | Capabilities::WRITE_THIS_PROPS)) !== 0
+            && Capabilities::mayWriteProperties($method_capabilities)
         ) {
             $context->removeMutableObjectVars(false, $method_capabilities);
-        } elseif ($method_storage->this_property_mutations) {
+        } elseif ($this_property_mutations !== null && $this_property_mutations !== []) {
             if (!$config->remember_property_assignments_after_call) {
                 // the method cannot write properties here, but may still write static ones
                 $context->removeMutableObjectVars(false, $method_capabilities);
@@ -901,7 +968,7 @@ final class MethodCallPurityAnalyzer
                         $codebase,
                         $lhs_var_id,
                         $class_storage,
-                        $method_storage->this_property_mutations,
+                        $this_property_mutations,
                     )
                     : [],
             );
@@ -914,6 +981,7 @@ final class MethodCallPurityAnalyzer
                     $result,
                     $lhs_var_id,
                     $method_storage,
+                    $this_property_mutations,
                     $class_storage,
                     $class_template_params,
                 );
@@ -924,7 +992,7 @@ final class MethodCallPurityAnalyzer
                 $context->removeMutableObjectVars(false, $method_capabilities);
             }
 
-            if ((($callee_capabilities & (Capabilities::WRITE_PROPS | Capabilities::WRITE_THIS_PROPS)) !== 0
+            if ((Capabilities::mayWriteProperties($callee_capabilities)
                     // a body writing nothing but its local variables, unless an override may run instead
                     && !($method_storage->writes_only_this_properties && !$method_storage->overridden_downstream))
                 || self::isCalledForItsTemplatesEffects($method_storage)
@@ -938,15 +1006,47 @@ final class MethodCallPurityAnalyzer
         }
 
         if ($context->inside_conditional && $lhs_var_id !== null) {
-            foreach ($method_storage->this_property_mutations ?? [] as $name => $_) {
+            foreach ($this_property_mutations ?? [] as $name => $_) {
                 $context->assigned_var_ids[$lhs_var_id . '->' . $name] ??= 0;
             }
         }
+
+        CallAnalyzer::forgetArgumentPropertiesWrittenByCallee($statements_analyzer, $context, $method_storage, $args);
+    }
+
+    /**
+     * A builtin has no body telling which properties of its receiver it writes: one that may write them may write
+     * any, as the engine does those of an XMLReader when it reads
+     *
+     * @param CapabilitySet $callee_capabilities
+     * @return ?array<string, true>
+     * @psalm-mutation-free
+     */
+    private static function getBuiltinPropertyMutations(
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        int $callee_capabilities,
+    ): ?array {
+        if (!$method_storage->builtin
+            || $method_storage->is_static
+            || ($callee_capabilities & Capabilities::WRITE_THIS_PROPS) === 0
+        ) {
+            return null;
+        }
+
+        $mutations = [];
+
+        foreach ($class_storage->declaring_property_ids as $name => $_) {
+            $mutations[$name] = true;
+        }
+
+        return $mutations;
     }
 
     /**
      * Resets what is known of the properties of the receiver the method writes, and of what they hold
      *
+     * @param array<string, bool> $this_property_mutations
      * @param array<string, array<string, Union>> $class_template_params
      */
     private static function resetWrittenProperties(
@@ -955,10 +1055,11 @@ final class MethodCallPurityAnalyzer
         AtomicMethodCallAnalysisResult $result,
         string $lhs_var_id,
         MethodStorage $method_storage,
+        array $this_property_mutations,
         ClassLikeStorage $class_storage,
         array $class_template_params,
     ): void {
-        foreach ($method_storage->this_property_mutations ?? [] as $name => $writes_property) {
+        foreach ($this_property_mutations as $name => $writes_property) {
             $mutation_var_id = $lhs_var_id . '->' . $name;
             $item_mutations = $method_storage->this_property_item_mutations[$name] ?? [];
 
@@ -1038,6 +1139,11 @@ final class MethodCallPurityAnalyzer
             $type = Type::combineUnionTypes($result->property_types_after_call[$property_id], $type);
         }
 
+        // what it held may still be there, as the data flow of taint analysis sees it
+        if (isset($context->vars_in_scope[$property_id])) {
+            $type = $type->addParentNodes($context->vars_in_scope[$property_id]->parent_nodes);
+        }
+
         $result->property_types_after_call[$property_id] = $type;
         $result->property_writer_counts[$property_id] = ($result->property_writer_counts[$property_id] ?? 0) + 1;
         $context->vars_in_scope[$property_id] = $type;
@@ -1101,6 +1207,38 @@ final class MethodCallPurityAnalyzer
             $name,
             $class_storage,
         );
+
+        if ($declared_type === null && !isset($class_storage->declaring_property_ids[$name])) {
+            // a private property of a parent class, declared there or in a trait it uses, which a method of the parent
+            // class writes
+            foreach ($class_storage->parent_classes as $parent_class) {
+                $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
+
+                if (isset($parent_storage->declaring_property_ids[$name])) {
+                    $declared_type = AssignmentAnalyzer::getExpandedPropertyType(
+                        $codebase,
+                        $parent_storage->name,
+                        $name,
+                        $parent_storage,
+                    );
+
+                    // the template types of the parent class are not those of the receiver
+                    return $declared_type?->hasTemplate() ? null : $declared_type;
+                }
+            }
+
+            if (isset($class_storage->pseudo_property_get_types['$' . $name])) {
+                // a property of `@property` or `@property-read`, written through `__set`: a read gives the type
+                // the docblock declares
+                $declared_type = TypeExpander::expandUnion(
+                    $codebase,
+                    $class_storage->pseudo_property_get_types['$' . $name],
+                    $class_storage->name,
+                    $class_storage->name,
+                    $class_storage->parent_class,
+                );
+            }
+        }
 
         if ($declared_type === null || !$class_template_params) {
             return $declared_type;
@@ -1368,6 +1506,14 @@ final class MethodCallPurityAnalyzer
             if ($declared_type === null) {
                 $context->forgetPropertyOfHeldObject($property_id);
 
+                if (isset($context->vars_in_scope[$property_id])) {
+                    $context->vars_in_scope[$property_id] = CallAnalyzer::forgetPropertyInCreationShape(
+                        $codebase,
+                        $context->vars_in_scope[$property_id],
+                        $name,
+                    );
+                }
+
                 return;
             }
 
@@ -1387,8 +1533,11 @@ final class MethodCallPurityAnalyzer
             $declared_type = self::getTypeAfterItemWrites($codebase, $type_before, $declared_type);
         }
 
-        // assigned rather than forgotten, so that it holds this type after the branches of a condition too
-        $context->vars_in_scope[$property_id] = $declared_type;
+        // assigned rather than forgotten, so that it holds this type after the branches of a condition too; what it
+        // held may still be there, as the data flow of taint analysis sees it
+        $context->vars_in_scope[$property_id] = $type_before !== null
+            ? $declared_type->addParentNodes($type_before->parent_nodes)
+            : $declared_type;
         $context->possibly_assigned_var_ids[$property_id] = true;
     }
 

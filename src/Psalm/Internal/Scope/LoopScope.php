@@ -18,7 +18,31 @@ use function str_contains;
  */
 final class LoopScope
 {
+    /**
+     * Set on the loop that the calls of a closure capturing variables by reference are analysed as, to the ids of
+     * those variables (array<string, true>): a call that returns or throws ends an iteration, and the next call
+     * starts from there
+     */
+    public const CLOSURE_CALLS_ATTRIBUTE = 'psalmClosureCalls';
+
     public int $iteration_count = 0;
+
+    /**
+     * Whether the iterations are the calls of a closure (see CLOSURE_CALLS_ATTRIBUTE)
+     */
+    public bool $iterations_are_closure_calls = false;
+
+    /**
+     * The variables the closure whose calls are the iterations captures by reference
+     *
+     * @var array<string, true>
+     */
+    public array $closure_by_ref_var_ids = [];
+
+    /**
+     * Where the code that runs before every run of the statements of the loop starts
+     */
+    public ?int $body_start = null;
 
     /**
      * The latest stamps (see Context::$parent_remove_vars) of the variables changed before a `break` or `continue`
@@ -55,6 +79,14 @@ final class LoopScope
      * @var array<string, bool>
      */
     public array $assigned_root_var_ids = [];
+
+    /**
+     * The variables assigned, in the pass being analysed, a value that the loop doesn't change, with the type they
+     * were given: a variable still holding it has the value of that assignment, not one of an earlier iteration
+     *
+     * @var array<string, Union>
+     */
+    public array $pass_assigned_types = [];
 
     /**
      * @var array<string, Union>
@@ -159,6 +191,14 @@ final class LoopScope
     public ?array $null_array_offsets_read_at_jumps = null;
 
     /**
+     * Kept by the outermost loop while it is analysed: what the variables each inner loop (by the id of its first
+     * node) defines held where its last pass started, and the ones only possibly defined there
+     *
+     * @var array<int, array{array<string, Union>, array<string, true>}>
+     */
+    public array $inner_loop_start_vars = [];
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addJump(Context $context): void
@@ -248,14 +288,5 @@ final class LoopScope
      */
     public function __construct(public Context $loop_context, public Context $loop_parent_context)
     {
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function __destruct()
-    {
-        unset($this->loop_context);
-        unset($this->loop_parent_context);
     }
 }

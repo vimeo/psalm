@@ -124,6 +124,7 @@ final class DoAnalyzer
             static fn(Clause $c): Clause => $c->forgetItemsOfMixedVars(
                 array_diff_key($mixed_vars, $c->possibilities),
                 $cond_id,
+                [],
             ),
             $while_clauses,
         );
@@ -289,6 +290,8 @@ final class DoAnalyzer
         IssueBuffer::startRecording();
 
         $statements_analyzer->analyze($stmt->stmts, $do_context);
+        // the conditions and the next pass don't run right after what the body assigned
+        $loop_scope->pass_assigned_types = [];
 
         $issues = IssueBuffer::clearRecordingLevel();
         IssueBuffer::stopRecording();

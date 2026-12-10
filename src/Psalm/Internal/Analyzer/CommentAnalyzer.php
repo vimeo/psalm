@@ -18,6 +18,7 @@ use Psalm\FileSource;
 use Psalm\Internal\Analyzer\FunctionAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Scanner\VarDocblockComment;
@@ -54,7 +55,7 @@ use function trim;
  */
 final class CommentAnalyzer
 {
-    public const TYPE_REGEX = '(\??\\\?[\(\)A-Za-z0-9_&\<\.=,\>\[\]\-\{\}:|?\\\\]*|\$[a-zA-Z_0-9_]+)';
+    public const TYPE_REGEX = '(\??\\\?[\(\)A-Za-z0-9_&\<\.=,\>\[\]\-\+\{\}:|?\\\\]*|\$[a-zA-Z_0-9_]+)';
 
     /**
      * @param  array<string, array<string, Union>>|null   $template_type_map
@@ -169,16 +170,16 @@ final class CommentAnalyzer
         ?array $type_aliases = null,
         bool $last_only = false,
     ): array {
-        $var_type_tokens = null;
-        $original_type = null;
-
         $var_comments = [];
 
-        $comment_text = $comment->getText();
-
-        $var_line_number = $comment->getStartLine();
-
         if (isset($parsed_docblock->combined_tags['var'])) {
+            $var_type_tokens = null;
+            $original_type = null;
+
+            $comment_text = $comment->getText();
+
+            $var_line_number = $comment->getStartLine();
+
             foreach ($parsed_docblock->combined_tags['var'] as $offset => $var_line) {
                 $var_line = trim($var_line);
 
@@ -192,12 +193,6 @@ final class CommentAnalyzer
 
                 $line_parts = self::splitDocLine($var_line);
 
-                $line_number = $comment->getStartLine() + substr_count(
-                    $comment_text,
-                    "\n",
-                    0,
-                    $offset - $comment->getStartFilePos(),
-                );
                 $description = $parsed_docblock->description;
 
                 if ($line_parts[0]) {
@@ -228,6 +223,13 @@ final class CommentAnalyzer
                     }
 
                     $original_type = $line_parts[0];
+
+                    $line_number = $comment->getStartLine() + substr_count(
+                        $comment_text,
+                        "\n",
+                        0,
+                        $offset - $comment->getStartFilePos(),
+                    );
 
                     $var_line_number = $line_number;
 
@@ -336,7 +338,9 @@ final class CommentAnalyzer
                     continue;
                 }
                 try {
-                    $var_comment->removed_taints |= $codebase->getOrRegisterTaint($param);
+                    $var_comment->removed_taints |= TaintFlowGraph::withSecretKeys(
+                        $codebase->getOrRegisterTaint($param),
+                    );
                 } catch (RuntimeException $e) {
                     throw new DocblockParseException($e->getMessage(), 0, $e);
                 }
@@ -526,6 +530,23 @@ final class CommentAnalyzer
 
                 if ($next_char === '{' && !self::isHashNotation($return_block, $i + 1)) {
                     $type .= ' ';
+                    continue;
+                }
+
+                // a description may start with `<` or `[` too, so the space stays a break unless the brackets
+                // hold only type syntax and are followed by the end of the type or by the name of the parameter
+                if (($next_char === '<' || $next_char === '[')
+                    && preg_match(
+                        '/(?:(<(?:[\w\\\\,|&?:*\- \[\]]++|(?1))*+>)|\[ ?\])'
+                        . '(?: *(?:[|&]|\n|$)| +(?:&|\.\.\.)*\$\w+(?: |\n|$))/A',
+                        $return_block,
+                        $matches,
+                        0,
+                        $i + 1,
+                    )
+                ) {
+                    $type .= ' ';
+
                     continue;
                 }
 
@@ -752,6 +773,7 @@ final class CommentAnalyzer
                     $statements_analyzer,
                     new CodeLocation($statements_analyzer->getSource(), $var),
                     $statements_analyzer->getSuppressedIssues(),
+                    $context,
                 );
 
                 $var_comment_type = TypeExpander::expandUnion(

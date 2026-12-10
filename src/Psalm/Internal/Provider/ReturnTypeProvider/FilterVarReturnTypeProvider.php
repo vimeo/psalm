@@ -43,11 +43,15 @@ final class FilterVarReturnTypeProvider implements FunctionReturnTypeProviderInt
         if (!$statements_analyzer instanceof StatementsAnalyzer) {
             throw new UnexpectedValueException();
         }
-        $context = $event->getContext();
 
         $arg_names = array_flip(['value', 'filter', 'options']);
         $call_args = [];
         foreach ($event->getCallArgs() as $idx => $arg) {
+            // which parameters it gives isn't known
+            if ($arg->unpack) {
+                return null;
+            }
+
             if (isset($arg->name)) {
                 $call_args[$arg_names[$arg->name->name]] = $arg;
             } else {
@@ -79,6 +83,7 @@ final class FilterVarReturnTypeProvider implements FunctionReturnTypeProviderInt
         $options = null;
         $flags_int_used = FILTER_FLAG_NONE;
         if (isset($call_args[2])) {
+            $context = $event->getContext();
             $helper = FilterUtils::getOptionsArgValueOrError(
                 $call_args[2],
                 $statements_analyzer,
@@ -107,7 +112,15 @@ final class FilterVarReturnTypeProvider implements FunctionReturnTypeProviderInt
             );
         }
 
-        [$default, $min_range, $max_range, $has_range, $regexp] = FilterUtils::getOptions(
+        [
+            $default,
+            $min_range,
+            $max_range,
+            $has_range,
+            $regexp,
+            $default_possibly_undefined,
+            $decimal,
+        ] = FilterUtils::getOptions(
             $filter_int_used,
             $flags_int_used,
             $options,
@@ -119,11 +132,12 @@ final class FilterVarReturnTypeProvider implements FunctionReturnTypeProviderInt
 
         $throws_on_failure = FilterUtils::throwsOnFailure($codebase, $flags_int_used);
 
-        if (!$default || $throws_on_failure) {
-            [$fails_type] = FilterUtils::getFailsNotSetType($flags_int_used, $throws_on_failure);
-        } else {
-            $fails_type = $default;
-        }
+        [$fails_type] = FilterUtils::getFailsNotSetTypeWithDefault(
+            $flags_int_used,
+            $throws_on_failure,
+            $default,
+            $default_possibly_undefined,
+        );
 
         if ($filter_int_used === FILTER_VALIDATE_REGEXP && $regexp === null) {
             if ($codebase->analysis_php_version_id >= 8_00_00) {
@@ -168,6 +182,8 @@ final class FilterVarReturnTypeProvider implements FunctionReturnTypeProviderInt
             $min_range,
             $max_range,
             $regexp,
+            false,
+            $decimal,
         );
     }
 }

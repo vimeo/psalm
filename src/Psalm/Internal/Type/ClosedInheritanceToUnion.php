@@ -46,6 +46,14 @@ final class ClosedInheritanceToUnion
                 }
 
                 foreach ($replaced_inheritors->getAtomicTypes() as $replaced_atomic_type) {
+                    // an inheritor is still an object of the types the inherited one is intersected with
+                    if ($atomic_type->extra_types && $replaced_atomic_type instanceof TNamedObject) {
+                        $replaced_atomic_type = $replaced_atomic_type->setIntersectionTypes([
+                            ...$replaced_atomic_type->extra_types,
+                            ...$atomic_type->extra_types,
+                        ]);
+                    }
+
                     $new_types[] = $replaced_atomic_type;
                 }
 
@@ -81,8 +89,8 @@ final class ClosedInheritanceToUnion
         $offset = 0;
 
         foreach ($storage->template_types as $template_name => $templates) {
-            foreach ($templates as $defining_class => $_) {
-                $lower_bounds[$template_name][$defining_class] = $object->type_params[$offset++];
+            foreach ($templates as $defining_class => $as_type) {
+                $lower_bounds[$template_name][$defining_class] = $object->type_params[$offset++] ?? $as_type;
             }
         }
 

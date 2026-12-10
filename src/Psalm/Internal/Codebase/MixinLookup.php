@@ -9,8 +9,11 @@ use InvalidArgumentException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\StarProjection;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic;
@@ -19,6 +22,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_keys;
 use function strtolower;
 
 /**
@@ -63,6 +67,8 @@ final class MixinLookup
     /**
      * @param Closure(ClassLikeStorage): bool $has_member whether a mixin class has the member
      * @param bool $self_call whether the receiver is `$this`, whose templates stay unbound
+     * @param ?Atomic $unbound_receiver the receiver without the template params a `@mixin T` is looked up through
+     *     when the receiver binds `T` to what doesn't have the member, as `class-string<Host<A|B>>` does
      * @return array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null
      *     the mixin with the member, bound for the receiver, its storage, and the mixin, as declared, of the class
      *     or of its traits or parent classes the member was reached through
@@ -73,11 +79,21 @@ final class MixinLookup
         Atomic $receiver,
         Closure $has_member,
         bool $self_call = false,
+        ?Atomic $unbound_receiver = null,
     ): ?array {
         $visited = [];
         $seen_scopes = [];
 
-        return self::find($codebase, $storage, $receiver, $has_member, $self_call, $visited, $seen_scopes);
+        return self::find(
+            $codebase,
+            $storage,
+            $receiver,
+            $has_member,
+            $self_call,
+            $visited,
+            $seen_scopes,
+            $unbound_receiver,
+        );
     }
 
     /**
@@ -127,6 +143,7 @@ final class MixinLookup
         bool $self_call,
         array &$visited,
         array &$seen_scopes,
+        ?Atomic $unbound_receiver = null,
     ): ?array {
         // the members and mixins of the class and of its parent classes are the receiver's already
         $visited[strtolower($storage->name)] = true;
@@ -160,48 +177,54 @@ final class MixinLookup
                     continue;
                 }
 
-                $bound_mixin = self::bind(
-                    $codebase,
-                    $mixin,
-                    $scope,
-                    $self_storage,
-                    $storage,
-                    $receiver,
-                    $self_call,
-                );
+                $mixin_receivers = $mixin instanceof TTemplateParam && $unbound_receiver !== null
+                    ? [$receiver, $unbound_receiver]
+                    : [$receiver];
 
-                if ($bound_mixin === null) {
-                    continue;
-                }
+                foreach ($mixin_receivers as $mixin_receiver) {
+                    $bound_mixin = self::bind(
+                        $codebase,
+                        $mixin,
+                        $scope,
+                        $self_storage,
+                        $storage,
+                        $mixin_receiver,
+                        $self_call,
+                    );
 
-                $mixin_name_lc = strtolower($codebase->classlikes->getUnAliasedName($bound_mixin->value));
+                    if ($bound_mixin === null) {
+                        continue;
+                    }
 
-                if (isset($visited[$mixin_name_lc])) {
-                    continue;
-                }
+                    $mixin_name_lc = strtolower($codebase->classlikes->getUnAliasedName($bound_mixin->value));
 
-                try {
-                    $mixin_storage = $codebase->classlike_storage_provider->get($mixin_name_lc);
-                } catch (InvalidArgumentException) {
-                    continue;
-                }
+                    if (isset($visited[$mixin_name_lc])) {
+                        continue;
+                    }
 
-                if ($has_member($mixin_storage)) {
-                    return ['type' => $bound_mixin, 'storage' => $mixin_storage, 'declared' => $mixin];
-                }
+                    try {
+                        $mixin_storage = $codebase->classlike_storage_provider->get($mixin_name_lc);
+                    } catch (InvalidArgumentException) {
+                        continue;
+                    }
 
-                $found = self::find(
-                    $codebase,
-                    $mixin_storage,
-                    $bound_mixin,
-                    $has_member,
-                    false,
-                    $visited,
-                    $seen_scopes,
-                );
+                    if ($has_member($mixin_storage)) {
+                        return ['type' => $bound_mixin, 'storage' => $mixin_storage, 'declared' => $mixin];
+                    }
 
-                if ($found !== null) {
-                    return ['declared' => $mixin] + $found;
+                    $found = self::find(
+                        $codebase,
+                        $mixin_storage,
+                        $bound_mixin,
+                        $has_member,
+                        false,
+                        $visited,
+                        $seen_scopes,
+                    );
+
+                    if ($found !== null) {
+                        return ['declared' => $mixin] + $found;
+                    }
                 }
             }
         }
@@ -246,6 +269,8 @@ final class MixinLookup
             $self_call,
         );
 
+        $mixin_template_result = null;
+
         if ($mixin instanceof TTemplateParam) {
             if ($template_params === null) {
                 return null;
@@ -258,6 +283,8 @@ final class MixinLookup
             );
         } else {
             $mixin_template_result = new TemplateResult([], $template_params ?? []);
+            // a receiver, not what is read: its methods take arguments, so a covariant `*` stays a `*` too
+            $mixin_template_result->star_receiver = true;
             ClassTemplateParamCollector::markStarBindings(
                 $mixin_template_result,
                 $codebase,
@@ -265,15 +292,53 @@ final class MixinLookup
                 $receiver,
                 $template_params,
             );
-            $bound_mixin = new Union([$mixin->replaceTemplateTypesWithArgTypes(
-                $mixin_template_result,
-                $codebase,
-            )]);
+            $replaced_mixin = $mixin->replaceTemplateTypesWithArgTypes($mixin_template_result, $codebase);
+
+            if ($mixin instanceof TGenericObject && $replaced_mixin instanceof TGenericObject) {
+                $replaced_mixin = StarProjection::readStars(
+                    $mixin,
+                    $replaced_mixin,
+                    $mixin_template_result,
+                    $codebase,
+                );
+            }
+
+            $bound_mixin = new Union([$replaced_mixin]);
         }
 
-        $bound_mixin = TypeExpander::expandUnion(
+        $bound_mixin = self::expand($codebase, $bound_mixin, $self_storage, $storage, $receiver);
+        $bound_mixin = $bound_mixin->isSingleAtomic() ? $bound_mixin->getSingleAtomic() : null;
+
+        if ($mixin_template_result !== null
+            && $mixin_template_result->star_bindings !== []
+            && $mixin instanceof TGenericObject
+            && $bound_mixin instanceof TGenericObject
+            && $bound_mixin->hasStarProjection()
+        ) {
+            $bound_mixin = self::holdReadTypes(
+                $codebase,
+                $mixin,
+                $bound_mixin,
+                $mixin_template_result,
+                $self_storage,
+                $storage,
+                $receiver,
+            );
+        }
+
+        return $bound_mixin instanceof TNamedObject ? $bound_mixin : null;
+    }
+
+    private static function expand(
+        Codebase $codebase,
+        Union $type,
+        ClassLikeStorage $self_storage,
+        ClassLikeStorage $storage,
+        Atomic $receiver,
+    ): Union {
+        return TypeExpander::expandUnion(
             $codebase,
-            $bound_mixin,
+            $type,
             $self_storage->name,
             $receiver instanceof TGenericObject ? $receiver : $storage->name,
             $self_storage->parent_class,
@@ -281,9 +346,56 @@ final class MixinLookup
             false,
             $storage->final,
         );
+    }
 
-        $bound_mixin = $bound_mixin->isSingleAtomic() ? $bound_mixin->getSingleAtomic() : null;
+    /**
+     * The bound mixin with each `*` holding what its slot reads from the receiver (`Box<T>` of a `Many<*>` with
+     * `T of Post`: `Post`) where that is narrower than the bound of the template of the mixin. Each slot is read on
+     * its own, with the star marks, so a star template inside it (`Box<Pair<T, int>>`) stays a `*` or `never`.
+     * The result must not be expanded again: StarProjection::boundStars() would reset the held types to the bounds.
+     */
+    private static function holdReadTypes(
+        Codebase $codebase,
+        TGenericObject $mixin,
+        TGenericObject $bound_mixin,
+        TemplateResult $mixin_template_result,
+        ClassLikeStorage $self_storage,
+        ClassLikeStorage $storage,
+        Atomic $receiver,
+    ): TGenericObject {
+        $read_result = clone $mixin_template_result;
+        $read_result->star_receiver = false;
+        $read_type_params = [];
 
-        return $bound_mixin instanceof TNamedObject ? $bound_mixin : null;
+        foreach ($mixin->type_params as $type_param) {
+            $read_type_params[] = TemplateInferredTypeReplacer::replace($type_param, $read_result, $codebase);
+        }
+
+        $read_mixin = self::expand(
+            $codebase,
+            new Union([$mixin->setTypeParams($read_type_params)]),
+            $self_storage,
+            $storage,
+            $receiver,
+        );
+        $read_mixin = $read_mixin->isSingleAtomic() ? $read_mixin->getSingleAtomic() : null;
+
+        if (!$read_mixin instanceof TGenericObject) {
+            return $bound_mixin;
+        }
+
+        $type_params = $bound_mixin->type_params;
+
+        foreach (array_keys($bound_mixin->getProjections(), TypeArgumentProjection::Star, true) as $offset) {
+            $read_type = $read_mixin->type_params[$offset] ?? null;
+
+            if ($read_type !== null
+                && UnionTypeComparator::isContainedBy($codebase, $read_type, $type_params[$offset])
+            ) {
+                $type_params[$offset] = $read_type;
+            }
+        }
+
+        return $bound_mixin->setHeldTypes($type_params);
     }
 }

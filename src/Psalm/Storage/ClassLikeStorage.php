@@ -380,14 +380,26 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $documenting_method_ids = [];
 
     /**
+     * The methods the class-like takes from its traits that take parameter types from the methods they override in
+     * it: a copy of the trait's method (see MethodSignatureInheritor)
+     *
+     * @var array<lowercase-string, MethodStorage>
+     */
+    public array $inheriting_trait_methods = [];
+
+    /**
      * @var array<lowercase-string, MethodIdentifier>
      */
     public array $inheritable_method_ids = [];
 
     /**
-     * @var array<lowercase-string, array<string, bool>>
+     * Per method name, the class-like it was inherited from, as `class` or, when a trait alias renames it,
+     * `class::method`.
+     *
+     * @internal
+     * @var array<lowercase-string, lowercase-string>
      */
-    public array $potential_declaring_method_ids = [];
+    public array $inherited_method_sources = [];
 
     /**
      * @var array<string, PropertyStorage>
@@ -515,6 +527,14 @@ final class ClassLikeStorage implements HasAttributesInterface
     public ?array $template_extended_offsets = null;
 
     /**
+     * The offsets of the `*` arguments in $template_extended_offsets, which stand for the bound of the template
+     *
+     * @internal
+     * @var array<lowercase-string, non-empty-list<int>>
+     */
+    public array $template_extended_star_offsets = [];
+
+    /**
      * A map of which generic classlikes are extended or implemented by this class or interface.
      *
      * The annotation "@extends Traversable<SomeClass, SomeOtherClass>" would generate an entry of
@@ -561,6 +581,9 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $invalid_dependencies = [];
 
     /**
+     * The classes that extend or implement it directly, or all its descendants once populated for a codebase that
+     * may run the taint analysis (Codebase::mayRunTaintAnalysis())
+     *
      * @var array<lowercase-string, bool>
      */
     public array $dependent_classlikes = [];
