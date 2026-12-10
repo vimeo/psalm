@@ -34,7 +34,6 @@ class TLiteralString extends TString
      * All other clients should use {@see Type::getAtomicStringFromLiteral}.
      *
      * @psalm-internal Psalm\Type::getAtomicStringFromLiteral
-     * @psalm-internal Psalm\Type\Atomic\TLiteralClassString::__construct
      * @psalm-internal Psalm\Type\Atomic\TLiteralString::make
      */
     public function __construct(string $value, bool $from_docblock = false)

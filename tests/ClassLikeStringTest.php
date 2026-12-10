@@ -52,6 +52,34 @@ final class ClassLikeStringTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testAClassNameLongerThanTheLiteralStringLimitIsALiteralClassString(): void
+    {
+        $this->project_analyzer->getConfig()->max_string_length = 20;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace App\Some\Quite\Long\Name;
+
+                final class VeryLongClassNameForTesting {}
+
+                /** @param array{VeryLongClassNameForTesting::class: int} $x */
+                function takes(array $x): int {
+                    return count($x);
+                }
+
+                $name = VeryLongClassNameForTesting::class;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame(
+            'App\Some\Quite\Long\Name\VeryLongClassNameForTesting::class',
+            $context->vars_in_scope['$name']->getId(),
+        );
+    }
+
     /**
      * The autoloader would run the analyzed code (and any `exit` of it) inside the process of Psalm.
      */

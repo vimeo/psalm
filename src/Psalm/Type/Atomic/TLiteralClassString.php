@@ -27,7 +27,10 @@ final class TLiteralClassString extends TLiteralString
         public bool $definite_class = false,
         bool $from_docblock = false,
     ) {
-        parent::__construct($value, $from_docblock);
+        // a class name is no string value of the code, so maxStringLength doesn't limit it
+        $this->value = $value;
+
+        TString::__construct($from_docblock);
     }
 
     #[Override]
