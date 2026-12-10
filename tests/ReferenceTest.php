@@ -76,6 +76,19 @@ final class ReferenceTest extends TestCase
                     '$arr===' => 'array{x: int|null, y?: string}',
                 ],
             ],
+            'referenceToAnOffsetAnUnsealedShapeDoesNotNameKeepsTheShape' => [
+                'code' => '<?php
+                    /** @return array{x: int, ...<string, int>} */
+                    function getArr(): array {
+                        return ["x" => 1];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["y"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int, ...<string, int>}',
+                ],
+            ],
             'referenceToADefinedOffsetKeepsTheShape' => [
                 'code' => '<?php
                     /** @return array{x: int} */
