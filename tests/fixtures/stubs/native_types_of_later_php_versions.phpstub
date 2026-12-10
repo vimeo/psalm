@@ -1,0 +1,16 @@
+<?php
+
+namespace Lib;
+
+function makeLabel(object $subject): string {}
+
+function countAll(iterable $items): int {}
+
+function fail(string $message): never {}
+
+class Registry
+{
+    public object $last;
+
+    public function add(object $item): void {}
+}

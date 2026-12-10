@@ -1961,7 +1961,7 @@ final class ClassLikeNodeScanner
                     $this->file_storage,
                     $storage,
                     $this->aliases,
-                    $this->codebase->analysis_php_version_id,
+                    TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                 ),
                 $taint_source_types,
                 $this->getValueConstants($const->value, $fq_classlike_name, $storage->parent_class),
@@ -2253,7 +2253,7 @@ final class ClassLikeNodeScanner
                 $this->file_storage,
                 $this->storage,
                 $this->aliases,
-                $this->codebase->analysis_php_version_id,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
             );
         }
 
@@ -2470,7 +2470,7 @@ final class ClassLikeNodeScanner
                             $this->file_storage,
                             $this->storage,
                             $this->aliases,
-                            $this->codebase->analysis_php_version_id,
+                            TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                         );
                     }
                     $hook_storage = new PropertyHookStorage(
