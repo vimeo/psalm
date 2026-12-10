@@ -319,6 +319,44 @@ final class ErrorAfterUpdateTest extends TestCase
                 ],
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'invalidateParamTypeOfAnUnchangedFileAfterConstantChange' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo;
+
+                            final class A {
+                                public const FOO = "bar";
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            final class B {
+                                /** @param A::FOO $s */
+                                public function take(string $s): void { echo $s; }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'C.php' => '<?php
+                            namespace Foo;
+
+                            echo A::FOO;
+                            (new B)->take("bar");',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo;
+
+                            final class A {
+                                public const FOO = "baz";
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'C.php' => '<?php
+                            namespace Foo;
+
+                            echo A::FOO;
+                            (new B)->take("bar");',
+                    ],
+                ],
+                'error_message' => 'InvalidArgument',
+            ],
             'invalidateAfterSkippedAnalysis' => [
                 'file_stages' => [
                     [

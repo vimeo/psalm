@@ -6731,6 +6731,37 @@ final class CallableTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:41'
                     . ' - Argument 1 of Node::link expects Node&static, but parent type Node provided',
             ],
+            'staticParamExpandsToEachCalledClass' => [
+                'code' => '<?php
+                    abstract class Node {
+                        /** @param static $other */
+                        public function link($other): void {}
+                    }
+                    final class Leaf extends Node {}
+                    final class Branch extends Node {}
+
+                    (new Leaf)->link(new Leaf);
+                    (new Branch)->link(new Branch);
+                    (new Branch)->link(new Leaf);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40',
+            ],
+            'selfParamOfATraitExpandsToEachUsingClass' => [
+                'code' => '<?php
+                    trait Links {
+                        public function link(self $other): void {}
+                    }
+                    final class A {
+                        use Links;
+                    }
+                    final class B {
+                        use Links;
+                    }
+
+                    (new A)->link(new A);
+                    (new B)->link(new B);
+                    (new B)->link(new A);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:35',
+            ],
             'arrayCallableNamingNoClass' => [
                 'code' => '<?php
                     function call(callable $callback): void {}

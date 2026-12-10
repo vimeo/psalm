@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\TemplateBoundNarrower;
 use Psalm\Storage\Assertion\IsType;
@@ -78,6 +79,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 use ReflectionProperty;
+use WeakMap;
 
 use function array_all;
 use function array_any;
@@ -135,6 +137,85 @@ final class TypeExpander
         TClosedResource::class => true,
         TObject::class => true,
     ];
+
+    /**
+     * Of each codebase, the expansions of declared param types by the other arguments of expandParamType(), or false
+     * for a type that is not memoized
+     *
+     * @var ?WeakMap<Codebase, WeakMap<Union, array<string, Union>|false>>
+     */
+    private static ?WeakMap $param_type_expansions = null;
+
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$param_type_expansions = null;
+    }
+
+    /**
+     * The declared type of a param expanded for a call, as expandUnion() does. A type expands the same way for every
+     * call with the same classes, so its expansions are memoized, except with `static` bound to an object, which
+     * carries the call's template arguments, and for a type holding a type variable, whose bounds keep growing.
+     */
+    public static function expandParamType(
+        Codebase $codebase,
+        Union $param_type,
+        ?string $self_class,
+        string|TNamedObject|null $static_class_type,
+        ?string $parent_class,
+        bool $final,
+    ): Union {
+        if ($static_class_type instanceof TNamedObject) {
+            return self::expandUnion(
+                $codebase,
+                $param_type,
+                $self_class,
+                $static_class_type,
+                $parent_class,
+                true,
+                false,
+                $final,
+                true,
+            );
+        }
+
+        self::$param_type_expansions ??= new WeakMap();
+        $expansions = self::$param_type_expansions[$codebase] ??= new WeakMap();
+
+        if (!isset($expansions[$param_type])) {
+            $type_variable_visitor = new ContainsTypeVariableVisitor();
+            $type_variable_visitor->traverse($param_type);
+            $expansions[$param_type] = $type_variable_visitor->matches() ? false : [];
+        }
+
+        $by_arguments = $expansions[$param_type];
+        $key = $self_class . "\0" . ($static_class_type ?? '') . "\0" . $parent_class . "\0" . ($final ? '1' : '0');
+
+        if ($by_arguments !== false && isset($by_arguments[$key])) {
+            return $by_arguments[$key];
+        }
+
+        $expanded = self::expandUnion(
+            $codebase,
+            $param_type,
+            $self_class,
+            $static_class_type,
+            $parent_class,
+            true,
+            false,
+            $final,
+            true,
+        );
+
+        if ($by_arguments !== false) {
+            $by_arguments[$key] = $expanded;
+            $expansions[$param_type] = $by_arguments;
+        }
+
+        return $expanded;
+    }
 
     /**
      * @param bool $final whether `static` is the class of $static_class_type, not late static: the class is final, or

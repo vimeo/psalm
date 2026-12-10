@@ -476,16 +476,13 @@ final class ArgumentAnalyzer
 
         // `static` is the object the method is called on, with its template arguments, as for the params of closures
         $static_class_type = $template_result?->static_class_type;
-        $param_type = TypeExpander::expandUnion(
+        $param_type = TypeExpander::expandParamType(
             $codebase,
             $param_type,
             $classlike_storage->name ?? null,
             $static_class_type instanceof TNamedObject ? $static_class_type : ($static_classlike_storage->name ?? null),
             $parent_class,
-            true,
-            false,
             ($static_classlike_storage->final ?? false) || $static_is_called_class,
-            true,
         );
 
         // what the argument says about each template is read from the declared type, before class templates are bound
