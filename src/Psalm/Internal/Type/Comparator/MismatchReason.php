@@ -7,6 +7,8 @@ namespace Psalm\Internal\Type\Comparator;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
+use function count;
+
 /**
  * Why an entry of an array shape, named by its key, does not fit the container, as the comparator that compared it
  * found it. It holds the types themselves: MismatchReasonPrinter builds the text once an issue is reported.
@@ -23,6 +25,8 @@ final class MismatchReason
      * @param ?Union $provided the type of the entry in the input, for MismatchKind::NotContained
      * @param ?non-empty-list<self> $because the entries of $provided that do not fit $expected, when each of them has
      *                                       a reason
+     * @param bool $among_others whether the list of the reason leaves out reasons that only some of the shapes the
+     *                           value or the expected type may be give
      */
     public function __construct(
         public readonly MismatchKind $kind,
@@ -31,6 +35,7 @@ final class MismatchReason
         public readonly ?Union $expected = null,
         public readonly ?Union $provided = null,
         public readonly ?array $because = null,
+        public readonly bool $among_others = false,
     ) {
     }
 
@@ -68,7 +73,37 @@ final class MismatchReason
             }
         }
 
-        return $common_reasons;
+        return count($common_reasons) < count($reasons) || count($common_reasons) < count($other_reasons)
+            ? self::amongOthers($common_reasons)
+            : $common_reasons;
+    }
+
+    /**
+     * The reasons, as a list that leaves out others
+     *
+     * @param list<self> $reasons
+     * @return ($reasons is non-empty-list ? non-empty-list<self> : list<self>)
+     * @psalm-pure
+     */
+    public static function amongOthers(array $reasons): array
+    {
+        $reasons_among_others = [];
+
+        foreach ($reasons as $reason) {
+            $reasons_among_others[] = $reason->among_others
+                ? $reason
+                : new self(
+                    $reason->kind,
+                    $reason->name,
+                    $reason->owner,
+                    $reason->expected,
+                    $reason->provided,
+                    $reason->because,
+                    true,
+                );
+        }
+
+        return $reasons_among_others;
     }
 
     /**

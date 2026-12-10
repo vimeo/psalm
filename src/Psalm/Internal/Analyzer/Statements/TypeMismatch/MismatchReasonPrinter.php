@@ -45,11 +45,10 @@ final class MismatchReasonPrinter
         // only the comparison of an array shape names a part that does not fit
         foreach ($container_type->getAtomicTypes() as $container_type_part) {
             if ($container_type_part instanceof TKeyedArray) {
-                [$lines, $names_each_key] = self::getLines(
-                    self::collect($codebase, $input_type, $container_type, $ignore_null, $ignore_false),
-                );
+                $reasons = self::collect($codebase, $input_type, $container_type, $ignore_null, $ignore_false);
+                [$lines, $names_each_key] = self::getLines($reasons);
 
-                if ($lines === []) {
+                if ($reasons === null || $lines === []) {
                     break;
                 }
 
@@ -58,6 +57,7 @@ final class MismatchReasonPrinter
                 return new MismatchExplanation(
                     "\n  " . implode("\n  ", $lines),
                     $names_each_key
+                        && !self::leaveOutOthers($reasons)
                         && $input_shape instanceof TKeyedArray
                         && !$input_shape->isGenericList()
                         && !$input_shape->is_callable
@@ -69,6 +69,24 @@ final class MismatchReasonPrinter
         }
 
         return new MismatchExplanation();
+    }
+
+    /**
+     * Whether the reasons, or those of an entry, are only those every shape gives, of several the value or the
+     * expected type may be
+     *
+     * @param list<MismatchReason> $reasons
+     * @psalm-pure
+     */
+    private static function leaveOutOthers(array $reasons): bool
+    {
+        foreach ($reasons as $reason) {
+            if ($reason->among_others || ($reason->because !== null && self::leaveOutOthers($reason->because))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -267,6 +267,7 @@ final class ArgTest extends TestCase
                  * @param array{id: int, typo: string} $v
                  * @param array{t: "x", a: int, b: int}|array{t: "y", a: int} $p
                  * @param array{x: int, ...<string, int>} $k
+                 * @param array{x: int, ...<non-decimal-int-string, int>} $d
                  */
                 function f(
                     array $m,
@@ -278,6 +279,7 @@ final class ArgTest extends TestCase
                     array $v,
                     array $p,
                     array $k,
+                    array $d,
                 ): void {
                     many($m);
                     nested($n);
@@ -289,6 +291,13 @@ final class ArgTest extends TestCase
                     idAndIntKeys($v);
                     tab($p);
                     fiveKey($k);
+                    fiveKey($d);
+                }
+
+                function viaAssignment(string $s): void {
+                    $v = ["x" => 1];
+                    $v[$s] = 2;
+                    fiveKey($v);
                 }',
         );
 
@@ -333,9 +342,16 @@ final class ArgTest extends TestCase
                 'Argument 1 of tab expects array{a: int, b: int, t: string},'
                     . ' but array{a: int, b: int, t: \'x\'}|array{a: int, t: \'y\'} provided'
                     . "\n  key 'b' is possibly undefined",
-                // an int key is no string key
+                // the key '5' is stored as 5
                 'Argument 1 of fiveKey expects array{5: int}, but array{x: int, ...<string, int>} provided'
+                    . "\n  key 5 is possibly undefined"
+                    . "\n  extra key 'x'",
+                'Argument 1 of fiveKey expects array{5: int},'
+                    . ' but array{x: int, ...<non-decimal-int-string, int>} provided'
                     . "\n  key 5 is missing"
+                    . "\n  extra key 'x'",
+                'Argument 1 of fiveKey expects array{5: int}, but array{x: 1|2, ...<string, 2>} provided'
+                    . "\n  key 5 is possibly undefined"
                     . "\n  extra key 'x'",
             ],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),

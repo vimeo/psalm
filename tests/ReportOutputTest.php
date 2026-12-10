@@ -943,6 +943,45 @@ final class ReportOutputTest extends TestCase
         );
     }
 
+    public function testCompactReportPrintsTheProvidedShapeWhenTheReasonsAreOnlyThoseOfEveryShape(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
+                function either(array $x): void {}
+
+                /** @param array{a: int, x: int}|array{a: int, y: int} $x */
+                function common(array $x): void {}
+
+                /** @param array{u: array{a: int, b: int}} $x */
+                function nested(array $x): void {}
+
+                /** @param array{u: list{int}|array{a: string}} $x */
+                function f(array $x): void {
+                    nested($x);
+                }
+
+                either(["type" => "a", "a" => "1", "c" => true]);
+                common(["a" => "no"]);',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $compact_report_options = new ReportOptions();
+        $compact_report_options->format = Report::TYPE_COMPACT;
+        $compact_report_options->use_color = false;
+
+        $this->assertSame(
+            <<<'EOF'
+            ERROR somefile.php:13:28 InvalidArgument: Argument 1 of nested expects array{u: array{a: int, b: int}}, but array{u: array{a: string}|list{int}} provided; key ['u']['b'] is missing
+            ERROR somefile.php:16:24 InvalidArgument: Argument 1 of either expects array{a: int, type: 'a'}|array{b: string, type: 'b'}, but array{a: '1', c: true, type: 'a'} provided; extra key 'c'
+            ERROR somefile.php:17:24 InvalidArgument: Argument 1 of common expects array{a: int, x: int}|array{a: int, y: int}, but array{a: 'no'} provided; offset 'a' expects int, 'no' provided
+
+            EOF,
+            $this->toUnixLineEndings(IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $compact_report_options)),
+        );
+    }
+
     public function testThePropertiesOfAPluginIssueAreNotTheHeadlineOfItsMessage(): void
     {
         $this->addFile('somefile.php', '<?php f();');

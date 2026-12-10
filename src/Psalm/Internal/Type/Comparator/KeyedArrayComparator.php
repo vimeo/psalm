@@ -24,7 +24,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
-use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTraitString;
@@ -354,7 +354,9 @@ final class KeyedArrayComparator
         foreach ($input_shapes as $input_shape) {
             // the same union of shapes handed on as it is
             if (in_array($input_shape, $container_shapes, true)) {
-                $fitting_shapes[] = $input_shape;
+                if ($collects_reasons) {
+                    $fitting_shapes[] = $input_shape;
+                }
 
                 continue;
             }
@@ -384,7 +386,9 @@ final class KeyedArrayComparator
                     }
 
                     $atomic_comparison_result?->addTypeVariableBounds($shape_comparison);
-                    $fitting_shapes[] = $input_shape;
+                    if ($collects_reasons) {
+                        $fitting_shapes[] = $input_shape;
+                    }
 
                     continue 2;
                 }
@@ -421,7 +425,9 @@ final class KeyedArrayComparator
                     $atomic_comparison_result->addTypeVariableBounds($cast_comparison);
                 }
 
-                $fitting_shapes[] = $input_shape;
+                if ($collects_reasons) {
+                    $fitting_shapes[] = $input_shape;
+                }
 
                 continue;
             }
@@ -443,7 +449,9 @@ final class KeyedArrayComparator
                     $atomic_comparison_result->addTypeVariableBounds($split_comparison);
                 }
 
-                $fitting_shapes[] = $input_shape;
+                if ($collects_reasons) {
+                    $fitting_shapes[] = $input_shape;
+                }
 
                 continue;
             }
@@ -516,7 +524,8 @@ final class KeyedArrayComparator
             }
         }
 
-        return $reasons_of_the_value;
+        // the shapes that fit may need other changes to fit with them
+        return MismatchReason::amongOthers($reasons_of_the_value);
     }
 
     /**
@@ -557,10 +566,13 @@ final class KeyedArrayComparator
 
         if ($input_type_part->disjoint_shapes_beside_empty !== null) {
             // the empty array lacks the keys the container requires, and has nothing else wrong
-            $reasons = array_values(array_filter(
+            $missing_reasons = array_values(array_filter(
                 $reasons,
                 static fn(MismatchReason $reason): bool => $reason->kind === MismatchKind::Missing,
             ));
+            $reasons = count($missing_reasons) < count($reasons)
+                ? MismatchReason::amongOthers($missing_reasons)
+                : $missing_reasons;
         }
 
         $atomic_comparison_result->mismatch_reasons = $reasons === [] ? null : $reasons;
@@ -602,8 +614,8 @@ final class KeyedArrayComparator
                     && !$fallback_key_part instanceof TDependentGetClass
                     && !$fallback_key_part instanceof TDependentGetType
                     && !$fallback_key_part instanceof TDependentGetDebugType
-                        // a numeric string key is cast to an int
-                        => (is_int($key) && !$fallback_key_part instanceof TNumericString)
+                        // a string key that spells an int in decimal is stored as that int
+                        => (is_int($key) && $fallback_key_part instanceof TNonDecimalIntString)
                             || ($literal_key !== null && !UnionTypeComparator::isContainedBy(
                                 $codebase,
                                 $literal_key,
