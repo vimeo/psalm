@@ -24,6 +24,22 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'hashOptionsTakeASeedOrASecret' => [
+                'code' => '<?php
+                    $secret = str_repeat("a", 136);
+
+                    echo hash("xxh3", "data", false, ["secret" => $secret]);
+                    echo hash("xxh3", "data", false, ["seed" => 42]);
+                    echo hash("xxh3", "data", false, []);
+                    echo hash_file("xxh3", __FILE__, false, ["secret" => $secret]);
+
+                    $context = hash_init("xxh3", 0, "", ["secret" => $secret]);
+                    hash_update($context, "data");
+                    echo hash_final($context);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayIsListOfAnArrayKeyedByATemplateIsAListOfItsValues' => [
                 'code' => '<?php
                     /**
@@ -6080,6 +6096,13 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'hashOptionsSeedIsAnInt' => [
+                'code' => '<?php
+                    echo hash("xxh3", "data", false, ["seed" => "42"]);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'iteratorToArrayOfAnArrayOrAGeneratorKeepsTheValuesOfTheArray' => [
                 'code' => '<?php
                     /**
