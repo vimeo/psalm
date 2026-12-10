@@ -170,12 +170,6 @@ final class TryAnalyzer
         }
 
         $try_context->vars_possibly_in_scope = $context->vars_possibly_in_scope;
-
-        // a variable the body assigns and then unsets may still be set where an exception leaves the body
-        foreach ($newly_assigned_var_ids as $var_id => $_) {
-            $try_context->vars_possibly_in_scope[$var_id] = true;
-        }
-
         $try_context->possibly_thrown_exceptions = $context->possibly_thrown_exceptions;
 
         $try_leaves_loop = $context->loop_scope
@@ -185,6 +179,11 @@ final class TryAnalyzer
         // a variable the body assigns only right before a return, which can't throw, is never seen so by a catch
         $assigned_before_a_return = self::getVarsOnlyAssignedBeforeAReturn($stmt->stmts);
         $newly_assigned_var_ids = array_diff_key($newly_assigned_var_ids, $assigned_before_a_return);
+
+        // a variable the body assigns and then unsets may still be set where an exception leaves the body
+        foreach ($newly_assigned_var_ids as $var_id => $_) {
+            $try_context->vars_possibly_in_scope[$var_id] = true;
+        }
 
         if (!$all_catches_leave) {
             // the code after the try is also reached from a catch, which an exception thrown anywhere in the body
