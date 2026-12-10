@@ -276,7 +276,12 @@ final class GenericTypeComparator
                 && !$input_param->hasTemplate()
             ) {
                 if ($input_param->containsAnyLiteral()) {
-                    if ($atomic_comparison_result_type_params !== null) {
+                    // the receiver may give a mutable object any value of the container's argument, so the object is
+                    // then known by that argument; a covariant argument or an immutable object keeps its literal
+                    if ($atomic_comparison_result_type_params !== null
+                        && !($container_type_params_covariant[$i] ?? false)
+                        && !self::isMutationFree($codebase, $input_type_part)
+                    ) {
                         $atomic_comparison_result_type_params[$i] = $container_param;
                     }
                 } else {
@@ -361,6 +366,16 @@ final class GenericTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isMutationFree(Codebase $codebase, Atomic $type): bool
+    {
+        return $type instanceof TNamedObject
+            && $codebase->classlike_storage_provider->has($type->value)
+            && $codebase->classlike_storage_provider->get($type->value)->isMutationFree();
     }
 
     /**
