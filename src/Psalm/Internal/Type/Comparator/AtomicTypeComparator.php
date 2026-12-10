@@ -1057,11 +1057,12 @@ final class AtomicTypeComparator
                 )
             )
         ) {
+            // an array may be meant for the callable, whose mismatch is not named
             return CallableTypeComparator::isNotExplicitlyCallableTypeCallable(
                 $codebase,
                 $input_type_part,
                 $container_type_part,
-                $atomic_comparison_result,
+                $atomic_comparison_result?->stopRecordingReasons(),
             );
         }
 

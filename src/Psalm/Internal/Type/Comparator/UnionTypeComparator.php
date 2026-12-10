@@ -503,7 +503,9 @@ final class UnionTypeComparator
             $all_coerced_from_scalar = true;
             $any_scalar_match = false;
             $all_scalar_match = true;
-            $mismatch_reasons = [];
+            // the reasons every failed part gives: those of one part would read as those of the whole input
+            $mismatch_reasons = null;
+            $first_failed_part = true;
 
             foreach ($failed_parts as $failed_part) {
                 $all_coerced = $all_coerced && $failed_part['coerced'];
@@ -517,12 +519,15 @@ final class UnionTypeComparator
                 $all_scalar_match = $all_scalar_match
                     && ($failed_part['scalar_match'] || $failed_part['coerced_from_mixed']);
 
-                // reasons that leave the mismatch of a part unexplained would read as the whole of it
-                if ($mismatch_reasons !== null) {
-                    $mismatch_reasons = $failed_part['reasons'] === null || $failed_part['reasons'] === []
-                        ? null
-                        : array_merge($mismatch_reasons, $failed_part['reasons']);
+                if ($failed_part['reasons'] === null || $failed_part['reasons'] === []) {
+                    $mismatch_reasons = null;
+                } elseif ($first_failed_part) {
+                    $mismatch_reasons = $failed_part['reasons'];
+                } elseif ($mismatch_reasons !== null) {
+                    $mismatch_reasons = MismatchReason::getCommon($mismatch_reasons, $failed_part['reasons']);
                 }
+
+                $first_failed_part = false;
             }
 
             if ($all_coerced) {

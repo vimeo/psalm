@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
@@ -777,37 +778,29 @@ final class ReturnTypeAnalyzer
             if (!$type_match_found) {
                 // is the declared return type more specific than the inferred one?
                 if ($union_comparison_results->type_coerced) {
-                    $message = 'The declared return type \'' . $declared_return_type->getId() . '\' for '
-                        . $cased_method_id . ' is more specific than the inferred return type '
-                        . '\'' . $inferred_return_type->getId() . '\'';
-
-                    if ($union_comparison_results->type_coerced_from_mixed) {
-                        $issue = $union_comparison_results->type_coerced_from_as_mixed
-                            ? null
-                            : new MixedReturnTypeCoercion(
-                                $message . MismatchReasonPrinter::explain(
-                                    $codebase,
-                                    $inferred_return_type,
-                                    $declared_return_type,
-                                ),
-                                $return_type_location,
-                            );
-                    } else {
-                        $issue = new MoreSpecificReturnType(
-                            $message . MismatchReasonPrinter::explain(
-                                $codebase,
-                                $inferred_return_type,
-                                $declared_return_type,
-                            ),
-                            $return_type_location,
+                    if (!$union_comparison_results->type_coerced_from_mixed
+                        || !$union_comparison_results->type_coerced_from_as_mixed
+                    ) {
+                        $before = 'The declared return type \'' . $declared_return_type->getId() . '\' for '
+                            . $cased_method_id . ' is more specific than the inferred return type \'';
+                        $explanation = MismatchReasonPrinter::explain(
+                            $codebase,
+                            $inferred_return_type,
+                            $declared_return_type,
                         );
-                    }
+                        $message = $before . $inferred_return_type->getId() . '\'' . $explanation->lines;
 
-                    if ($issue) {
-                        // the reasons do not tell the issue from another one at the same place
-                        $issue->dupe_key = $message;
-
-                        if (IssueBuffer::accepts($issue, $suppressed_issues)) {
+                        if (IssueBuffer::accepts(
+                            TypeMismatchReporter::explained(
+                                $union_comparison_results->type_coerced_from_mixed
+                                    ? new MixedReturnTypeCoercion($message, $return_type_location)
+                                    : new MoreSpecificReturnType($message, $return_type_location),
+                                $explanation,
+                                $before,
+                                '\'',
+                            ),
+                            $suppressed_issues,
+                        )) {
                             return false;
                         }
                     }
@@ -835,23 +828,24 @@ final class ReturnTypeAnalyzer
                         return null;
                     }
 
-                    $message = 'The declared return type \'' . $declared_return_type->getId()
-                        . '\' for ' . $cased_method_id
-                        . ' is incorrect, got \'' . $inferred_return_type->getId() . '\'';
-
-                    $issue = new InvalidReturnType(
-                        $message . MismatchReasonPrinter::explain(
-                            $codebase,
-                            $inferred_return_type,
-                            $declared_return_type,
-                        ),
-                        $return_type_location,
+                    $before = 'The declared return type \'' . $declared_return_type->getId()
+                        . '\' for ' . $cased_method_id . ' is incorrect, got \'';
+                    $explanation = MismatchReasonPrinter::explain(
+                        $codebase,
+                        $inferred_return_type,
+                        $declared_return_type,
                     );
-                    // the reasons do not tell the issue from another one at the same place
-                    $issue->dupe_key = $message;
 
                     if (IssueBuffer::accepts(
-                        $issue,
+                        TypeMismatchReporter::explained(
+                            new InvalidReturnType(
+                                $before . $inferred_return_type->getId() . '\'' . $explanation->lines,
+                                $return_type_location,
+                            ),
+                            $explanation,
+                            $before,
+                            '\'',
+                        ),
                         $suppressed_issues,
                         true,
                     )) {

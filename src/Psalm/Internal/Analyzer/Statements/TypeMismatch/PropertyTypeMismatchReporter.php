@@ -50,31 +50,27 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function mixedCoercion(TypeComparisonResult $result): ?CodeIssue
     {
-        $message = $this->name . ' expects \'' . $this->expected_type->getId() . '\', '
-            . ' parent type `' . $this->value_type->getId() . '` provided';
+        $before = $this->name . ' expects \'' . $this->expected_type->getId() . '\',  parent type `';
+        $explanation = $this->explain();
         $issue = new MixedPropertyTypeCoercion(
-            $message . $this->explain(),
+            $before . $this->value_type->getId() . '` provided' . $explanation->lines,
             $this->location,
             $this->property_id,
         );
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $explanation, $before, '` provided');
     }
 
     #[Override]
     protected function coercion(): ?CodeIssue
     {
-        $message = $this->name . ' expects \'' . $this->expected_type->getId() . '\', '
-            . ' parent type \'' . $this->value_type->getId() . '\' provided';
+        $before = $this->name . ' expects \'' . $this->expected_type->getId() . '\',  parent type \'';
+        $explanation = $this->explain();
         $issue = new PropertyTypeCoercion(
-            $message . $this->explain(),
+            $before . $this->value_type->getId() . '\' provided' . $explanation->lines,
             $this->location,
             $this->property_id,
         );
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $explanation, $before, '\' provided');
     }
 
     /**
@@ -144,24 +140,15 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
 
     private function createMismatch(bool $possibly): CodeIssue
     {
-        $reasons = $this->explain();
+        $before = $this->name . ' with declared type \'' . $this->expected_type->getId()
+            . ($possibly ? '\' cannot be assigned possibly different type \'' : '\' cannot be assigned type \'');
+        $explanation = $this->explain();
+        $message = $before . $this->value_type->getId() . '\'' . $explanation->lines;
 
-        if ($possibly) {
-            $message = $this->name . ' with declared type \'' . $this->expected_type->getId()
-                . '\' cannot be assigned possibly different type \'' . $this->value_type->getId() . '\'';
-            $issue = new PossiblyInvalidPropertyAssignmentValue(
-                $message . $reasons,
-                $this->location,
-                $this->property_id,
-            );
-        } else {
-            $message = $this->name . ' with declared type \'' . $this->expected_type->getId()
-                . '\' cannot be assigned type \'' . $this->value_type->getId() . '\'';
-            $issue = new InvalidPropertyAssignmentValue($message . $reasons, $this->location, $this->property_id);
-        }
+        $issue = $possibly
+            ? new PossiblyInvalidPropertyAssignmentValue($message, $this->location, $this->property_id)
+            : new InvalidPropertyAssignmentValue($message, $this->location, $this->property_id);
 
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $explanation, $before, '\'');
     }
 }

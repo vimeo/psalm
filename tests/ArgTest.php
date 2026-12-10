@@ -11,6 +11,7 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function explode;
 use function sort;
 use function str_repeat;
 
@@ -114,13 +115,41 @@ final class ArgTest extends TestCase
                     }
                 }
 
+                /** @param callable|list{class-string} $x */
+                function takesCallableOrList($x): void {}
+
+                /** @param array{x: "' . $long . 'A", y: "' . $long . 'B"} $x */
+                function takesTwoLongLiterals(array $x): void {}
+
+                /** @param array{id: int, ...<class-string, int>} $x */
+                function takesClassKeys(array $x): void {}
+
+                /** @param array{b: int} $x */
+                function takesB(array $x): void {}
+
+                /** @param array{t: string, a: int} $x */
+                function takesTA(array $x): void {}
+
                 /**
                  * @param Closure(): array{a: string} $c
                  * @param Closure(array{a: string, b: int}): void $p
                  * @param array{a: string}|int $u
                  * @param array{a: string, ...<string, string>} $unsealed
+                 * @param array{a: int}|array{b: string} $shapes
+                 * @param array{id: int, Foo::class: int} $class_key
+                 * @param array{t: "x", b: string}|array{b?: int} $split
+                 * @param array{t: "x", a: int}|array{t: "y", a: string} $partly
                  */
-                function f(Closure $c, Closure $p, array|int $u, array $unsealed): void {
+                function f(
+                    Closure $c,
+                    Closure $p,
+                    array|int $u,
+                    array $unsealed,
+                    array $shapes,
+                    array $class_key,
+                    array $split,
+                    array $partly,
+                ): void {
                     takesCallable($c);
                     takesCallableTakingAShape($p);
                     takesDisjoint(["type" => "a", "a" => "1"]);
@@ -130,6 +159,52 @@ final class ArgTest extends TestCase
                     takesLongLiteral(["x" => "' . $long . 'B"]);
                     takesLongLiterals(["a" => 1, "x" => "wrong"]);
                     takesLongLiteralAndInt(["x" => "' . $long . 'B", "y" => "no"]);
+                    takesCallableOrList([Foo::class, "typo"]);
+                    takesAB($shapes);
+                    takesTwoLongLiterals(["x" => "wrong", "y" => "wrong"]);
+                    takesClassKeys($class_key);
+                    takesB($split);
+                    takesTA($partly);
+                }
+
+                final class Foo {}',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
+
+        self::assertCount(19, $messages);
+
+        foreach ($messages as $message) {
+            self::assertStringNotContainsString("\n", $message);
+        }
+    }
+
+    public function testAKeyAFallbackKeyTypeMayAllowIsNotNamedAsAnExtraKey(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->getConfig()->max_string_length = 20;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        // the type of a key as long as the literal limit is no literal
+        $long = str_repeat('a', 20);
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class A {}
+
+                /** @param array{id: int, ...<class-string<A>, int>} $x */
+                function takesClassKeys(array $x): void {}
+
+                /** @param array{id: int, ...<lowercase-string, int>} $x */
+                function takesLowercaseKeys(array $x): void {}
+
+                /** @param array{id: int, A::class: int} $c */
+                function f(array $c): void {
+                    takesClassKeys($c);
+                    takesLowercaseKeys(["id" => 1, "' . $long . '" => 1]);
                 }',
         );
 
@@ -137,7 +212,7 @@ final class ArgTest extends TestCase
 
         $messages = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
 
-        self::assertCount(13, $messages);
+        self::assertCount(2, $messages);
 
         foreach ($messages as $message) {
             self::assertStringNotContainsString("\n", $message);
@@ -149,7 +224,6 @@ final class ArgTest extends TestCase
         $this->project_analyzer->getConfig()->throw_exception = false;
 
         $file_path = self::$src_dir_path . 'somefile.php';
-        $long = str_repeat('a', 81);
 
         $this->addFile(
             $file_path,
@@ -162,27 +236,72 @@ final class ArgTest extends TestCase
                 /** @param array{user: array{zip: int, city: string}, tags: list<string>} $x */
                 function nested(array $x): void {}
 
-                /** @param array{zeta: int, b?: int, b0: int, alpha: int, "a b": int, Foo::class: int} $x */
+                /** @param array{zeta: int, b?: int, b0: int, "a b": int, Foo::class: int} $x */
                 function ordered(array $x): void {}
 
-                /** @param array{x: "' . $long . 'A", y: "' . $long . 'B"} $x */
-                function longLiterals(array $x): void {}
+                /** @param array{a: int, b: int, c: int, d: int, e: int, f: int, g: int} $x */
+                function sevenInts(array $x): void {}
+
+                /** @param array{a: int, b: int} $x */
+                function ab(array $x): void {}
+
+                /** @param array{id: int, ...<int, int>} $x */
+                function idAndIntKeys(array $x): void {}
+
+                /** @param array{Foo::class: int} $x */
+                function fooKey(array $x): void {}
+
+                /** @param array{t: string, a: int, b: int} $x */
+                function tab(array $x): void {}
+
+                /** @param array{5: int} $x */
+                function fiveKey(array $x): void {}
 
                 /**
                  * @param array{a: string, b: string, c: string, d: float, e: bool, f: null, g: int, i: int} $m
                  * @param array{user: array{zip: string, city: string, extra: int}, tags: list<int>} $n
+                 * @param array{a: string, b: string, c: string, d: string, e: string, f: string, g: string} $s
+                 * @param list{int}|array{a: string} $u
+                 * @param array{id: string, typo: int} $t
+                 * @param array{x: int, ...<int, int>} $i
+                 * @param array{id: int, typo: string} $v
+                 * @param array{t: "x", a: int, b: int}|array{t: "y", a: int} $p
+                 * @param array{x: int, ...<string, int>} $k
+                 * @param array{x: int, ...<non-decimal-int-string, int>} $d
                  */
-                function f(array $m, array $n): void {
+                function f(
+                    array $m,
+                    array $n,
+                    array $s,
+                    array $u,
+                    array $t,
+                    array $i,
+                    array $v,
+                    array $p,
+                    array $k,
+                    array $d,
+                ): void {
                     many($m);
                     nested($n);
-                    ordered(["zeta" => "s", "b" => "s", "b0" => "s", "alpha" => "s", "a b" => "s", Foo::class => "s"]);
-                    longLiterals(["x" => "wrong", "y" => "wrong"]);
+                    ordered(["zeta" => "s", "b" => "s", "b0" => "s", "a b" => "s", Foo::class => "s"]);
+                    sevenInts($s);
+                    ab($u);
+                    idAndIntKeys($t);
+                    fooKey($i);
+                    idAndIntKeys($v);
+                    tab($p);
+                    fiveKey($k);
+                    fiveKey($d);
+                }
+
+                function viaAssignment(string $s): void {
+                    $v = ["x" => 1];
+                    $v[$s] = 2;
+                    fiveKey($v);
                 }',
         );
 
         $this->analyzeFile($file_path, new Context());
-
-        $cut = '\'' . str_repeat('a', 80) . '...\'';
 
         self::assertSame(
             [
@@ -199,17 +318,48 @@ final class ArgTest extends TestCase
                     . "\n  offset 'tags' expects list<string>, list<int> provided"
                     . "\n  offset ['user']['zip'] expects int, string provided"
                     . "\n  extra key ['user']['extra']",
-                'Argument 1 of ordered expects array{\'a b\': int, Foo::class: int, alpha: int, b0: int, b?: int,'
-                    . ' zeta: int}, but array{\'a b\': \'s\', Foo::class: \'s\', alpha: \'s\', b0: \'s\', b: \'s\','
-                    . ' zeta: \'s\'} provided'
-                    . "\n  offsets 'a b', Foo::class, 'alpha', 'b0', 'b', 'zeta' expect int, 's' provided",
-                'Argument 1 of longLiterals expects array{x: ' . $cut . ', y: ' . $cut . '},'
-                    . ' but array{x: \'wrong\', y: \'wrong\'} provided'
-                    . "\n  offset 'x' expects " . $cut . ", 'wrong' provided"
-                    . "\n  offset 'y' expects " . $cut . ", 'wrong' provided",
+                'Argument 1 of ordered expects array{\'a b\': int, Foo::class: int, b0: int, b?: int, zeta: int},'
+                    . ' but array{\'a b\': \'s\', Foo::class: \'s\', b0: \'s\', b: \'s\', zeta: \'s\'} provided'
+                    . "\n  offsets 'a b', Foo::class, 'b0', 'b', 'zeta' expect int, 's' provided",
+                'Argument 1 of sevenInts expects array{a: int, b: int, c: int, d: int, e: int, f: int, g: int},'
+                    . ' but array{a: string, b: string, c: string, d: string, e: string, f: string, g: string} provided'
+                    . "\n  offsets 'a', 'b', 'c', 'd', 'e' and 2 more expect int, string provided",
+                // only what every shape of the union lacks
+                'Argument 1 of ab expects array{a: int, b: int}, but array{a: string}|list{int} provided'
+                    . "\n  key 'b' is missing",
+                'Argument 1 of idAndIntKeys expects array{id: int, ...<int, int>},'
+                    . ' but array{id: string, typo: int} provided'
+                    . "\n  offset 'id' expects int, string provided"
+                    . "\n  extra key 'typo'",
+                'Argument 1 of fooKey expects array{Foo::class: int}, but array{x: int, ...<int, int>} provided'
+                    . "\n  key Foo::class is missing"
+                    . "\n  extra key 'x'",
+                // a key the fallback rules out, whatever its value
+                'Argument 1 of idAndIntKeys expects array{id: int, ...<int, int>},'
+                    . ' but array{id: int, typo: string} provided'
+                    . "\n  extra key 'typo'",
+                // the shape that fits has the key
+                'Argument 1 of tab expects array{a: int, b: int, t: string},'
+                    . ' but array{a: int, b: int, t: \'x\'}|array{a: int, t: \'y\'} provided'
+                    . "\n  key 'b' is possibly undefined",
+                // the key '5' is stored as 5
+                'Argument 1 of fiveKey expects array{5: int}, but array{x: int, ...<string, int>} provided'
+                    . "\n  key 5 is possibly undefined"
+                    . "\n  extra key 'x'",
+                'Argument 1 of fiveKey expects array{5: int},'
+                    . ' but array{x: int, ...<non-decimal-int-string, int>} provided'
+                    . "\n  key 5 is missing"
+                    . "\n  extra key 'x'",
+                'Argument 1 of fiveKey expects array{5: int}, but array{x: 1|2, ...<string, 2>} provided'
+                    . "\n  key 5 is possibly undefined"
+                    . "\n  extra key 'x'",
             ],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
         );
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue_data) {
+            self::assertSame(explode("\n", $issue_data->message)[0], $issue_data->headline);
+        }
     }
 
     public function testPseudoPropertyOfAClassWithoutAMagicGetterIsReadableWithTheConfigOption(): void

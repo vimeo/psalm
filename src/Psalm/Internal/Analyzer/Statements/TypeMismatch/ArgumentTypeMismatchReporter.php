@@ -76,17 +76,15 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             return null;
         }
 
-        $message = $this->argument() . ' expects ' . $this->expected_type->getId()
-            . ', but parent type ' . $this->value_type->getId() . ' provided';
+        $before = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but parent type ';
+        $explanation = $this->explain();
         $issue = new MixedArgumentTypeCoercion(
-            $message . $this->explain(),
+            $before . $this->value_type->getId() . ' provided' . $explanation->lines,
             $this->location,
             $this->cased_method_id,
             self::getOriginLocation($this->statements_analyzer, $this->value_type, $this->location),
         );
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $explanation, $before, ' provided');
     }
 
     #[Override]
@@ -96,16 +94,14 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             return null;
         }
 
-        $message = $this->argument() . ' expects ' . $this->expected_type->getId()
-            . ', but parent type ' . $this->value_type->getId() . ' provided';
+        $before = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but parent type ';
+        $explanation = $this->explain();
         $issue = new ArgumentTypeCoercion(
-            $message . $this->explain(),
+            $before . $this->value_type->getId() . ' provided' . $explanation->lines,
             $this->location,
             $this->cased_method_id,
         );
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $explanation, $before, ' provided');
     }
 
     /**
@@ -128,28 +124,25 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
     {
-        $type = ($this->value_type->possibly_undefined ? 'possibly undefined ' : '') . $this->value_type->getId();
-
-        if ($result->scalar_type_match_found) {
-            if ($this->casts_to_string) {
-                return null;
-            }
-
-            $message = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but ' . $type . ' provided';
-            $issue = new InvalidScalarArgument($message . $this->explain(), $this->location, $this->cased_method_id);
-        } elseif ($possibly) {
-            $message = $this->argument() . ' expects ' . $this->expected_type->getId()
-                . ', but possibly different type ' . $type . ' provided';
-            $issue = new PossiblyInvalidArgument($message . $this->explain(), $this->location, $this->cased_method_id);
-        } else {
-            $message = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but ' . $type . ' provided';
-            $issue = new InvalidArgument($message . $this->explain(), $this->location, $this->cased_method_id);
+        if ($result->scalar_type_match_found && $this->casts_to_string) {
+            return null;
         }
 
-        // the reasons do not tell the issue from another one at the same place
-        $issue->dupe_key = $message;
+        $before = $this->argument() . ' expects ' . $this->expected_type->getId()
+            . ($possibly && !$result->scalar_type_match_found ? ', but possibly different type ' : ', but ')
+            . ($this->value_type->possibly_undefined ? 'possibly undefined ' : '');
+        $explanation = $this->explain();
+        $message = $before . $this->value_type->getId() . ' provided' . $explanation->lines;
 
-        return $issue;
+        if ($result->scalar_type_match_found) {
+            $issue = new InvalidScalarArgument($message, $this->location, $this->cased_method_id);
+        } elseif ($possibly) {
+            $issue = new PossiblyInvalidArgument($message, $this->location, $this->cased_method_id);
+        } else {
+            $issue = new InvalidArgument($message, $this->location, $this->cased_method_id);
+        }
+
+        return self::explained($issue, $explanation, $before, ' provided');
     }
 
     /**
