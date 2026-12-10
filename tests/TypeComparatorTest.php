@@ -432,6 +432,36 @@ final class TypeComparatorTest extends TestCase
             'array{a: array{x: int, y?: int}, y: int}',
         ];
         yield 'callable returning a shape' => ['callable(): array{a: int}', 'Closure(): array{a: string}'];
+        yield 'callable taking params of other types' => ['callable(int, string): void', 'Closure(string, int): void'];
+        yield 'callable taking a shape' => [
+            'callable(array{a: int}): void',
+            'Closure(array{a: string, b: int}): void',
+        ];
+        yield 'callable requiring a param never passed' => ['callable(int): void', 'callable(int, int): void'];
+        yield 'closure requiring a param never passed' => ['callable(int): void', 'Closure(int, int): void'];
+        yield 'callable with a variadic param of another type' => [
+            'callable(int, int): void',
+            'Closure(string...): void',
+        ];
+        yield 'callable into a callable or a string' => ['callable(int): void|string', 'callable(string): void'];
+        yield 'callable into a closure' => ['Closure(int): void', 'callable(string): void'];
+        yield 'generic object with a param of another type' => ['ArrayIterator<int, string>', 'ArrayIterator<int, int>'];
+        yield 'generic object with an invariant param of a narrower type' => [
+            'ArrayObject<int, int>',
+            'ArrayObject<int, positive-int>',
+        ];
+        yield 'shape in a generic param' => [
+            'ArrayIterator<int, array{a: int}>',
+            'ArrayIterator<int, array{a: string, b: int}>',
+        ];
+        yield 'generic object in a shape' => [
+            'array{it: ArrayIterator<int, int>}',
+            'array{it: ArrayIterator<int, string>}',
+        ];
+        yield 'generic array with keys and values of other types' => ['array<string, int>', 'array<int, string>'];
+        yield 'list of shapes' => ['list<array{a: int}>', 'list<array{a: string}>'];
+        yield 'list into a non-empty list' => ['non-empty-list<int>', 'list<string>'];
+        yield 'array into an iterable' => ['iterable<string, int>', 'array<int, string>'];
         yield 'shape into an iterable or a shape' => [
             'iterable<string, int>|array{id: int, name: string}',
             'array{id: 1, name: 2, extra: null}',
