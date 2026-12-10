@@ -105,7 +105,7 @@ final class ConstantTypeResolver
             $found_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $name, true, null);
 
             if ($found_type) {
-                return $found_type->getSingleAtomic();
+                return self::toAtomic($found_type);
             }
         }
 
@@ -133,12 +133,34 @@ final class ConstantTypeResolver
                 }
 
                 if (isset($file_storage->constants[$name])) {
-                    return $file_storage->constants[$name]->getSingleAtomic();
+                    return self::toAtomic($file_storage->constants[$name]);
                 }
             }
         }
 
         return new TMixed;
+    }
+
+    /**
+     * The resolver computes with one atomic: of a union, as of a ternary, the type all its members are of
+     *
+     * @psalm-pure
+     */
+    private static function toAtomic(Union $type): Atomic
+    {
+        if ($type->isSingleAtomic()) {
+            return $type->getSingleAtomic();
+        }
+
+        if ($type->isInt()) {
+            return new TInt();
+        }
+
+        if ($type->isString()) {
+            return $type->isNonEmptyString() ? new TNonEmptyString() : new TString();
+        }
+
+        return new TMixed();
     }
 
     /**
@@ -459,7 +481,7 @@ final class ConstantTypeResolver
                 // the atomic loses the flag of a constant that may be a float from an overflow
                 $from_calculation = $found_type->from_calculation;
 
-                return $found_type->getSingleAtomic();
+                return self::toAtomic($found_type);
             }
         }
 

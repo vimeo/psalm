@@ -48,6 +48,39 @@ final class ConstantTest extends TestCase
         $this->analyzeFile($file2, new Context());
     }
 
+    public function testClassConstantOfAConstantDefinedInSeveralBranchesIsNotItsFirstValue(): void
+    {
+        $this->project_analyzer->getCodebase()->all_constants_global = true;
+
+        $file1 = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'file1.php';
+        $file2 = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'file2.php';
+
+        $this->addFile(
+            $file1,
+            '<?php
+                if (rand(0, 1)) {
+                    define("BRANCHED", "x");
+                } else {
+                    define("BRANCHED", "y");
+                }
+
+                final class Holder {
+                    const P = [BRANCHED][0];
+                }
+            ',
+        );
+
+        $this->addFile(
+            $file2,
+            '<?php
+                /** @psalm-check-type-exact $value = non-empty-string */
+                $value = Holder::P;
+            ',
+        );
+
+        $this->analyzeFile($file2, new Context());
+    }
+
     public function testTheNamespaceConstantsOfAnEarlierAnalysisAreForgotten(): void
     {
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
@@ -318,6 +351,19 @@ final class ConstantTest extends TestCase
 
                     $y = C::Y;',
                 'assertions' => ['$y===' => '6|10'],
+            ],
+            'classConstantOfATernaryOfAnotherClassIsNotItsFirstBranch' => [
+                'code' => '<?php
+                    final class C {
+                        const X = PHP_VERSION_ID > 80000 ? 1 : 5;
+                    }
+
+                    final class D {
+                        const Z = [C::X][0];
+                    }
+
+                    $z = D::Z;',
+                'assertions' => ['$z===' => 'int'],
             ],
             'classConstantWithAValueNoInferrerUnderstandsIsDefined' => [
                 'code' => '<?php
