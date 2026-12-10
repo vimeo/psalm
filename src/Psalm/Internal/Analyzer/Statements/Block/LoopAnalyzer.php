@@ -376,6 +376,12 @@ final class LoopAnalyzer
             // what the variables held where the pass being checked started, before the conditions
             $pass_start_types = self::copyWithoutReferences($pre_loop_context->vars_in_scope);
             $settled = false;
+            // a catch or finally around the loop sees them where an iteration stopped
+            $overwritten_first_var_ids = $loop_scope->iterations_are_closure_calls
+                || $loop_context->inside_try
+                || $loop_context->finally_scope
+                    ? []
+                    : self::getVarsOverwrittenFirst($pre_conditions, $stmts, $post_expressions);
 
             for ($i = 0; $i < $max_passes; ++$i) {
                 $vars_to_remove = [];
@@ -464,8 +470,9 @@ final class LoopAnalyzer
                                 || isset($continue_context->references_to_external_scope[$var_id])
                                 || in_array($var_id, $continue_context->references_in_scope, true)
                                 || count($pre_loop_context->clauses) !== $clause_count
-                                || !isset($pass_start_types[$var_id])
-                                || !self::startTheSame($next_type, $pass_start_types[$var_id])
+                                || ((!isset($pass_start_types[$var_id])
+                                        || !self::startTheSame($next_type, $pass_start_types[$var_id]))
+                                    && !self::isOverwrittenFirst($var_id, $overwritten_first_var_ids))
                             ) {
                                 $has_changes = true;
                             }
@@ -473,6 +480,7 @@ final class LoopAnalyzer
                     } else {
                         // the next iteration starts with what this one left in the variable (see below)
                         if (self::isLoopVar($var_id)
+                            && !self::isOverwrittenFirst($var_id, $overwritten_first_var_ids)
                             && (!isset($loop_var_types_at_start[$var_id])
                                 || !self::startTheSame(
                                     $type->setPossiblyUndefined(false),
@@ -542,6 +550,7 @@ final class LoopAnalyzer
 
                         // only a `continue` defines it
                         if (self::isLoopVar($var_id)
+                            && !self::isOverwrittenFirst($var_id, $overwritten_first_var_ids)
                             && (!isset($loop_var_types_at_start[$var_id])
                                 || !self::startTheSame(
                                     $type->setPossiblyUndefined(false),
@@ -2651,6 +2660,125 @@ final class LoopAnalyzer
         )
             + $loop_scope->possibly_redefined_loop_vars
             + $loop_scope->possibly_defined_loop_vars;
+    }
+
+    /**
+     * The variables each iteration overwrites before anything can see what the previous one left in them: a
+     * `$v = ...;` statement of the body that no condition, post-expression or statement before it mentions, with no
+     * `break` or `continue` before it and no reference bound to the variable. A pass isn't needed to carry what they
+     * hold where an iteration starts.
+     *
+     * @param array<PhpParser\Node\Expr> $pre_conditions
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param array<PhpParser\Node\Expr> $post_expressions
+     * @return array<string, true>
+     */
+    private static function getVarsOverwrittenFirst(array $pre_conditions, array $stmts, array $post_expressions): array
+    {
+        $seen_var_ids = [];
+        $by_ref_var_ids = [];
+
+        if (!self::addMentionedVarIds([...$pre_conditions, ...$post_expressions], $seen_var_ids, $by_ref_var_ids)) {
+            return [];
+        }
+
+        $overwritten_var_ids = [];
+        $has_jumped = false;
+
+        foreach ($stmts as $stmt) {
+            if (!$has_jumped
+                && $stmt instanceof PhpParser\Node\Stmt\Expression
+                && $stmt->expr instanceof PhpParser\Node\Expr\Assign
+                && $stmt->expr->var instanceof PhpParser\Node\Expr\Variable
+                && is_string($stmt->expr->var->name)
+                && !isset($seen_var_ids['$' . $stmt->expr->var->name])
+            ) {
+                $var_id = '$' . $stmt->expr->var->name;
+                $value_var_ids = [];
+
+                if (!self::addMentionedVarIds([$stmt->expr->expr], $value_var_ids, $by_ref_var_ids)) {
+                    return [];
+                }
+
+                if (!isset($value_var_ids[$var_id])) {
+                    $overwritten_var_ids[$var_id] = true;
+                }
+            }
+
+            if (!self::addMentionedVarIds([$stmt], $seen_var_ids, $by_ref_var_ids)) {
+                return [];
+            }
+
+            $has_jumped = $has_jumped || (new NodeFinder)->findFirst(
+                $stmt,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\Break_
+                    || $node instanceof PhpParser\Node\Stmt\Continue_,
+            ) !== null;
+        }
+
+        return array_diff_key($overwritten_var_ids, $by_ref_var_ids);
+    }
+
+    /**
+     * Adds the variables the nodes mention, and those they bind by reference; false when they can read or write any
+     * variable (`$$name`, `compact()`, `include`) or jump anywhere (`goto`)
+     *
+     * @param array<PhpParser\Node> $nodes
+     * @param array<string, true> $var_ids
+     * @param array<string, true> $by_ref_var_ids
+     */
+    private static function addMentionedVarIds(array $nodes, array &$var_ids, array &$by_ref_var_ids): bool
+    {
+        foreach ((new NodeFinder)->find($nodes, static fn(PhpParser\Node $node): bool => true) as $node) {
+            if ($node instanceof PhpParser\Node\Expr\Variable) {
+                if (!is_string($node->name)) {
+                    return false;
+                }
+
+                $var_ids['$' . $node->name] = true;
+            } elseif ($node instanceof PhpParser\Node\Expr\Include_
+                || $node instanceof PhpParser\Node\Expr\Eval_
+                || $node instanceof PhpParser\Node\Stmt\Goto_
+                || $node instanceof PhpParser\Node\Stmt\Label
+                || ($node instanceof PhpParser\Node\Expr\FuncCall
+                    && $node->name instanceof PhpParser\Node\Name
+                    && in_array(
+                        $node->name->toLowerString(),
+                        ['compact', 'extract', 'get_defined_vars', 'parse_str', 'mb_parse_str', 'func_get_args'],
+                        true,
+                    ))
+            ) {
+                return false;
+            } else {
+                $by_ref_targets = match (true) {
+                    $node instanceof PhpParser\Node\Expr\AssignRef => [$node->var, $node->expr],
+                    $node instanceof PhpParser\Node\Stmt\Foreach_ => $node->byRef ? [$node->valueVar] : [],
+                    $node instanceof PhpParser\Node\ClosureUse => $node->byRef ? [$node->var] : [],
+                    $node instanceof PhpParser\Node\StaticVar => [$node->var],
+                    $node instanceof PhpParser\Node\Stmt\Global_ => $node->vars,
+                    default => [],
+                };
+
+                foreach ($by_ref_targets as $target) {
+                    foreach ((new NodeFinder)->findInstanceOf($target, PhpParser\Node\Expr\Variable::class) as $var) {
+                        if (is_string($var->name)) {
+                            $by_ref_var_ids['$' . $var->name] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-pure
+     * @param array<string, true> $overwritten_first_var_ids
+     */
+    private static function isOverwrittenFirst(string $var_id, array $overwritten_first_var_ids): bool
+    {
+        return isset($overwritten_first_var_ids[substr($var_id, 0, strcspn($var_id, '[-:'))]);
     }
 
     /**
