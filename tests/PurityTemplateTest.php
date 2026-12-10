@@ -1731,6 +1731,22 @@ final class PurityTemplateTest extends TestCase
 
                     takesRegexIterator(new RegexIterator(new ArrayIterator(["a"]), "/a/"));',
             ],
+            'bareRecursiveIteratorParamsTakeNewRecursiveWrappers' => [
+                'code' => '<?php
+                    function takesParent(ParentIterator $it): void {}
+                    function takesRecCaching(RecursiveCachingIterator $it): void {}
+                    function takesRecCallback(RecursiveCallbackFilterIterator $it): void {}
+                    function takesRecRegex(RecursiveRegexIterator $it): void {}
+
+                    /** @param RecursiveArrayIterator<int, string> $a */
+                    function f(RecursiveArrayIterator $a): void
+                    {
+                        takesParent(new ParentIterator($a));
+                        takesRecCaching(new RecursiveCachingIterator($a));
+                        takesRecCallback(new RecursiveCallbackFilterIterator($a, fn(string $s): bool => $s !== ""));
+                        takesRecRegex(new RecursiveRegexIterator($a, "/a/"));
+                    }',
+            ],
             'forwardedClassPurityTemplateOverrideUsesTheTemplate' => [
                 'code' => '<?php
                     /** @psalm-purity-template P */
