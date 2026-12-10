@@ -25,6 +25,7 @@ use function is_string;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
+use function str_contains;
 use function stripslashes;
 use function strtolower;
 use function substr;
@@ -404,7 +405,8 @@ final class ExpressionIdentifier
         // the characters that can directly follow a variable inside a key: the brackets
         // and operators of property/offset access, and the arithmetic operators of an
         // expression offset (`$arr[($i+1)]`, see getArithmeticOffsetKey())
-        return preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
+        return str_contains($key, $var_id)
+            && preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
     }
 
     /**

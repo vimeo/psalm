@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -400,7 +401,12 @@ final class LoopAnalyzer
 
                 $loop_scope->iteration_count++;
 
-                $has_changes = false;
+                $has_changes = $loop_scope->iterations_are_closure_calls && self::addTypesAtClosureReturns(
+                    $statements_analyzer,
+                    $loop_scope,
+                    $continue_context,
+                    $pass_start_types,
+                );
 
                 // reset the $continue_context to what it was before we started the analysis,
                 // but union the types with what's in the loop scope
@@ -2275,6 +2281,51 @@ final class LoopAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * The next call of the closure starts with what a call left in the variables it captures by reference, and in
+     * their offsets and properties, wherever it ended (see ClosureAnalyzer::$captured_by_ref_types_at_return), not
+     * only at the end of the body
+     *
+     * @param array<string, Union> $pass_start_types
+     * @return bool whether the next call no longer knows an offset or a property this one started with
+     */
+    private static function addTypesAtClosureReturns(
+        StatementsAnalyzer $statements_analyzer,
+        LoopScope $loop_scope,
+        Context $continue_context,
+        array $pass_start_types,
+    ): bool {
+        $closure = $statements_analyzer->getSource();
+
+        if (!$closure instanceof ClosureAnalyzer || !$closure->captured_by_ref_types_at_return) {
+            return false;
+        }
+
+        $has_changes = false;
+
+        foreach ($continue_context->vars_in_scope as $var_id => $type) {
+            $root_var_id = substr($var_id, 0, strcspn($var_id, '[-'));
+
+            if (!isset(
+                $loop_scope->closure_by_ref_var_ids[$root_var_id],
+                $closure->captured_by_ref_types_at_return[$root_var_id],
+            )) {
+                continue;
+            }
+
+            $type = $closure->getTypeWithTypesAtExits($type, $var_id, $statements_analyzer->getCodebase());
+
+            if ($type === null) {
+                $continue_context->remove($var_id, false);
+                $has_changes = $has_changes || isset($pass_start_types[$var_id]);
+            } else {
+                $continue_context->vars_in_scope[$var_id] = $type;
+            }
+        }
+
+        return $has_changes;
     }
 
     /**

@@ -1262,7 +1262,7 @@ final class UnionTypeComparator
     /**
      * @psalm-pure
      */
-    private static function hasTemplateKeyOrValueOf(Union $type): bool
+    public static function hasTemplateKeyOrValueOf(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateKeyOf || $atomic_type instanceof TTemplateValueOf) {

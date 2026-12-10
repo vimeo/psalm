@@ -550,10 +550,10 @@ final class Methods
         $appearing_method_id = $this->getAppearingMethodId($method_id);
 
         if (!$appearing_method_id) {
-            $class_storage = $this->classlike_storage_provider->get($original_fq_class_name);
-
-            if ($class_storage->abstract && isset($class_storage->overridden_method_ids[$original_method_name])) {
-                $appearing_method_id = reset($class_storage->overridden_method_ids[$original_method_name]);
+            if ($original_class_storage->abstract
+                && isset($original_class_storage->overridden_method_ids[$original_method_name])
+            ) {
+                $appearing_method_id = reset($original_class_storage->overridden_method_ids[$original_method_name]);
                 assert($appearing_method_id !== false);
             } else {
                 return null;
@@ -689,7 +689,7 @@ final class Methods
             return $return_type_candidate;
         }
 
-        $class_storage = $this->classlike_storage_provider->get($appearing_fq_class_name);
+        $class_storage = $appearing_fq_class_storage;
 
         $storage = $this->getStorage($declaring_method_id);
 
