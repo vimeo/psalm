@@ -21,7 +21,6 @@ use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\IssueData;
-use Psalm\Internal\Codebase\GeneratorSendSearch;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
@@ -2791,11 +2790,11 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * Sends whose searches go through the same functions are searched for together: each one is still only linked to
-     * the generators it is sent to, through calls nested in each other and through a recursive call nesting deeper
-     * than the calls the search matches.
+     * Sends whose searches go through the same functions are each only linked to the generators they are sent to,
+     * through calls nested in each other and through a recursive call nesting deeper than the calls the search
+     * matches.
      */
-    public function testGeneratorSendsSharingTheirSearch(): void
+    public function testGeneratorSendsThroughSharedFunctions(): void
     {
         $code = "<?php\n"
             . "function pass(Generator \$generator): Generator { return \$generator; }\n"
@@ -2819,17 +2818,17 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * Sends are searched for SENDS_PER_SEARCH at a time, each one only linked to its generator: the cap on the call
-     * stacks per node is per send, though all the sends reach `pass()` with a call stack of their own.
+     * More sends than the call stacks a node keeps reach `pass()`, each with a call stack of its own: the cap is per
+     * send, and each one is only linked to its generator.
      */
-    public function testGeneratorSendsOfSeveralSearches(): void
+    public function testGeneratorSendsThroughOneFunction(): void
     {
         $code = "<?php\n"
             . "function pass(Generator \$generator): Generator { return \$generator; }\n";
         $sends = '';
         $expected_lines = [];
 
-        for ($i = 0; $i < GeneratorSendSearch::SENDS_PER_SEARCH + 4; $i++) {
+        for ($i = 0; $i < 20; $i++) {
             $code .= "function gen$i(): Generator { \$sent = yield 1; echo \$sent; }\n";
             $sends .= "\$values$i = pass(gen$i());\n"
                 . "\$values{$i}->current();\n"
