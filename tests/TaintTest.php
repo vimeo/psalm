@@ -7092,6 +7092,37 @@ final class TaintTest extends TestCase
                     relay(["wrapper" => ["name" => "safe"]]);
                 ',
             ],
+            'keysOfArraysOfManyCallSitesInAPropertyTakeNoValue' => [
+                // The arrays of the calls of many functions, each with its own keys, converge at the property, past
+                // MAX_CONVERGENCE_KEYS: the flows share a convergence knowing only that a value was assigned under a
+                // key, which a fetch of the keys ignores.
+                'code' => '<?php
+                    final class Rows {
+                        public function __construct(private array $rows) {}
+
+                        public function render(): string {
+                            $out = "";
+                            foreach ($this->rows as $label => $_) {
+                                $out .= "<dt>" . (string) $label . "</dt>";
+                            }
+                            return $out;
+                        }
+                    }
+
+                    function a(): void { echo (new Rows(["a" => (string)($_GET["a"] ?? "")]))->render(); }
+                    function b(): void { echo (new Rows(["b" => (string)($_GET["b"] ?? "")]))->render(); }
+                    function c(): void { echo (new Rows(["c" => (string)($_GET["c"] ?? "")]))->render(); }
+                    function d(): void { echo (new Rows(["d" => (string)($_GET["d"] ?? "")]))->render(); }
+                    function e(): void { echo (new Rows(["e" => (string)($_GET["e"] ?? "")]))->render(); }
+                    function f(): void { echo (new Rows(["f" => (string)($_GET["f"] ?? "")]))->render(); }
+                    function g(): void { echo (new Rows(["g" => (string)($_GET["g"] ?? "")]))->render(); }
+                    function h(): void { echo (new Rows(["h" => (string)($_GET["h"] ?? "")]))->render(); }
+                    function i(): void { echo (new Rows(["i" => (string)($_GET["i"] ?? "")]))->render(); }
+                    function j(): void { echo (new Rows(["j" => (string)($_GET["j"] ?? "")]))->render(); }
+                    function k(): void { echo (new Rows(["k" => (string)($_GET["k"] ?? "")]))->render(); }
+                    function l(): void { echo (new Rows(["l" => (string)($_GET["l"] ?? "")]))->render(); }
+                ',
+            ],
             'dontTaintAPathResolvedFromGlobalsTheOperatorChose' => [
                 // like IncludeAnalyzer::getPathTo(), which resolves $GLOBALS["name"] with the value it has in Psalm
                 'code' => '<?php
@@ -35011,6 +35042,64 @@ final class TaintTest extends TestCase
                     function read(PDO $pdo): void {
                         echo (string) $pdo->query("SELECT a FROM t")->fetchColumn();
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keysOfArraysOfManyCallSitesInAPropertyKeepTheirTaints' => [
+                // The arrays of the calls of many functions converge at the property, past MAX_CONVERGENCE_KEYS: the
+                // flows of the keys keep the class of a key, which a fetch of the keys takes.
+                'code' => '<?php
+                    final class Rows {
+                        public function __construct(private array $rows) {}
+
+                        public function render(): string {
+                            $out = "";
+                            foreach ($this->rows as $label => $_) {
+                                $out .= "<dt>" . (string) $label . "</dt>";
+                            }
+                            return $out;
+                        }
+                    }
+
+                    function a(): void { echo (new Rows([(string)($_GET["a"] ?? "") => "safe"]))->render(); }
+                    function b(): void { echo (new Rows([(string)($_GET["b"] ?? "") => "safe"]))->render(); }
+                    function c(): void { echo (new Rows([(string)($_GET["c"] ?? "") => "safe"]))->render(); }
+                    function d(): void { echo (new Rows([(string)($_GET["d"] ?? "") => "safe"]))->render(); }
+                    function e(): void { echo (new Rows([(string)($_GET["e"] ?? "") => "safe"]))->render(); }
+                    function f(): void { echo (new Rows([(string)($_GET["f"] ?? "") => "safe"]))->render(); }
+                    function g(): void { echo (new Rows([(string)($_GET["g"] ?? "") => "safe"]))->render(); }
+                    function h(): void { echo (new Rows([(string)($_GET["h"] ?? "") => "safe"]))->render(); }
+                    function i(): void { echo (new Rows([(string)($_GET["i"] ?? "") => "safe"]))->render(); }
+                    function j(): void { echo (new Rows([(string)($_GET["j"] ?? "") => "safe"]))->render(); }
+                    function k(): void { echo (new Rows([(string)($_GET["k"] ?? "") => "safe"]))->render(); }
+                    function l(): void { echo (new Rows([(string)($_GET["l"] ?? "") => "safe"]))->render(); }
+                ',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valuesOfArraysOfManyCallSitesInAPropertyKeepTheirTaints' => [
+                // The arrays of the calls of many functions, each with its own keys, converge at the property, past
+                // MAX_CONVERGENCE_KEYS: a fetch of a value takes what was assigned under its key.
+                'code' => '<?php
+                    final class Rows {
+                        public function __construct(private array $rows) {}
+
+                        public function render(): string {
+                            return "<dd>" . (string) ($this->rows["a"] ?? "") . "</dd>";
+                        }
+                    }
+
+                    function a(): void { echo (new Rows(["a" => (string)($_GET["a"] ?? "")]))->render(); }
+                    function b(): void { echo (new Rows(["b" => (string)($_GET["b"] ?? "")]))->render(); }
+                    function c(): void { echo (new Rows(["c" => (string)($_GET["c"] ?? "")]))->render(); }
+                    function d(): void { echo (new Rows(["d" => (string)($_GET["d"] ?? "")]))->render(); }
+                    function e(): void { echo (new Rows(["e" => (string)($_GET["e"] ?? "")]))->render(); }
+                    function f(): void { echo (new Rows(["f" => (string)($_GET["f"] ?? "")]))->render(); }
+                    function g(): void { echo (new Rows(["g" => (string)($_GET["g"] ?? "")]))->render(); }
+                    function h(): void { echo (new Rows(["h" => (string)($_GET["h"] ?? "")]))->render(); }
+                    function i(): void { echo (new Rows(["i" => (string)($_GET["i"] ?? "")]))->render(); }
+                    function j(): void { echo (new Rows(["j" => (string)($_GET["j"] ?? "")]))->render(); }
+                    function k(): void { echo (new Rows(["k" => (string)($_GET["k"] ?? "")]))->render(); }
+                    function l(): void { echo (new Rows(["l" => (string)($_GET["l"] ?? "")]))->render(); }
+                ',
                 'error_message' => 'TaintedHtml',
             ],
         ];
