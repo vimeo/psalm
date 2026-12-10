@@ -163,16 +163,6 @@ final class ArrayAssignmentAnalyzer
         $child_stmts[] = $root_array_expr;
         $root_array_expr = $root_array_expr->var;
 
-        // reading a variable that is possibly undefined reports it and leaves its type defined
-        $root_id_before = ExpressionIdentifier::getVarId(
-            $root_array_expr,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-        $root_was_possibly_undefined = $root_id_before !== null
-            && ($context->vars_in_scope[$root_id_before]->possibly_undefined ?? false)
-            && !$context->vars_in_scope[$root_id_before]->possibly_undefined_from_try;
-
         ExpressionAnalyzer::analyze(
             $statements_analyzer,
             $root_array_expr,
@@ -247,7 +237,6 @@ final class ArrayAssignmentAnalyzer
                 $root_type,
                 $current_type,
                 $key_values,
-                $root_was_possibly_undefined,
             );
         } elseif (!$root_is_string) {
             $new_child_type = self::updateArrayAssignmentChildType(
@@ -1095,15 +1084,12 @@ final class ArrayAssignmentAnalyzer
 
     /**
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
-     * @param bool $created_if_undefined whether the array is a variable that may not be defined, which the write
-     *     then creates holding only the assigned offset
      */
     private static function updateTypeWithKeyValues(
         Codebase $codebase,
         Union $child_stmt_type,
         Union $current_type,
         array $key_values,
-        bool $created_if_undefined = false,
     ): Union {
         foreach ($key_values as $key_value) {
             // the key written may be another one, and so may be what is there
@@ -1124,8 +1110,7 @@ final class ArrayAssignmentAnalyzer
         $has_matching_string = false;
 
         $changed = false;
-        // an array that is not defined becomes an array holding only the assigned offset, like a null one
-        $had_null = $created_if_undefined && $child_stmt_type->hasArray();
+        $had_null = false;
         $types = [];
         foreach ($child_stmt_type->getAtomicTypes() as $type) {
             $old_type = $type;

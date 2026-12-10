@@ -30,6 +30,15 @@ final class DoTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayAnItemIsWrittenToInADoWhileIsDefinedAfterIt' => [
+                'code' => '<?php
+                    do {
+                        $array[] = "hello";
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$array===' => "non-empty-list<'hello'>",
+                ],
+            ],
             'variableAssignedBeforeEveryBreakOfADoWhileInsideALoopIsDefinedAfterIt' => [
                 'code' => '<?php
                     function pick(): void {
@@ -1802,14 +1811,6 @@ final class DoTest extends TestCase
                         } while (strlen($a->s) > $i);
                     }',
                 'error_message' => 'PossiblyNullArgument',
-            ],
-            'possiblyUndefinedArrayInDo' => [
-                'code' => '<?php
-                    do {
-                        $array[] = "hello";
-                    } while (rand(0, 1));',
-                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Possibly undefined ' .
-                    'global variable $array, first seen on line 3',
             ],
             'doWhileVarNotAssignedBeforeContinue' => [
                 'code' => '<?php

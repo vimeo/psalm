@@ -372,6 +372,37 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'itemWrittenToAnUndefinedVariableCreatesTheArray' => [
+                'code' => '<?php
+                    $list[] = "example";
+                    $keyed["k"] = 1;
+                    $nested["a"][] = 1;
+                    [$destructured[]] = [5];',
+                'assertions' => [
+                    '$list===' => "list{'example'}",
+                    '$keyed===' => 'array{k: 1}',
+                    '$nested===' => 'array{a: non-empty-list<1>}',
+                    '$destructured===' => 'list{5}',
+                ],
+            ],
+            'itemWrittenToAPossiblyUndefinedVariableCreatesTheArrayWhereItIsNot' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        $list = ["x"];
+                    }
+                    $list[] = "y";
+
+                    try {
+                        $tried = [1];
+                        throw new Exception();
+                    } catch (Exception $_e) {
+                    }
+                    $tried[] = 2;',
+                'assertions' => [
+                    '$list===' => "list{0: 'x'|'y', 1?: 'y'}",
+                    '$tried===' => 'list{0: 1|2, 1?: 2}',
+                ],
+            ],
             'implicitKeyAfterANegativeKeyFollowsItFromPhp80' => [
                 'code' => '<?php
                     $after_negative = [-42 => "x", "y"];
@@ -5153,6 +5184,14 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'compoundAssignmentToAnItemOfAnUndefinedVariableReadsIt' => [
+                'code' => '<?php
+                    function f(): void {
+                        $list["k"] .= "x";
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Cannot find'
+                    . ' referenced variable $list',
+            ],
             'typeAfterTheEllipsisOfAShapeIsAnInvalidDocblock' => [
                 'code' => '<?php
                     final class LocalizedStrings {
