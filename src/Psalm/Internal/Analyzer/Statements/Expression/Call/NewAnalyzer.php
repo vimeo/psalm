@@ -90,6 +90,7 @@ use UnexpectedValueException;
 use function array_key_first;
 use function array_keys;
 use function array_map;
+use function array_merge;
 use function array_pop;
 use function array_push;
 use function array_search;
@@ -2621,6 +2622,40 @@ final class NewAnalyzer extends CallAnalyzer
                         $lower_bounds,
                     ),
                 );
+
+                // the template is bound through an inherited constructor: open to the same widening as when the
+                // class declares the constructor
+                $parent_lower_bounds = array_merge(...self::getTemplateBounds(
+                    $fq_class_name,
+                    $template_name,
+                    $storage->template_extended_params,
+                    $lower_bounds,
+                ));
+
+                if ($parent_lower_bounds !== []
+                    && !$generic_param_type->hasMixed()
+                    && (!isset($unconstrainable_templates[$template_name])
+                        || self::isIntRange($generic_param_type))
+                ) {
+                    $generic_param_type = self::mintTypeVariable(
+                        $statements_analyzer,
+                        $stmt,
+                        $parent_lower_bounds,
+                        self::getTemplateBounds(
+                            $fq_class_name,
+                            $template_name,
+                            $storage->template_extended_params,
+                            $template_result->upper_bounds,
+                        )[0] ?? null,
+                        TemplateInferredTypeReplacer::replace(
+                            array_values($base_type)[0],
+                            $template_result,
+                            $codebase,
+                        ),
+                        $method_storage !== null
+                            && self::templateBoundThroughClassString($method_storage, $template_name),
+                    );
+                }
             } else {
                 $generic_param_type = self::getUninferredTemplateParam(
                     $statements_analyzer,
