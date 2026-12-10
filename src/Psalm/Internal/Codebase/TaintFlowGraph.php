@@ -2460,8 +2460,13 @@ final class TaintFlowGraph extends DataFlowGraph
 
             $send_node = $this->table->decode($send_id, $this->nodes[$send_id]);
 
-            // [node id, stack id], with the empty stack apart
+            /**
+             * [node id, stack id], with the empty stack apart
+             *
+             * @var list<array{string, int}> $queue
+             */
             $queue = [];
+            /** @var list<array{string, int}> $empty_stack_queue */
             $empty_stack_queue = [];
             // node id => stack id => true
             $visited = [];
