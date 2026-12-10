@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Config;
+use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\FileIncludeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -58,6 +59,7 @@ final class ExpressionScanner
         PhpParser\Node\Expr $node,
         ?FunctionLikeStorage $functionlike_storage,
         bool $skip_if_descendants,
+        ?PhpParser\Comment\Doc $statement_doc_comment = null,
     ): void {
         if ($functionlike_storage) {
             self::scanGlobalWrites($codebase, $node, $aliases, $functionlike_storage);
@@ -120,6 +122,7 @@ final class ExpressionScanner
                     $node,
                     $functionlike_storage,
                     $skip_if_descendants,
+                    $statement_doc_comment,
                 );
             }
         } elseif ($node instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -429,6 +432,7 @@ final class ExpressionScanner
         PhpParser\Node\Expr\FuncCall $node,
         ?FunctionLikeStorage $functionlike_storage,
         bool $skip_if_descendants,
+        ?PhpParser\Comment\Doc $statement_doc_comment = null,
     ): void {
         $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
 
@@ -518,9 +522,17 @@ final class ExpressionScanner
 
                     $defined_in_file = !$functionlike_storage || $config->hoist_constants;
 
+                    $deprecated = $defined_in_file
+                        && $statement_doc_comment !== null
+                        && isset(DocComment::parsePreservingLength($statement_doc_comment, true)->tags['deprecated']);
+
                     if ($defined_in_file) {
                         $file_storage->constants[$const_name] = $stored_const_type;
                         $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
+
+                        if ($deprecated) {
+                            $file_storage->deprecated_constants[$const_name] = true;
+                        }
                     } else {
                         $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
                     }
@@ -533,6 +545,10 @@ final class ExpressionScanner
                         ) && (!defined($const_name) || !$const_type->isMixed())
                     ) {
                         $codebase->addGlobalConstantType($const_name, $stored_const_type);
+
+                        if ($deprecated) {
+                            $codebase->addDeprecatedGlobalConstant($const_name);
+                        }
                     }
                 }
             }
