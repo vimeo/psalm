@@ -3156,6 +3156,33 @@ final class ReturnTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'mixedDocblockOfAVoidFunctionDoesNotHideAReturnedValue' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function m(int $a): void {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => ['MismatchingDocblockReturnType', 'InvalidReturnType'],
+            ],
+            'mixedDocblockOfAVoidMethodIsMismatching' => [
+                'code' => '<?php
+                    final class A {
+                        /** @return non-empty-mixed */
+                        public function m(): void {}
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
+            ],
+            'mixedDocblockOfANeverFunctionIsMismatching' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function fail(): never {
+                        throw new Exception();
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'selfDocblockForStaticSignatureOfAFinalMethodOfAnExtensibleClass' => [
                 'code' => '<?php
                     class Impl {
