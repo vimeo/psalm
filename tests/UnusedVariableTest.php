@@ -92,6 +92,29 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'assignmentAfterAClosureCapturesTheVariableByReferenceIsUsed' => [
+                'code' => '<?php
+                    function f(): void {
+                        /** @var null|callable */
+                        $previous = null;
+
+                        $previous = set_error_handler(static function () use (&$previous): bool {
+                            return is_callable($previous) && (bool) $previous(...func_get_args());
+                        });
+                    }',
+            ],
+            'incrementAfterAClosureCapturesTheVariableByReferenceIsUsed' => [
+                'code' => '<?php
+                    function f(): int {
+                        $n = 0;
+                        $c = function () use (&$n): int {
+                            return $n;
+                        };
+                        $n++;
+
+                        return $c();
+                    }',
+            ],
             'operandsOfAXorOfNonBoolsAreUsed' => [
                 'code' => '<?php
                     function exactlyOne(?string $email, ?string $phone): bool {
@@ -3857,6 +3880,32 @@ final class UnusedVariableTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'assignmentOverwrittenBeforeAClosureCapturesTheVariableByReferenceIsUnused' => [
+                'code' => '<?php
+                    function f(): int {
+                        $n = 0;
+                        $n = 1;
+                        $c = function () use (&$n): int {
+                            return $n;
+                        };
+
+                        return $c();
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'assignmentToAnotherVariableAfterAClosureCapturesOneByReferenceIsUnused' => [
+                'code' => '<?php
+                    function f(): int {
+                        $m = 0;
+                        $c = function () use (&$m): int {
+                            return $m;
+                        };
+                        $n = 5;
+
+                        return $c();
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
             'assignmentBeforeABreakInTheElseNeverReadIsUnused' => [
                 'code' => '<?php
                     /** @param list<string> $list */
