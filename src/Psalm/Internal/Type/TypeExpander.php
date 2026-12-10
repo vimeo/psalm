@@ -139,10 +139,10 @@ final class TypeExpander
     ];
 
     /**
-     * Of each codebase, the expansions of declared param types by the other arguments of expandParamType(), or false
-     * for a type that is not memoized
+     * Of each codebase, by declared param type: whether it holds `static`, and its expansions by the other arguments
+     * of expandParamType(); false for a type holding a type variable, whose bounds keep growing
      *
-     * @var ?WeakMap<Codebase, WeakMap<Union, array<string, Union>|false>>
+     * @var ?WeakMap<Codebase, WeakMap<Union, array{bool, array<string, Union>}|false>>
      */
     private static ?WeakMap $param_type_expansions = null;
 
@@ -156,8 +156,9 @@ final class TypeExpander
 
     /**
      * The declared type of a param expanded for a call, as expandUnion() does. A type expands the same way for every
-     * call with the same classes, so its expansions are memoized, except with `static` bound to an object, which
-     * carries the call's template arguments, and for a type holding a type variable, whose bounds keep growing.
+     * call with the same classes, so its expansions are memoized. `static` bound to an object carries the receiver's
+     * template arguments, which only a type holding `static` takes: for another type, the class of the object is
+     * enough.
      */
     public static function expandParamType(
         Codebase $codebase,
@@ -167,34 +168,37 @@ final class TypeExpander
         ?string $parent_class,
         bool $final,
     ): Union {
-        if ($static_class_type instanceof TNamedObject) {
-            return self::expandUnion(
-                $codebase,
-                $param_type,
-                $self_class,
-                $static_class_type,
-                $parent_class,
-                true,
-                false,
-                $final,
-                true,
-            );
-        }
-
         self::$param_type_expansions ??= new WeakMap();
         $expansions = self::$param_type_expansions[$codebase] ??= new WeakMap();
 
         if (!isset($expansions[$param_type])) {
             $type_variable_visitor = new ContainsTypeVariableVisitor();
             $type_variable_visitor->traverse($param_type);
-            $expansions[$param_type] = $type_variable_visitor->matches() ? false : [];
+
+            if ($type_variable_visitor->matches()) {
+                $expansions[$param_type] = false;
+            } else {
+                $static_visitor = new ContainsStaticVisitor();
+                $static_visitor->traverse($param_type);
+                $expansions[$param_type] = [$static_visitor->matches(), []];
+            }
         }
 
-        $by_arguments = $expansions[$param_type];
-        $key = $self_class . "\0" . ($static_class_type ?? '') . "\0" . $parent_class . "\0" . ($final ? '1' : '0');
+        $memo = $expansions[$param_type];
 
-        if ($by_arguments !== false && isset($by_arguments[$key])) {
-            return $by_arguments[$key];
+        if ($memo !== false && !($memo[0] && $static_class_type instanceof TNamedObject)) {
+            $key = $self_class
+                . "\0" . ($static_class_type instanceof TNamedObject
+                    ? "\1" . $static_class_type->value
+                    : (string) $static_class_type)
+                . "\0" . (string) $parent_class
+                . "\0" . ($final ? '1' : '0');
+
+            if (isset($memo[1][$key])) {
+                return $memo[1][$key];
+            }
+        } else {
+            $key = null;
         }
 
         $expanded = self::expandUnion(
@@ -209,9 +213,9 @@ final class TypeExpander
             true,
         );
 
-        if ($by_arguments !== false) {
-            $by_arguments[$key] = $expanded;
-            $expansions[$param_type] = $by_arguments;
+        if ($memo !== false && $key !== null) {
+            $memo[1][$key] = $expanded;
+            $expansions[$param_type] = $memo;
         }
 
         return $expanded;

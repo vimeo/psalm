@@ -6745,6 +6745,20 @@ final class CallableTest extends TestCase
                     (new Branch)->link(new Leaf);',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40',
             ],
+            'staticParamOfAStaticMethodExpandsToEachCalledClass' => [
+                'code' => '<?php
+                    abstract class Node {
+                        /** @param static $other */
+                        public static function link($other): void {}
+                    }
+                    final class Leaf extends Node {}
+                    final class Branch extends Node {}
+
+                    Leaf::link(new Leaf);
+                    Branch::link(new Branch);
+                    Branch::link(new Leaf);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:34',
+            ],
             'selfParamOfATraitExpandsToEachUsingClass' => [
                 'code' => '<?php
                     trait Links {
