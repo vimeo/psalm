@@ -44,6 +44,8 @@ projects:
     repo: https://github.com/symfony/symfony
     ref: "bf87b9fa8fb16095fe4293f9b32d961bdc44079d"
     tag: v8.2.0
+    # predis is dev-only, never installed here; every version the project allows is blocked by Composer security advisories.
+    before_install: composer remove --dev predis/predis --no-update --no-interaction --no-scripts --no-plugins
     timeout: 400
     exercises: very wide codebase (about 5100 files), many small independent components, polyfills, heavy interface graphs
     psalm:
