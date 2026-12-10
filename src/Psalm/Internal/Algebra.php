@@ -250,9 +250,10 @@ final class Algebra
             $only_possibilities = $clause_a->possibilities[$clause_var];
             $only_type = $only_possibilities[array_key_first($only_possibilities)];
             $negated_clause_type = $only_type->getNegation();
-
             $negated_clause_type_string = (string)$negated_clause_type;
-            $remove_negation = isset($present_possibilities[$clause_var][$negated_clause_type_string]);
+            // an assertion only implied by the condition has no negation: `mixed` elsewhere doesn't complement it
+            $remove_negation = !($negated_clause_type instanceof Any && !$only_type instanceof Any)
+                && isset($present_possibilities[$clause_var][$negated_clause_type_string]);
 
             // a variable that is an object, a scalar, an array, an iterable, a callable or a resource is not null
             $remove_null = isset($present_possibilities[$clause_var]['null'])
@@ -802,6 +803,14 @@ final class Algebra
         array $right_clauses,
         int $conditional_object_id,
     ): array {
+        // a comparison of two int variables gives a clause for the bound it implies of each operand, so an || chain of
+        // k of them would grow to 2^k clauses, past what the conditions keep: these clauses are left out then, as
+        // leaving a clause out of a disjunct only weakens it
+        if (count($left_clauses) * count($right_clauses) > self::MAX_FORMULA_CLAUSES) {
+            $left_clauses = self::withoutImpliedBoundClauses($left_clauses);
+            $right_clauses = self::withoutImpliedBoundClauses($right_clauses);
+        }
+
         // each pair of clauses makes a clause, and simplifyCNF() gives up on more than MAX_COMBINATIONS of them
         if (count($left_clauses) * count($right_clauses) > self::MAX_COMBINATIONS) {
             Perf\Collector::cap('algebra.combine_ored_clauses');
@@ -918,6 +927,40 @@ final class Algebra
         }
 
         return $clauses;
+    }
+
+    /**
+     * The clauses but those only made of bounds implied by a comparison with another int operand
+     *
+     * @param list<Clause> $clauses
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    private static function withoutImpliedBoundClauses(array $clauses): array
+    {
+        return array_values(array_filter(
+            $clauses,
+            static function (Clause $clause): bool {
+                if ($clause->wedge || !$clause->possibilities) {
+                    return true;
+                }
+
+                foreach ($clause->possibilities as $var_possibilities) {
+                    foreach ($var_possibilities as $assertion) {
+                        if (!($assertion instanceof IsGreaterThan
+                            || $assertion instanceof IsGreaterThanOrEqualTo
+                            || $assertion instanceof IsLessThan
+                            || $assertion instanceof IsLessThanOrEqualTo)
+                            || $assertion->is_negatable
+                        ) {
+                            return true;
+                        }
+                    }
+                }
+
+                return false;
+            },
+        ));
     }
 
     /**

@@ -19,15 +19,19 @@ final class IsGreaterThan extends Assertion
      * @param bool $is_negatable false when the assertion is only implied by the condition rather than
      *                           equivalent to it (e.g. derived from the bounds of another int range operand),
      *                           so its negation must not be applied when the condition is false
+     * @param bool $from_docblock true when the bound is only known from a docblock type
      */
-    public function __construct(public readonly int $value, public readonly bool $is_negatable = true)
-    {
+    public function __construct(
+        public readonly int $value,
+        public readonly bool $is_negatable = true,
+        public readonly bool $from_docblock = false,
+    ) {
     }
 
     #[Override]
     public function getNegation(): Assertion
     {
-        return $this->is_negatable ? new IsLessThanOrEqualTo($this->value) : new Any();
+        return $this->is_negatable ? new IsLessThanOrEqualTo($this->value, true, $this->from_docblock) : new Any();
     }
 
     #[Override]
