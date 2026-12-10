@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use InvalidArgumentException;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -99,8 +100,6 @@ use const ARRAY_FILTER_USE_BOTH;
  */
 final class TypeCombiner
 {
-    public const MAX_DISJOINT_SHAPES = 8;
-
     /**
      * Any greater number of int ranges and literals with gaps between them is merged across the smallest gaps
      */
@@ -2851,7 +2850,7 @@ final class TypeCombiner
 
         $shapes[] = $shape;
 
-        if (count($shapes) > self::MAX_DISJOINT_SHAPES) {
+        if (count($shapes) > Config::getInstance()->max_disjoint_shapes) {
             Perf\Collector::cap('shapes.disjoint');
 
             return null;
