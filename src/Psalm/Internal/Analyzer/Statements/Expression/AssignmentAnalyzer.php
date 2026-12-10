@@ -2442,6 +2442,11 @@ final class AssignmentAnalyzer
 
             foreach ($keys as $key) {
                 if (!isset($atomic_type->properties[$key]) || $atomic_type->properties[$key]->possibly_undefined) {
+                    // a list or another unsealed shape holds items it doesn't name
+                    if ($atomic_type->fallback_params !== null) {
+                        return null;
+                    }
+
                     $is_set = false;
                 }
             }
