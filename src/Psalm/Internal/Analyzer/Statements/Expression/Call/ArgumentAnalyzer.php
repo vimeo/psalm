@@ -1177,9 +1177,10 @@ final class ArgumentAnalyzer
 
     /**
      * A sealed shape with integer keys that is not a list passes its values in the order of the shape, whatever the
-     * keys are, as the list of them: an optional item leaves its position to the items after it.
+     * keys are, as the list of them. Optional items after the required ones are taken to be left out from the end, as
+     * those of a list are; one before a required item leaves its position to the items after it.
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getPositionalShape(
         TKeyedArray|TArray|TClassStringMap $array,
@@ -1192,26 +1193,35 @@ final class ArgumentAnalyzer
             return $array;
         }
 
-        $positional_properties = [];
+        $properties = array_values($array->properties);
         $required_count = 0;
+        $optional_before_required = false;
 
-        foreach (array_values($array->properties) as $offset => $property) {
-            // the item is at the position of its offset, or before it by one for each optional item missing
-            for ($position = $required_count; $position <= $offset; $position++) {
-                $positional_properties[$position] = Type::combineUnionTypes(
-                    $positional_properties[$position] ?? null,
-                    $property->setPossiblyUndefined(false),
-                );
-            }
-
+        foreach ($properties as $offset => $property) {
             if (!$property->possibly_undefined) {
+                $optional_before_required = $optional_before_required || $offset > $required_count;
                 $required_count++;
             }
         }
 
-        foreach ($positional_properties as $position => $property) {
-            if ($position >= $required_count) {
-                $positional_properties[$position] = $property->setPossiblyUndefined(true);
+        if (!$optional_before_required) {
+            return TKeyedArray::make($properties, null, null, true);
+        }
+
+        $positional_properties = [];
+        $required_before = 0;
+
+        foreach ($properties as $offset => $property) {
+            // the item is at the position of its offset, or before it by one for each optional item left out
+            for ($position = $required_before; $position <= $offset; $position++) {
+                $positional_properties[$position] = Type::combineUnionTypes(
+                    $positional_properties[$position] ?? null,
+                    $property->setPossiblyUndefined($position >= $required_count),
+                );
+            }
+
+            if (!$property->possibly_undefined) {
+                $required_before++;
             }
         }
 
