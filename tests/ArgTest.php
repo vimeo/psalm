@@ -87,6 +87,19 @@ final class ArgTest extends TestCase
 
                     bar(...foo());',
             ],
+            'unpackedShapeWithSeveralTrailingOptionalIntKeysIsCheckedAsAList' => [
+                'code' => '<?php
+                    /** @return array{0: string, 1?: int, 2?: float} */
+                    function foo(): array {
+                        return ["a"];
+                    }
+
+                    function bar(string $a, int $b = 0, float $c = 0.0): void {
+                        echo $a, $b, $c;
+                    }
+
+                    bar(...foo());',
+            ],
             'unpackedShapeWithALeadingOptionalIntKeyPassesTheNextItemInItsPlace' => [
                 'code' => '<?php
                     /** @return array{0?: string, 1: int} */
