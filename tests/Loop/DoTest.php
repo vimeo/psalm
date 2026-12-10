@@ -30,6 +30,89 @@ final class DoTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'doWhileOnlyLeftByABreakAfterAnAssignmentDropsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        $a = 2;
+                        break;
+                    } while (false);',
+                'assertions' => [
+                    '$a===' => '2',
+                ],
+            ],
+            'doWhileLeftByABreakOrItsConditionAfterAnAssignmentDropsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        if (rand(0, 1)) {
+                            $a = 2;
+                            break;
+                        }
+                        $a = 3;
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$a===' => '2|3',
+                ],
+            ],
+            'doWhileLeftByABreakBeforeAnAssignmentKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                        $a = 2;
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                        $a = 3;
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$a===' => '1|2|3',
+                ],
+            ],
+            'doWhileLeftByABreakOfAnInnerLoopBeforeAnAssignmentKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                break 2;
+                            }
+                        }
+                        $a = 2;
+                        break;
+                    } while (false);',
+                'assertions' => [
+                    '$a===' => '1|2',
+                ],
+            ],
+            'doWhileContinuedBeforeAnAssignmentKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        $a = 2;
+                        break;
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$a===' => '1|2',
+                ],
+            ],
+            'whileLeftByABreakAfterAnAssignmentKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    while (rand(0, 1)) {
+                        $a = 2;
+                        break;
+                    }',
+                'assertions' => [
+                    '$a===' => '1|2',
+                ],
+            ],
             'variableAssignedBeforeEveryBreakOfADoWhileInsideALoopIsDefinedAfterIt' => [
                 'code' => '<?php
                     function pick(): void {
@@ -374,7 +457,7 @@ final class DoTest extends TestCase
                     '$a' => 'bool',
                 ],
             ],
-            'SKIPPED-doWhileVarWithPossibleBreakThatSetsToTrue' => [ // #13757
+            'doWhileVarWithPossibleBreakThatSetsToTrue' => [
                 'code' => '<?php
                     $a = false;
                     $b = false;
