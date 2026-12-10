@@ -3629,4 +3629,129 @@ final class StubTest extends DeferredAnalyzerTestCase
 
         $this->analyzeFile($file_path, new Context());
     }
+
+    /**
+     * A stub describes code that runs on every analysed version, so its `object` or `iterable` is the type also
+     * where that version doesn't have it yet
+     */
+    #[DataProvider('providerVersionsBeforeNativeObjectType')]
+    public function testStubNativeTypesNewerThanTheAnalysedVersion(string $php_version): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/native_types_of_later_php_versions.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+            $php_version,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                echo \\Lib\\makeLabel(new \\stdClass());
+                echo \\Lib\\countAll([1, 2]);
+                $registry = new \\Lib\\Registry();
+                $registry->add(new \\stdClass());
+                $registry->last = new \\stdClass();',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerVersionsBeforeNativeObjectType(): iterable
+    {
+        yield 'PHP 7.0' => ['7.0'];
+        yield 'PHP 7.1' => ['7.1'];
+    }
+
+    public function testStubNeverReturnTypeBeforePhp81(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/native_types_of_later_php_versions.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+            '8.0',
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function getId(?int $id): int {
+                    if ($id === null) {
+                        \\Lib\\fail("no id");
+                    }
+
+                    return $id;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testNativeObjectTypeOfAProjectFileBeforePhp72IsStillAClass(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:38 - object is a reserved word');
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/native_types_of_later_php_versions.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+            '7.1',
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function takesObject(object $o): void {}
+                takesObject(new \\stdClass());',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
 }
