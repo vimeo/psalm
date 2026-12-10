@@ -1834,7 +1834,7 @@ final class AtomicPropertyFetchAnalyzer
                 $codebase,
                 $class_property_type,
                 $declaring_class_storage,
-                $codebase->properties->getAppearingClassForProperty($property_id, true) ?? $fq_class_name,
+                $codebase->properties->getAppearingClassForProperty($property_id) ?? $fq_class_name,
                 $lhs_type_part,
                 $class_storage->final,
             );

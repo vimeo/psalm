@@ -930,10 +930,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $property_id,
             true,
         );
-        $appearing_property_class = $codebase->properties->getAppearingClassForProperty(
-            $property_id,
-            true,
-        );
+        $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
         if (!$declaring_property_class || !$appearing_property_class) {
             throw new UnexpectedValueException(

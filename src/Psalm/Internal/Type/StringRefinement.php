@@ -114,7 +114,7 @@ final class StringRefinement
      *
      * @psalm-pure
      */
-    public static function intersect(TString $type_1, TString $type_2, bool $from_docblock = false): ?TString
+    public static function intersect(TString $type_1, TString $type_2): ?TString
     {
         if ($type_1 instanceof TLiteralString || $type_2 instanceof TLiteralString) {
             return null;
@@ -127,7 +127,7 @@ final class StringRefinement
             return null;
         }
 
-        return self::getType($refinements_1 | $refinements_2, $from_docblock);
+        return self::getType($refinements_1 | $refinements_2);
     }
 
     /**

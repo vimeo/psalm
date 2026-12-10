@@ -440,7 +440,7 @@ final class StaticPropertyFetchAnalyzer
                 // `self` of a property declared in a trait is the class using it
                 $self_class_storage = $class_storage->is_trait
                     ? $codebase->classlikes->getStorageFor(
-                        $codebase->properties->getAppearingClassForProperty($property_id, true) ?? $fq_class_name,
+                        $codebase->properties->getAppearingClassForProperty($property_id) ?? $fq_class_name,
                     ) ?? $class_storage
                     : $class_storage;
 
