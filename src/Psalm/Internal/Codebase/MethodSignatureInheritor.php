@@ -307,17 +307,15 @@ final class MethodSignatureInheritor
             }
 
             $inherited_out_type = null;
+            $inherited_method_id = null;
 
             foreach ($out_types as [$id, $out_type]) {
-                $replacer = $replacers[(string) $id]
-                    ??= $this->getReplacer($class_storage, $storage, $own_signature, $id);
-
-                $out_type = $replacer->replace(Methods::localizeType(
+                $out_type = Methods::localizeType(
                     $this->codebase,
                     $out_type,
                     $class_storage->name,
                     $this->codebase->classlike_storage_provider->get($id->fq_class_name)->name,
-                ));
+                );
 
                 // unrelated ancestors that disagree give no type
                 if ($inherited_out_type !== null && $inherited_out_type->getId() !== $out_type->getId()) {
@@ -325,11 +323,15 @@ final class MethodSignatureInheritor
                 }
 
                 $inherited_out_type = $out_type;
+                $inherited_method_id = $id;
             }
 
-            if ($inherited_out_type !== null) {
+            if ($inherited_out_type !== null && $inherited_method_id !== null) {
+                $replacer = $replacers[(string) $inherited_method_id]
+                    ??= $this->getReplacer($class_storage, $storage, $own_signature, $inherited_method_id);
+
                 $params[$i] = clone $param;
-                $params[$i]->out_type = $inherited_out_type;
+                $params[$i]->out_type = $replacer->replace($inherited_out_type);
             }
         }
 
