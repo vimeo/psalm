@@ -354,6 +354,60 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nestedWriteToAListOffsetOfAPropertyAfterAssertIsset' => [
+                'code' => '<?php
+                    final class Collection {
+                        /** @param list<array{id: int, name: string}> $list */
+                        public function __construct(public array $list) {}
+
+                        public function updateName(int $index, string $name): void {
+                            assert(isset($this->list[$index]));
+                            $this->list[$index]["name"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nestedWriteToAListOffsetAfterIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{id: int, name: string}> $list
+                     * @return list<array{id: int, name: string}>
+                     */
+                    function renameItem(array $list, int $index, string $name): array {
+                        if (isset($list[$index])) {
+                            $list[$index]["name"] = $name;
+                        }
+                        return $list;
+                    }',
+            ],
+            'nestedWriteToAListOffsetAfterArrayKeyExists' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{id: int, name: string}> $list
+                     * @return list<array{id: int, name: string}>
+                     */
+                    function renameItem(array $list, int $index, string $name): array {
+                        if (array_key_exists($index, $list)) {
+                            $list[$index]["name"] = $name;
+                        }
+                        return $list;
+                    }',
+            ],
+            'nestedWriteToAListOffsetOfAListOffsetAfterIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{id: int, tags: list<array{t: string}>}> $list
+                     * @return list<array{id: int, tags: list<array{t: string}>}>
+                     */
+                    function retag(array $list, int $i, int $j): array {
+                        if (isset($list[$i]["tags"][$j])) {
+                            $list[$i]["tags"][$j]["t"] = "x";
+                        }
+                        return $list;
+                    }',
+            ],
             'implicitKeyAfterANegativeKeyFollowsItFromPhp80' => [
                 'code' => '<?php
                     $after_negative = [-42 => "x", "y"];
@@ -5135,6 +5189,64 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nestedWriteToAListOffsetOtherThanTheOneIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{id: int, name: string}> $list
+                     * @return list<array{id: int, name: string}>
+                     */
+                    function renameItem(array $list, int $index, int $other, string $name): array {
+                        if (isset($list[$index])) {
+                            $list[$other]["name"] = $name;
+                        }
+                        return $list;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'nestedWriteToAListOffsetChangedAfterIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{id: int, name: string}> $list
+                     * @return list<array{id: int, name: string}>
+                     */
+                    function renameItem(array $list, int $index, string $name): array {
+                        if (isset($list[$index])) {
+                            $index++;
+                            $list[$index]["name"] = $name;
+                        }
+                        return $list;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'nestedWriteToAListOffsetUnsetAfterIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{id: int, name: string}> $list
+                     * @return list<array{id: int, name: string}>
+                     */
+                    function renameItem(array $list, int $index, string $name): array {
+                        if (isset($list[$index])) {
+                            unset($list[$index]);
+                            $list[$index]["name"] = $name;
+                        }
+                        return $list;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'nestedWriteToAListOffsetOnlyTheOuterOneIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{id: int, tags: list<array{t: string}>}> $list
+                     * @return list<array{id: int, tags: list<array{t: string}>}>
+                     */
+                    function retag(array $list, int $i, int $j): array {
+                        if (isset($list[$i])) {
+                            $list[$i]["tags"][$j]["t"] = "x";
+                        }
+                        return $list;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
             'typeAfterTheEllipsisOfAShapeIsAnInvalidDocblock' => [
                 'code' => '<?php
                     final class LocalizedStrings {

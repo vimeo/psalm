@@ -2431,7 +2431,10 @@ final class ArrayAssignmentAnalyzer
 
         $outermost_child_stmt = array_shift($child_stmts);
 
-        if ($child_stmts && ($existing_offsets[spl_object_id($outermost_child_stmt)] ?? false)) {
+        if ($child_stmts
+            && (($existing_offsets[spl_object_id($outermost_child_stmt)] ?? false)
+                || ($existing_offsets[spl_object_id(end($child_stmts))] ?? false))
+        ) {
             // the root array is what the outermost key is eventually written to
             $parent_var_id = $root_var_id;
             $offset_already_existed = true;
