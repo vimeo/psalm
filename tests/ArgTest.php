@@ -73,6 +73,28 @@ final class ArgTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayKeyAndNumericForTheWholeIntAndStringTypes' => [
+                'code' => '<?php
+                    /** @param int|string $x */
+                    function takesIntOrString($x): void { echo $x; }
+
+                    /** @param int|float|string $x */
+                    function takesIntFloatOrString($x): void { echo $x; }
+
+                    /** @param int|float|numeric-string $x */
+                    function takesNumericParts($x): void { echo $x; }
+
+                    /**
+                     * @param array-key $k
+                     * @param numeric $n
+                     */
+                    function f($k, $n): void {
+                        takesIntOrString($k);
+                        takesIntFloatOrString($k);
+                        takesIntFloatOrString($n);
+                        takesNumericParts($n);
+                    }',
+            ],
             'namedArgumentsOfAVariadicParamOfAUserFunctionOrMethodAreCollected' => [
                 'code' => '<?php
                     function collect(int ...$named): int {
@@ -921,6 +943,39 @@ final class ArgTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'arrayKeyForAnIntRangeOrAString' => [
+                'code' => '<?php
+                    /** @param positive-int|string $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param array-key $k */
+                    function f($k): void {
+                        takes($k);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'arrayKeyForALiteralIntOrString' => [
+                'code' => '<?php
+                    /** @param 1|"a" $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param array-key $k */
+                    function f($k): void {
+                        takes($k);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'numericForAnIntAFloatOrALiteralString' => [
+                'code' => '<?php
+                    /** @param int|float|"1" $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param numeric $n */
+                    function f($n): void {
+                        takes($n);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
             'arrayUnionPassedToASealedShapeParamIsAMixedCoercion' => [
                 'code' => '<?php
                     /** @param array{a?: int, b?: string} $x */

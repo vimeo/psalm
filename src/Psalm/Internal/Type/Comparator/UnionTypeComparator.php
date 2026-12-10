@@ -20,6 +20,7 @@ use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
@@ -30,8 +31,10 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyMixed;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
@@ -55,6 +58,7 @@ use function array_values;
 use function assert;
 use function count;
 use function implode;
+use function in_array;
 use function is_array;
 use function sort;
 
@@ -196,9 +200,13 @@ final class UnionTypeComparator
 
             $some_missing_shape_fields = null;
 
-            if ($input_type_part instanceof TArrayKey
-                && ($container_type->hasInt() && $container_type->hasString())
-            ) {
+            $container_types = $container_type->getAtomicTypes();
+            $container_has_any_int = isset($container_types['int']) && $container_types['int']::class === TInt::class;
+            $container_has_any_string = isset($container_types['string'])
+                && $container_types['string']::class === TString::class;
+
+            // an int range or a literal doesn't take every array key
+            if ($input_type_part instanceof TArrayKey && $container_has_any_int && $container_has_any_string) {
                 continue;
             }
 
@@ -363,9 +371,17 @@ final class UnionTypeComparator
                 }
 
                 if ($input_type_part instanceof TNumeric
-                    && $container_type->hasString()
-                    && $container_type->hasInt()
-                    && $container_type->hasFloat()
+                    && array_filter(
+                        $container_types,
+                        static fn(Atomic $type): bool => in_array(
+                            $type::class,
+                            [TString::class, TNonEmptyString::class, TNumericString::class],
+                            true,
+                        ),
+                    )
+                    && $container_has_any_int
+                    && isset($container_types['float'])
+                    && $container_types['float']::class === TFloat::class
                 ) {
                     $scalar_type_match_found = false;
                     $is_atomic_contained_by = true;
