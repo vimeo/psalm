@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
@@ -1446,6 +1447,15 @@ final class InstancePropertyAssignmentAnalyzer
                     $context->vars_in_scope[$var_id] = $assignment_value_type;
                 } else {
                     $context->vars_in_scope[$var_id] = Type::getMixed();
+                }
+
+                if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
+                    $context->vars_in_scope[$lhs_var_id] = CallAnalyzer::forgetPropertyInCreationShape(
+                        $codebase,
+                        $context->vars_in_scope[$lhs_var_id],
+                        $prop_name,
+                        $context->vars_in_scope[$var_id],
+                    );
                 }
             }
 

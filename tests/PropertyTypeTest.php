@@ -1208,6 +1208,47 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertyAssignedToAnObjectCastOfAnArrayIsReadAfterABranch' => [
+                'code' => '<?php
+                    function w(stdClass $o): void { $o->vars = 1; }
+
+                    function writtenInBranch(bool $b): void {
+                        $o = (object) ["p" => null, "vars" => 0];
+                        $o->vars = 5;
+                        if ($b) {
+                            w($o);
+                        }
+                        $v = $o->vars;
+                        /** @psalm-check-type-exact $v = 5|mixed */
+                    }
+
+                    function reassignedInBranch(bool $b): void {
+                        $o = (object) ["p" => 1];
+                        $o->p = 2;
+                        if ($b) {
+                            $o = (object) ["p" => "a"];
+                        }
+                        $p = $o->p;
+                        /** @psalm-check-type-exact $p = "a"|2 */
+                    }
+
+                    function assignedInBranch(bool $b): void {
+                        $o = (object) ["p" => 1];
+                        if ($b) {
+                            $o->p = "b";
+                        }
+                        $p = $o->p;
+                        /** @psalm-check-type-exact $p = "b"|1 */
+                    }
+
+                    function appended(): void {
+                        $o = (object) ["list" => [1]];
+                        $o->list[] = "x";
+                        /** @psalm-check-type-exact $o = object{list: list{1, "x"}}&stdClass */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'UnusedVariable'],
+            ],
             'objectAnalyzedOnceUnderOneOfSeveralNames' => [
                 'code' => '<?php
                     final class A {
