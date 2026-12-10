@@ -1876,6 +1876,22 @@ final class InstancePropertyAssignmentAnalyzer
             && $codebase->properties->getStorage($property_id)->is_static
         )
         ) {
+            // a property that isset() or property_exists() found is there, declared or not
+            $checked_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
+            if ($checked_var_id !== null
+                && isset($context->vars_in_scope[$checked_var_id])
+                && !$context->vars_in_scope[$checked_var_id]->isNull()
+                && !$context->vars_in_scope[$checked_var_id]->possibly_undefined
+                && !isset($statements_analyzer->undefined_assigned_property_ids[$checked_var_id])
+            ) {
+                return null;
+            }
+
+            if ($checked_var_id !== null) {
+                $statements_analyzer->undefined_assigned_property_ids[$checked_var_id] = true;
+            }
+
             PropertyAccessAnalyzer::reportUndefinedProperty(
                 $statements_analyzer,
                 $stmt,

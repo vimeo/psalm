@@ -45,6 +45,7 @@ use Psalm\Issue\TypeDoesNotContainNull;
 use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\ArrayKeyDoesNotExist;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Storage\Assertion\Empty_;
@@ -239,6 +240,17 @@ class Reconciler
 
             // an undeclared constant has a type to narrow only where `defined()` recorded it
             if (!isset($existing_types[$key]) && ConstFetchAnalyzer::isConstVarId($key)) {
+                continue;
+            }
+
+            // where `property_exists()` fails, nothing is known about a property that is not in scope
+            if (!isset($existing_types[$key])
+                && count($new_type_parts) === 1
+                && isset($new_type_parts[0][0])
+                && count($new_type_parts[0]) === 1
+                && $new_type_parts[0][0] instanceof Any
+                && $new_type_parts[0][0]->negated
+            ) {
                 continue;
             }
 

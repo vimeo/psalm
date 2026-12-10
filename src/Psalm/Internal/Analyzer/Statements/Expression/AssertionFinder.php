@@ -55,6 +55,7 @@ use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
+use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\ArrayKeyExists;
@@ -1170,6 +1171,25 @@ final class AssertionFinder
             if ($first_var_name) {
                 $if_types[$first_var_name] = [[new HasMethod($args[1]->value->value)]];
             }
+        } elseif ($function_id === 'property_exists'
+            && isset($args[1])
+            && $first_arg !== null
+            && $first_var_type?->isObjectType()
+            && $source instanceof StatementsAnalyzer
+            && $codebase !== null
+        ) {
+            $property_var_id = ExpressionIdentifier::getExtendedVarId(
+                new VirtualPropertyFetch($first_arg->value, $args[1]->value),
+                $this_class_name,
+                $source,
+            );
+
+            // says nothing about the type of the property, but puts it into the scope, as isset() does
+            if ($property_var_id !== null
+                && !self::isDeclaredProperty($codebase, $first_var_type, $source->node_data->getType($args[1]->value))
+            ) {
+                $if_types[$property_var_id] = [[new Any()]];
+            }
         } elseif ($function_id === 'in_array'
             && $source instanceof StatementsAnalyzer
         ) {
@@ -1222,6 +1242,38 @@ final class AssertionFinder
         $if_types += self::getGuardAssertions($args, $function_id, $source, $codebase, $first_var_type);
 
         return $if_types ? [$if_types] : [];
+    }
+
+    /**
+     * Whether every class the object can be of declares every property the name can be: a declared property needs
+     * no check to be there, and what is known about it is what its class says
+     */
+    private static function isDeclaredProperty(Codebase $codebase, Union $object_type, ?Union $name_type): bool
+    {
+        $names = $name_type !== null ? ExpressionIdentifier::getLiteralPropertyNames($name_type) : [];
+
+        if ($names === []) {
+            return false;
+        }
+
+        foreach ($object_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject
+                || $atomic_type->extra_types
+                || !$codebase->classExists($atomic_type->value)
+            ) {
+                return false;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
+
+            foreach ($names as $name) {
+                if (!isset($storage->declaring_property_ids[$name])) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**

@@ -428,6 +428,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $statements_analyzer = new StatementsAnalyzer($this, $type_provider, true);
 
+        // a closure has the properties in scope that the function around it assigned
+        if ($this->source instanceof StatementsAnalyzer) {
+            $statements_analyzer->undefined_assigned_property_ids = $this->source->undefined_assigned_property_ids;
+        }
+
         // A method can be analyzed again to collect the properties it initializes, in the context of a
         // class calling or inheriting it (see CallAnalyzer::collectSpecialInformation()): its parameters stay those of
         // every call, so linking its nodes to those of that class there would make any call to it, on any object,

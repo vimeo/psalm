@@ -1739,6 +1739,139 @@ final class PropertyTypeTest extends TestCase
                     '$r===' => '\'p\'|\'x\'',
                 ],
             ],
+            'propertyExistsGuardsTheAssignmentOfAnUndeclaredProperty' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(): void {
+                            if (property_exists($this, "zz")) {
+                                $this->zz = "x";
+                            }
+                        }
+                    }',
+            ],
+            'propertyExistsGuardsTheAssignmentAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(): void {
+                            if (!property_exists($this, "zz")) {
+                                return;
+                            }
+
+                            $this->zz = "x";
+                        }
+                    }',
+            ],
+            'propertyExistsGuardsTheAssignmentOfAnotherObject' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    class C {}
+
+                    interface I {}
+
+                    /** @param B|C $u */
+                    function f(B $b, I $i, object $u): void {
+                        if (property_exists($b, "zz")) {
+                            $b->zz = "x";
+                        }
+
+                        if (property_exists($i, "zz")) {
+                            $i->zz = "x";
+                        }
+
+                        if (property_exists($u, "zz")) {
+                            $u->zz = "x";
+                        }
+                    }',
+            ],
+            'propertyExistsGuardsTheAssignmentOfAPropertyOfAProperty' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    final class A {
+                        public B $b;
+
+                        public function __construct() {
+                            $this->b = new B();
+                        }
+
+                        public function set(): void {
+                            if (property_exists($this->b, "zz")) {
+                                $this->b->zz = "x";
+                            }
+                        }
+                    }',
+            ],
+            'propertyExistsGuardsTheReadOfAnUndeclaredProperty' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        /** @return mixed */
+                        public function get() {
+                            if (property_exists($this, "zz")) {
+                                return $this->zz;
+                            }
+
+                            return null;
+                        }
+                    }',
+            ],
+            'issetGuardsTheAssignmentOfAnUndeclaredProperty' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            $b->zz = "x";
+                        }
+                    }',
+            ],
+            'propertyExistsGuardsTheAssignmentUnderSeveralLiteralNames' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        /** @param "a"|"zz" $n */
+                        public function set(string $n): void {
+                            if (property_exists($this, $n)) {
+                                $this->$n = "x";
+                            }
+                        }
+
+                        /** @param array{a: string, zz: string} $data */
+                        public function hydrate(array $data): void {
+                            foreach ($data as $k => $v) {
+                                if (property_exists($this, $k)) {
+                                    $this->$k = $v;
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'issetGuardsTheAssignmentUnderSeveralLiteralNames' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        /** @param "a"|"zz" $n */
+                        public function set(string $n): void {
+                            if (isset($this->$n)) {
+                                $this->$n = "x";
+                            }
+                        }
+                    }',
+            ],
             'variablePropertyAssignmentUnderSeveralLiteralNamesOfAValueOneOfThemTakes' => [
                 'code' => '<?php
                     final class A {
@@ -9397,6 +9530,192 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Instance property A::$zz is not defined',
+            ],
+            'failedPropertyExistsDoesNotGuardTheAssignment' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(): void {
+                            if (!property_exists($this, "zz")) {
+                                $this->zz = "x";
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Instance property A::$zz is not defined',
+            ],
+            'propertyExistsDoesNotGuardTheAssignmentAfterTheCheckedBranch' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(): void {
+                            if (property_exists($this, "zz")) {
+                                echo "found";
+                            }
+
+                            $this->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29 - Instance property A::$zz is not defined',
+            ],
+            'propertyExistsDoesNotGuardTheAssignmentOfAnotherProperty' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(): void {
+                            if (property_exists($this, "zz")) {
+                                $this->yy = "x";
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Instance property A::$yy is not defined',
+            ],
+            'propertyExistsDoesNotGuardTheAssignmentOnceThePropertyIsUnset' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            unset($b->zz);
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Instance property B::$zz is not defined',
+            ],
+            'propertyExistsDoesNotGuardTheAssignmentOnceTheObjectIsReassigned' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            $b = new B();
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Instance property B::$zz is not defined',
+            ],
+            'propertyExistsDoesNotGuardTheAssignmentOnceTheNameChanges' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        /** @param "a"|"zz" $n */
+                        public function set(string $n): void {
+                            if (property_exists($this, $n)) {
+                                $n = "zz";
+                                $this->$n = "x";
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Instance property A::$zz is not defined',
+            ],
+            'propertyExistsDoesNotMakeADeclaredPropertyAccessible' => [
+                'code' => '<?php
+                    class B {
+                        private string $a = "";
+
+                        public function get(): string {
+                            return $this->a;
+                        }
+                    }
+
+                    class C {
+                        private string $a = "";
+
+                        public function get(): string {
+                            return $this->a;
+                        }
+                    }
+
+                    /** @param B|C $o */
+                    function f(object $o): string {
+                        if (property_exists($o, "a")) {
+                            return $o->a;
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:36 - Cannot access private property B::$a',
+            ],
+            'undeclaredPropertyIsUndefinedEachTimeItIsAssigned' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(bool $c): void {
+                            /** @psalm-suppress UndefinedThisPropertyAssignment */
+                            $this->zz = "x";
+
+                            if ($c) {
+                                $this->zz = "y";
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Instance property A::$zz is not defined',
+            ],
+            'undeclaredPropertyIsUndefinedAfterEveryBranchAssignedIt' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(bool $c): void {
+                            if ($c) {
+                                /** @psalm-suppress UndefinedThisPropertyAssignment */
+                                $this->zz = "x";
+                            } else {
+                                /** @psalm-suppress UndefinedThisPropertyAssignment */
+                                $this->zz = "y";
+                            }
+
+                            $this->zz = "z";
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Instance property A::$zz is not defined',
+            ],
+            'undeclaredPropertyIsUndefinedAfterEveryCaseAssignedIt' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(int $c): void {
+                            switch ($c) {
+                                case 1:
+                                    /** @psalm-suppress UndefinedThisPropertyAssignment */
+                                    $this->zz = "x";
+                                    break;
+                                default:
+                                    /** @psalm-suppress UndefinedThisPropertyAssignment */
+                                    $this->zz = "y";
+                            }
+
+                            $this->zz = "z";
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - Instance property A::$zz is not defined',
+            ],
+            'undeclaredPropertyIsUndefinedInAClosureAfterItIsAssigned' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(): void {
+                            /** @psalm-suppress UndefinedThisPropertyAssignment */
+                            $this->zz = "x";
+
+                            $f = function (): void {
+                                $this->zz = "y";
+                            };
+
+                            $f();
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Instance property A::$zz is not defined',
             ],
             'variablePropertyAssignmentUnderAnIntName' => [
                 'code' => '<?php
