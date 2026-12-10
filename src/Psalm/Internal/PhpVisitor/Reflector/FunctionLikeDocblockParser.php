@@ -870,10 +870,6 @@ final class FunctionLikeDocblockParser
         CodeLocation $code_location,
         string $cased_function_id,
     ): void {
-        $get_name = static fn(array $param): string => str_starts_with($param['name'], '...')
-            ? substr($param['name'], 3)
-            : $param['name'];
-
         $duplicated_names = [];
 
         foreach (['param', 'psalm-param', 'phpstan-param'] as $tag) {
@@ -885,7 +881,7 @@ final class FunctionLikeDocblockParser
                     continue;
                 }
 
-                $name = $get_name($param);
+                $name = self::getDocumentedParamName($param['name']);
 
                 if (isset($names[$name])) {
                     $duplicated_names[$name] = true;
@@ -906,8 +902,16 @@ final class FunctionLikeDocblockParser
 
         $info->params = array_values(array_filter(
             $info->params,
-            static fn(array $param): bool => !isset($duplicated_names[$get_name($param)]),
+            static fn(array $param): bool => !isset($duplicated_names[self::getDocumentedParamName($param['name'])]),
         ));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getDocumentedParamName(string $name): string
+    {
+        return str_starts_with($name, '...') ? substr($name, 3) : $name;
     }
 
     private static function checkUnexpectedTags(
