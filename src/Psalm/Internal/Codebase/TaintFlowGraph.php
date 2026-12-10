@@ -883,6 +883,8 @@ final class TaintFlowGraph extends DataFlowGraph
      * flow of a method setting properties by name, a copy of all the properties of another object... Only the paths
      * into that property lose them: the other properties of the class, and the node of any of its properties
      * (`Class::$*`), keep theirs.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function removeTaintsPropertyTypesCantHold(Codebase $codebase): void
     {
@@ -917,6 +919,8 @@ final class TaintFlowGraph extends DataFlowGraph
      * The taints of user input the type its class keeps the property of the node $node_id of can't hold, if it is the
      * node of a property of an object (`Class::$name`, `Class::$name inherited`, and their variants per object or
      * call)
+     *
+     * @psalm-capabilities read-props
      */
     private static function getTaintsPropertyTypeCantHold(Codebase $codebase, string $node_id, int $input_taints): int
     {

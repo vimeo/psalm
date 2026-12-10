@@ -262,10 +262,13 @@ final class ClassLikeDocblockParser
 
         foreach ($parsed_docblock->tags['psalm-taint-property-type'] ?? [] as $property_type) {
             $parsed = CommentAnalyzer::parseVariableDocLine($property_type, false);
-            if (!is_array($parsed) || preg_match('/^\$([A-Za-z_]\w*)$/', $parsed['name'], $matches) !== 1) {
+            if (!is_array($parsed)
+                || preg_match('/^\$([A-Za-z_]\w*)$/', $parsed['name'], $matches) !== 1
+                || !isset($matches[1])
+            ) {
                 throw new IncorrectDocblockException(
-                    '@psalm-taint-property-type "' . trim($property_type) . '" does not give a type and a property, like'
-                    . ' int $id',
+                    '@psalm-taint-property-type "' . trim($property_type)
+                    . '" does not give a type and a property, like int $id',
                 );
             }
 
