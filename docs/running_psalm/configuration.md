@@ -751,6 +751,7 @@ Allows you to hard-code the number of threads Psalm will use during the scan pha
 ```
 This setting controls the maximum length of literal strings that will be transformed into a literal string type during Psalm analysis.
 Strings longer than this value (by default 1000 bytes) will be transformed in a generic `non-empty-string` type, instead.
+The type of `Foo::class` keeps the name of the class, whatever its length.
 
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
