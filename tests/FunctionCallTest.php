@@ -8599,7 +8599,9 @@ final class FunctionCallTest extends TestCase
 
                     takesShape(["id" => 1, "child" => ["name" => 1, "age" => 2]]);
                 ',
-                'error_message' => 'with additional array shape fields (age) was provided',
+                'error_message' => 'provided' . "\n"
+                    . '  offset [\'child\'][\'name\'] expects string, 1 provided' . "\n"
+                    . '  extra key [\'child\'][\'age',
             ],
             'parentTypeOfAnEntryDoesNotHideAnInvalidEntry' => [
                 'code' => '<?php

@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\TypeMismatch;
 
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\Comparator\MismatchReason;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\CodeIssue;
@@ -52,8 +53,13 @@ abstract class TypeMismatchReporter
             }
         }
 
+        if ($result->type_coerced || !$type_match_found) {
+            // the types are compared once more to have the parts that do not fit named
+            $result->mismatch_reasons = $this->getMismatchReasons();
+        }
+
         if ($result->type_coerced) {
-            $this->add($result->type_coerced_from_mixed ? $this->mixedCoercion($result) : $this->coercion());
+            $this->add($result->type_coerced_from_mixed ? $this->mixedCoercion($result) : $this->coercion($result));
         }
 
         if ($result->to_string_cast) {
@@ -119,6 +125,21 @@ abstract class TypeMismatchReporter
     }
 
     /**
+     * The parts of the value that do not fit the expected type, if each of them can be named
+     *
+     * @return ?non-empty-list<MismatchReason>
+     */
+    final protected function getMismatchReasons(): ?array
+    {
+        return MismatchReasonPrinter::collect(
+            $this->statements_analyzer->getCodebase(),
+            $this->value_type,
+            $this->expected_type,
+            $this->ignoresFalse(),
+        );
+    }
+
+    /**
      * The location the value comes from, when it comes from one other place
      */
     public static function getOriginLocation(
@@ -154,7 +175,7 @@ abstract class TypeMismatchReporter
     /**
      * The value is wider than the expected type
      */
-    abstract protected function coercion(): ?CodeIssue;
+    abstract protected function coercion(TypeComparisonResult $result): ?CodeIssue;
 
     /**
      * The value is an object that fits the expected type once cast to string
@@ -191,6 +212,14 @@ abstract class TypeMismatchReporter
     }
 
     protected function reportsPossiblyInvalid(): bool
+    {
+        return true;
+    }
+
+    /**
+     * Whether the comparison the reporter is given left out a false the value may be
+     */
+    protected function ignoresFalse(): bool
     {
         return true;
     }

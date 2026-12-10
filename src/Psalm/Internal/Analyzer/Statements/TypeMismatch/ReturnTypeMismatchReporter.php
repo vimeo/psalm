@@ -17,8 +17,6 @@ use Psalm\Issue\MixedReturnTypeCoercion;
 use Psalm\Issue\NullableReturnStatement;
 use Psalm\Type\Union;
 
-use function implode;
-
 /**
  * Reports how the value of a return statement fits the declared return type
  *
@@ -57,16 +55,30 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
             return new MixedReturnStatement('Could not infer a return type', $this->location);
         }
 
-        return new MixedReturnTypeCoercion($this->getMoreGeneralMessage(), $this->location);
+        $message = $this->getMoreGeneralMessage();
+        $issue = new MixedReturnTypeCoercion(
+            $message . MismatchReasonPrinter::print($result->mismatch_reasons),
+            $this->location,
+        );
+        $issue->dupe_key = $message;
+
+        return $issue;
     }
 
     /**
      * @psalm-capabilities read-props
      */
     #[Override]
-    protected function coercion(): ?CodeIssue
+    protected function coercion(TypeComparisonResult $result): ?CodeIssue
     {
-        return new LessSpecificReturnStatement($this->getMoreGeneralMessage(), $this->location);
+        $message = $this->getMoreGeneralMessage();
+        $issue = new LessSpecificReturnStatement(
+            $message . MismatchReasonPrinter::print($result->mismatch_reasons),
+            $this->location,
+        );
+        $issue->dupe_key = $message;
+
+        return $issue;
     }
 
     /**
@@ -86,15 +98,17 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
     {
-        return new InvalidReturnStatement(
-            'The inferred type \'' . $this->value_type->getId()
-                . '\' does not match the declared return type \'' . $this->expected_type->getId()
-                . '\' for ' . $this->cased_method_id
-                . ($result->missing_shape_fields
-                    ? ' due to additional array shape fields (' . implode(', ', $result->missing_shape_fields) . ')'
-                    : ''),
+        $message = 'The inferred type \'' . $this->value_type->getId()
+            . '\' does not match the declared return type \'' . $this->expected_type->getId()
+            . '\' for ' . $this->cased_method_id;
+
+        $issue = new InvalidReturnStatement(
+            $message . MismatchReasonPrinter::print($result->mismatch_reasons),
             $this->location,
         );
+        $issue->dupe_key = $message;
+
+        return $issue;
     }
 
     /**

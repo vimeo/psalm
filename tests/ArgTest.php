@@ -45,6 +45,57 @@ final class ArgTest extends TestCase
         self::assertSame(['InvalidNamedArgument', 'TooFewArguments'], $types);
     }
 
+    public function testArgumentMismatchHasNoReasonsThatWouldNotSayWhyItFails(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param callable(): array{a: int} $f */
+                function takesCallable(callable $f): void {}
+
+                /** @param callable(array{a: int}): void $f */
+                function takesCallableTakingAShape(callable $f): void {}
+
+                /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
+                function takesDisjoint(array $x): void {}
+
+                /** @param array{a: int, b: string} $x */
+                function takesAB(array $x): void {}
+
+                /** @param array{a: int} $x */
+                function takesA(array $x): void {}
+
+                /**
+                 * @param Closure(): array{a: string} $c
+                 * @param Closure(array{a: string, b: int}): void $p
+                 * @param array{a: string}|int $u
+                 * @param array{a: string, ...<string, string>} $unsealed
+                 */
+                function f(Closure $c, Closure $p, array|int $u, array $unsealed): void {
+                    takesCallable($c);
+                    takesCallableTakingAShape($p);
+                    takesDisjoint(["type" => "a", "a" => "1"]);
+                    takesAB($u);
+                    takesA($unsealed);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
+
+        self::assertCount(5, $messages);
+
+        foreach ($messages as $message) {
+            self::assertStringNotContainsString("\n", $message);
+        }
+    }
+
     public function testPseudoPropertyOfAClassWithoutAMagicGetterIsReadableWithTheConfigOption(): void
     {
         $this->project_analyzer->getConfig()->use_phpdoc_property_without_magic_or_parent = true;
@@ -1968,7 +2019,93 @@ final class ArgTest extends TestCase
                     $sealedExtraKeys = ["test" => "str", "somethingElse" => "test"];
                     a($sealedExtraKeys);
                 ',
-                'error_message' => 'InvalidArgument - src'  . DIRECTORY_SEPARATOR . 'somefile.php:8:23 - Argument 1 of a expects array{test: string}, but array{somethingElse: \'test\', test: \'str\'} with additional array shape fields (somethingElse) was provided',
+                'error_message' => 'InvalidArgument - src'  . DIRECTORY_SEPARATOR . 'somefile.php:8:23 - Argument 1 of a expects array{test: string}, but array{somethingElse: \'test\', test: \'str\'} provided' . "\n"
+                    . '  extra key \'somethingElse',
+            ],
+            'shapeMismatchNamesEachKeyThatDoesNotFit' => [
+                'code' => '<?php
+                    /**
+                     * @param array{id: int, email: string, name: string, plan: string, period: string, expires: string, country: string, ua: string, ip: string, version: string} $context
+                     */
+                    function report(array $context): void { echo count($context); }
+
+                    /**
+                     * @param array{id: string, email: string, name: string, plan: string, expires: string, country: string, ua: ?string, ip: string, version: string} $row
+                     */
+                    function f(array $row): void {
+                        report($row);
+                    }',
+                'error_message' => 'ua: null|string, version: string} provided' . "\n"
+                    . '  key \'period\' is missing' . "\n"
+                    . '  offset \'id\' expects int, string provided' . "\n"
+                    . '  offset \'ua\' expects string, null|string provided',
+            ],
+            'shapeMismatchNamesKeysThatArePossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int, ...<string, int>} $x */
+                    function takes(array $x): void { echo count($x); }
+
+                    /** @param array{a?: int, ...<string, int>} $v */
+                    function f(array $v): void { takes($v); }',
+                'error_message' => 'provided' . "\n" . '  keys \'a\', \'b\' are possibly undefined',
+            ],
+            'shapeMismatchListsTheKeysOfALineInTheOrderOfTheExpectedType' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param array{zeta: int, b?: int, b0: int, alpha: int, "a b": int, Foo::class: int} $x */
+                    function takes(array $x): void { echo count($x); }
+
+                    takes(["zeta" => "s", "b" => "s", "b0" => "s", "alpha" => "s", "a b" => "s", Foo::class => "s"]);',
+                'error_message' => 'provided' . "\n"
+                    . '  offsets \'a b\', Foo::class, \'alpha\', \'b0\', \'b\', \'zeta\' expect int, \'s\' provided',
+            ],
+            'shapeMismatchNamesNestedKeysByTheirPath' => [
+                'code' => '<?php
+                    /** @param array{user: array{zip: int, city: string}, tags: list<string>} $x */
+                    function nested(array $x): void { echo count($x); }
+
+                    /** @param array{user: array{zip: string, city: string, extra: int}, tags: list<int>} $v */
+                    function f(array $v): void { nested($v); }',
+                'error_message' => 'zip: string}} provided' . "\n"
+                    . '  offset \'tags\' expects list<string>, list<int> provided' . "\n"
+                    . '  offset [\'user\'][\'zip\'] expects int, string provided' . "\n"
+                    . '  extra key [\'user\'][\'extra',
+            ],
+            'shapeMismatchGroupsKeysThatFailAlikeAndStopsAfterFiveLines' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int, c: int, d: int, e: int, f: int, g: string, h: string} $x */
+                    function many(array $x): void { echo count($x); }
+
+                    /** @param array{a: string, b: string, c: string, d: float, e: bool, f: null, g: int, i: int} $v */
+                    function f(array $v): void { many($v); }',
+                'error_message' => 'i: int} provided' . "\n"
+                    . '  key \'h\' is missing' . "\n"
+                    . '  offsets \'a\', \'b\', \'c\' expect int, string provided' . "\n"
+                    . '  offset \'d\' expects int, float provided' . "\n"
+                    . '  offset \'e\' expects int, bool provided' . "\n"
+                    . '  offset \'f\' expects int, null provided' . "\n"
+                    . '  …and 2 more',
+            ],
+            'shapeMismatchNamesTheCallableEntryNotTheShapeItReturns' => [
+                'code' => '<?php
+                    /** @param array{cb: callable(): array{a: int}} $x */
+                    function takes(array $x): void { echo count($x); }
+
+                    /** @param Closure(): array{a: string} $c */
+                    function f(Closure $c): void { takes(["cb" => $c]); }',
+                'error_message' => 'provided' . "\n"
+                    . '  offset \'cb\' expects callable[impure]():array{a: int}, Closure[impure]():array{a: string} provided',
+            ],
+            'shapeCoercionNamesTheKeysOfTheParentType' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int} $x */
+                    function takes(array $x): void { echo count($x); }
+
+                    /** @param array{a: ?int, b: int} $v */
+                    function f(array $v): void { takes($v); }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:56 - Argument 1 of takes expects array{a: int, b: int}, but parent type array{a: int|null, b: int} provided' . "\n"
+                    . '  offset \'a\' expects int, int|null provided',
             ],
             'callbackArgsCountMismatch' => [
                 'code' => '<?php
