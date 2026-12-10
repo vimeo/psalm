@@ -117,6 +117,14 @@ final class ArrayAssignmentAnalyzer
             $nesting,
         );
 
+        $assignment_value_type = PropertyBagTaints::withoutDeclaredWrite(
+            $statements_analyzer,
+            $stmt,
+            $assign_value,
+            $assignment_value_type,
+            $context,
+        );
+
         self::updateArrayType(
             $statements_analyzer,
             $stmt,

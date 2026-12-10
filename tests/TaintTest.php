@@ -11935,6 +11935,42 @@ final class TaintTest extends TestCase
                         echo $bag->get("third");
                     }',
             ],
+            'propertyBagElementSetAndGotByTheDeclaredNameInTheBodyDoesNotTaintTheOtherProperties' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @property string $title
+                     * @property string $body
+                     */
+                    final class Model {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        /** @psalm-flow $this->properties -> return */
+                        public function all(): array {
+                            return [];
+                        }
+                    }
+
+                    function save(Model $model): void {
+                        $model->set("title", (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->get("body");
+                        echo (string) $model->all()["body"];
+                    }',
+            ],
             'propertySetByNameDoesNotTaintTheOtherProperties' => [
                 'code' => '<?php
                     final class Model {
@@ -20823,6 +20859,139 @@ final class TaintTest extends TestCase
                         $profile->set("about", (string) $_GET["x"]);
                     }',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'propertyBagElementSetUnderAnotherKeyInTheBodyIsTainted' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @property string $title
+                     * @property string $body
+                     */
+                    final class Model {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, mixed $value): void {
+                            $this->properties["body"] = $value;
+                        }
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        /** @psalm-flow $this->properties -> return */
+                        public function all(): array {
+                            return [];
+                        }
+                    }
+
+                    function save(Model $model): void {
+                        $model->set("title", (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->get("body");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetToAChangedValueInTheBodyIsTainted' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @property string $title
+                     * @property string $body
+                     */
+                    final class Model {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, mixed $value): void {
+                            $this->properties[$name] = [$value];
+                        }
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        /** @psalm-flow $this->properties -> return */
+                        public function all(): array {
+                            return [];
+                        }
+                    }
+
+                    function save(Model $model): void {
+                        $model->set("title", (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->all()["body"][0];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementGotByTheDeclaredNameButNotReturnedIsTainted' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @property string $title
+                     * @property string $body
+                     */
+                    final class Model {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): mixed {
+                            echo (string) $this->properties[$name]; return null;
+                        }
+
+                        /** @psalm-flow $this->properties -> return */
+                        public function all(): array {
+                            return [];
+                        }
+                    }
+
+                    function save(Model $model): void {
+                        $model->set("title", (string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetInTheBodyOfAMethodNotDeclaringItIsTainted' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @property string $title
+                     */
+                    final class Model {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        public function set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        /** @psalm-flow $this->properties -> return */
+                        public function all(): array {
+                            return [];
+                        }
+                    }
+
+                    function save(Model $model): void {
+                        $model->set("title", (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->all()["title"];
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'propertySetByNameIsReadByAFetchOfIt' => [
                 'code' => '<?php

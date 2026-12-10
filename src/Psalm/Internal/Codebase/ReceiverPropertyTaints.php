@@ -498,44 +498,62 @@ final class ReceiverPropertyTaints
      */
     private static function getForwardedParams(StatementsAnalyzer $statements_analyzer, ?array $args_by_param): array
     {
-        $source = $statements_analyzer->getSource();
-        if ($args_by_param === null
-            || !$source instanceof FunctionLikeAnalyzer
-            || $source instanceof ClosureAnalyzer
-        ) {
+        if ($args_by_param === null) {
             return [];
         }
 
-        $enclosing_storage = $source->getFunctionLikeStorage($statements_analyzer);
         $forwarded = [];
-
         foreach ($args_by_param as $offset => $param_args) {
-            $value = count($param_args) === 1 ? $param_args[0]->value : null;
-            if (!$value instanceof Variable || !is_string($value->name)) {
-                continue;
-            }
+            $enclosing_offset = count($param_args) === 1
+                ? self::getUnchangedParamOffset($statements_analyzer, $param_args[0]->value)
+                : null;
 
-            foreach ($enclosing_storage->params as $enclosing_offset => $param) {
-                if ($param->name !== $value->name || $param->location === null || $param->by_ref) {
-                    continue;
-                }
-
-                $param_node_id = DataFlowNode::getForAssignment('$' . $param->name, $param->location)->id;
-                $parent_nodes = $statements_analyzer->node_data->getType($value)->parent_nodes ?? [];
-
-                // a check narrowing the parameter to a scalar leaves it the value it was given, with fewer taints
-                $is_param = $parent_nodes !== [];
-                foreach ($parent_nodes as $parent_node) {
-                    $is_param = $is_param && ($parent_node->getNarrowedNodeId() ?? $parent_node->id) === $param_node_id;
-                }
-
-                if ($is_param) {
-                    $forwarded[$offset] = $enclosing_offset;
-                }
+            if ($enclosing_offset !== null) {
+                $forwarded[$offset] = $enclosing_offset;
             }
         }
 
         return $forwarded;
+    }
+
+    /**
+     * The offset of the parameter of the method whose body is analyzed that $expr is, unchanged: the variable of the
+     * parameter, not assigned since (a check narrowing it to a scalar leaves it the value it was given, with fewer
+     * taints), or null. The key of an array assignment has no type of its own: its variable in $context has it.
+     */
+    public static function getUnchangedParamOffset(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $expr,
+        ?Context $context = null,
+    ): ?int {
+        $source = $statements_analyzer->getSource();
+        if (!$expr instanceof Variable
+            || !is_string($expr->name)
+            || !$source instanceof FunctionLikeAnalyzer
+            || $source instanceof ClosureAnalyzer
+        ) {
+            return null;
+        }
+
+        foreach ($source->getFunctionLikeStorage($statements_analyzer)->params as $offset => $param) {
+            if ($param->name !== $expr->name || $param->location === null || $param->by_ref) {
+                continue;
+            }
+
+            $param_node_id = DataFlowNode::getForAssignment('$' . $param->name, $param->location)->id;
+            $parent_nodes = ($context?->vars_in_scope['$' . $param->name] ?? null)?->parent_nodes
+                ?? $statements_analyzer->node_data->getType($expr)->parent_nodes
+                ?? [];
+
+            $is_param = $parent_nodes !== [];
+            foreach ($parent_nodes as $parent_node) {
+                $is_param = $is_param && ($parent_node->getNarrowedNodeId() ?? $parent_node->id) === $param_node_id;
+            }
+
+            return $is_param ? $offset : null;
+        }
+
+        return null;
     }
 
     /**
@@ -544,7 +562,7 @@ final class ReceiverPropertyTaints
      *
      * @param lowercase-string|null $getter
      */
-    private static function getEnclosingFlows(StatementsAnalyzer $statements_analyzer, ?string $getter): ?MethodStorage
+    public static function getEnclosingFlows(StatementsAnalyzer $statements_analyzer, ?string $getter): ?MethodStorage
     {
         $source = $statements_analyzer->getSource();
         if (!$source instanceof MethodAnalyzer) {
@@ -1407,6 +1425,35 @@ final class ReceiverPropertyTaints
             );
         } else {
             self::addWrite($codebase, $graph, $class_storage, [[true, $name]], $write_node);
+        }
+    }
+
+    /**
+     * Makes $read_node the array of the properties the property bag of `$this` holds, under their names: what
+     * `$this->properties` holds in a method of the class
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function addKeyedBagReadOfThis(
+        Codebase $codebase,
+        TaintFlowGraph $graph,
+        string $class,
+        DataFlowNode $read_node,
+        Context $context,
+    ): void {
+        if (!$codebase->classlike_storage_provider->has($class)) {
+            return;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($class);
+        $graph->addNode($read_node);
+
+        if ($class_storage->specialize_instance) {
+            foreach ($context->vars_in_scope['$this']->parent_nodes ?? [] as $parent_node) {
+                $graph->addPath($parent_node, $read_node, 'property-fetch');
+            }
+        } else {
+            self::addKeyedRead($codebase, $graph, $class_storage, $read_node, true);
         }
     }
 

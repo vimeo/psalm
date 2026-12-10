@@ -266,6 +266,7 @@ final class ArrayFetchAnalyzer
                 key_prefix_path_suffix: self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim),
                 may_fetch_character: true,
             );
+            $stmt_type = PropertyBagTaints::withoutDeclaredRead($statements_analyzer, $stmt, $stmt_type, $context);
 
             // what is written through a reference to the item doesn't flow through the array
             if (isset($context->referenced_counts[$keyed_array_var_id])) {
@@ -488,6 +489,7 @@ final class ArrayFetchAnalyzer
             key_prefix_path_suffix: self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim),
             may_fetch_character: true,
         );
+        $stmt_type = PropertyBagTaints::withoutDeclaredRead($statements_analyzer, $stmt, $stmt_type, $context);
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 

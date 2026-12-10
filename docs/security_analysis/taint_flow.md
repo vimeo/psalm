@@ -575,8 +575,15 @@ function show(Article $article): void {
   and `$this->properties -> return` set and return each of them under its name, like `$this->{key}`. These flows also
   apply to the parent classes, interfaces and subclasses of the class, and the rules of
   [a property and its elements](#a-property-and-its-elements) apply too.
-+ In the bodies of the methods, an element under a key that isn't a literal, and the whole array, are only the array
-  property: declare the flows of the methods setting and getting properties by name with `@psalm-flow`.
++ In the bodies of the methods, an element set under a key that isn't a literal, and the whole array set, are only the
+  array property: declare the flows of the methods setting and getting properties by name with `@psalm-flow`. An
+  element got under a key that isn't a literal, and the whole array got, are the array property and every property it
+  holds.
++ In the body of a method declaring `($value) -> $this->$name` or `($value) -> $this->properties[$name]`,
+  `$this->properties[$name] = $value` with both parameters unchanged sets what each call of the method sets: it adds no
+  flow of its own. So does `return $this->properties[$name];` in a method declaring `$this->$name -> return` or
+  `$this->properties[$name] -> return`. Another key or value, or a method not declaring the flow, keeps the flows of the
+  assignment.
 
 ### A property and its elements
 

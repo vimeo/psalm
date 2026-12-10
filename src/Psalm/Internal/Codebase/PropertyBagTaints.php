@@ -14,7 +14,10 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
+
+use function in_array;
 
 /**
  * The properties of objects holding them in an array property under their names (models of ORMs, property bags):
@@ -144,6 +147,159 @@ final class PropertyBagTaints
             $context,
             $location,
         );
+    }
+
+    /**
+     * Makes $type, fetched as `$this->properties` in a method of a class whose property bag that is, also get the
+     * properties the bag holds, under their names: a write the method declares sets them there (see
+     * withoutDeclaredWrite()), not the array property
+     */
+    public static function taintBagFetch(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Union &$type,
+        ?Context $context,
+    ): void {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        if ($graph === null
+            || $context === null
+            || !self::isPropertyBagOfThis($statements_analyzer->getCodebase(), $stmt, $context)
+        ) {
+            return;
+        }
+
+        $read_node = DataFlowNode::getForAssignment(
+            '$this properties in property bag',
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+        );
+        ReceiverPropertyTaints::addKeyedBagReadOfThis(
+            $statements_analyzer->getCodebase(),
+            $graph,
+            (string) $context->self,
+            $read_node,
+            $context,
+        );
+
+        $type = $type->addParentNodes([$read_node->id => $read_node]);
+    }
+
+    /**
+     * $value_type without its taints when `$this->properties[$name] = $value` sets what the method whose body is
+     * analyzed declares it sets, `($value) -> $this->$name` or `($value) -> $this->properties[$name]`, with both parameters
+     * unchanged: each call of the method sets the property the name it is given names, and here the name would be any.
+     * A key or a value that isn't the parameter, or a write the method doesn't declare, keeps its flows.
+     */
+    public static function withoutDeclaredWrite(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayDimFetch $stmt,
+        ?Expr $assign_value,
+        Union $value_type,
+        Context $context,
+    ): Union {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        if ($graph === null
+            || $value_type->parent_nodes === []
+            || $assign_value === null
+            || $stmt->dim === null
+            || !self::isPropertyBagOfThis($statements_analyzer->getCodebase(), $stmt->var, $context)
+        ) {
+            return $value_type;
+        }
+
+        $name = ReceiverPropertyTaints::getUnchangedParamOffset($statements_analyzer, $stmt->dim, $context);
+        $value = ReceiverPropertyTaints::getUnchangedParamOffset($statements_analyzer, $assign_value, $context);
+        $flows = ReceiverPropertyTaints::getEnclosingFlows($statements_analyzer, null);
+        if ($name === null || $value === null || $flows === null) {
+            return $value_type;
+        }
+
+        $bag = self::getBagName($stmt->var);
+        $is_declared = false;
+        foreach ($flows->taint_property_writes as $write) {
+            $is_declared = $is_declared
+                || ($write['name'] === $name
+                    && $write['path_type'] === 'arg'
+                    && in_array($value, $write['params'], true));
+        }
+
+        foreach ($flows->taint_named_property_writes as $write) {
+            $is_declared = $is_declared
+                || ($write['property'] === $bag
+                    && $write['element'] === $name
+                    && $write['path_type'] === 'arg'
+                    && in_array($value, $write['params'], true));
+        }
+
+        return $is_declared
+            ? self::withoutTaints($graph, $value_type, new CodeLocation($statements_analyzer->getSource(), $stmt))
+            : $value_type;
+    }
+
+    /**
+     * $stmt_type without its taints when `$this->properties[$name]` is what the method whose body is analyzed returns,
+     * and it declares it returns that, `$this->$name -> return` or `$this->properties[$name] -> return`, with the
+     * parameter unchanged (see withoutDeclaredWrite())
+     */
+    public static function withoutDeclaredRead(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayDimFetch $stmt,
+        Union $stmt_type,
+        Context $context,
+    ): Union {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        if ($graph === null
+            || $stmt_type->parent_nodes === []
+            || $context->returned_expr !== $stmt
+            || $stmt->dim === null
+            || !self::isPropertyBagOfThis($statements_analyzer->getCodebase(), $stmt->var, $context)
+        ) {
+            return $stmt_type;
+        }
+
+        $name = ReceiverPropertyTaints::getUnchangedParamOffset($statements_analyzer, $stmt->dim, $context);
+        $flows = ReceiverPropertyTaints::getEnclosingFlows($statements_analyzer, null);
+        if ($name === null || $flows === null) {
+            return $stmt_type;
+        }
+
+        $bag = self::getBagName($stmt->var);
+        $is_declared = false;
+        foreach ($flows->taint_property_reads as $read) {
+            $is_declared = $is_declared || ($read['name'] === $name && $read['path_type'] === 'arg');
+        }
+
+        foreach ($flows->taint_named_property_reads as $read) {
+            $is_declared = $is_declared
+                || ($read['property'] === $bag && $read['element'] === $name && $read['path_type'] === 'arg');
+        }
+
+        return $is_declared
+            ? self::withoutTaints($graph, $stmt_type, new CodeLocation($statements_analyzer->getSource(), $stmt))
+            : $stmt_type;
+    }
+
+    /**
+     * $type, its nodes reaching it through a node removing every taint: still used, but tainting nothing
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function withoutTaints(TaintFlowGraph $graph, Union $type, CodeLocation $location): Union
+    {
+        $node = DataFlowNode::getForAssignment('property set or got by the declared flow', $location);
+        $graph->addNode($node);
+        foreach ($type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $node, '=', 0, TaintKind::ALL);
+        }
+
+        return $type->setParentNodes([$node->id => $node]);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function getBagName(Expr $var): ?string
+    {
+        return $var instanceof PropertyFetch && $var->name instanceof Identifier ? $var->name->name : null;
     }
 
     /**

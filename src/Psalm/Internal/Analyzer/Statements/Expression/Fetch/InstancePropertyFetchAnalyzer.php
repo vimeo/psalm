@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
+use Psalm\Internal\Codebase\PropertyBagTaints;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImpurePropertyAssignment;
@@ -95,6 +96,24 @@ final class InstancePropertyFetchAnalyzer
         Context $context,
         bool $in_assignment = false,
         bool $is_static_access = false,
+    ): bool {
+        $result = self::analyzeFetch($statements_analyzer, $stmt, $context, $in_assignment, $is_static_access);
+
+        $stmt_type = $statements_analyzer->node_data->getType($stmt);
+        if (!$in_assignment && $stmt_type !== null) {
+            PropertyBagTaints::taintBagFetch($statements_analyzer, $stmt, $stmt_type, $context);
+            $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        }
+
+        return $result;
+    }
+
+    private static function analyzeFetch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Context $context,
+        bool $in_assignment,
+        bool $is_static_access,
     ): bool {
         NullsafeChainState::reset($stmt);
 
