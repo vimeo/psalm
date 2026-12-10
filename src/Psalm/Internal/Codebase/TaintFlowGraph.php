@@ -2405,9 +2405,10 @@ final class TaintFlowGraph extends DataFlowGraph
      * done again. It stops at the first such return node of each path: a generator a generator yields is
      * not linked, nor one from a function-like without a body (unknown origin).
      *
-     * A node reached with the empty call stack, where any call matches, finds all that the node can find
-     * with any other stack (deeper than GENERATOR_SEND_CALL_DEPTH, the stack becomes empty too): the
-     * search skips its other stacks, and goes on from the states with the empty stack first.
+     * With the empty call stack, where any call matches, a node reaches every generator that the calls
+     * matched exactly reach from it with another stack: the search skips the other stacks of a node it
+     * reached with the empty one, and goes on from the states with the empty stack first. It only loses
+     * links a stack made up by emptying it (past GENERATOR_SEND_CALL_DEPTH or GENERATOR_SEND_STACKS).
      *
      * What is sent to the generator of a specialized call goes into its specialization, so that it only
      * reaches that call's body walk.
@@ -2478,8 +2479,14 @@ final class TaintFlowGraph extends DataFlowGraph
 
             $searched_receivers[$send_id] = [];
 
-            while ($empty_stack_queue || $queue) {
-                [$id, $stack] = $empty_stack_queue ? array_pop($empty_stack_queue) : array_pop($queue);
+            while (true) {
+                if ($empty_stack_queue) {
+                    [$id, $stack] = array_pop($empty_stack_queue);
+                } elseif ($queue) {
+                    [$id, $stack] = array_pop($queue);
+                } else {
+                    break;
+                }
 
                 if ($stack !== 0 && isset($visited[$id][0])) {
                     // reached with the empty stack since
