@@ -1113,6 +1113,13 @@ final class MethodComparator
                         && (!$or_null_guide_param_signature_type
                             || strtolower($implementer_param_type->getId())
                                 !== strtolower($or_null_guide_param_signature_type->getId()))
+                        // a param may take more than the overridden method's one
+                        && (!$guide_param_signature_type
+                            || !UnionTypeComparator::isContainedBy(
+                                $codebase,
+                                $guide_param_signature_type,
+                                $implementer_param_type,
+                            ))
                     ) {
                         if ($implementer_method_storage->cased_name === '__construct') {
                             IssueBuffer::maybeAdd(
