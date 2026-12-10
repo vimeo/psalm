@@ -36,6 +36,7 @@ final class TypeHintResolver
      * neither a trait nor anonymous, outside of closures (they can be bound to another class).
      *
      * @return array<string, string>
+     * @psalm-capabilities read-props
      */
     private static function getDuplicateKeysOfAUnionMember(
         PhpParser\NodeAbstract $hint,
