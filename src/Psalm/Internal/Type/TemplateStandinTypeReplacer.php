@@ -1472,12 +1472,6 @@ final class TemplateStandinTypeReplacer
 
         $replacement_type = $template_type;
 
-        $param_name_key = $atomic_type->param_name;
-
-        if (strpos($key, '&')) {
-            $param_name_key = $key;
-        }
-
         $extra_types = [];
 
         if ($atomic_type->extra_types) {
@@ -1705,12 +1699,12 @@ final class TemplateStandinTypeReplacer
                 $generic_param = $generic_param->setFromDocblock()->freeze();
 
                 if (isset(
-                    $template_result->lower_bounds[$param_name_key][$atomic_type->defining_class],
+                    $template_result->lower_bounds[$atomic_type->param_name][$atomic_type->defining_class],
                 ) && !self::isConstraintFallbackOnly(
-                    $template_result->lower_bounds[$param_name_key][$atomic_type->defining_class],
+                    $template_result->lower_bounds[$atomic_type->param_name][$atomic_type->defining_class],
                 )) {
                     $existing_lower_bounds = $template_result->lower_bounds
-                        [$param_name_key]
+                        [$atomic_type->param_name]
                         [$atomic_type->defining_class];
 
                     $has_matching_lower_bound = false;
@@ -1731,7 +1725,7 @@ final class TemplateStandinTypeReplacer
 
                     if (!$has_matching_lower_bound) {
                         $template_result->lower_bounds
-                            [$param_name_key]
+                            [$atomic_type->param_name]
                             [$atomic_type->defining_class]
                             [] = new TemplateBound(
                                 $generic_param,
@@ -1741,7 +1735,7 @@ final class TemplateStandinTypeReplacer
                             );
                     }
                 } else {
-                    $template_result->lower_bounds[$param_name_key][$atomic_type->defining_class] = [
+                    $template_result->lower_bounds[$atomic_type->param_name][$atomic_type->defining_class] = [
                         new TemplateBound(
                             $generic_param,
                             $depth,
@@ -1851,8 +1845,11 @@ final class TemplateStandinTypeReplacer
             if ($generic_param !== null && !$bound_part_is_generic && !$generic_param->isUnionEmpty()) {
                 $generic_param = $generic_param->freeze();
 
+                // `T&Foo` being limited doesn't limit `T`, so such a bound is kept apart
+                $upper_bound_key = strpos($key, '&') ? $key : $atomic_type->param_name;
+
                 $upper_bound = $template_result->upper_bounds
-                    [$param_name_key]
+                    [$upper_bound_key]
                     [$atomic_type->defining_class] ?? null;
 
                 if ($upper_bound) {
@@ -1883,7 +1880,7 @@ final class TemplateStandinTypeReplacer
                         $upper_bound->type = Type::getMixed();
                     }
                 } else {
-                    $template_result->upper_bounds[$param_name_key][$atomic_type->defining_class] = new TemplateBound(
+                    $template_result->upper_bounds[$upper_bound_key][$atomic_type->defining_class] = new TemplateBound(
                         $generic_param,
                     );
                 }

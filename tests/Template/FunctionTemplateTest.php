@@ -2025,6 +2025,32 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function templatedBar(I2 $b) : void {}',
             ],
+            'inferTemplateFromObjectPassedToIntersectionParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T&Countable $x
+                     * @return T&Countable
+                     */
+                    function keep(mixed $x): mixed {
+                        return $x;
+                    }
+
+                    final class C implements Countable {
+                        public function count(): int {
+                            return 0;
+                        }
+                    }
+
+                    $c = keep(new C());
+                    $a = keep(new ArrayObject([1]));',
+                'assertions' => [
+                    '$c' => 'C&Countable',
+                    '$a' => 'ArrayObject[pure]<int, int>&Countable',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'argumentOfTemplateIntersectedWithAnInterfaceOrIterable' => [
                 'code' => '<?php
                     /**
@@ -2048,7 +2074,7 @@ final class FunctionTemplateTest extends TestCase
                     $countable = countable(new ArrayObject([]));
                     $_iterable = iterable([1, 2]);',
                 'assertions' => [
-                    '$countable' => 'Countable',
+                    '$countable' => 'ArrayObject[pure]<never, never>&Countable',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
