@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
@@ -1612,76 +1613,47 @@ final class ArrayFunctionArgumentsAnalyzer
             $union_comparison_results,
         );
 
+        if ($type_match_found && !$union_comparison_results->type_coerced) {
+            return;
+        }
+
+        $parameter = 'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
+            . ' expects ' . $closure_param_type->getId();
+        $reasons = MismatchReasonPrinter::explain(
+            $codebase,
+            $input_type,
+            $closure_param_type,
+            $input_type->ignore_nullable_issues,
+            $input_type->ignore_falsable_issues,
+        );
+        $location = new CodeLocation($statements_analyzer->getSource(), $closure_arg);
+
         if ($union_comparison_results->type_coerced) {
-            if ($union_comparison_results->type_coerced_from_mixed) {
-                IssueBuffer::maybeAdd(
-                    new MixedArgumentTypeCoercion(
-                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
-                            . ' expects ' . $closure_param_type->getId()
-                            . ', but parent type ' . $input_type->getId() . ' provided',
-                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new ArgumentTypeCoercion(
-                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
-                            . ' expects ' . $closure_param_type->getId()
-                            . ', but parent type ' . $input_type->getId() . ' provided',
-                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
+            $message = $parameter . ', but parent type ' . $input_type->getId() . ' provided';
+            $issue = $union_comparison_results->type_coerced_from_mixed
+                ? new MixedArgumentTypeCoercion($message . $reasons, $location, $method_id)
+                : new ArgumentTypeCoercion($message . $reasons, $location, $method_id);
+        } elseif ($union_comparison_results->scalar_type_match_found) {
+            $message = $parameter . ', but ' . $input_type->getId() . ' provided';
+            $issue = new InvalidScalarArgument($message . $reasons, $location, $method_id);
+        } elseif (UnionTypeComparator::canBeContainedBy(
+            $codebase,
+            $input_type,
+            $closure_param_type,
+            true,
+            true,
+            coerced_parts_match: true,
+        )) {
+            $message = $parameter . ', but possibly different type ' . $input_type->getId() . ' provided';
+            $issue = new PossiblyInvalidArgument($message . $reasons, $location, $method_id);
+        } else {
+            $message = $parameter . ', but ' . $input_type->getId() . ' provided';
+            $issue = new InvalidArgument($message . $reasons, $location, $method_id);
         }
 
-        if (!$union_comparison_results->type_coerced && !$type_match_found) {
-            $can_fit = UnionTypeComparator::canBeContainedBy(
-                $codebase,
-                $input_type,
-                $closure_param_type,
-                true,
-                true,
-                coerced_parts_match: true,
-            );
+        // the reasons do not tell the issue from another one at the same place
+        $issue->dupe_key = $message;
 
-            if ($union_comparison_results->scalar_type_match_found) {
-                IssueBuffer::maybeAdd(
-                    new InvalidScalarArgument(
-                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
-                            . ' expects ' . $closure_param_type->getId() . ', but ' . $input_type->getId()
-                            . ' provided',
-                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } elseif ($can_fit) {
-                IssueBuffer::maybeAdd(
-                    new PossiblyInvalidArgument(
-                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
-                            . ' expects ' . $closure_param_type->getId() . ', but possibly different type '
-                            . $input_type->getId() . ' provided',
-                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new InvalidArgument(
-                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
-                            . ' expects ' . $closure_param_type->getId() . ', but ' . $input_type->getId()
-                            . ' provided',
-                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-        }
+        IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
     }
 }

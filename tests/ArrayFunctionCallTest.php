@@ -7763,6 +7763,22 @@ final class ArrayFunctionCallTest extends TestCase
                     PHP,
                 'error_message' => 'Parameter 1 of closure passed to function array_walk expects int, but string provided',
             ],
+            'arrayWalkWithACallbackNotTakingTheShapeOfTheValues' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<array{id: string}> $values */
+                    function visit(array $values): void {
+                        array_walk(
+                            $values,
+                            /** @param array{id: int, name: string} $row */
+                            static fn(array $row): bool => $row['id'] > 0,
+                        );
+                    }
+                    PHP,
+                'error_message' => 'Parameter 1 of closure passed to function array_walk expects array{id: int, name: string}, but array{id: string} provided' . "\n"
+                    . '  key \'name\' is missing' . "\n"
+                    . '  offset \'id\' expects int, string provided',
+            ],
             'arrayWalkWithACallbackNotTakingTheKeyType' => [
                 'code' => <<<'PHP'
                     <?php

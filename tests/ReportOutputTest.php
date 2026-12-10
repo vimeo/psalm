@@ -22,6 +22,7 @@ use function assert;
 use function file_get_contents;
 use function ini_set;
 use function json_decode;
+use function mb_check_encoding;
 use function ob_end_clean;
 use function ob_start;
 use function preg_replace;
@@ -719,6 +720,116 @@ final class ReportOutputTest extends TestCase
         );
     }
 
+    public function testReportsReadLineByLinePrintTheLinesOfAMessageOnTheIssueLine(): void
+    {
+        $issues_data = ['somefile.php' => [
+            self::getMismatchIssueData(
+                'Argument 1 of f expects array{a: int, b: int}, but array{a: \'x\'} provided'
+                    . "\n  key 'b' is missing\n  offset 'a' expects int, 'x' provided",
+            ),
+        ]];
+        $message = 'Argument 1 of f expects array{a: int, b: int}, but array{a: \'x\'} provided'
+            . '; key \'b\' is missing; offset \'a\' expects int, \'x\' provided';
+
+        $expected_outputs = [
+            Report::TYPE_COMPACT => 'ERROR somefile.php:3:5 InvalidArgument: ' . $message . "\n",
+            Report::TYPE_TEXT => 'somefile.php:3:5:error - InvalidArgument: ' . $message . "\n",
+            Report::TYPE_EMACS => 'somefile.php:3:5:error - InvalidArgument: ' . $message
+                . ' (see https://psalm.dev/004)' . "\n",
+            Report::TYPE_PYLINT => 'somefile.php:3: [E0001] InvalidArgument: ' . $message . ' (column 5)' . "\n",
+        ];
+
+        foreach ($expected_outputs as $format => $expected_output) {
+            $report_options = new ReportOptions();
+            $report_options->format = $format;
+            $report_options->use_color = false;
+
+            $this->assertSame(
+                $expected_output,
+                $this->toUnixLineEndings(IssueBuffer::getOutput($issues_data, $report_options)),
+            );
+        }
+
+        $checkstyle = self::loadXml(IssueBuffer::getOutput(
+            $issues_data,
+            ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.checkstyle.xml'])[0],
+        ));
+        $error = $checkstyle->getElementsByTagName('error')->item(0);
+        $this->assertNotNull($error);
+        $this->assertSame('InvalidArgument: ' . $message, $error->getAttribute('message'));
+    }
+
+    public function testTableReportStartsARowForEachLineOfAMessage(): void
+    {
+        $issues_data = ['somefile.php' => [self::getMismatchIssueData(
+            'Argument 1 of f expects array{a: int}, but array{a: \'x\'} provided'
+                . "\n  offset 'a' expects int, 'x' provided\n  extra key 'c'",
+        )]];
+
+        $table_report_options = new ReportOptions();
+        $table_report_options->format = Report::TYPE_TABLE;
+        $table_report_options->use_color = false;
+
+        $this->assertSame(
+            <<<'EOF'
+            FILE: somefile.php
+
+            +----------+------+-----------------+-------------------------------------------------------------------+
+            | SEVERITY | LINE | ISSUE           | DESCRIPTION                                                       |
+            +----------+------+-----------------+-------------------------------------------------------------------+
+            | ERROR    | 3    | InvalidArgument | Argument 1 of f expects array{a: int}, but array{a: 'x'} provided |
+            |          |      |                 |   offset 'a' expects int, 'x' provided                            |
+            |          |      |                 |   extra key 'c'                                                   |
+            +----------+------+-----------------+-------------------------------------------------------------------+
+
+            EOF,
+            $this->toUnixLineEndings(IssueBuffer::getOutput($issues_data, $table_report_options)),
+        );
+    }
+
+    public function testTableReportCutsALineOfAMessageBetweenCharacters(): void
+    {
+        // the 70th character of the reason line is the two-byte `é`
+        $key = str_repeat('a', 59) . 'é';
+        $issues_data = ['somefile.php' => [self::getMismatchIssueData(
+            'Argument 1 of f expects array{"' . $key . '": int}, but array{"' . $key . '": \'s\'} provided'
+                . "\n  offset '" . $key . "' expects int, 's' provided",
+        )]];
+
+        $table_report_options = new ReportOptions();
+        $table_report_options->format = Report::TYPE_TABLE;
+        $table_report_options->use_color = false;
+
+        $output = IssueBuffer::getOutput($issues_data, $table_report_options);
+
+        $this->assertTrue(mb_check_encoding($output, 'UTF-8'));
+        $this->assertStringContainsString("|   offset '" . $key . " |", $output);
+    }
+
+    public function testCodeClimateFingerprintIsTheSameWhateverTheLinesThatFollowTheFirstOneOfTheMessage(): void
+    {
+        $codeclimate_report_options = new ReportOptions();
+        $codeclimate_report_options->format = Report::TYPE_CODECLIMATE;
+
+        $fingerprints = [];
+
+        foreach (['', "\n  key 'b' is missing\n  offset 'a' expects int, 'x' provided"] as $reasons) {
+            /** @var list<array{fingerprint: string}> $report */
+            $report = json_decode(
+                IssueBuffer::getOutput(
+                    ['somefile.php' => [self::getMismatchIssueData('Argument 1 of f expects int' . $reasons)]],
+                    $codeclimate_report_options,
+                ),
+                true,
+                512,
+                JSON_THROW_ON_ERROR,
+            );
+            $fingerprints[] = $report[0]['fingerprint'];
+        }
+
+        $this->assertSame($fingerprints[0], $fingerprints[1]);
+    }
+
     public function testCheckstyleReport(): void
     {
         $this->analyzeFileForReport();
@@ -1103,5 +1214,30 @@ final class ReportOutputTest extends TestCase
         self::assertTrue($document->loadXML($xml));
 
         return $document;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getMismatchIssueData(string $message): IssueData
+    {
+        return new IssueData(
+            IssueData::SEVERITY_ERROR,
+            3,
+            3,
+            'InvalidArgument',
+            $message,
+            'somefile.php',
+            'somefile.php',
+            'f(["a" => "x"]);',
+            '["a" => "x"]',
+            30,
+            42,
+            28,
+            44,
+            5,
+            17,
+            4,
+        );
     }
 }

@@ -20,8 +20,6 @@ use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\Issue\PossiblyNullArgument;
 use Psalm\Type\Union;
 
-use function implode;
-
 /**
  * @internal
  */
@@ -78,18 +76,19 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             return null;
         }
 
-        return new MixedArgumentTypeCoercion(
-            $this->argument() . ' expects ' . $this->expected_type->getId()
-                . ', but parent type ' . $this->value_type->getId() . ' provided',
+        $message = $this->argument() . ' expects ' . $this->expected_type->getId()
+            . ', but parent type ' . $this->value_type->getId() . ' provided';
+        $issue = new MixedArgumentTypeCoercion(
+            $message . $this->explain(),
             $this->location,
             $this->cased_method_id,
             self::getOriginLocation($this->statements_analyzer, $this->value_type, $this->location),
         );
+        $issue->dupe_key = $message;
+
+        return $issue;
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function coercion(): ?CodeIssue
     {
@@ -97,12 +96,16 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             return null;
         }
 
-        return new ArgumentTypeCoercion(
-            $this->argument() . ' expects ' . $this->expected_type->getId()
-                . ', but parent type ' . $this->value_type->getId() . ' provided',
+        $message = $this->argument() . ' expects ' . $this->expected_type->getId()
+            . ', but parent type ' . $this->value_type->getId() . ' provided';
+        $issue = new ArgumentTypeCoercion(
+            $message . $this->explain(),
             $this->location,
             $this->cased_method_id,
         );
+        $issue->dupe_key = $message;
+
+        return $issue;
     }
 
     /**
@@ -122,9 +125,6 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         );
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
     {
@@ -135,31 +135,30 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
                 return null;
             }
 
-            return new InvalidScalarArgument(
-                $this->argument() . ' expects ' . $this->expected_type->getId() . ', but ' . $type . ' provided',
-                $this->location,
-                $this->cased_method_id,
-            );
+            $message = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but ' . $type . ' provided';
+            $issue = new InvalidScalarArgument($message . $this->explain(), $this->location, $this->cased_method_id);
+        } elseif ($possibly) {
+            $message = $this->argument() . ' expects ' . $this->expected_type->getId()
+                . ', but possibly different type ' . $type . ' provided';
+            $issue = new PossiblyInvalidArgument($message . $this->explain(), $this->location, $this->cased_method_id);
+        } else {
+            $message = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but ' . $type . ' provided';
+            $issue = new InvalidArgument($message . $this->explain(), $this->location, $this->cased_method_id);
         }
 
-        if ($possibly) {
-            return new PossiblyInvalidArgument(
-                $this->argument() . ' expects ' . $this->expected_type->getId()
-                    . ', but possibly different type ' . $type . ' provided',
-                $this->location,
-                $this->cased_method_id,
-            );
-        }
+        // the reasons do not tell the issue from another one at the same place
+        $issue->dupe_key = $message;
 
-        return new InvalidArgument(
-            $this->argument() . ' expects ' . $this->expected_type->getId() . ', but ' . $type
-                . ($result->missing_shape_fields
-                    ? ' with additional array shape fields (' . implode(', ', $result->missing_shape_fields) . ') was'
-                    : '')
-                . ' provided',
-            $this->location,
-            $this->cased_method_id,
-        );
+        return $issue;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    #[Override]
+    protected function ignoresFalse(): bool
+    {
+        return !isset($this->expected_type->getAtomicTypes()['true']);
     }
 
     /**

@@ -473,14 +473,7 @@ final class TKeyedArray extends Atomic
                 continue;
             }
 
-            $class_string_suffix = '';
-            if (isset($this->class_strings[$name])) {
-                $class_string_suffix = '::class';
-            }
-
-            $name = $this->escapeAndQuote($name);
-
-            $property_strings[$name] = $name . $class_string_suffix . ($type->possibly_undefined ? '?' : '')
+            $property_strings[] = $this->getKeyId($name) . ($type->possibly_undefined ? '?' : '')
                 . ': ' . $to_string($type);
         }
 
@@ -1207,6 +1200,17 @@ final class TKeyedArray extends Atomic
     public function getAssertionString(): string
     {
         return $this->is_list ? 'list' : 'array';
+    }
+
+    /**
+     * A key as getId() prints it, before the `?` of an optional key: `id`, `'a b'`, `Foo::class`
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getKeyId(string|int $name): string
+    {
+        return $this->escapeAndQuote($name) . (isset($this->class_strings[$name]) ? '::class' : '');
     }
 
     /**

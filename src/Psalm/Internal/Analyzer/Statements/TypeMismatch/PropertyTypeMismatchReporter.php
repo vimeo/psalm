@@ -47,32 +47,34 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         $this->add($this->createMismatch($possibly));
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function mixedCoercion(TypeComparisonResult $result): ?CodeIssue
     {
-        return new MixedPropertyTypeCoercion(
-            $this->name . ' expects \'' . $this->expected_type->getId() . '\', '
-                . ' parent type `' . $this->value_type->getId() . '` provided',
+        $message = $this->name . ' expects \'' . $this->expected_type->getId() . '\', '
+            . ' parent type `' . $this->value_type->getId() . '` provided';
+        $issue = new MixedPropertyTypeCoercion(
+            $message . $this->explain(),
             $this->location,
             $this->property_id,
         );
+        $issue->dupe_key = $message;
+
+        return $issue;
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function coercion(): ?CodeIssue
     {
-        return new PropertyTypeCoercion(
-            $this->name . ' expects \'' . $this->expected_type->getId() . '\', '
-                . ' parent type \'' . $this->value_type->getId() . '\' provided',
+        $message = $this->name . ' expects \'' . $this->expected_type->getId() . '\', '
+            . ' parent type \'' . $this->value_type->getId() . '\' provided';
+        $issue = new PropertyTypeCoercion(
+            $message . $this->explain(),
             $this->location,
             $this->property_id,
         );
+        $issue->dupe_key = $message;
+
+        return $issue;
     }
 
     /**
@@ -88,9 +90,6 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         );
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
     {
@@ -143,25 +142,26 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         return !$this->defers_mismatch;
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     private function createMismatch(bool $possibly): CodeIssue
     {
+        $reasons = $this->explain();
+
         if ($possibly) {
-            return new PossiblyInvalidPropertyAssignmentValue(
-                $this->name . ' with declared type \'' . $this->expected_type->getId()
-                    . '\' cannot be assigned possibly different type \'' . $this->value_type->getId() . '\'',
+            $message = $this->name . ' with declared type \'' . $this->expected_type->getId()
+                . '\' cannot be assigned possibly different type \'' . $this->value_type->getId() . '\'';
+            $issue = new PossiblyInvalidPropertyAssignmentValue(
+                $message . $reasons,
                 $this->location,
                 $this->property_id,
             );
+        } else {
+            $message = $this->name . ' with declared type \'' . $this->expected_type->getId()
+                . '\' cannot be assigned type \'' . $this->value_type->getId() . '\'';
+            $issue = new InvalidPropertyAssignmentValue($message . $reasons, $this->location, $this->property_id);
         }
 
-        return new InvalidPropertyAssignmentValue(
-            $this->name . ' with declared type \'' . $this->expected_type->getId()
-                . '\' cannot be assigned type \'' . $this->value_type->getId() . '\'',
-            $this->location,
-            $this->property_id,
-        );
+        $issue->dupe_key = $message;
+
+        return $issue;
     }
 }

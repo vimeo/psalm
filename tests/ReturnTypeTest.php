@@ -3569,6 +3569,27 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'shapeReturnStatementNamesEachKeyThatDoesNotFit' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: string} */
+                    function f(): array {
+                        return ["a" => "x"];
+                    }',
+                'error_message' => 'for f' . "\n"
+                    . '  key \'b\' is missing' . "\n"
+                    . '  offset \'a\' expects int, \'x\' provided',
+            ],
+            'shapeReturnTypeNamesEachKeyThatDoesNotFit' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: string} */
+                    function f(): array {
+                        return ["a" => "x"];
+                    }',
+                'error_message' => 'got \'array{a: \'x\'}\'' . "\n"
+                    . '  key \'b\' is missing' . "\n"
+                    . '  offset \'a\' expects int, \'x\' provided',
+                'error_levels' => ['InvalidReturnStatement'],
+            ],
             'generatorReturnsImplicitlyOnAPath' => [
                 'code' => '<?php
                     /** @return Generator<int, int, mixed, string> */

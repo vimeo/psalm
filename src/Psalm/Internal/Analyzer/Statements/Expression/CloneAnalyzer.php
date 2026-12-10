@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -586,28 +587,27 @@ final class CloneAnalyzer
             true,
             coerced_parts_match: true,
         )) {
-            IssueBuffer::maybeAdd(
-                new PossiblyInvalidPropertyAssignmentValue(
-                    $property_id . ' with declared type \'' . $declared_type->getId()
-                        . '\' cannot be assigned possibly different type \'' . $value_type->getId() . '\'',
-                    $location,
-                    $property_id,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-
-            return;
-        }
-
-        IssueBuffer::maybeAdd(
-            new InvalidPropertyAssignmentValue(
-                $property_id . ' with declared type \'' . $declared_type->getId()
-                    . '\' cannot be assigned type \'' . $value_type->getId() . '\'',
+            $message = $property_id . ' with declared type \'' . $declared_type->getId()
+                . '\' cannot be assigned possibly different type \'' . $value_type->getId() . '\'';
+            $issue = new PossiblyInvalidPropertyAssignmentValue(
+                $message . MismatchReasonPrinter::explain($codebase, $value_type, $declared_type),
                 $location,
                 $property_id,
-            ),
-            $statements_analyzer->getSuppressedIssues(),
-        );
+            );
+        } else {
+            $message = $property_id . ' with declared type \'' . $declared_type->getId()
+                . '\' cannot be assigned type \'' . $value_type->getId() . '\'';
+            $issue = new InvalidPropertyAssignmentValue(
+                $message . MismatchReasonPrinter::explain($codebase, $value_type, $declared_type),
+                $location,
+                $property_id,
+            );
+        }
+
+        // the reasons do not tell the issue from another one at the same place
+        $issue->dupe_key = $message;
+
+        IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
     }
 
     /** Returns the single named class behind $object_type, or null if not exactly one. */

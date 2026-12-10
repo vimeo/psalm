@@ -5,21 +5,35 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallableString;
+use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TDependentGetDebugType;
+use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Union;
 
 use function array_keys;
 use function count;
 use function in_array;
 use function is_string;
+use function strlen;
 
 /**
  * @internal
@@ -94,18 +108,42 @@ final class KeyedArrayComparator
 
         $all_types_contain = true;
 
+        // the entries of an array shape are named in the reasons of a mismatch
+        $named_shape = $container_type_part instanceof TKeyedArray ? $container_type_part : null;
+
         $input_properties = $input_type_part->properties;
         foreach ($container_type_part->properties as $key => $container_property_type) {
             if (!isset($input_properties[$key])) {
                 if (!$container_property_type->possibly_undefined) {
                     $all_types_contain = false;
 
-                    // a sealed array never has a key it doesn't declare, so no value of the input fits
-                    if ($atomic_comparison_result
-                        && $input_type_part instanceof TKeyedArray
-                        && $input_type_part->fallback_params === null
-                    ) {
-                        $atomic_comparison_result->mergeFailedPart(new TypeComparisonResult());
+                    if ($atomic_comparison_result && $input_type_part instanceof TKeyedArray) {
+                        if ($input_type_part->fallback_params === null) {
+                            // a sealed array never has a key it doesn't declare, so no value of the input fits
+                            $atomic_comparison_result->mergeFailedPart(
+                                new TypeComparisonResult(),
+                                $named_shape && $atomic_comparison_result->mismatch_reasons !== null
+                                    ? new MismatchReason(
+                                        MismatchKind::Missing,
+                                        MismatchPart::Offset,
+                                        $key,
+                                        $named_shape,
+                                    )
+                                    : null,
+                            );
+                        } elseif ($named_shape && $atomic_comparison_result->mismatch_reasons !== null) {
+                            $atomic_comparison_result->addMismatchReason(
+                                self::canFallbackHaveKey(
+                                    $codebase,
+                                    $named_shape,
+                                    $key,
+                                    $input_type_part->fallback_params[0],
+                                ) ? MismatchKind::PossiblyUndefined : MismatchKind::Missing,
+                                MismatchPart::Offset,
+                                $key,
+                                $named_shape,
+                            );
+                        }
                     }
                 }
 
@@ -121,12 +159,24 @@ final class KeyedArrayComparator
                 // the key may be missing, but its value, when set, must still fit
                 $all_types_contain = false;
 
+                if ($atomic_comparison_result && $named_shape) {
+                    $atomic_comparison_result->addMismatchReason(
+                        MismatchKind::PossiblyUndefined,
+                        MismatchPart::Offset,
+                        $key,
+                        $named_shape,
+                    );
+                }
+
                 self::isPartContainedBy(
                     $codebase,
                     $input_property_type->setPossiblyUndefined(false),
                     $container_property_type,
                     $allow_interface_equality,
                     $atomic_comparison_result,
+                    false,
+                    $named_shape,
+                    $key,
                 );
 
                 continue;
@@ -139,19 +189,25 @@ final class KeyedArrayComparator
                 $allow_interface_equality,
                 $atomic_comparison_result,
                 true,
+                $named_shape,
+                $key,
             )) {
                 $all_types_contain = false;
             }
         }
         if ($container_sealed && $input_properties) {
             if ($atomic_comparison_result) {
-                $atomic_comparison_result->missing_shape_fields = array_keys($input_properties);
-
-                foreach ($input_properties as $input_property_type) {
+                foreach ($input_properties as $key => $input_property_type) {
                     if (!$input_property_type->possibly_undefined) {
                         $atomic_comparison_result->has_undeclared_key = true;
-                        break;
                     }
+
+                    $atomic_comparison_result->addMismatchReason(
+                        MismatchKind::Unexpected,
+                        MismatchPart::Offset,
+                        $key,
+                        $input_type_part,
+                    );
                 }
             }
             return false;
@@ -205,6 +261,9 @@ final class KeyedArrayComparator
                     $value_type,
                     $allow_interface_equality,
                     $atomic_comparison_result,
+                    false,
+                    $input_type_part instanceof TKeyedArray ? $input_type_part : null,
+                    $key,
                 )) {
                     $all_types_contain = false;
                 }
@@ -263,6 +322,8 @@ final class KeyedArrayComparator
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
         $all_contained = true;
+        // the reasons of one of several input shapes would read as those of the whole input
+        $collects_reasons = $atomic_comparison_result?->mismatch_reasons !== null && count($input_shapes) === 1;
 
         foreach ($input_shapes as $input_shape) {
             // the same union of shapes handed on as it is
@@ -271,11 +332,14 @@ final class KeyedArrayComparator
             }
 
             $input_shape_comparison = new TypeComparisonResult();
-            $all_missing_shape_fields = true;
+            $common_reasons = null;
             $cast_comparison = null;
 
             foreach ($container_shapes as $container_shape) {
                 $shape_comparison = new TypeComparisonResult();
+                if ($collects_reasons) {
+                    $shape_comparison->mismatch_reasons = [];
+                }
 
                 if (self::isContainedBy(
                     $codebase,
@@ -314,11 +378,11 @@ final class KeyedArrayComparator
                     = $input_shape_comparison->scalar_type_match_found === true
                         || $shape_comparison->scalar_type_match_found === true;
 
-                // extra keys are the reason only if every shape rejects the input for them
-                if ($shape_comparison->missing_shape_fields === null) {
-                    $all_missing_shape_fields = false;
-                } elseif ($all_missing_shape_fields) {
-                    $input_shape_comparison->missing_shape_fields ??= $shape_comparison->missing_shape_fields;
+                // a reason holds whichever shape the input was meant for only if every shape gives it
+                if ($collects_reasons) {
+                    $common_reasons = $common_reasons === null
+                        ? $shape_comparison->mismatch_reasons ?? []
+                        : self::getCommonReasons($common_reasons, $shape_comparison->mismatch_reasons ?? []);
                 }
             }
 
@@ -359,15 +423,86 @@ final class KeyedArrayComparator
 
             $atomic_comparison_result->mergeFailedPart($input_shape_comparison);
 
-            if ($all_missing_shape_fields
-                && $input_shape_comparison->missing_shape_fields
-                && !$input_shape_comparison->type_coerced
-            ) {
-                $atomic_comparison_result->missing_shape_fields = $input_shape_comparison->missing_shape_fields;
+            if ($common_reasons !== null && $common_reasons !== []) {
+                $atomic_comparison_result->mismatch_reasons = $common_reasons;
             }
         }
 
         return $all_contained;
+    }
+
+    /**
+     * Whether an unsealed array may have a key it does not declare, through its fallback key type. It may unless each
+     * part of the key type is proven to exclude the PHP value of the key: a class-string key, a key too long for a
+     * literal type, a class string, a template, key-of<T>… prove nothing.
+     */
+    private static function canFallbackHaveKey(
+        Codebase $codebase,
+        TKeyedArray $named_shape,
+        int|string $key,
+        Union $fallback_key_type,
+    ): bool {
+        if (isset($named_shape->class_strings[$key])) {
+            return true;
+        }
+
+        $literal_key = is_string($key) && strlen($key) < Config::getInstance()->max_string_length
+            ? new Union([TLiteralString::make($key)])
+            : null;
+
+        foreach ($fallback_key_type->getAtomicTypes() as $fallback_key_part) {
+            $excludes_key = match (true) {
+                $fallback_key_part instanceof TLiteralInt => $fallback_key_part->value !== $key,
+                $fallback_key_part instanceof TIntRange => is_string($key) || !$fallback_key_part->contains($key),
+                $fallback_key_part instanceof TInt => is_string($key),
+                $fallback_key_part instanceof TLiteralClassString => false,
+                // a numeric string is cast to an int key
+                $fallback_key_part instanceof TLiteralString => $fallback_key_part->value !== (string) $key,
+                $fallback_key_part instanceof TString
+                    && !$fallback_key_part instanceof TClassString
+                    && !$fallback_key_part instanceof TCallableString
+                    && !$fallback_key_part instanceof TTraitString
+                    && !$fallback_key_part instanceof TDependentGetClass
+                    && !$fallback_key_part instanceof TDependentGetType
+                    && !$fallback_key_part instanceof TDependentGetDebugType
+                        => $literal_key !== null && !UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $literal_key,
+                            new Union([$fallback_key_part]),
+                        ),
+                default => false,
+            };
+
+            if (!$excludes_key) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The reasons that are in both lists: those of the same part that fail the same way, against the same type
+     *
+     * @param list<MismatchReason> $reasons
+     * @param list<MismatchReason> $other_reasons
+     * @return list<MismatchReason>
+     * @psalm-pure
+     */
+    private static function getCommonReasons(array $reasons, array $other_reasons): array
+    {
+        $common_reasons = [];
+
+        foreach ($reasons as $reason) {
+            foreach ($other_reasons as $other_reason) {
+                if ($other_reason->name === $reason->name && $other_reason->failsLike($reason)) {
+                    $common_reasons[] = $reason;
+                    break;
+                }
+            }
+        }
+
+        return $common_reasons;
     }
 
     /**
@@ -513,6 +648,7 @@ final class KeyedArrayComparator
      *
      * @param bool $check_parent_type whether a parent type given for the part is a coercion, as for a declared entry;
      *                                an extra entry or a fallback is compared as the value of an `array<K, V>`
+     * @param ?TKeyedArray $named_shape the shape that names the part by $key, if a mismatch of it is to be named
      */
     private static function isPartContainedBy(
         Codebase $codebase,
@@ -521,8 +657,13 @@ final class KeyedArrayComparator
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
         bool $check_parent_type = false,
+        ?TKeyedArray $named_shape = null,
+        int|string $key = 0,
     ): bool {
         $part_comparison = new TypeComparisonResult();
+        if ($named_shape && $atomic_comparison_result?->mismatch_reasons !== null) {
+            $part_comparison->mismatch_reasons = [];
+        }
 
         $is_contained = UnionTypeComparator::isContainedBy(
             $codebase,
@@ -564,11 +705,20 @@ final class KeyedArrayComparator
                 }
             }
 
-            $atomic_comparison_result->mergeFailedPart($part_comparison);
-
-            if ($part_comparison->missing_shape_fields) {
-                $atomic_comparison_result->missing_shape_fields = $part_comparison->missing_shape_fields;
-            }
+            $atomic_comparison_result->mergeFailedPart(
+                $part_comparison,
+                $named_shape && $atomic_comparison_result->mismatch_reasons !== null
+                    ? new MismatchReason(
+                        MismatchKind::NotContained,
+                        MismatchPart::Offset,
+                        $key,
+                        $named_shape,
+                        $container_part,
+                        $input_part,
+                        $part_comparison->mismatch_reasons === [] ? null : $part_comparison->mismatch_reasons,
+                    )
+                    : null,
+            );
         }
 
         $atomic_comparison_result->addTypeVariableBounds($part_comparison);

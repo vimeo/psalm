@@ -12,6 +12,7 @@ use Psalm\Report;
 
 use function array_map;
 use function array_values;
+use function explode;
 use function hash;
 
 /**
@@ -65,13 +66,16 @@ final class CodeClimateReport extends Report
     }
 
     /**
-     * calculate a unique fingerprint for a given issue
+     * calculate a unique fingerprint for a given issue, from the first line of its message: the lines that follow
+     * (the reasons of a type mismatch) change with the wording of a reason, not with the issue
      *
      * @psalm-mutation-free
      */
     private function calculateFingerprint(IssueData $issue): string
     {
-        return hash('xxh3', $issue->type.$issue->message.$issue->file_name.$issue->from.$issue->to);
+        $message = explode("\n", $issue->message, 2)[0];
+
+        return hash('xxh3', $issue->type.$message.$issue->file_name.$issue->from.$issue->to);
     }
 
     /**

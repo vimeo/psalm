@@ -119,6 +119,21 @@ abstract class TypeMismatchReporter
     }
 
     /**
+     * The lines that name the parts of the value that do not fit the expected type, to append to the message of an
+     * issue once the issue is built: it compares the types once more
+     */
+    final protected function explain(): string
+    {
+        return MismatchReasonPrinter::explain(
+            $this->statements_analyzer->getCodebase(),
+            $this->value_type,
+            $this->expected_type,
+            true,
+            $this->ignoresFalse(),
+        );
+    }
+
+    /**
      * The location the value comes from, when it comes from one other place
      */
     public static function getOriginLocation(
@@ -191,6 +206,14 @@ abstract class TypeMismatchReporter
     }
 
     protected function reportsPossiblyInvalid(): bool
+    {
+        return true;
+    }
+
+    /**
+     * Whether the comparison the reporter is given left out a false the value may be
+     */
+    protected function ignoresFalse(): bool
     {
         return true;
     }
