@@ -263,6 +263,12 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             }
                         }
 
+                        // an optional or unknown int key that can come first moves the next int keys of the shape
+                        $shape_offsets_unknown = $offsets_unknown
+                            || (!$unpacked_type_part->is_list
+                                && $unpacked_type_part->fallback_params !== null
+                                && self::canHoldAnInt($unpacked_type_part->fallback_params[0]));
+
                         $added_inner_values = false;
                         foreach ($unpacked_type_part->properties as $key => $type) {
                             if (!$type->possibly_undefined && !$unpacking_possibly_empty) {
@@ -273,8 +279,9 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             } elseif (!$is_replace) {
                                 if ($unpacking_indefinite_number_of_args
                                     || $type->possibly_undefined
-                                    || $offsets_unknown
+                                    || $shape_offsets_unknown
                                 ) {
+                                    $shape_offsets_unknown = true;
                                     $added_inner_values = true;
                                     $inner_value_types = array_merge(
                                         $inner_value_types,

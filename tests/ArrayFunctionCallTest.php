@@ -6622,6 +6622,73 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $merged = non-empty-list<1|string> */
                     }',
             ],
+            'arrayMergeAfterAnOptionalIntKeyPutsTheNextIntKeysOfTheShapeInTheRest' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0?: string, 1: int} $first
+                     * @param array{0: int, 1?: string, 2: bool} $middle
+                     * @param array{0?: string, b: int, 1: bool} $before_string_key
+                     */
+                    function f(array $first, array $middle, array $before_string_key): void {
+                        $after_first = array_merge(["a" => 1], $first);
+                        $after_middle = array_merge(["a" => 1], $middle);
+                        $after_string_key = array_merge(["a" => 1], $before_string_key);
+                        $before_list = array_merge($first, [true]);
+                        $after_list = array_merge([1.5], $first);
+                        /** @psalm-check-type-exact $after_first = array{a: 1, ...<int, int|string>} */
+                        /** @psalm-check-type-exact $after_middle = array{0: int, a: 1, ...<int, bool|string>} */
+                        /** @psalm-check-type-exact $after_string_key = array{a: 1, b: int, ...<int, bool|string>} */
+                        /** @psalm-check-type-exact $before_list = non-empty-list<int|string|true> */
+                        /** @psalm-check-type-exact $after_list = list{1.5, ...<int|string>} */
+                    }',
+            ],
+            'arrayMergeOfAShapeWithUnknownIntKeysPutsItsIntKeysInTheRest' => [
+                'code' => '<?php
+                    /**
+                     * @param array{9: int, ...<int, string>} $int_rest
+                     * @param array{9: int, ...<array-key, string>} $any_rest
+                     */
+                    function f(array $int_rest, array $any_rest): void {
+                        $after_int = array_merge(["a" => 1], $int_rest);
+                        $after_any = array_merge(["a" => 1], $any_rest);
+                        $alone = array_merge($int_rest);
+                        /** @psalm-check-type-exact $after_int = array{a: 1, ...<int, int|string>} */
+                        /** @psalm-check-type-exact $after_any = array{a: 1|string, ...<array-key, int|string>} */
+                        /** @psalm-check-type-exact $alone = non-empty-list<int|string> */
+                    }',
+            ],
+            'arrayMergeKeepsTheOffsetsOfTheIntKeysNoOtherIntKeyCanPrecede' => [
+                'code' => '<?php
+                    /**
+                     * @param list{int, ...<string>} $list_rest
+                     * @param array{9: int, ...<string, string>} $string_rest
+                     * @param array{5: int, 3: string} $sealed
+                     * @param array{b?: string, 1: int} $optional_string_key
+                     * @param list{0: int, 1?: string} $optional_last
+                     * @param array{0?: string, 1: int} $replaced
+                     */
+                    function f(
+                        array $list_rest,
+                        array $string_rest,
+                        array $sealed,
+                        array $optional_string_key,
+                        array $optional_last,
+                        array $replaced
+                    ): void {
+                        $after_list_rest = array_merge(["a" => 1], $list_rest);
+                        $after_string_rest = array_merge(["a" => 1], $string_rest);
+                        $after_sealed = array_merge(["a" => 1], $sealed);
+                        $after_optional_string_key = array_merge(["a" => 1], $optional_string_key);
+                        $after_optional_last = array_merge($optional_last, [true]);
+                        $after_replace = array_replace(["a" => 1], $replaced);
+                        /** @psalm-check-type-exact $after_list_rest = array{0: int, a: 1, ...<int<0, max>, string>} */
+                        /** @psalm-check-type-exact $after_string_rest = array{0: int, a: 1|string, ...<string, string>} */
+                        /** @psalm-check-type-exact $after_sealed = array{0: int, 1: string, a: 1} */
+                        /** @psalm-check-type-exact $after_optional_string_key = array{0: int, a: 1, b?: string} */
+                        /** @psalm-check-type-exact $after_optional_last = list{int, ...<string|true>} */
+                        /** @psalm-check-type-exact $after_replace = array{0?: string, 1: int, a: 1} */
+                    }',
+            ],
             'arrayMapOnATemplateBoundedByAListKeepsTheList' => [
                 'code' => '<?php
                     /**
@@ -7723,6 +7790,24 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_merge($a, $b);
                     }',
                 'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - The type \'array{A: int|string, ...<string, string>}\' is more general',
+            ],
+            'arrayMergeAfterAnOptionalIntKeyDoesNotKeepTheOffsetOfTheNextIntKey' => [
+                'code' => '<?php
+                    /** @param array{0?: string, 1: int} $n */
+                    function f(array $n): int {
+                        $r = array_merge(["a" => 1], $n);
+                        return $r[0];
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - The inferred type \'int|string\' does not match',
+            ],
+            'arrayMergeOfAShapeWithUnknownIntKeysDoesNotKeepTheOffsetOfItsIntKey' => [
+                'code' => '<?php
+                    /** @param array{9: int, ...<int, string>} $n */
+                    function g(array $n): int {
+                        $r = array_merge(["a" => 1], $n);
+                        return $r[0];
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - The inferred type \'int|string\' does not match',
             ],
             'arrayReplaceKeepFirstKeysButNotType' => [
                 'code' => '<?php
