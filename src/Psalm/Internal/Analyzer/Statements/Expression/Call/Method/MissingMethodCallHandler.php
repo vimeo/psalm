@@ -212,7 +212,28 @@ final class MissingMethodCallHandler
                 $result->has_valid_method_call_type = true;
                 $result->existent_method_ids[$method_id->__toString()] = true;
 
-                self::checkMagicCallArgs($statements_analyzer, $codebase, $stmt, $method_id, $context);
+                self::checkMagicCallArgs(
+                    $statements_analyzer,
+                    $codebase,
+                    $stmt,
+                    $method_id,
+                    $context,
+                    $found_method_and_class_storage !== null
+                        ? static fn(): array => self::analyzePseudoMethodArgs(
+                            $statements_analyzer,
+                            $codebase,
+                            $stmt,
+                            $method_id,
+                            $context,
+                            $class_storage,
+                            $pseudo_method_class_storage,
+                            $found_method_and_class_storage[0],
+                            $found_method_and_class_storage[1],
+                            $lhs_type_part,
+                            $mixin_type,
+                        )
+                        : null,
+                );
 
                 self::analyzeMagicCallPurity(
                     $statements_analyzer,
@@ -241,80 +262,18 @@ final class MissingMethodCallHandler
 
             [$pseudo_method_storage, $defining_class_storage] = $found_method_and_class_storage;
 
-            // `static` in the params is the object the method is called on, as for a declared method: the mixin
-            // for a method of a mixin
-            $static_type = $mixin_type ?? $lhs_type_part;
-            $static_is_final = $mixin_type === null ? $class_storage->final : $pseudo_method_class_storage->final;
-            // a return type that binds `static` to the object is expanded after the conditions are resolved
-            $resolve_return_type = $mixin_type === null
-                && !MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part);
-
-            $pseudo_method_storage = self::selectOverload(
+            [$pseudo_method_storage, $template_result, $found_generic_params] = self::analyzePseudoMethodArgs(
                 $statements_analyzer,
                 $codebase,
-                $stmt->getArgs(),
+                $stmt,
+                $method_id,
                 $context,
-                $defining_class_storage->pseudo_method_overloads[$method_name_lc] ?? null,
+                $class_storage,
+                $pseudo_method_class_storage,
                 $pseudo_method_storage,
-                $static_type instanceof Atomic\TNamedObject
-                    ? static fn(MethodStorage $storage): MethodStorage => self::resolveStaticInParams(
-                        $codebase,
-                        $storage,
-                        $defining_class_storage,
-                        $static_type,
-                        $static_is_final,
-                        $resolve_return_type,
-                    )
-                    : null,
-            );
-
-            // the templates of a mixin's `@method` are those of the mixin, `$this` and static stay the class
-            $found_generic_params = ClassTemplateParamCollector::collect(
-                $codebase,
                 $defining_class_storage,
-                $pseudo_method_class_storage,
-                $method_name_lc,
-                $mixin_type ?? $lhs_type_part,
-                $mixin_type === null
-                    && !$statements_analyzer->isStatic()
-                    && $method_id->fq_class_name === $context->self,
-            );
-
-            // the pseudo-method's own templates are the purity templates of its `_` params
-            $template_result = new TemplateResult(
-                $pseudo_method_storage->template_types ?? [],
-                $found_generic_params ?? [],
-            );
-
-            ClassTemplateParamCollector::markStarBindings(
-                $template_result,
-                $codebase,
-                $pseudo_method_class_storage,
-                $mixin_type ?? $lhs_type_part,
-                $found_generic_params,
-            );
-
-            ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                $pseudo_method_storage->params,
-                (string) $method_id,
-                $context,
-                $template_result->template_types !== [] || $template_result->lower_bounds !== []
-                    ? $template_result
-                    : null,
-            );
-
-            ArgumentsAnalyzer::checkArgumentsMatch(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                null,
-                $pseudo_method_storage->params,
-                $pseudo_method_storage,
-                null,
-                $template_result,
-                new CodeLocation($statements_analyzer, $stmt),
-                $context,
+                $lhs_type_part,
+                $mixin_type,
             );
 
             self::analyzePseudoMethodPurity(
@@ -329,7 +288,7 @@ final class MissingMethodCallHandler
                 $config,
                 $result,
                 $template_result,
-                $found_generic_params ?? [],
+                $found_generic_params,
             );
 
             if ($pseudo_method_storage->return_type) {
@@ -604,9 +563,112 @@ final class MissingMethodCallHandler
     }
 
     /**
+     * The arguments of a call of a `@method`, matched against the overload the call selects, with the template params
+     * of the object it's called on
+     *
+     * @return array{MethodStorage, TemplateResult, array<string, array<string, Union>>}
+     */
+    private static function analyzePseudoMethodArgs(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        MethodIdentifier $method_id,
+        Context $context,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $pseudo_method_class_storage,
+        MethodStorage $pseudo_method_storage,
+        ClassLikeStorage $defining_class_storage,
+        ?Atomic $lhs_type_part,
+        ?TNamedObject $mixin_type,
+    ): array {
+        $method_name_lc = $method_id->method_name;
+
+        // `static` in the params is the object the method is called on, as for a declared method: the mixin
+        // for a method of a mixin
+        $static_type = $mixin_type ?? $lhs_type_part;
+        $static_is_final = $mixin_type === null ? $class_storage->final : $pseudo_method_class_storage->final;
+        // a return type that binds `static` to the object is expanded after the conditions are resolved
+        $resolve_return_type = $mixin_type === null
+            && !MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part);
+
+        $pseudo_method_storage = self::selectOverload(
+            $statements_analyzer,
+            $codebase,
+            $stmt->getArgs(),
+            $context,
+            $defining_class_storage->pseudo_method_overloads[$method_name_lc] ?? null,
+            $pseudo_method_storage,
+            $static_type instanceof Atomic\TNamedObject
+                ? static fn(MethodStorage $storage): MethodStorage => self::resolveStaticInParams(
+                    $codebase,
+                    $storage,
+                    $defining_class_storage,
+                    $static_type,
+                    $static_is_final,
+                    $resolve_return_type,
+                )
+                : null,
+        );
+
+        // the templates of a mixin's `@method` are those of the mixin, `$this` and static stay the class
+        $found_generic_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $defining_class_storage,
+            $pseudo_method_class_storage,
+            $method_name_lc,
+            $mixin_type ?? $lhs_type_part,
+            $mixin_type === null
+                && !$statements_analyzer->isStatic()
+                && $method_id->fq_class_name === $context->self,
+        );
+
+        // the pseudo-method's own templates are the purity templates of its `_` params
+        $template_result = new TemplateResult(
+            $pseudo_method_storage->template_types ?? [],
+            $found_generic_params ?? [],
+        );
+
+        ClassTemplateParamCollector::markStarBindings(
+            $template_result,
+            $codebase,
+            $pseudo_method_class_storage,
+            $mixin_type ?? $lhs_type_part,
+            $found_generic_params,
+        );
+
+        ArgumentsAnalyzer::analyze(
+            $statements_analyzer,
+            $stmt->getArgs(),
+            $pseudo_method_storage->params,
+            (string) $method_id,
+            $context,
+            $template_result->template_types !== [] || $template_result->lower_bounds !== []
+                ? $template_result
+                : null,
+        );
+
+        ArgumentsAnalyzer::checkArgumentsMatch(
+            $statements_analyzer,
+            $stmt->getArgs(),
+            null,
+            $pseudo_method_storage->params,
+            $pseudo_method_storage,
+            null,
+            $template_result,
+            new CodeLocation($statements_analyzer, $stmt),
+            $context,
+        );
+
+        return [$pseudo_method_storage, $template_result, $found_generic_params ?? []];
+    }
+
+    /**
      * The arguments of a call through `__call` or `__callStatic` that a return type provider types. A params provider,
-     * or else an instance `@method` of the class, gives their parameters. A method the class declares and the caller
+     * or else the `@method` the call goes through, gives their parameters. A method the class declares and the caller
      * can't access isn't the one called: only a params provider gives its parameters.
+     *
+     * @param (Closure(): mixed)|null $analyze_pseudo_method_args checks the arguments against the `@method` the call
+     *     goes through, as a call the provider doesn't type does
      */
     public static function checkMagicCallArgs(
         StatementsAnalyzer $statements_analyzer,
@@ -614,10 +676,12 @@ final class MissingMethodCallHandler
         PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
         MethodIdentifier $method_id,
         Context $context,
+        ?Closure $analyze_pseudo_method_args = null,
     ): void {
         $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
-        if ($codebase->methods->getDeclaringMethodId($method_id) === null
+        if ($analyze_pseudo_method_args === null
+            && $codebase->methods->getDeclaringMethodId($method_id) === null
             && $codebase->methods->getDeclaringMethodId($method_id, true) !== null
         ) {
             CallAnalyzer::checkMethodArgs(
@@ -642,6 +706,12 @@ final class MissingMethodCallHandler
                 $code_location,
             )
             : null;
+
+        if ($params === null && $analyze_pseudo_method_args !== null) {
+            $analyze_pseudo_method_args();
+
+            return;
+        }
 
         if (ArgumentsAnalyzer::analyze(
             $statements_analyzer,
