@@ -136,6 +136,32 @@ final class ReturnTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'methodOfAClassThatExtendsATemplateWithNeverMayReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template TValue
+                     */
+                    abstract class Option
+                    {
+                        /**
+                         * @template TElse
+                         * @param callable(): TElse $else
+                         * @return TElse|TValue
+                         */
+                        abstract public function getOr(callable $else);
+                    }
+
+                    /**
+                     * @template-extends Option<never>
+                     */
+                    final class None extends Option
+                    {
+                        public function getOr(callable $else)
+                        {
+                            return $else();
+                        }
+                    }',
+            ],
             'genericArrayAndAClassConstantShapeWithAClassStringKeyInAParamDocblock' => [
                 'code' => '<?php
                     final class Foo {}
@@ -3156,6 +3182,44 @@ final class ReturnTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'inheritedNeverOfATemplatedParentRequiresAWayNotToReturn' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T|string|never */
+                        abstract public function get();
+                    }
+
+                    /** @template-extends Base<int> */
+                    final class Child extends Base
+                    {
+                        public function get()
+                        {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
+            ],
+            'inheritedNeverOfAParentExtendedWithNeverRequiresAWayNotToReturn' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T|string|never */
+                        abstract public function get();
+                    }
+
+                    /** @template-extends Base<never> */
+                    final class Child extends Base
+                    {
+                        public function get()
+                        {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
+            ],
             'selfDocblockForStaticSignatureOfAFinalMethodOfAnExtensibleClass' => [
                 'code' => '<?php
                     class Impl {

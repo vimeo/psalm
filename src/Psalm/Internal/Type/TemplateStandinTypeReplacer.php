@@ -317,6 +317,9 @@ final class TemplateStandinTypeReplacer
                     'possibly_undefined' => $union_type->possibly_undefined,
                     'had_template' => $had_template,
                     'parent_nodes' => $union_type->parent_nodes,
+                    // a template replaced with never leaves no value of its own: it doesn't say the function may
+                    // not return, as a `|never` the type was written with does
+                    'explicit_never' => $union_type->explicit_never,
                 ]);
             }
 
