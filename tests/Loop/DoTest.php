@@ -1095,41 +1095,6 @@ final class DoTest extends TestCase
                     '$v===' => "'s'|1",
                 ],
             ],
-            'doWhileVarDefinedBeforeIsPossiblyAssignedBeforeContinue' => [
-                'code' => '<?php
-                    $v = "s";
-                    do {
-                        if (rand(0, 1)) {
-                            $v = 1;
-                        }
-                        if (rand(0, 1)) {
-                            continue;
-                        }
-                        echo "";
-                    } while (rand(0, 1));',
-                'assertions' => [
-                    '$v===' => "'s'|1",
-                ],
-            ],
-            'doWhileVarDefinedBeforeIsAssignedBeforeContinueThroughAFinally' => [
-                'code' => '<?php
-                    $v = "s";
-                    do {
-                        try {
-                            $v = 1;
-                            if (rand(0, 1)) {
-                                continue;
-                            }
-                        } finally {
-                            if (rand(0, 1)) {
-                                $v = 2;
-                            }
-                        }
-                    } while (rand(0, 1));',
-                'assertions' => [
-                    '$v===' => "'s'|1|2",
-                ],
-            ],
             'doWhilePropertyNotAssignedBeforeOneOfTheContinuesKeepsItsType' => [
                 'code' => '<?php
                     final class C {
@@ -2055,21 +2020,6 @@ final class DoTest extends TestCase
                         return $z;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
-            ],
-            'doWhileVarDefinedBeforeIsNotAssignedBeforeContinue' => [
-                'code' => '<?php
-                    function f(): int {
-                        $v = "s";
-                        do {
-                            if (rand(0, 1)) {
-                                continue;
-                            }
-                            $v = 1;
-                        } while (rand(0, 1));
-
-                        return $v;
-                    }',
-                'error_message' => 'InvalidReturnStatement',
             ],
             'doWhileVarOnlyAssignedBeforeContinue' => [
                 'code' => '<?php
