@@ -13,6 +13,7 @@ use Psalm\Internal\Type\ParseTree\ConditionalTree;
 use Psalm\Internal\Type\ParseTree\EncapsulationTree;
 use Psalm\Internal\Type\ParseTree\FieldEllipsis;
 use Psalm\Internal\Type\ParseTree\GenericTree;
+use Psalm\Internal\Type\ParseTree\IndexedAccessTree;
 use Psalm\Internal\Type\ParseTree\IntersectionTree;
 use Psalm\Internal\Type\ParseTree\KeyedArrayPropertyTree;
 use Psalm\Internal\Type\ParseTree\KeyedArrayTree;
@@ -562,7 +563,21 @@ final class ParseTreeCreator
         // `Name[...]` is handled with the name, see handleValue()
         $next_token = $this->t + 1 < $this->type_token_count ? $this->type_tokens[$this->t + 1] : null;
 
-        if (!$next_token || $next_token[0] !== ']') {
+        if (!$next_token) {
+            throw new TypeParseTreeException('Unexpected token [');
+        }
+
+        $is_array_suffix = $next_token[0] === ']';
+
+        // an offset is read from a type that has ended: `array{a: int}['a']`, `list<int>[0]`, `(A|B)[K]`
+        if (!$is_array_suffix
+            && !$this->current_leaf instanceof Value
+            && !(($this->current_leaf instanceof GenericTree
+                    || $this->current_leaf instanceof KeyedArrayTree
+                    || $this->current_leaf instanceof EncapsulationTree
+                    || $this->current_leaf instanceof IndexedAccessTree)
+                && $this->current_leaf->terminated)
+        ) {
             throw new TypeParseTreeException('Unexpected token [');
         }
 
@@ -575,7 +590,9 @@ final class ParseTreeCreator
 
         $current_parent = $this->current_leaf->parent;
 
-        $new_parent_leaf = new GenericTree('array', $current_parent);
+        $new_parent_leaf = $is_array_suffix
+            ? new GenericTree('array', $current_parent)
+            : new IndexedAccessTree($current_parent);
 
         $this->current_leaf->parent = $new_parent_leaf;
         $new_parent_leaf->children = [$this->current_leaf];
@@ -587,13 +604,20 @@ final class ParseTreeCreator
             $this->parse_tree = $new_parent_leaf;
         }
 
+        if ($new_parent_leaf instanceof IndexedAccessTree) {
+            $this->current_leaf = $new_parent_leaf->children[] = new PurityTree($new_parent_leaf);
+
+            return;
+        }
+
         $new_parent_leaf->terminated = true;
         $this->current_leaf = $new_parent_leaf;
         ++$this->t;
     }
 
     /**
-     * Ends the purity arguments of `Name[...]`, which may be followed by the type parameters.
+     * Ends the purity arguments of `Name[...]`, which may be followed by the type parameters, or the offset of
+     * `X[offset]`.
      */
     private function handleClosedSquareBracket(): void
     {
@@ -610,6 +634,13 @@ final class ParseTreeCreator
         }
 
         $generic_leaf = $this->current_leaf->parent;
+
+        if ($generic_leaf instanceof IndexedAccessTree && $this->current_leaf->children) {
+            $generic_leaf->terminated = true;
+            $this->current_leaf = $generic_leaf;
+
+            return;
+        }
 
         if (!$generic_leaf instanceof GenericTree || !$this->current_leaf->children) {
             throw new TypeParseTreeException('Unexpected token ]');
@@ -1356,6 +1387,8 @@ final class ParseTreeCreator
                         && $this->current_leaf->terminated)
                     || ($this->current_leaf instanceof EncapsulationTree
                         && $this->current_leaf->terminated)
+                    || ($this->current_leaf instanceof IndexedAccessTree
+                        && $this->current_leaf->terminated)
                     || ($this->current_leaf instanceof CallableTree
                         && $this->current_leaf->terminated)
                     || $this->current_leaf instanceof CallableWithReturnTypeTree
@@ -1627,7 +1660,9 @@ final class ParseTreeCreator
                     $current_parent->children[] = $this->current_leaf;
                 }
             } elseif (($type_token[0] === 'is' || $type_token[0] === 'is not')
-                && ($this->current_leaf instanceof GenericTree || $this->current_leaf instanceof EncapsulationTree)
+                && ($this->current_leaf instanceof GenericTree
+                    || $this->current_leaf instanceof EncapsulationTree
+                    || $this->current_leaf instanceof IndexedAccessTree)
                 && $this->current_leaf->terminated
             ) {
                 // a condition on a type depending on a template, e.g. `value-of<T> is string`

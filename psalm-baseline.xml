@@ -2151,7 +2151,6 @@
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$const_name]]></code>
       <code><![CDATA[$const_name]]></code>
-      <code><![CDATA[array_keys($template_type_map[$array_param_name])[0]]]></code>
       <code><![CDATA[array_keys($template_type_map[$class_name])[0]]]></code>
       <code><![CDATA[array_keys($template_type_map[$fq_classlike_name])[0]]]></code>
       <code><![CDATA[array_keys($template_type_map[$template_param_name])[0]]]></code>

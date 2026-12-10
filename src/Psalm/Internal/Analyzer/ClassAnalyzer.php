@@ -41,6 +41,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\IndexedAccessBoundReader;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedClass;
@@ -706,6 +707,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         MethodComparator::comparePseudoMethods($codebase, $storage);
 
+        self::checkPseudoMethodTypes($storage, $this);
+
         $event = new AfterClassLikeAnalysisEvent(
             $class,
             $storage,
@@ -1206,11 +1209,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
 
                 if (!$property_storage->inherited_type) {
-                    // expanding the type below replaces the class constants of an intersection; a property of a
-                    // parent class is checked there, with its own constants. One of a trait is not checked: its
-                    // intersection is stored once for every class using the trait
+                    // expanding the type below replaces the class constants of an intersection or an offset access;
+                    // a property of a parent class is checked there, with its own constants. One of a trait is not
+                    // checked: its type is stored once for every class using the trait
                     if ($property_class_storage === $storage) {
-                        TypeChecker::checkDeferredIntersections(
+                        TypeChecker::checkDeferredTypes(
                             $property_type,
                             $statements_source,
                             $property_type_location,
@@ -1288,8 +1291,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             }
 
-            // in its class, a template intersected with an array is the template, with a narrower bound
+            // in its class, a template intersected with an array is the template, with a narrower bound, and an
+            // offset access of the templates is read at their bounds
             $fleshed_out_type = TypeParser::narrowIntersectedTemplates($fleshed_out_type, $codebase);
+
+            $fleshed_out_type = IndexedAccessBoundReader::read($codebase, $fleshed_out_type, $fq_class_name);
 
             if ($property_storage->is_static) {
                 $property_id = $fq_class_name . '::$' . $property_name;
@@ -1323,6 +1329,50 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     : $property_type;
 
                 $class_context->vars_in_scope['$this->' . $property_name] = $fleshed_out_type;
+            }
+        }
+    }
+
+    /**
+     * Checks the types of the pseudo methods the class declares, which have no body to check them in; an inherited
+     * one is checked in its class
+     */
+    private static function checkPseudoMethodTypes(ClassLikeStorage $storage, StatementsSource $source): void
+    {
+        foreach ([
+            [$storage->pseudo_methods, $storage->pseudo_method_overloads, $storage->declaring_pseudo_method_ids],
+            [
+                $storage->pseudo_static_methods,
+                $storage->pseudo_static_method_overloads,
+                $storage->declaring_pseudo_static_method_ids,
+            ],
+        ] as [$pseudo_methods, $overloads, $declaring_method_ids]) {
+            foreach ($pseudo_methods as $method_name => $pseudo_method_storage) {
+                if (($declaring_method_ids[$method_name] ?? null)?->fq_class_name !== $storage->name) {
+                    continue;
+                }
+
+                foreach ($overloads[$method_name] ?? [$pseudo_method_storage] as $signature) {
+                    foreach ($signature->params as $param) {
+                        if ($param->type && $param->type_location) {
+                            TypeChecker::checkDeferredTypes(
+                                $param->type,
+                                $source,
+                                $param->type_location,
+                                $storage->suppressed_issues + $source->getSuppressedIssues(),
+                            );
+                        }
+                    }
+
+                    if ($signature->return_type && $signature->return_type_location) {
+                        TypeChecker::checkDeferredTypes(
+                            $signature->return_type,
+                            $source,
+                            $signature->return_type_location,
+                            $storage->suppressed_issues + $source->getSuppressedIssues(),
+                        );
+                    }
+                }
             }
         }
     }

@@ -27,6 +27,7 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -494,6 +495,35 @@ final class TemplateStandinTypeReplacer
                 : null;
 
             return $replacement_type !== null ? array_values($replacement_type->getAtomicTypes()) : [$atomic_type];
+        }
+
+        if ($atomic_type instanceof TIndexedAccess) {
+            if (!$replace) {
+                return [$atomic_type];
+            }
+
+            // the template types of a receiver's class are what its templates stand for, and the templates of the
+            // call are bound in a later pass
+            if ($template_result->readonly) {
+                $receiver_result = new TemplateResult([], $template_result->template_types);
+                $replaced_type = $atomic_type->setTypes(
+                    TemplateInferredTypeReplacer::replace($atomic_type->array_type, $receiver_result, $codebase),
+                    TemplateInferredTypeReplacer::replace($atomic_type->offset, $receiver_result, $codebase),
+                );
+
+                return TypeExpander::expandAtomic($codebase, $replaced_type, null, null, null);
+            }
+
+            // a template no argument has bound yet stands for its bound, as it does on its own
+            return array_values(TypeExpander::expandUnion(
+                $codebase,
+                TemplateInferredTypeReplacer::replace(new Union([$atomic_type]), $template_result, $codebase),
+                null,
+                null,
+                null,
+                true,
+                true,
+            )->getAtomicTypes());
         }
 
         if ($atomic_type instanceof TTemplateKeyOf

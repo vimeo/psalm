@@ -7,11 +7,13 @@ namespace Psalm\Tests;
 use ArrayAccess;
 use Countable;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeArgumentProjection;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -1152,6 +1154,16 @@ final class TypeParseTest extends TestCase
         yield 'union without a right side in parentheses' => ['(A|)', 'Missing type after |'];
         yield 'doubled intersection operator' => ['A&&B', 'Missing type after &'];
         yield 'nullable marker after a type' => ['int?[]', 'Unexpected token ? after a type'];
+        yield 'offset after an operator' => ["int|['a']", 'Unexpected token ['];
+        yield 'offset in an open generic' => ["array<['a']>", 'Unexpected token ['];
+        yield 'two offsets' => ["array{a: int}['a', 'b']", "A type takes one offset in brackets, as array{a: int}['a']"];
+        yield 'offset ending with a comma' => ["array{a: int}['a',]", 'Unexpected token ]'];
+        yield 'unterminated offset' => ["array{a: int}['a'", 'Unterminated offset brackets'];
+        yield 'offset of a class' => ["Foo['a']", 'an offset is read from a template, a type alias or an array type'];
+        yield 'offset by the template of a callable' => [
+            'callable<U>(U): array{a: int}[U]',
+            'An indexed access cannot use the template of a callable type',
+        ];
         yield 'second string literal' => ["'a''b'", "Unexpected 'b' after 'a'"];
         yield 'trailing namespace separator' => ['Foo\\', 'Invalid type'];
         yield 'doubled namespace separator' => ['Foo\\\\Bar', 'Invalid type'];
@@ -2616,6 +2628,74 @@ final class TypeParseTest extends TestCase
 
         $this->assertSame($expected_id, $id);
         $this->assertSame($id, Type::parseString($id, null, $template_type_map)->getId());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerOffsetAccess(): iterable
+    {
+        yield 'shape by a literal' => ["array{a: int, b: string}['a']", "array{a: int, b: string}['a']"];
+        yield 'list by an int' => ['list<string>[0]', 'list<string>[0]'];
+        yield 'union by a template' => [
+            '(array{a: int, b: string}|array{a: float, b: bool})[K]',
+            '(array{a: float, b: bool}|array{a: int, b: string})[K]',
+        ];
+        yield 'nullable template' => ["(?T)['a']", "(T|null)['a']"];
+        yield 'template intersected' => ["(T&Countable)['a']", "(T&Countable)['a']"];
+        yield 'template in parentheses' => ['(T)[K]', 'T[K]'];
+        yield 'chained' => ["array{a: array{b: int}}['a']['b']", "array{a: array{b: int}}['a']['b']"];
+        yield 'chained on a template' => ["T[K]['b']", "T[K]['b']"];
+        yield 'class constant' => ["Foo\\Baz::BAR['a']", "Foo\\Baz::BAR['a']"];
+        yield 'offset then array' => ["array{a: int}['a'][]", "array<array-key, array{a: int}['a']>"];
+        yield 'array then offset' => ['int[][0]', 'array<array-key, int>[0]'];
+        yield 'offset of a union member' => ["int|array{a: int}['a']", "array{a: int}['a']|int"];
+        yield 'nullable offset access' => ["?array{a: int}['a']", "array{a: int}['a']|null"];
+        yield 'offset by many literals' => [
+            "array{a: int, b: int, c: int, d: string}['a'|'b'|'c'|'d']",
+            "array{a: int, b: int, c: int, d: string}['a'|'b'|'c'|'d']",
+        ];
+        yield 'offset by a long literal' => [
+            "array<string, int>['" . str_repeat('a', 90) . "']",
+            "array<string, int>['" . str_repeat('a', 90) . "']",
+        ];
+        yield 'offset by a nullable template' => ['array{a: int}[?K]', 'array{a: int}[K|null]'];
+        yield 'keyword' => ['list[0]', 'list<mixed>[0]'];
+        yield 'callable return' => ['callable(): list<int>[0]', 'callable[impure]():list<int>[0]'];
+        yield 'callable in parentheses' => ['(callable(): list<int>)[0]', '(callable[impure]():list<int>)[0]'];
+        yield 'in a generic' => ["array<string, array{a: int}['a']>", "array<string, array{a: int}['a']>"];
+        yield 'in an offset' => ["T[array{a: 'x'}['a']]", "T[array{a: 'x'}['a']]"];
+    }
+
+    #[DataProvider('providerOffsetAccess')]
+    public function testOffsetAccess(string $type, string $expected_id): void
+    {
+        $template_type_map = [
+            'T' => ['fn-foo' => Type::getArray()],
+            'K' => ['fn-foo' => Type::getArrayKey()],
+        ];
+
+        $parsed = Type::parseString($type, null, $template_type_map);
+        $id = $parsed->getId();
+
+        $this->assertSame($expected_id, $id);
+        $this->assertTrue($parsed->equals(Type::parseString($id, null, $template_type_map)));
+
+        // as a docblock is read, where a leading backslash marks a fully qualified name
+        $namespaced = $parsed->toNamespacedString(null, [], null, false);
+        $this->assertTrue(
+            $parsed->equals(TypeParser::parseTokens(
+                TypeTokenizer::getFullyQualifiedTokens($namespaced, new Aliases(), $template_type_map),
+                null,
+                $template_type_map,
+            )),
+            $namespaced,
+        );
+
+        $unserialized = unserialize(serialize($parsed));
+        $this->assertInstanceOf(Union::class, $unserialized);
+        $this->assertTrue($parsed->equals($unserialized));
     }
 
     public function testValueOfClassConstant(): void

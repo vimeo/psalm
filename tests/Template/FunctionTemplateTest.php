@@ -47,6 +47,29 @@ final class FunctionTemplateTest extends TestCase
         );
     }
 
+    public function testChainedOffsetAccessReportsTheOffsetTheTypeHasNothingAt(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return array{a: array{b: int}}["zzz"]["b"] */
+                function f() {
+                    return 1;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ["array{a: array{b: int}} has no offset 'zzz'"],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -2433,6 +2456,91 @@ final class FunctionTemplateTest extends TestCase
                     '$y===' => '1|2',
                 ],
             ],
+            'offsetAccessOfANullableClassTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TRow of array{id: int, name: string}
+                     */
+                    final class Table {
+                        /** @var (TRow|null)["id"] */
+                        public $id;
+
+                        /** @param TRow $row */
+                        public function __construct(private array $row) {
+                            $this->id = $row["id"];
+                        }
+
+                        /**
+                         * @template K of "id"|"name"
+                         * @param K $k
+                         * @return (TRow|null)[K]
+                         */
+                        public function get(string $k) {
+                            throw new Exception();
+                        }
+
+                        /** @return TRow */
+                        public function row(): array {
+                            return $this->row;
+                        }
+                    }
+
+                    $table = new Table(["id" => 5, "name" => "n"]);
+                    $id = $table->get("id");
+                    $property = $table->id;',
+                'assertions' => [
+                    '$id===' => '5|null',
+                    '$property===' => '5|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetAccessOfAClassTemplateIsReadAtTheBoundInItsClass' => [
+                'code' => '<?php
+                    /** @template T of array{id: int} */
+                    final class Counter {
+                        /** @var (T|null)["id"] */
+                        public $id;
+
+                        /** @param T $row */
+                        public function __construct(array $row) {
+                            $this->id = null;
+
+                            if ($row["id"] > 0) {
+                                $this->id = $row["id"];
+                            }
+                        }
+
+                        public function next(): int {
+                            return ($this->id ?? 0) + 1;
+                        }
+                    }',
+            ],
+            'offsetAccessesInAListPropertyOfAClassTemplateTakeAppends' => [
+                'code' => '<?php
+                    /** @template T of array{id: int} */
+                    final class Box {
+                        /** @var list<(T|null)["id"]> */
+                        public array $ids = [];
+
+                        /** @var array<string, (T|null)["id"]> */
+                        public array $by_name = [];
+
+                        /** @param T $row */
+                        public function __construct(array $row) {
+                            $this->ids[] = 5;
+                            $this->ids[] = $row["id"];
+                            $this->by_name["x"] = null;
+                        }
+
+                        public function add(int $i): void {
+                            $this->ids[] = $i;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'indexedAccessOfAShapeWithAnUnsealedListByAnInt' => [
                 'code' => '<?php
                     /**
@@ -2607,6 +2715,35 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'offsetAccessInPseudoMethodsWithArrayDefaults' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{id: int, name: string}
+                     * @method array{id: int, name: string}["name"] lead(array $opts = ["a", "b"])
+                     * @method trail(array $opts = [1, 2]): array{id: int, name: string}["id"]
+                     * @method void set(array{id: int, name: string}["name"] $v, array $opts = ["x", "y"])
+                     * @method trailOfTemplate(): (T|null)["id"]
+                     */
+                    final class Magic {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @param Magic<array{id: 5, name: "n"}> $m */
+                    function f(Magic $m): void {
+                        $lead = $m->lead();
+                        /** @psalm-check-type-exact $lead = string */
+                        $trail = $m->trail([3, 4]);
+                        /** @psalm-check-type-exact $trail = int */
+                        $m->set("ok", ["z"]);
+                        $t = $m->trailOfTemplate();
+                        /** @psalm-check-type-exact $t = 5|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'indexedAccessesOfAUnionDifferingByLongLiteralOffsets' => [
                 'code' => '<?php
                     /**
@@ -2624,6 +2761,17 @@ final class FunctionTemplateTest extends TestCase
                 'assertions' => [
                     '$x===' => 'int|string',
                 ],
+            ],
+            'offsetAccessesOfAUnionDifferingByLongLiteralsInTheirShapes' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k: "' . str_repeat('a', 90) . '1"}["k"]
+                     *     |array{k: "' . str_repeat('a', 90) . '2"}["k"] $x
+                     */
+                    function take($x): void {}
+
+                    take("' . str_repeat('a', 90) . '1");
+                    take("' . str_repeat('a', 90) . '2");',
             ],
             'indexedAccessOfATemplateByStaticAndParentConstantsInStaticCalls' => [
                 'code' => '<?php
@@ -2727,6 +2875,64 @@ final class FunctionTemplateTest extends TestCase
                     '$static===' => 'float',
                     '$parent===' => 'int',
                     '$self===' => 'string',
+                ],
+            ],
+            'offsetAccessByStaticSelfAndParentConstantsInEitherOperand' => [
+                'code' => '<?php
+                    class Schema {
+                        /** @var "id"|"name" */
+                        public const KEY = "id";
+                        /** @var array{id: int, name: string|bool} */
+                        public const ROW = ["id" => 1, "name" => "a"];
+
+                        /** @return array{id: int, name: string}[static::KEY] */
+                        public static function byStaticOffset() {
+                            throw new Exception();
+                        }
+
+                        /** @return static::ROW["name"] */
+                        public static function byStaticBase() {
+                            throw new Exception();
+                        }
+
+                        /** @return array{id: int, name: string}[self::KEY] */
+                        public static function bySelfOffset() {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class Child extends Schema {
+                        public const KEY = "name";
+                        public const ROW = ["id" => 2, "name" => true];
+
+                        /** @return array{id: int, name: string}[parent::KEY] */
+                        public static function byParentOffset() {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class Reader {
+                        public function read(): void {
+                            $e = Child::byStaticBase();
+                            /** @psalm-check-type-exact $e = true */
+                        }
+                    }
+
+                    $a = Schema::byStaticOffset();
+                    $b = Child::byStaticOffset();
+                    $c = (new Child())->byStaticOffset();
+                    $d = Schema::byStaticBase();
+                    $e = Child::byStaticBase();
+                    $f = Child::bySelfOffset();
+                    $g = Child::byParentOffset();',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                    '$c===' => 'string',
+                    '$d===' => "'a'",
+                    '$e===' => 'true',
+                    '$f===' => 'int',
+                    '$g===' => 'int',
                 ],
             ],
             'indexedAccessOfATemplateByAStaticConstantInAStaticCallFromAnotherClass' => [
@@ -3008,6 +3214,308 @@ final class FunctionTemplateTest extends TestCase
                     $x = get($shape);',
                 'assertions' => [
                     '$x===' => 'int|string',
+                ],
+            ],
+            'offsetAccessOfAShapeAndAList' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: string}["a"] */
+                    function fromShape(): int {
+                        return 1;
+                    }
+
+                    /** @return list<string>[0] */
+                    function fromList(): string {
+                        return "s";
+                    }
+
+                    $a = fromShape();
+                    $b = fromList();',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                ],
+            ],
+            'offsetAccessOfAUnionOfShapesByATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K of "a"|"b"
+                     * @param K $k
+                     * @return (array{a: int, b: string}|array{a: float, b: bool})[K]
+                     */
+                    function fromUnion(string $k): int|string|float|bool {
+                        return $k === "a" ? 1 : "s";
+                    }
+
+                    $a = fromUnion("a");
+                    $b = fromUnion("b");',
+                'assertions' => [
+                    '$a===' => 'float|int',
+                    '$b===' => 'bool|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetAccessOfANullableTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: int}
+                     * @param ?T $row
+                     * @return (?T)["a"]
+                     */
+                    function fromNullable(?array $row): ?int {
+                        return $row["a"] ?? null;
+                    }
+
+                    $a = fromNullable(["a" => 5]);
+                    $b = fromNullable(null);',
+                'assertions' => [
+                    '$a===' => '5|null',
+                    '$b===' => 'int|null',
+                ],
+            ],
+            'offsetAccessOfAParamIsReadAtTheBoundInTheFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template K of "id"|"name"
+                     * @param K $k
+                     * @param array{id: int, name: string}[K] $v
+                     * @return array{id: int, name: string}[K]
+                     */
+                    function setGet(string $k, $v) {
+                        /** @psalm-check-type-exact $v = int|string */
+                        return $v;
+                    }
+
+                    /**
+                     * @template K of "id"
+                     * @param K $k
+                     * @param array{id: int, name: string}[K] $v
+                     */
+                    function increment(string $k, $v): int {
+                        return $v + 1;
+                    }
+
+                    /**
+                     * @template K of "id"
+                     * @param K $k
+                     * @param list<array{id: int, name: string}[K]> $ids
+                     */
+                    function first(string $k, array $ids): int {
+                        return $ids[0] + 1;
+                    }
+
+                    $a = setGet("id", 5);',
+                'assertions' => [
+                    '$a===' => 'int',
+                ],
+            ],
+            'offsetAccessOfAForwardedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K of "a"|"b"
+                     * @param K $k
+                     * @return array{a: int, b: string}[K]
+                     */
+                    function get(string $k) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template K2 of "a"|"b"
+                     * @param K2 $k
+                     * @return array{a: int, b: string}[K2]
+                     */
+                    function wrap(string $k) {
+                        $x = get($k);
+                        return $x;
+                    }
+
+                    $a = wrap("a");',
+                'assertions' => [
+                    '$a===' => 'int',
+                ],
+            ],
+            'offsetAccessOfACallersTemplateIsReadAtItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template K of "a"|"b"
+                     * @param K $k
+                     * @return array{a: int, b: string}[K]
+                     */
+                    function get(string $k) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template K2 of "a"|"b"
+                     * @param K2 $k
+                     */
+                    function length(string $k): int {
+                        $x = get($k);
+
+                        if (is_int($x)) {
+                            return $x;
+                        }
+
+                        return strlen($x);
+                    }',
+            ],
+            'offsetAccessOfADocblockVariableIsReadAtTheBoundInTheFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template K of "a"|"b"
+                     * @param K $k
+                     * @param list<mixed> $rows
+                     * @return list<array{a: int, b: string}[K]>
+                     */
+                    function column(string $k, array $rows): array {
+                        /** @var array{a: int, b: string}[K] $first */
+                        $first = $rows[0];
+
+                        if (is_int($first)) {
+                            $first++;
+                        }
+
+                        $out = [$first];
+
+                        /** @var array{a: int, b: string}[K] $row */
+                        foreach ($rows as $row) {
+                            $out[] = is_string($row) ? $row : $row + 1;
+                        }
+
+                        /** @psalm-var array{a: int, b: string}[K] $last */
+                        $last = $rows[1];
+                        $out[] = $last;
+
+                        return $out;
+                    }
+
+                    /**
+                     * @template K of "a"|"b"
+                     * @param K $k
+                     * @param mixed $value
+                     * @return array{a: int, b: string}[K]
+                     */
+                    function cast(string $k, $value) {
+                        /** @var array{a: int, b: string}[K] */
+                        return $value;
+                    }
+
+                    /**
+                     * @template K of "a"|"b"
+                     * @param K $k
+                     */
+                    function counter(string $k): int {
+                        /** @var array{a: int, b: string}[K]|null $last */
+                        static $last = null;
+
+                        return is_int($last) ? $last : 0;
+                    }',
+            ],
+            'chainedOffsetAccess' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @template K of key-of<T>
+                     * @param T $a
+                     * @param K $k
+                     * @return T[K]["z"]
+                     */
+                    function chain(array $a, $k) {
+                        throw new Exception();
+                    }
+
+                    /** @return array{a: array{b: list<float>}}["a"]["b"][0] */
+                    function deep() {
+                        return 1.5;
+                    }
+
+                    $x = chain(["a" => ["z" => 1], "b" => ["z" => "s"]], "b");
+                    $y = deep();',
+                'assertions' => [
+                    '$x===' => "'s'",
+                    '$y===' => 'float',
+                ],
+            ],
+            'offsetAccessInATypeArgumentAConditionalAndAnIntersection' => [
+                'code' => '<?php
+                    /**
+                     * @template K of "id"|"name"
+                     * @param K $k
+                     * @return list<array{id: int, name: string}[K]>
+                     */
+                    function column(string $k): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template K of "id"|"name"
+                     * @param K $k
+                     * @return (array{id: int, name: string}[K] is int ? "int" : "other")
+                     */
+                    function kind(string $k): string {
+                        return $k === "id" ? "int" : "other";
+                    }
+
+                    /**
+                     * @template K of "id"|"name"
+                     * @param K $k
+                     * @return (K is array{x: "id"}["x"] ? int : string)
+                     */
+                    function byTarget(string $k) {
+                        throw new Exception();
+                    }
+
+                    /** @return array{a: array{x: int}}["a"]&array{y: string} */
+                    function intersection(): array {
+                        return ["x" => 1, "y" => "s"];
+                    }
+
+                    /** @return array<array{a: "k"}["a"], int> */
+                    function keyed(): array {
+                        return ["k" => 1];
+                    }
+
+                    $c = column("name");
+                    $i = kind("id");
+                    $o = kind("name");
+                    $t = byTarget("id");
+                    $u = intersection();
+                    $k = keyed();',
+                'assertions' => [
+                    '$c===' => 'list<string>',
+                    '$i===' => "'int'",
+                    '$o===' => "'other'",
+                    '$t===' => 'int',
+                    '$u===' => 'array{x: int, y: string}',
+                    '$k===' => "array<'k', int>",
+                ],
+            ],
+            'offsetAccessOfAClassConstant' => [
+                'code' => '<?php
+                    final class Constants {
+                        const ARR = ["x" => 1, "y" => "str"];
+
+                        /**
+                         * @template K of "x"|"y"
+                         * @param K $k
+                         * @return self::ARR[K]
+                         */
+                        public static function get(string $k) {
+                            return self::ARR[$k];
+                        }
+                    }
+
+                    /** @return Constants::ARR["x"] */
+                    function x() {
+                        return 1;
+                    }
+
+                    $x = x();
+                    $y = Constants::get("y");',
+                'assertions' => [
+                    '$x===' => '1',
+                    '$y===' => "'str'",
                 ],
             ],
             'indexedAccessOfATemplateByANonLiteralOffsetOnAShape' => [
@@ -7482,6 +7990,153 @@ final class FunctionTemplateTest extends TestCase
                         throw new Exception();
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21 - A template takes one offset in brackets, as T[K] in docblock for f',
+            ],
+            'offsetAccessOfAShapeWithoutTheOffset' => [
+                'code' => '<?php
+                    /** @return array{a: int}["b"] */
+                    function missing() {
+                        return 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - array{a: int} has no offset \'b',
+            ],
+            'offsetAccessOfATypeThatIsNoArray' => [
+                'code' => '<?php
+                    /** @param int["a"] $p */
+                    function nonArray($p): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - int has no offset \'a',
+            ],
+            'offsetAccessOfAListByAString' => [
+                'code' => '<?php
+                    /** @var list<int>["x"] $x */
+                    $x = 1;',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - list<int> has no offset \'x',
+            ],
+            'offsetAccessTakesOneOffset' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: int}["a", "b"] */
+                    function f() {
+                        return 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - A type takes one offset in brackets, as array{a: int}[\'a\'] in docblock for f',
+            ],
+            'offsetAccessOfAClassIsReadAsPurity' => [
+                'code' => '<?php
+                    /** @return stdClass["a"] */
+                    function f() {
+                        return 1;
+                    }',
+                'error_message' => 'an offset is read from a template, a type alias or an array type',
+            ],
+            'offsetAccessParamIsCheckedAgainstTheOffsetOfTheCall' => [
+                'code' => '<?php
+                    /**
+                     * @template K of "id"|"name"
+                     * @param K $k
+                     * @param array{id: int, name: string}[K] $v
+                     */
+                    function set(string $k, $v): void {}
+
+                    set("name", 5);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Argument 2 of set expects string, but 5 provided',
+            ],
+            'offsetAccessParamOfAMethodIsCheckedAgainstTheOffsetOfTheCall' => [
+                'code' => '<?php
+                    final class Setter {
+                        /**
+                         * @template K of "id"|"name"
+                         * @param K $k
+                         * @param array{id: int, name: string}[K] $v
+                         */
+                        public function set(string $k, $v): void {}
+                    }
+
+                    (new Setter())->set("name", 5);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:49 - Argument 2 of Setter::set expects string, but 5 provided',
+            ],
+            'offsetAccessParamOfAStaticMethodIsCheckedAgainstTheOffsetOfTheCall' => [
+                'code' => '<?php
+                    final class Setter {
+                        /**
+                         * @template K of "id"|"name"
+                         * @param K $k
+                         * @param array{id: int, name: string}[K] $v
+                         */
+                        public static function set(string $k, $v): void {}
+                    }
+
+                    Setter::set("name", 5);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:41 - Argument 2 of Setter::set expects string, but 5 provided',
+            ],
+            'offsetAccessParamOfAClassTemplateIsCheckedAgainstTheBindingOfTheObject' => [
+                'code' => '<?php
+                    /** @template T of array{fixed: int|string} */
+                    final class Holder {
+                        /** @param (T|null)["fixed"] $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @param Holder<array{fixed: string}> $h */
+                    function f(Holder $h): void {
+                        $h->set(1);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Argument 1 of Holder::set expects null|string, but 1 provided',
+            ],
+            'offsetAccessParamOfAPseudoMethodIsChecked' => [
+                'code' => '<?php
+                    /**
+                     * @method void set(array{id: int, name: string}["name"] $v, array $opts = ["x", "y"])
+                     */
+                    final class Magic {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    (new Magic())->set(5);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40 - Argument 1 of set expects string, but 5 provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetAccessOfAPseudoMethodWithoutTheOffset' => [
+                'code' => '<?php
+                    /**
+                     * @method array{a: int}["b"] missing()
+                     */
+                    final class Magic {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - array{a: int} has no offset \'b',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetAccessOfAPseudoMethodOverloadWithoutTheOffset' => [
+                'code' => '<?php
+                    /**
+                     * @method array{a: int}["b"] get(int $x)
+                     * @method string get(string $x)
+                     */
+                    final class Magic {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - array{a: int} has no offset \'b',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetAccessOfAUnionOfShapesByATemplateChecksTheReturnAtTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template K of "a"|"b"
+                     * @param K $k
+                     * @return (array{a: int, b: string}|array{a: float, b: bool})[K]
+                     */
+                    function fromUnion(string $k) {
+                        return [];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'indexedAccessOfATemplateCannotUseTheTemplateOfACallable' => [
                 'code' => '<?php

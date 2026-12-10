@@ -24,6 +24,7 @@ use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
@@ -89,29 +90,62 @@ final class TemplateInferredTypeReplacer
         $union = self::replaceTypes($union, $template_result, $codebase);
 
         if (!$codebase
-            || !array_any($union->getAtomicTypes(), static fn(Atomic $type): bool => $type instanceof TIntersection)
+            || !array_any(
+                $union->getAtomicTypes(),
+                static fn(Atomic $type): bool => $type instanceof TIntersection || $type instanceof TIndexedAccess,
+            )
         ) {
             return $union;
         }
 
-        // an intersection is intersected once its templates are replaced
+        // an intersection is intersected, and an offset read, once their templates are replaced
         $atomic_types = [];
 
         foreach ($union->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TIntersection) {
+            if (!$atomic_type instanceof TIntersection && !$atomic_type instanceof TIndexedAccess) {
                 $atomic_types[] = $atomic_type;
                 continue;
             }
 
             /** @psalm-suppress ImpureMethodCall reads codebase storage */
-            foreach (TypeParser::resolveIntersection($atomic_type, $codebase) as $resolved_type) {
+            $resolved_types = $atomic_type instanceof TIntersection
+                ? TypeParser::resolveIntersection($atomic_type, $codebase)
+                : TypeExpander::expandAtomic(
+                    $codebase,
+                    $atomic_type,
+                    null,
+                    null,
+                    null,
+                    true,
+                    !self::isBoundLater($atomic_type, $template_result),
+                );
+
+            foreach ($resolved_types as $resolved_type) {
                 $atomic_types[] = $resolved_type;
             }
         }
 
-        return $union->getBuilder()
-            ->setTypes(TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes())
-            ->freeze();
+        return self::combineReplacedTypes($union, $atomic_types, $codebase);
+    }
+
+    /**
+     * Whether every template an offset access still holds is one of the call that no argument has bound yet. Any
+     * other one, as the template of the function making the call, is read at its bound: the type then stands for
+     * a value, as the type of an expression does.
+     *
+     * @psalm-mutation-free
+     */
+    private static function isBoundLater(TIndexedAccess $atomic_type, TemplateResult $template_result): bool
+    {
+        $template_collector = new TemplateTypeCollector(true);
+        $template_collector->traverse($atomic_type);
+
+        return array_all(
+            $template_collector->getTemplateTypes(),
+            static fn(TTemplateParam $template): bool
+                => isset($template_result->template_types[$template->param_name][$template->defining_class])
+                    && !isset($template_result->lower_bounds[$template->param_name][$template->defining_class]),
+        );
     }
 
     /**
@@ -275,6 +309,13 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): Atomic {
+        if ($atomic_type instanceof TIndexedAccess) {
+            return $atomic_type->setTypes(
+                self::replace($atomic_type->array_type, $template_result, $codebase),
+                self::replace($atomic_type->offset, $template_result, $codebase),
+            );
+        }
+
         if ((!$atomic_type instanceof TCallable && !$atomic_type instanceof TClosure)
             || $atomic_type->templates === null
         ) {
@@ -682,6 +723,9 @@ final class TemplateInferredTypeReplacer
                     $atomic_type->defining_class,
                     $template_result,
                 ) || self::isNeverOffsetAsInput($atomic_type->offset, $template_result),
+            $atomic_type instanceof TIndexedAccess
+                => self::isNeverOffsetAsInput($atomic_type->array_type, $template_result)
+                    || self::isNeverOffsetAsInput($atomic_type->offset, $template_result),
             // unlike the types above, these do not grow with the template: what they give for the `X` of a
             // `contravariant X` may not be what they give for the unknown type around it
             $atomic_type instanceof TTemplatePropertiesOf,

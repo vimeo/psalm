@@ -54,6 +54,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
+use Psalm\Internal\TypeVisitor\IndexedAccessBoundReader;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ImpureFunctionCall;
@@ -2536,7 +2537,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $param_type = $function_param->type;
 
                 if ($function_param->type_location && !$inherited_type) {
-                    TypeChecker::checkDeferredIntersections(
+                    TypeChecker::checkDeferredTypes(
                         $param_type,
                         $this,
                         $function_param->type_location,
@@ -2580,6 +2581,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         );
                     }
                 }
+
+                // in the body of the function, an offset access of its templates is read at their bounds
+                $param_type = IndexedAccessBoundReader::read($codebase, $param_type, $context->self);
 
                 // a method of an ancestor whose properties are collected for a subclass (an inherited constructor)
                 // has `$this` of the subclass: its params have the templates of the class as the subclass binds them,
