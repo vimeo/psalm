@@ -2811,6 +2811,21 @@ final class MethodSignatureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'floatParamForAnIntParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Handler implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(string $id): bool { return true; }
+                        public function gc(float $max_lifetime): int|false { return 0; }
+                        public function open(string $path, string $name): bool { return true; }
+                        public function read(string $id): string|false { return ""; }
+                        public function write(string $id, string $data): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'narrowedParamOfAMethodOfABuiltinInterface' => [
                 'code' => '<?php
                     final class Handler implements SessionHandlerInterface

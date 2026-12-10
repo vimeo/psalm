@@ -1119,6 +1119,11 @@ final class MethodComparator
                                 $codebase,
                                 $guide_param_signature_type,
                                 $implementer_param_type,
+                                false,
+                                false,
+                                null,
+                                false,
+                                false,
                             ))
                     ) {
                         if ($implementer_method_storage->cased_name === '__construct') {
