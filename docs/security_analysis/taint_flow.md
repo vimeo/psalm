@@ -496,9 +496,12 @@ function show(Model $model): void {
   ```
 
   After `$query = $query->with('city', $_GET['city'])->with('page', '1')`, only the `city` of `$query` is tainted.
-  The call returns what the flows of the method say, not what its body returns: the body sets the property named by
-  a parameter, which isn't a literal there, so it would set any of them. A method sets either the properties of
-  `$this` or those of the copy it returns.
+  The flows add to what the body of the method returns, they don't replace it. Only the body's write that a flow
+  describes, `$copy->properties[$name] = $value` here, gets no path of its own: its key isn't a literal in the body, so
+  the value would be set under any key, while each call sets it under the key it is given. That is the case when the
+  write is of the parameters the flow names, as given to the method, into a variable that holds `clone $this` and is
+  only written to and returned. Every other flow of the body is kept, so a flow that misses some of what the body does
+  hides none of it. A method sets either the properties of `$this` or those of the copy it returns.
 
 ### Properties held in an array property
 

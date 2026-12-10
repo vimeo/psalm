@@ -21610,6 +21610,107 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'copyReturnedKeepsTheWritesOfTheBodyItsFlowsDontDeclare' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @psalm-immutable
+                     */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$key] -> return */
+                        abstract public function get(string $key): mixed;
+                    }
+
+                    /**
+                     * @property-read string $okrug
+                     * @property-read string $title
+                     * @psalm-taint-specialize
+                     * @psalm-immutable
+                     */
+                    abstract class Query extends Bag {
+                        /** @psalm-flow ($value) -> return->properties[$key] */
+                        public function with(string $key, mixed $value, string $title): static {
+                            $query = clone $this;
+                            $query->properties[$key] = $value;
+                            $query->properties["title"] = $title;
+                            return $query;
+                        }
+                    }
+
+                    function show(Query $query): void {
+                        echo (string) $query->with("okrug", "main", (string) $_GET["x"])->get("title");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'copyReturnedKeepsAWriteOfTheBodyUnderAnotherKey' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @psalm-immutable
+                     */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$key] -> return */
+                        abstract public function get(string $key): mixed;
+                    }
+
+                    /**
+                     * @property-read string $okrug
+                     * @property-read string $house
+                     * @psalm-taint-specialize
+                     * @psalm-immutable
+                     */
+                    abstract class Query extends Bag {
+                        /** @psalm-flow ($value) -> return->properties[$key] */
+                        public function with(string $key, mixed $value): static {
+                            $query = clone $this;
+                            $key = "house";
+                            $query->properties[$key] = $value;
+                            return $query;
+                        }
+                    }
+
+                    function show(Query $query): void {
+                        echo (string) $query->with("okrug", (string) $_GET["x"])->get("house");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'copyGivenOutBesidesTheReturnKeepsTheWritesOfTheBody' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     */
+                    abstract class Query {
+                        public static ?Query $last = null;
+
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$key] -> return */
+                        abstract public function get(string $key): mixed;
+
+                        /** @psalm-flow ($value) -> return->properties[$key] */
+                        public function with(string $key, mixed $value): static {
+                            $query = clone $this;
+                            $query->properties[$key] = $value;
+                            self::$last = $query;
+                            return $query;
+                        }
+                    }
+
+                    function show(Query $query): void {
+                        $query->with("okrug", (string) $_GET["x"]);
+                        if (Query::$last !== null) {
+                            echo (string) Query::$last->get("house");
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'propertyFlowsSettingBothTheObjectAndTheCopyReturned' => [
                 'code' => '<?php
                     final class Model {

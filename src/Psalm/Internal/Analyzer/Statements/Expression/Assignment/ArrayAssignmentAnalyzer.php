@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Codebase\PropertyBagTaints;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
@@ -1648,7 +1649,7 @@ final class ArrayAssignmentAnalyzer
                 ? 0
                 : $child_stmt_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
 
-            $value_graph = $graph;
+            $value_graph = self::getGraphOfValue($statements_analyzer, $graph, $expr, $assign_value, $child_stmt_type);
 
             $taint_graph = $graph instanceof CombinedFlowGraph ? $graph->taint_flow_graph : $graph;
 
@@ -1701,61 +1702,116 @@ final class ArrayAssignmentAnalyzer
                 return;
             }
 
-            foreach ($stmt_type->parent_nodes as $parent_node) {
-                foreach ($child_stmt_type->parent_nodes as $child_parent_node) {
-                    if (count($key_values) > 1) {
-                        self::taintAssignmentUnderKeys(
-                            $value_graph,
+            self::addValuePaths(
+                $statements_analyzer,
+                $expr,
+                $value_graph,
+                $taint_graph,
+                $stmt_type->parent_nodes,
+                $child_stmt_type->parent_nodes,
+                $key_values,
+                $foreach_marker,
+                $removed_taints,
+            );
+        }
+    }
+
+    /**
+     * Adds the paths of the value assigned to $expr, of the nodes $value_nodes, to the array it is assigned to, of
+     * the nodes $array_nodes, under $key_values if known, or under the key of the element of the iteration of
+     * $foreach_marker
+     *
+     * @param array<string, DataFlowNode> $array_nodes
+     * @param array<string, DataFlowNode> $value_nodes
+     * @param list<TLiteralInt|TLiteralString> $key_values
+     */
+    private static function addValuePaths(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $expr,
+        TaintFlowGraph|CombinedFlowGraph|VariableUseGraph $value_graph,
+        TaintFlowGraph|VariableUseGraph $taint_graph,
+        array $array_nodes,
+        array $value_nodes,
+        array $key_values,
+        ?string $foreach_marker,
+        int $removed_taints,
+    ): void {
+        foreach ($array_nodes as $parent_node) {
+            foreach ($value_nodes as $child_parent_node) {
+                if (count($key_values) > 1) {
+                    self::taintAssignmentUnderKeys(
+                        $value_graph,
+                        $child_parent_node,
+                        $parent_node,
+                        $key_values,
+                        new CodeLocation($statements_analyzer->getSource(), $expr->var),
+                        $removed_taints,
+                    );
+                } elseif ($key_values) {
+                    $value_graph->addPath(
+                        $child_parent_node,
+                        $parent_node,
+                        'arrayvalue-assignment-\'' . $key_values[0]->value . '\'',
+                        0,
+                        $removed_taints,
+                    );
+                } else {
+                    $key_path_suffix = ArrayFetchAnalyzer::getKeyPrefixPathSuffix($statements_analyzer, $expr->dim);
+
+                    if ($foreach_marker !== null
+                        && $key_path_suffix === null
+                        && $taint_graph instanceof TaintFlowGraph
+                    ) {
+                        // under the key of the element of the iteration (see getForeachMarker())
+                        $taint_graph->addPath(
                             $child_parent_node,
                             $parent_node,
-                            $key_values,
-                            $var_location,
-                            $removed_taints,
-                        );
-                    } elseif ($key_values) {
-                        $value_graph->addPath(
-                            $child_parent_node,
-                            $parent_node,
-                            'arrayvalue-assignment-\'' . $key_values[0]->value . '\'',
+                            'arrayvalue-assignment@' . $foreach_marker,
                             0,
                             $removed_taints,
                         );
-                    } else {
-                        $key_path_suffix = ArrayFetchAnalyzer::getKeyPrefixPathSuffix($statements_analyzer, $expr->dim);
 
-                        if ($foreach_marker !== null
-                            && $key_path_suffix === null
-                            && $taint_graph instanceof TaintFlowGraph
-                        ) {
-                            // under the key of the element of the iteration (see getForeachMarker())
-                            $taint_graph->addPath(
+                        if ($value_graph instanceof CombinedFlowGraph) {
+                            $value_graph->variable_use_graph->addPath(
                                 $child_parent_node,
                                 $parent_node,
-                                'arrayvalue-assignment@' . $foreach_marker,
-                                0,
-                                $removed_taints,
-                            );
-
-                            if ($value_graph instanceof CombinedFlowGraph) {
-                                $value_graph->variable_use_graph->addPath(
-                                    $child_parent_node,
-                                    $parent_node,
-                                    'arrayvalue-assignment',
-                                );
-                            }
-                        } else {
-                            $value_graph->addPath(
-                                $child_parent_node,
-                                $parent_node,
-                                'arrayvalue-assignment' . ($key_path_suffix ?? ''),
-                                0,
-                                $removed_taints,
+                                'arrayvalue-assignment',
                             );
                         }
+                    } else {
+                        $value_graph->addPath(
+                            $child_parent_node,
+                            $parent_node,
+                            'arrayvalue-assignment' . ($key_path_suffix ?? ''),
+                            0,
+                            $removed_taints,
+                        );
                     }
                 }
             }
         }
+    }
+
+    /**
+     * The graph to add the paths of $value, of type $value_type, assigned to $expr to: not the taint flow graph for a
+     * write a `return->` flow of the method declares, which each call sets under the key it is given (see
+     * ReceiverPropertyTaints::isDeclaredCopyElementWrite()). The value is used all the same.
+     */
+    private static function getGraphOfValue(
+        StatementsAnalyzer $statements_analyzer,
+        CombinedFlowGraph|TaintFlowGraph|VariableUseGraph $graph,
+        PhpParser\Node\Expr\ArrayDimFetch $expr,
+        ?PhpParser\Node\Expr $value,
+        Union $value_type,
+    ): CombinedFlowGraph|TaintFlowGraph|VariableUseGraph|null {
+        if ($value === null
+            || $graph instanceof VariableUseGraph
+            || !ReceiverPropertyTaints::isDeclaredCopyElementWrite($statements_analyzer, $expr, $value, $value_type)
+        ) {
+            return $graph;
+        }
+
+        return $graph instanceof CombinedFlowGraph ? $graph->variable_use_graph : null;
     }
 
     /**
