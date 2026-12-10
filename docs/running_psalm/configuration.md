@@ -875,6 +875,18 @@ class PremiumCar extends StandardCar {
 Emits [UnusedBaselineEntry](issues/UnusedBaselineEntry.md) when a baseline entry
 is not being used to suppress an issue. Defaults to `true`.
 
+#### allowAddBaselineEntries
+```xml
+<psalm
+  allowAddBaselineEntries="false"
+>
+```
+With `false`, the baseline can only shrink, so new issues have to be fixed. Defaults to `true`.
+```
+vendor/bin/psalm --set-baseline     # error, the baseline stays as it is
+vendor/bin/psalm --update-baseline  # removes the fixed issues from the baseline
+```
+
 #### findUnusedIssueHandlerSuppression
 
 Emits [UnusedIssueHandlerSuppression](issues/UnusedIssueHandlerSuppression.md) when a suppressed issue handler

@@ -516,6 +516,11 @@ final class Config
 
     public bool $find_unused_baseline_entry = true;
 
+    /**
+     * Whether --set-baseline may run: when false, the baseline only shrinks with --update-baseline
+     */
+    public bool $allow_add_baseline_entries = true;
+
     public bool $find_unused_issue_handler_suppression = true;
 
     public bool $run_taint_analysis = true;
@@ -1449,6 +1454,7 @@ final class Config
             'findUnusedPsalmSuppress' => 'find_unused_psalm_suppress',
             'markAllNonInternalCodeAsApi' => 'mark_all_non_internal_code_as_api',
             'findUnusedBaselineEntry' => 'find_unused_baseline_entry',
+            'allowAddBaselineEntries' => 'allow_add_baseline_entries',
             'findUnusedIssueHandlerSuppression' => 'find_unused_issue_handler_suppression',
             'reportInfo' => 'report_info',
             'restrictReturnTypes' => 'restrict_return_types',

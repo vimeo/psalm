@@ -76,6 +76,7 @@ replaces the default issue message. Calls Psalm cannot resolve to a declared met
 | `errorLevel` | `2` | 1 strictest … 8 most lenient, see `docs/running_psalm/error_levels.md` |
 | `findUnusedCode` | `true` | `Unused*` / `PossiblyUnused*` issues |
 | `findUnusedBaselineEntry` | `true` | `UnusedBaselineEntry` for stale baseline entries |
+| `allowAddBaselineEntries` | `true` | `false` makes `--set-baseline` an error, so the baseline only shrinks with `--update-baseline` |
 | `runTaintAnalysis` | `true` | `SECURITY` findings |
 | `phpVersion` | from `composer.json` | target PHP version; `--php-version` overrides it |
 | `ensureOverrideAttribute` | `true` | `MissingOverrideAttribute` for overriding methods without `#[\Override]` |
