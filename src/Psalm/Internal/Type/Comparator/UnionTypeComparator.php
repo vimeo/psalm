@@ -8,6 +8,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -15,6 +16,7 @@ use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TEmptyMixed;
@@ -25,6 +27,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -257,47 +260,19 @@ final class UnionTypeComparator
                     continue;
                 }
 
-                // if params are specified
+                // if params are specified, too few or too many non-optional params provided in callback
                 if ($container_type_part instanceof TCallable
                     && is_array($container_type_part->params)
                     && $input_type_part instanceof TCallable
+                    && !self::takesTheArgumentsPassed($container_type_part->params, $input_type_part)
                 ) {
-                    $container_all_param_count = count($container_type_part->params);
-                    $container_fixed_param_count = $container_all_param_count;
-                    $container_required_param_count = 0;
-                    foreach ($container_type_part->params as $index => $container_param) {
-                        if ($container_param->is_variadic === true) {
-                            // a variadic parameter and the optional ones before it may get no argument at all
-                            $container_all_param_count = PHP_INT_MAX;
-                            $container_fixed_param_count = $container_required_param_count;
-                        } elseif (!$container_param->is_optional) {
-                            $container_required_param_count = $index + 1;
-                        }
+                    if ($union_comparison_result?->mismatch_reasons !== null) {
+                        $part_reasons = $part_reasons === []
+                            ? self::getArityReasons($codebase, $input_type_part, $container_type_part)
+                            : null;
                     }
 
-                    $input_required_param_count = 0;
-                    if (!is_array($input_type_part->params)) {
-                        // it's not declared, there can be an arbitrary number of params
-                        $input_all_param_count = PHP_INT_MAX;
-                    } else {
-                        $input_all_param_count = count($input_type_part->params);
-                        foreach ($input_type_part->params as $index => $input_param) {
-                            if ($input_param->is_variadic === true) {
-                                $input_all_param_count = PHP_INT_MAX;
-                            } elseif (!$input_param->is_optional) {
-                                $input_required_param_count = $index + 1;
-                            }
-                        }
-                    }
-
-                    // too few or too many non-optional params provided in callback
-                    if ($container_fixed_param_count > $input_all_param_count
-                        || $container_required_param_count > $input_all_param_count
-                        || $input_required_param_count > $container_all_param_count
-                        || $input_required_param_count > $container_required_param_count
-                    ) {
-                        continue;
-                    }
+                    continue;
                 }
 
                 if ($union_comparison_result) {
@@ -419,8 +394,13 @@ final class UnionTypeComparator
                     }
 
                     $all_type_coerced_from_as_mixed = false;
-                } elseif ($atomic_comparison_result && $atomic_comparison_result->mismatch_reasons !== []) {
-                    $part_reasons = $part_reasons === [] ? $atomic_comparison_result->mismatch_reasons : null;
+                } elseif ($atomic_comparison_result
+                    && ($atomic_comparison_result->mismatch_reasons !== []
+                        || self::mayHold($container_type_part, $input_type_part))
+                ) {
+                    $part_reasons = $part_reasons === [] && $atomic_comparison_result->mismatch_reasons !== []
+                        ? $atomic_comparison_result->mismatch_reasons
+                        : null;
                 }
             }
 
@@ -558,6 +538,97 @@ final class UnionTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * Whether a callable given takes as many arguments as the expected callable passes, and needs no more
+     *
+     * @param list<FunctionLikeParameter> $container_params
+     * @psalm-mutation-free
+     */
+    private static function takesTheArgumentsPassed(array $container_params, TCallable $input_type_part): bool
+    {
+        $container_all_param_count = count($container_params);
+        $container_fixed_param_count = $container_all_param_count;
+        $container_required_param_count = 0;
+        foreach ($container_params as $index => $container_param) {
+            if ($container_param->is_variadic === true) {
+                // a variadic parameter and the optional ones before it may get no argument at all
+                $container_all_param_count = PHP_INT_MAX;
+                $container_fixed_param_count = $container_required_param_count;
+            } elseif (!$container_param->is_optional) {
+                $container_required_param_count = $index + 1;
+            }
+        }
+
+        $input_required_param_count = 0;
+        if (!is_array($input_type_part->params)) {
+            // it's not declared, there can be an arbitrary number of params
+            $input_all_param_count = PHP_INT_MAX;
+        } else {
+            $input_all_param_count = count($input_type_part->params);
+            foreach ($input_type_part->params as $index => $input_param) {
+                if ($input_param->is_variadic === true) {
+                    $input_all_param_count = PHP_INT_MAX;
+                } elseif (!$input_param->is_optional) {
+                    $input_required_param_count = $index + 1;
+                }
+            }
+        }
+
+        return $container_fixed_param_count <= $input_all_param_count
+            && $container_required_param_count <= $input_all_param_count
+            && $input_required_param_count <= $container_all_param_count
+            && $input_required_param_count <= $container_required_param_count;
+    }
+
+    /**
+     * The reasons a callable given does not fit an expected callable that never passes a param it requires, as the
+     * comparison of the two callables names them; null when the number of their params does not fit otherwise
+     *
+     * @return ?list<MismatchReason>
+     */
+    private static function getArityReasons(
+        Codebase $codebase,
+        TCallable $input_type_part,
+        TCallable $container_type_part,
+    ): ?array {
+        $comparison_result = new TypeComparisonResult();
+        $comparison_result->mismatch_reasons = [];
+
+        CallableTypeComparator::isContainedBy($codebase, $input_type_part, $container_type_part, $comparison_result);
+
+        foreach ($comparison_result->mismatch_reasons ?? [] as $reason) {
+            if ($reason->kind === MismatchKind::Missing) {
+                return $comparison_result->mismatch_reasons;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether a part of the container that names no part of the input that fails may still be the one the input is
+     * meant for: an object may be of a class that is also another object type, and a callable may be a string, an
+     * array or an object
+     *
+     * @psalm-pure
+     */
+    private static function mayHold(Atomic $container_type_part, Atomic $input_type_part): bool
+    {
+        if (!$input_type_part instanceof TNamedObject && !$input_type_part instanceof TCallable) {
+            return false;
+        }
+
+        return $container_type_part->isObjectType()
+            || $container_type_part instanceof TIterable
+            || $container_type_part instanceof TCallable
+            || $container_type_part instanceof TMixed
+            || ($input_type_part instanceof TCallable
+                && ($container_type_part instanceof TString
+                    || $container_type_part instanceof TArray
+                    || $container_type_part instanceof TKeyedArray
+                    || $container_type_part instanceof TClassStringMap));
     }
 
     /**
