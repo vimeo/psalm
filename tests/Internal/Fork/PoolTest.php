@@ -181,6 +181,12 @@ final class PoolTest extends TestCase
                     [$file, $pid] = $message;
                     $started[$file] = $pid;
 
+                    // the other worker runs "slow" when "fail" fails, however long it takes to start
+                    $timeout = new TimeoutCancellation(5);
+                    while ($file === 'fail' && !isset($started['slow'])) {
+                        delay(0.01, cancellation: $timeout);
+                    }
+
                     return true;
                 },
             );
@@ -190,7 +196,7 @@ final class PoolTest extends TestCase
             $this->assertStringContainsString('RuntimeException: task failed', $e->getMessage());
         }
 
-        $this->assertSame(['slow', 'fail'], array_keys($started));
+        $this->assertEqualsCanonicalizing(['slow', 'fail'], array_keys($started));
         foreach ($started as $pid) {
             $this->assertFalse(posix_kill($pid, 0), "worker $pid is still running");
         }
