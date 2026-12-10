@@ -3052,11 +3052,29 @@ final class TypeCombiner
             && $combination->array_type_params[0]->allStringLiterals()
             && $combination->array_always_filled
         ) {
+            $array_value_type = $combination->array_type_params[1];
+
+            $array_keys = [];
             foreach ($combination->array_type_params[0]->getAtomicTypes() as $atomic_key_type) {
                 if ($atomic_key_type instanceof TLiteralString) {
-                    $combination->objectlike_entries[$atomic_key_type->value]
-                        = $combination->array_type_params[1];
+                    $array_keys[$atomic_key_type->value] = true;
                 }
+            }
+
+            // the array holds one of its keys at least, and none of the other keys of the shapes
+            foreach ($combination->objectlike_entries as $key => $objectlike_entry) {
+                if (!isset($array_keys[$key])) {
+                    $combination->objectlike_entries[$key] = $objectlike_entry->setPossiblyUndefined(true);
+                }
+            }
+
+            foreach ($array_keys as $key => $_) {
+                $objectlike_entry = $combination->objectlike_entries[$key] ?? null;
+
+                $combination->objectlike_entries[$key] = $objectlike_entry
+                    ? Type::combineUnionTypes($objectlike_entry, $array_value_type)
+                        ->setPossiblyUndefined($objectlike_entry->possibly_undefined || count($array_keys) > 1)
+                    : $array_value_type->setPossiblyUndefined(true);
             }
 
             $combination->array_type_params = [];

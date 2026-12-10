@@ -683,6 +683,41 @@ final class TypeCombinationTest extends TestCase
     public static function providerTestValidTypeCombination(): iterable
     {
         return [
+            'shapeAndNonEmptyArrayOfLiteralKeys' => [
+                'non-empty-array{a?: int|string, b?: int}',
+                [
+                    'array{a: string}',
+                    'non-empty-array<"a"|"b", int>',
+                ],
+            ],
+            'nonEmptyArrayOfLiteralKeysAndShape' => [
+                'non-empty-array{a?: int|string, b?: int}',
+                [
+                    'non-empty-array<"a"|"b", int>',
+                    'array{a: string}',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfOtherLiteralKeys' => [
+                'non-empty-array{a?: int, b?: int, c?: string}',
+                [
+                    'array{c: string}',
+                    'non-empty-array<"a"|"b", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfItsOnlyKey' => [
+                'array{a: int|string}',
+                [
+                    'array{a: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'shapeWithAnOptionalKeyAndNonEmptyArrayOfThatKey' => [
+                'non-empty-array{a?: int|string, c?: string}',
+                [
+                    'array{a?: string, c: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
             'numericStringAndNonEmptyLiteralString' => [
                 'non-empty-string',
                 [
