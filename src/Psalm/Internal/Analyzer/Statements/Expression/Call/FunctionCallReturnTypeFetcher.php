@@ -93,6 +93,7 @@ use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
+use function strpbrk;
 use function strpos;
 use function strrpos;
 use function strspn;
@@ -2519,14 +2520,15 @@ final class FunctionCallReturnTypeFetcher
 
                 $starting_arg = $function_id === 'sprintf' ? self::getArgSprintfFormatsStartWith($formats) : null;
 
-                // a precision cuts the end of the value formatted (see getRestoredTaints())
-                $cut_taints = 0;
-
-                foreach ($formats as $format) {
-                    if (preg_match('~%[^%a-zA-Z]*\.~', str_replace('%%', '', $format)) === 1) {
-                        $cut_taints = TaintKind::SHADOW_URL_PATH;
-                    }
-                }
+                // a precision cuts the end of the value formatted (see getRestoredTaints()): there is none only where
+                // all the formats are known and have none
+                $format_arg_type = $statements_analyzer->node_data->getType($format_arg->value);
+                $cut_taints = $format_arg_type !== null
+                    && $format_arg_type->allStringLiterals()
+                    && !$format_arg_type->isFromTypeVariable()
+                    && !self::hasSprintfPrecision($format_arg_type->getLiteralStrings())
+                    ? 0
+                    : TaintKind::SHADOW_URL_PATH;
 
                 foreach ($args as $i => $_) {
                     $arg_restored_taints[$i] = TaintShadows::restoredBy($prefixes, $i === $starting_arg) | $cut_taints;
@@ -3232,7 +3234,8 @@ final class FunctionCallReturnTypeFetcher
      * What is left of a value a pattern kept from being a `..` segment of a URL path while it was whole can be one
      * once a builtin removes some of its characters, though it keeps the start (rtrim(), the precision of sprintf()):
      * these flows get `url_path` back (see PatternCharacters::getTaintsRemovedWhileWhole()). Whitespace isn't one of
-     * the characters of such a value, so trim() removes none of them.
+     * the characters of such a value, so trim() removes none of them, nor does a trim of a literal list of other
+     * characters (see isWholeKeepingTrim()).
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
@@ -3242,7 +3245,11 @@ final class FunctionCallReturnTypeFetcher
         $function_id = strtolower($function_id);
 
         if (isset(self::END_CUTTING_FLOWS[$function_id])) {
-            return TaintKind::SHADOW_URL_PATH;
+            return self::isWholeKeepingTrim($args) ? 0 : TaintKind::SHADOW_URL_PATH;
+        }
+
+        if (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true) && self::isWholeKeepingTrim($args)) {
+            return TaintShadows::ALL & ~TaintKind::SHADOW_URL_PATH;
         }
 
         if (isset(self::START_KEEPING_FLOWS[$function_id])
@@ -3267,6 +3274,53 @@ final class FunctionCallReturnTypeFetcher
         }
 
         return isset(self::TEXT_PREPENDING_FLOWS[$function_id]) ? TaintShadows::BEFORE_VALUE : TaintShadows::ALL;
+    }
+
+    /**
+     * Whether any of the sprintf() formats has a precision, which cuts the end of the value formatted, or a `%` that
+     * starts no conversion specification PHP understands. A specification is `%`, an argument number (`1$`), flags
+     * (`-`, `+`, space, `0`, or `'` and any byte to pad with), a width, a precision (`.` and maybe digits) and a
+     * conversion letter.
+     *
+     * @param array<array-key, TLiteralString> $formats
+     * @psalm-pure
+     */
+    private static function hasSprintfPrecision(array $formats): bool
+    {
+        foreach ($formats as $format) {
+            preg_match_all('/%(?:%|(?:\\d+\\$)?(?:[-+ 0]|\'.)*\\d*(\\.\\d*)?[a-zA-Z]|)/s', $format->value, $matches);
+
+            foreach ($matches[0] ?? [] as $i => $specification) {
+                if ($specification === '%' || ($matches[1][$i] ?? '') !== '') {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a trim function given $args removes only characters that a value a pattern kept from being a `..`
+     * segment while whole doesn't hold (see PatternCharacters::getTaintsRemovedWhileWhole()), nor `?` or `#`, which a
+     * value after a literal one stays after (see TaintShadows): it can't cut such a value, so it stays whole
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-mutation-free
+     */
+    private static function isWholeKeepingTrim(array $args): bool
+    {
+        $args = array_values($args);
+
+        if (count($args) !== 2 || $args[0]->unpack || $args[1]->unpack || $args[1]->name !== null) {
+            return false;
+        }
+
+        $characters = $args[1]->value;
+
+        // `.` is also the range operator of the list (`a..z`)
+        return $characters instanceof PhpParser\Node\Scalar\String_
+            && strpbrk($characters->value, PatternCharacters::URL_SEGMENT_CHARACTERS . '.?#') === false;
     }
 
     /**

@@ -247,7 +247,8 @@ A dot can make a `..` segment of a URL path (`url_path`), and so can `%` (`%2e%2
 removes `url_path` when it allows no other characters than ASCII letters, digits, `_`, `~`, `-` and dots, and every
 match holds one of these other than a dot, outside any group: such a string is no `.` or `..` segment, nor makes one
 with what is put around it. A part cut out of it can be one, so a function cutting the string (`substr()`, `rtrim()`,
-the precision of `sprintf()`, ...) gives the taint back:
+the precision of `sprintf()`, ...) gives the taint back. `base64_encode()` returns no dot or `%`, so it removes
+`url_path` too:
 
 ```php
 <?php
