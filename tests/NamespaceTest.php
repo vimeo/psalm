@@ -5,8 +5,15 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_filter;
+use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -14,6 +21,59 @@ final class NamespaceTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    public function testWrongCasingOfAnImportedClassIsReportedAtTheUseStatement(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                namespace Lib {
+                    final class Bar {}
+                    final class Baz {}
+                }
+
+                namespace Foo {
+                    use throwable;
+                    use countable as cnt;
+                    use Lib\{bar, Baz as qux};
+
+                    /** @param Throwable $documented */
+                    function a(Throwable $arg, $documented, Cnt $c, Bar $bar, Qux $q): ?Throwable {
+                        echo $documented->getMessage(), \count($c), $bar::class, $q::class;
+
+                        return $arg instanceof Throwable ? $arg : null;
+                    }
+
+                    function explicit(\exception $e): string {
+                        return $e->getMessage();
+                    }
+                }
+                PHP,
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '8: Class, interface or enum throwable has wrong casing',
+                '9: Class, interface or enum countable has wrong casing',
+                '10: Class, interface or enum Lib\bar has wrong casing',
+                '19: Class, interface or enum exception has wrong casing',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->message,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'InvalidClass',
+                )),
+            ),
+        );
+    }
 
     /**
      * @psalm-pure
@@ -218,7 +278,7 @@ final class NamespaceTest extends TestCase
                 'code' => '<?php
                     /** @return namespace\ */
                     function f() {}',
-                'error_message' => 'UndefinedDocblockClass',
+                'error_message' => 'InvalidDocblock',
             ],
             'callRootFunctionFromNamespace' => [
                 'code' => '<?php
@@ -232,6 +292,36 @@ final class NamespaceTest extends TestCase
                         \A\foo();
                     }',
                 'error_message' => 'UndefinedFunction',
+            ],
+            'callMissingImportedFunctionNamedLikeABuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function Safe\json_encode;
+
+                    echo json_encode([1]);',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Function Safe\json_encode does not exist',
+            ],
+            'callMissingFunctionImportedWithAnAliasNamedLikeABuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function Other\helper as strlen;
+
+                    echo strlen("abc");',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Function Other\helper does not exist',
+            ],
+            'callMissingImportedFunctionNamedLikeARootFunction' => [
+                'code' => '<?php
+                    namespace {
+                        function foo(): void {}
+                    }
+                    namespace A {
+                        use function Lib\foo;
+
+                        foo();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - Function Lib\foo does not exist',
             ],
             'duplicateUseInNamespaceBlock' => [
                 'code' => '<?php

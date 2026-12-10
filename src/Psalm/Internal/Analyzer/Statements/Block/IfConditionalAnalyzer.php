@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -67,9 +68,9 @@ final class IfConditionalAnalyzer
         if ($if_scope->negated_clauses) {
             $entry_clauses = [...$outer_context->clauses, ...$if_scope->negated_clauses];
 
-            $changed_var_ids = [];
-
             if ($if_scope->negated_types) {
+                $changed_var_ids = [];
+
                 [$vars_reconciled, $references_reconciled] = Reconciler::reconcileKeyedTypes(
                     $if_scope->negated_types,
                     [],
@@ -229,7 +230,6 @@ final class IfConditionalAnalyzer
                 ...$if_conditional_context->parent_remove_vars,
             ];
 
-            /** @var array<string, bool> */
             $more_cond_referenced_var_ids = $if_conditional_context->cond_referenced_var_ids;
             $if_conditional_context->cond_referenced_var_ids = array_merge(
                 $more_cond_referenced_var_ids,
@@ -241,7 +241,6 @@ final class IfConditionalAnalyzer
                 $more_cond_referenced_var_ids,
             );
 
-            /** @var array<string, int> */
             $more_cond_assigned_var_ids = $if_conditional_context->assigned_var_ids;
             $if_conditional_context->assigned_var_ids = array_merge(
                 $more_cond_assigned_var_ids,
@@ -342,6 +341,7 @@ final class IfConditionalAnalyzer
             $cond_referenced_var_ids,
             $assigned_in_conditional_var_ids,
             $entry_clauses,
+            $pre_condition_vars_in_scope,
         );
     }
 
@@ -352,7 +352,6 @@ final class IfConditionalAnalyzer
      * @param list<Clause> $pre_cond_clauses the clauses of the context before the condition
      * @param list<string|int> $pre_cond_reconciled_clauses
      * @param array<string, int> $pre_cond_remove_vars
-     * @param array<string, int> $assigned_in_conditional_var_ids
      */
     public static function applyConditionClauses(
         StatementsAnalyzer $statements_analyzer,
@@ -364,8 +363,9 @@ final class IfConditionalAnalyzer
         array $pre_cond_clauses,
         array $pre_cond_reconciled_clauses,
         array $pre_cond_remove_vars,
-        array $assigned_in_conditional_var_ids,
+        IfConditionalScope $if_conditional_scope,
     ): void {
+        $assigned_in_conditional_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
         $cond_object_id = spl_object_id($cond);
 
         [$if_clauses, $get_negated_clauses] = self::getConditionClauses(
@@ -376,6 +376,7 @@ final class IfConditionalAnalyzer
             $context,
             $codebase,
             true,
+            $if_conditional_scope->pre_condition_vars_in_scope,
         );
 
         $entry_clauses = $context->clauses;
@@ -383,29 +384,33 @@ final class IfConditionalAnalyzer
         // what the earlier conditions said of a variable the condition assigns is not true of the new value: the
         // body does not get those clauses (the paradox check below drops them per operand by itself). The clauses
         // the condition's own assignments added are about the new value.
-        $cond_added_clauses = self::getClausesAddedByCondition(
-            $cond,
-            $pre_cond_clauses,
-            $entry_clauses,
-        );
-        $body_entry_clauses = [];
+        if ($assigned_in_conditional_var_ids === []) {
+            $body_entry_clauses = $entry_clauses;
+        } else {
+            $cond_added_clauses = self::getClausesAddedByCondition(
+                $cond,
+                $pre_cond_clauses,
+                $entry_clauses,
+            );
+            $body_entry_clauses = [];
 
-        foreach ($entry_clauses as $c) {
-            if (in_array($c, $cond_added_clauses, true)) {
-                $body_entry_clauses[] = $c;
-                continue;
-            }
+            foreach ($entry_clauses as $c) {
+                if (in_array($c, $cond_added_clauses, true)) {
+                    $body_entry_clauses[] = $c;
+                    continue;
+                }
 
-            foreach ($c->possibilities as $key => $_value) {
-                foreach ($assigned_in_conditional_var_ids as $conditional_assigned_var_id => $_) {
-                    if (preg_match('/^' . preg_quote($conditional_assigned_var_id, '/') . '(\[|-|$)/', $key)) {
-                        $c = new Clause([], $cond_object_id, $cond_object_id, true);
-                        break 2;
+                foreach ($c->possibilities as $key => $_value) {
+                    foreach ($assigned_in_conditional_var_ids as $conditional_assigned_var_id => $_) {
+                        if (preg_match('/^' . preg_quote($conditional_assigned_var_id, '/') . '(\[|-|$)/', $key)) {
+                            $c = new Clause([], $cond_object_id, $cond_object_id, true);
+                            break 2;
+                        }
                     }
                 }
-            }
 
-            $body_entry_clauses[] = $c;
+                $body_entry_clauses[] = $c;
+            }
         }
 
         // the clauses the condition has already reconciled are not established independently of it
@@ -464,9 +469,7 @@ final class IfConditionalAnalyzer
         $negated_referenced_var_ids = [];
 
         $if_scope->negated_types = Algebra::getTruthsFromFormula(
-            Algebra::simplifyCNF(
-                [...$context->clauses, ...$if_scope->negated_clauses],
-            ),
+            $if_scope->addNegatedClauses($context->clauses),
             $cond_object_id,
             $negated_referenced_var_ids,
             $if_scope->active_negated_types,
@@ -477,6 +480,7 @@ final class IfConditionalAnalyzer
      * The clauses of the condition, where a clause on an offset or a property of a variable that is mixed in the body
      * is unknown, and a function returning those of its negation
      *
+     * @param array<string, Union> $pre_condition_vars_in_scope
      * @return array{list<Clause>, Closure(): list<Clause>}
      */
     public static function getConditionClauses(
@@ -487,6 +491,7 @@ final class IfConditionalAnalyzer
         Context $context,
         Codebase $codebase,
         bool $rebuild_when_too_complicated,
+        array $pre_condition_vars_in_scope,
     ): array {
         // whether each mixed variable may be unset
         $mixed_vars = [];
@@ -506,7 +511,9 @@ final class IfConditionalAnalyzer
             $codebase,
         );
 
-        if (count($cond_clauses) > 200) {
+        if (count($cond_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
+            Perf\Collector::cap('if.too_many_clauses');
+
             $cond_clauses = [];
         }
 
@@ -514,7 +521,11 @@ final class IfConditionalAnalyzer
         foreach ($cond_clauses as $clause) {
             $mixed_vars = array_diff_key($mixed_vars, $clause->possibilities);
 
-            $if_clauses[] = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id);
+            $if_clauses[] = $clause->forgetItemsOfMixedVars(
+                $mixed_vars,
+                $cond_object_id,
+                $pre_condition_vars_in_scope,
+            );
         }
 
         $get_negated_clauses = static fn(): array => [

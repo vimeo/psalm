@@ -12,6 +12,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -21,6 +22,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_diff;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
@@ -45,6 +47,8 @@ final class AndAnalyzer
         Context $context,
         bool $from_stmt = false,
     ): bool {
+        $statements_analyzer->node_data->forgetFormula($stmt);
+
         if ($from_stmt) {
             $fake_if_stmt = new VirtualIf(
                 $stmt->left,
@@ -120,7 +124,6 @@ final class AndAnalyzer
         // the left side always runs, so the offsets it read are read after the expression too
         $context->null_array_offsets_read = $left_context->null_array_offsets_read;
 
-        /** @var array<string, bool> */
         $left_referenced_var_ids = $left_context->cond_referenced_var_ids;
         $context->cond_referenced_var_ids = array_merge($pre_referenced_var_ids, $left_referenced_var_ids);
 
@@ -130,6 +133,15 @@ final class AndAnalyzer
         ];
 
         $left_referenced_var_ids = self::removeAssignedVarIds($left_referenced_var_ids, $left_assigned_var_ids);
+
+        // the left side always runs, so what its assignments made stale is stale after it too
+        $left_removed_vars = array_diff_assoc($left_context->parent_remove_vars, $context->parent_remove_vars);
+
+        self::forgetWhatAssignmentsMadeStale(
+            $context,
+            $left_context->vars_in_scope,
+            [...$left_assigned_var_ids, ...$left_removed_vars],
+        );
 
         $context_clauses = array_merge($left_context->clauses, $left_clauses);
 
@@ -224,15 +236,6 @@ final class AndAnalyzer
             return false;
         }
 
-        $vars_assigned_in_right = self::getVarsAssignedInAnd($stmt->right, $right_context);
-
-        // offset 0 records what no assignment of the condition writes (an argument a call coerces to its parameter
-        // type, a property the callee writes): the condition has no clause about its new value
-        $right_assigned_var_ids = array_filter(
-            array_diff_key($right_context->assigned_var_ids, $pre_right_assigned_var_ids),
-            static fn(int $offset): bool => $offset !== 0,
-        );
-
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right);
 
         $context->intersectNullArrayOffsets($right_context);
@@ -280,12 +283,29 @@ final class AndAnalyzer
         }
 
         if ($context->if_body_context && !$context->inside_negation) {
+            // offset 0 records what no assignment of the condition writes (an argument a call coerces to its
+            // parameter type, a property the callee writes): the condition has no clause about its new value
+            $right_assigned_var_ids = array_filter(
+                array_diff_key($right_context->assigned_var_ids, $pre_right_assigned_var_ids),
+                static fn(int $offset): bool => $offset !== 0,
+            );
+
             // the body context gets them instead
             $context->vars_assigned_in_and = [];
             $context->vars_assigned_always_in_and = [];
 
             $if_body_context = $context->if_body_context;
             $context->vars_in_scope = $right_context->vars_in_scope;
+            self::forgetWhatAssignmentsMadeStale(
+                $if_body_context,
+                $context->vars_in_scope,
+                [
+                    ...$left_assigned_var_ids,
+                    ...$right_assigned_var_ids,
+                    ...$left_removed_vars,
+                    ...array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars),
+                ],
+            );
             $if_body_context->vars_in_scope = [
                 ...$if_body_context->vars_in_scope,
                 ...$context->vars_in_scope,
@@ -365,6 +385,8 @@ final class AndAnalyzer
                 ...array_diff_key($context->phantom_files, $context->negated_phantom_files),
             ];
         } else {
+            $vars_assigned_in_right = self::getVarsAssignedInAnd($stmt->right, $right_context);
+
             $context->vars_in_scope = $left_context->vars_in_scope;
 
             // the right operand is skipped when the left one is false
@@ -442,6 +464,29 @@ final class AndAnalyzer
     {
         return $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd;
+    }
+
+    /**
+     * Removes what an operand forgot because an assignment made it stale, an offset or property named by an assigned
+     * variable (`$a[$k]` for `$k`, see Context::removeDescendents()), from a context the operand was not analysed in
+     *
+     * @param array<string, Union> $vars_in_scope_after the variables left after the operand
+     * @param array<string, int> $assigned_var_ids
+     */
+    private static function forgetWhatAssignmentsMadeStale(
+        Context $context,
+        array $vars_in_scope_after,
+        array $assigned_var_ids,
+    ): void {
+        foreach ($assigned_var_ids as $assigned_var_id => $_) {
+            foreach ($context->vars_in_scope as $var_id => $_) {
+                if (!isset($vars_in_scope_after[$var_id])
+                    && ExpressionIdentifier::dependsOnVar($var_id, $assigned_var_id)
+                ) {
+                    $context->remove($var_id, false);
+                }
+            }
+        }
     }
 
     /**

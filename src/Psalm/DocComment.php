@@ -36,7 +36,7 @@ final class DocComment
         'mutation-free', 'external-mutation-free', 'immutable', 'readonly', 'purity-from-template',
         'purity-template', 'capabilities',
         'allow-private-mutation', 'readonly-allow-private-mutation',
-        'yield', 'trace', 'import-type', 'flow', 'taint-specialize', 'taint-escape',
+        'yield', 'trace', 'import-type', 'flow', 'taint-specialize', 'taint-escape', 'return-fresh',
         'database-query', 'database-prepare', 'database-execute', 'database-bind', 'database-insert',
         'database-update', 'database-select', 'database-fetch',
         'taint-unescape', 'self-out', 'consistent-constructor', 'stub-override',
@@ -47,14 +47,32 @@ final class DocComment
     ];
 
     /**
+     * The scanners parse the docblock of a node several times in a row; remembering only the last one keeps memory
+     * flat
+     */
+    private static ?Doc $last_docblock = null;
+
+    private static ?ParsedDocblock $last_parsed_docblock = null;
+
+    /**
      * Parse a docblock comment into its parts.
      */
     public static function parsePreservingLength(Doc $docblock, bool $no_psalm_error = false): ParsedDocblock
     {
-        $parsed_docblock = DocblockParser::parse(
-            $docblock->getText(),
-            $docblock->getStartFilePos(),
-        );
+        $parsed = self::$last_docblock === $docblock ? self::$last_parsed_docblock : null;
+
+        if ($parsed === null) {
+            $parsed = DocblockParser::parse(
+                $docblock->getText(),
+                $docblock->getStartFilePos(),
+            );
+
+            self::$last_docblock = $docblock;
+            self::$last_parsed_docblock = $parsed;
+        }
+
+        // callers change the result (the docblock manipulators do), so each gets its own copy
+        $parsed_docblock = clone $parsed;
 
         if ($no_psalm_error) {
             return $parsed_docblock;

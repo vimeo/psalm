@@ -102,6 +102,56 @@ final class KeyOfArrayTest extends TestCase
                     }
                 ',
             ],
+            'keyOfClassConstantInUnionWithLiteralString' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = [
+                            "bar" => 42,
+                            "adams" => 43,
+                        ];
+                        /** @param \'all\'|key-of<self::FOO> $key */
+                        public static function literalFirst(string $key): int {
+                            return $key === "all" ? 0 : self::FOO[$key];
+                        }
+                        /** @param key-of<self::FOO>|\'all\' $key */
+                        public static function literalLast(string $key): int {
+                            return $key === "all" ? 0 : self::FOO[$key];
+                        }
+                    }
+                    A::literalFirst("all");
+                    A::literalFirst("bar");
+                    A::literalLast("all");
+                    A::literalLast("adams");
+                ',
+            ],
+            'keyOfClassConstantInUnionWithIntOrString' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = [
+                            "bar" => 42,
+                            "adams" => 43,
+                        ];
+                        /** @param int|key-of<self::FOO> $key */
+                        public static function orInt($key): void {
+                            echo $key;
+                        }
+                        /** @param string|key-of<self::FOO> $key */
+                        public static function orString($key): void {
+                            echo $key;
+                        }
+                        /** @param 5|key-of<self::FOO>|\'all\' $key */
+                        public static function orLiterals($key): void {
+                            echo $key;
+                        }
+                    }
+                    A::orInt(5);
+                    A::orInt("bar");
+                    A::orString("other");
+                    A::orLiterals(5);
+                    A::orLiterals("all");
+                    A::orLiterals("adams");
+                ',
+            ],
             'keyOfAsArray' => [
                 'code' => '<?php
                     class A {
@@ -216,6 +266,36 @@ final class KeyOfArrayTest extends TestCase
                 ',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'keyOfClassConstantBeforeLiteralStringIsNotAnyString' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = [
+                            "bar" => 42
+                        ];
+                        /** @param key-of<self::FOO>|\'all\' $key */
+                        public static function get(string $key): void {
+                            echo $key;
+                        }
+                    }
+                    A::get("adams");
+                ',
+                'error_message' => 'InvalidArgument',
+            ],
+            'keyOfClassConstantAfterLiteralStringIsNotAnyString' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = [
+                            "bar" => 42
+                        ];
+                        /** @param \'all\'|key-of<self::FOO> $key */
+                        public static function get(string $key): void {
+                            echo $key;
+                        }
+                    }
+                    A::get("adams");
+                ',
+                'error_message' => 'InvalidArgument',
+            ],
             'keyOfArrayLiteral' => [
                 'code' => '<?php
                     class A {
@@ -266,6 +346,17 @@ final class KeyOfArrayTest extends TestCase
                     }
                 ',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'keyOfWithTwoArguments' => [
+                'code' => '<?php
+                    /**
+                     * @return key-of<array<int, string>, int>
+                     */
+                    function getKey() {
+                        return 1;
+                    }
+                ',
+                'error_message' => 'InvalidDocblock',
             ],
         ];
     }

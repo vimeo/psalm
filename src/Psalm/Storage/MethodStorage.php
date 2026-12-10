@@ -32,6 +32,11 @@ final class MethodStorage extends FunctionLikeStorage
 
     public bool $abstract = false;
 
+    /**
+     * Whether the method is declared with a body that has no statement (comments aside)
+     */
+    public bool $has_empty_body = false;
+
     public bool $overridden_downstream = false;
 
     public bool $overridden_somewhere = false;
@@ -43,6 +48,20 @@ final class MethodStorage extends FunctionLikeStorage
     public ?string $defining_fqcln = null;
 
     public bool $has_docblock_param_types = false;
+
+    /**
+     * What the method declares itself, when it takes parameter types from the methods it overrides (see
+     * MethodSignatureInheritor): its parameters, templates and assertions
+     */
+    public ?MethodStorage $own_signature = null;
+
+    /**
+     * The docblock return types of the methods it overrides, by method id, with the templates it declares again with
+     * the same names (see MethodSignatureInheritor)
+     *
+     * @var array<string, Union>
+     */
+    public array $inherited_return_types = [];
 
     public bool $has_docblock_return_type = false;
 
@@ -100,4 +119,10 @@ final class MethodStorage extends FunctionLikeStorage
      * overridden and every one of its returns is `return $this;`
      */
     public bool $returns_this = false;
+
+    /**
+     * The docblock return type if `$this` is one member of its union, as in `?$this`. The method must return its
+     * receiver for an object only that member accepts; callers still see `static`, so `$returns_this` stays false.
+     */
+    public ?string $this_member_return_type = null;
 }

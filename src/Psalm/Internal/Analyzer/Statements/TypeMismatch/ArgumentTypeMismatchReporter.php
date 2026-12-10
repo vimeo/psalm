@@ -18,7 +18,6 @@ use Psalm\Issue\NullArgument;
 use Psalm\Issue\PossiblyFalseArgument;
 use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\Issue\PossiblyNullArgument;
-use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
 use function implode;
@@ -28,8 +27,6 @@ use function implode;
  */
 final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
 {
-    private readonly string $argument;
-
     /** echo and print take any scalar, which they cast to string */
     private readonly bool $casts_to_string;
 
@@ -41,15 +38,24 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         Union $value_type,
         Union $expected_type,
         CodeLocation $location,
-        int $argument_offset,
+        private readonly int $argument_offset,
         private readonly ?string $cased_method_id,
         private readonly bool $strict_types,
     ) {
         parent::__construct($statements_analyzer, $value_type, $expected_type, $location);
 
-        $this->argument = 'Argument ' . ($argument_offset + 1)
-            . ($cased_method_id !== null && $cased_method_id !== '' ? ' of ' . $cased_method_id : '');
         $this->casts_to_string = $cased_method_id === 'echo' || $cased_method_id === 'print';
+    }
+
+    /**
+     * The start of the issue messages, built only when an issue is reported
+     *
+     * @psalm-capabilities read-props
+     */
+    private function argument(): string
+    {
+        return 'Argument ' . ($this->argument_offset + 1)
+            . ($this->cased_method_id !== null && $this->cased_method_id !== '' ? ' of ' . $this->cased_method_id : '');
     }
 
     /**
@@ -73,7 +79,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         }
 
         return new MixedArgumentTypeCoercion(
-            $this->argument . ' expects ' . $this->expected_type->getId()
+            $this->argument() . ' expects ' . $this->expected_type->getId()
                 . ', but parent type ' . $this->value_type->getId() . ' provided',
             $this->location,
             $this->cased_method_id,
@@ -92,7 +98,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         }
 
         return new ArgumentTypeCoercion(
-            $this->argument . ' expects ' . $this->expected_type->getId()
+            $this->argument() . ' expects ' . $this->expected_type->getId()
                 . ', but parent type ' . $this->value_type->getId() . ' provided',
             $this->location,
             $this->cased_method_id,
@@ -110,7 +116,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         }
 
         return new ImplicitToStringCast(
-            $this->argument . ' expects ' . $this->expected_type->getId()
+            $this->argument() . ' expects ' . $this->expected_type->getId()
                 . ', but ' . $this->value_type->getId() . ' provided with a __toString method',
             $this->location,
         );
@@ -130,7 +136,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             }
 
             return new InvalidScalarArgument(
-                $this->argument . ' expects ' . $this->expected_type->getId() . ', but ' . $type . ' provided',
+                $this->argument() . ' expects ' . $this->expected_type->getId() . ', but ' . $type . ' provided',
                 $this->location,
                 $this->cased_method_id,
             );
@@ -138,7 +144,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
 
         if ($possibly) {
             return new PossiblyInvalidArgument(
-                $this->argument . ' expects ' . $this->expected_type->getId()
+                $this->argument() . ' expects ' . $this->expected_type->getId()
                     . ', but possibly different type ' . $type . ' provided',
                 $this->location,
                 $this->cased_method_id,
@@ -146,7 +152,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         }
 
         return new InvalidArgument(
-            $this->argument . ' expects ' . $this->expected_type->getId() . ', but ' . $type
+            $this->argument() . ' expects ' . $this->expected_type->getId() . ', but ' . $type
                 . ($result->missing_shape_fields
                     ? ' with additional array shape fields (' . implode(', ', $result->missing_shape_fields) . ') was'
                     : '')
@@ -163,7 +169,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
     protected function nullIssue(): ?CodeIssue
     {
         return new NullArgument(
-            $this->argument . ' cannot be null, null value provided to parameter with type '
+            $this->argument() . ' cannot be null, null value provided to parameter with type '
                 . $this->expected_type->getId(),
             $this->location,
             $this->cased_method_id,
@@ -177,7 +183,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
     protected function possiblyNullIssue(): ?CodeIssue
     {
         return new PossiblyNullArgument(
-            $this->argument . ' cannot be null, possibly null value provided',
+            $this->argument() . ' cannot be null, possibly null value provided',
             $this->location,
             $this->cased_method_id,
         );
@@ -190,7 +196,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
     protected function falseIssue(): ?CodeIssue
     {
         return new InvalidArgument(
-            $this->argument . ' cannot be false, false value provided to parameter with type '
+            $this->argument() . ' cannot be false, false value provided to parameter with type '
                 . $this->expected_type->getId(),
             $this->location,
             $this->cased_method_id,
@@ -204,7 +210,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
     protected function possiblyFalseIssue(): ?CodeIssue
     {
         return new PossiblyFalseArgument(
-            $this->argument . ' cannot be false, possibly false value provided',
+            $this->argument() . ' cannot be false, possibly false value provided',
             $this->location,
             $this->cased_method_id,
         );
@@ -213,28 +219,12 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function acceptsNull(): bool
     {
-        return $this->casts_to_string || parent::acceptsNull() || $this->expectsTypeVariable();
+        return $this->casts_to_string || parent::acceptsNull();
     }
 
     #[Override]
     protected function acceptsFalse(): bool
     {
-        return $this->casts_to_string || parent::acceptsFalse() || $this->expectsTypeVariable();
-    }
-
-    /**
-     * A null or false argument against a type variable records a bound like any other value
-     *
-     * @psalm-capabilities read-props
-     */
-    private function expectsTypeVariable(): bool
-    {
-        foreach ($this->expected_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTypeVariable) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->casts_to_string || parent::acceptsFalse();
     }
 }

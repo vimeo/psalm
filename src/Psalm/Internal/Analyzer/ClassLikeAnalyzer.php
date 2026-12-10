@@ -11,6 +11,7 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -24,8 +25,12 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Issue\DeprecatedClass;
+use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InaccessibleProperty;
+use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidClass;
 use Psalm\Issue\InvalidTemplateParam;
 use Psalm\Issue\MissingDependency;
@@ -114,6 +119,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         protected string $fq_class_name,
     ) {
         $this->source = $source;
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->file_analyzer = $source->getFileAnalyzer();
         $codebase = $source->getCodebase();
         $this->storage = $codebase->classlike_storage_provider->get($fq_class_name);
@@ -154,16 +161,6 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         foreach ($suppressed_issues as $offset => $issue_type) {
             IssueBuffer::addUnusedSuppression($file_path, $offset, $issue_type, $taint_analysis);
         }
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function __destruct()
-    {
-        unset($this->source);
-        unset($this->file_analyzer);
     }
 
     /**
@@ -277,6 +274,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $fq_trait_name,
                 $trait_aliases,
                 $this->parent_fq_class_name,
+                $this->fq_class_name,
             );
 
             foreach ($trait_node->stmts as $trait_stmt) {
@@ -344,6 +342,63 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Reports a reference to a class deprecated or internal to other code, from outside that class
+     *
+     * @param bool $uses_class false when the reference only names the class (`Foo::class`), which, like a type,
+     *                         does not use code internal to another namespace
+     * @return bool whether the class is deprecated and referenced from outside it
+     */
+    public static function checkClassReferenceProhibitions(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        ClassLikeStorage $storage,
+        string $fq_class_name,
+        CodeLocation $code_location,
+        bool $uses_class = true,
+    ): bool {
+        if (strtolower($fq_class_name) === strtolower($context->self ?? '')) {
+            return false;
+        }
+
+        if ($storage->deprecated) {
+            IssueBuffer::maybeAdd(
+                $storage->is_interface
+                    ? new DeprecatedInterface(
+                        'Interface ' . $fq_class_name . ' is marked as deprecated',
+                        $code_location,
+                        $fq_class_name,
+                    )
+                    : new DeprecatedClass(
+                        'Class ' . $fq_class_name . ' is marked as deprecated',
+                        $code_location,
+                        $fq_class_name,
+                    ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
+
+        // the initializations pass analyzes the code again
+        if ($uses_class
+            && !$context->collect_initializations
+            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)
+        ) {
+            IssueBuffer::maybeAdd(
+                new InternalClass(
+                    $fq_class_name . ' is internal to ' . InternalClass::listToPhrase($storage->internal)
+                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
+                    $code_location,
+                    $fq_class_name,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        return $storage->deprecated;
+    }
+
+    /**
      * Reports a static member of the trait $fq_class_name accessed on the trait, and returns whether it is one
      */
     public static function checkTraitMemberAccess(
@@ -385,6 +440,37 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         return $stmt_location === null
             || ($stmt_location->file_path === $file_path
                 && $stmt_location->raw_file_start === (int) $stmt->getAttribute('startFilePos'));
+    }
+
+    /**
+     * A new context of the class-like. It inherits the classes an existence check of the file vouches
+     * for, but only those the codebase doesn't have: a check of one it has (`class_exists(Foo::class);` to preload
+     * it) must not make calls on it mixed
+     *
+     * @psalm-capabilities read-props
+     */
+    protected function createClassLikeContext(?Context $global_context): Context
+    {
+        $class_context = new Context($this->fq_class_name);
+        $class_context->parent = $this->parent_fq_class_name;
+
+        if (!$global_context) {
+            return $class_context;
+        }
+
+        $classlike_storage_provider = $this->getCodebase()->classlike_storage_provider;
+
+        foreach ($global_context->phantom_classes as $class_name => $_) {
+            if (!$classlike_storage_provider->has($class_name)) {
+                $class_context->phantom_classes[$class_name] = true;
+
+                if (isset($global_context->negated_phantom_classes[$class_name])) {
+                    $class_context->negated_phantom_classes[$class_name] = true;
+                }
+            }
+        }
+
+        return $class_context;
     }
 
     /**
@@ -508,7 +594,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             && !($interface_exists && $options->allow_interface)
             && !($enum_exists && $options->allow_enum)
         ) {
-            if (!$check_classes) {
+            // a class an existence check of the context vouches for
+            if (!$check_classes || $context?->isPhantomClass($fq_class_name)) {
                 return null;
             }
             if (!$options->allow_trait
@@ -628,7 +715,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 continue;
             }
 
-            if (IssueBuffer::accepts(
+            // what the class has from the missing class-like is unknown: the analysis stops here, also in a loop
+            if (IssueBuffer::acceptsOrRecords(
                 new MissingDependency(
                     $fq_class_name . ' depends on class or interface '
                         . $dependency_class_name . ' that does not exist',
@@ -641,7 +729,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$options->inferred) {
+        // a name with the casing of a `use` statement of the file is reported there
+        if (!$options->inferred && !in_array($fq_class_name, $statements_source->getAliases()->uses, true)) {
             if (($class_exists && !$codebase->classHasCorrectCasing($fq_class_name))
                 || ($interface_exists && !$codebase->interfaceHasCorrectCasing($fq_class_name))
                 || ($enum_exists && !$codebase->classlikes->enumHasCorrectCasing($fq_class_name))
@@ -657,7 +746,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$options->inferred) {
+        if (!$options->inferred && $codebase->config->eventDispatcher->after_classlike_exists_checks !== []) {
             $event = new AfterClassLikeExistenceCheckEvent(
                 $fq_class_name,
                 $code_location,
@@ -1062,6 +1151,25 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         return $self_visitor->matches();
     }
 
+    protected function renameClassConstant(Codebase $codebase, PhpParser\Node\Const_ $const): void
+    {
+        $const_id = strtolower($this->fq_class_name) . '::' . $const->name->name;
+        $new_const_name = $codebase->class_constants_to_rename[$const_id] ?? null;
+
+        if ($new_const_name !== null) {
+            FileManipulationBuffer::add(
+                $this->getFilePath(),
+                [
+                    new FileManipulation(
+                        (int) $const->name->getAttribute('startFilePos'),
+                        (int) $const->name->getAttribute('endFilePos') + 1,
+                        $new_const_name,
+                    ),
+                ],
+            );
+        }
+    }
+
     protected function checkTemplateParams(
         Codebase $codebase,
         ClassLikeStorage $storage,
@@ -1168,7 +1276,22 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     if (isset($parent_storage->template_covariants[$i])) {
                         $parent_variance = $parent_storage->getTemplateVariance($i);
 
-                        foreach ($extended_type->getAtomicTypes() as $t) {
+                        // an invariant param is invariant at any depth of its type: `list<T>` too, but not in the
+                        // bound of a template, which an argument for that template doesn't change
+                        if ($parent_variance === TemplateVariance::Invariant) {
+                            $template_collector = new TemplateTypeCollector(with_bounds: false);
+                            $template_collector->traverseArray($extended_type->getAtomicTypes());
+                            $extended_templates = [];
+
+                            foreach ($template_collector->getTemplateTypes() as $template) {
+                                $extended_templates[$template->param_name . ':' . $template->defining_class]
+                                    = $template;
+                            }
+                        } else {
+                            $extended_templates = $extended_type->getAtomicTypes();
+                        }
+
+                        foreach ($extended_templates as $t) {
                             if (!$t instanceof TTemplateParam
                                 || $storage->template_types === null
                                 || ($local_offset
@@ -1257,6 +1380,18 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                             $extended_type,
                             null,
                             null,
+                        );
+
+                        // `static` in the bound is the class extending it: exactly that class, when it is final
+                        $template_type_copy = TypeExpander::expandUnion(
+                            $codebase,
+                            $template_type_copy,
+                            $parent_storage->name,
+                            $storage->name,
+                            $parent_storage->parent_class,
+                            true,
+                            false,
+                            $storage->final,
                         );
 
                         $lower_bound = $parent_storage->template_lower_bounds[$template_name] ?? null;

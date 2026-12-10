@@ -24,6 +24,13 @@ final class AtomicMethodCallAnalysisResult
     public bool $has_mixed_method_call = false;
 
     /**
+     * Whether a call that found no method analysed the arguments: they are evaluated once
+     */
+    public bool $arguments_analyzed = false;
+
+    public bool $arguments_analysis_failed = false;
+
+    /**
      * @var array<string>
      */
     public array $invalid_method_call_types = [];
@@ -47,6 +54,14 @@ final class AtomicMethodCallAnalysisResult
      * @var array<string>
      */
     public array $non_existent_magic_method_ids = [];
+
+    /**
+     * Method ids => the classes whose __call() implements their calls, analyzed as those of other methods (see
+     * MagicCallTaints)
+     *
+     * @var array<string, string>
+     */
+    public array $magic_call_classes = [];
 
     public bool $check_visibility = true;
 

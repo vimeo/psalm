@@ -63,6 +63,19 @@ final class ScalarTypeComparator
         bool $allow_float_int_equality = true,
         ?TypeComparisonResult $atomic_comparison_result = null,
     ): bool {
+        // the same literal or boolean type, which the checks below accept
+        if ($input_type_part::class === $container_type_part::class
+            && ($input_type_part instanceof TBool
+                || ($input_type_part instanceof TLiteralInt
+                    && $container_type_part instanceof TLiteralInt
+                    && $input_type_part->value === $container_type_part->value)
+                || ($input_type_part::class === TLiteralString::class
+                    && $container_type_part instanceof TLiteralString
+                    && $input_type_part->value === $container_type_part->value))
+        ) {
+            return true;
+        }
+
         if ($container_type_part::class === TString::class
             && $input_type_part instanceof TString
         ) {
@@ -333,12 +346,6 @@ final class ScalarTypeComparator
         }
 
         if ($container_type_part instanceof TArrayKey
-            && $input_type_part instanceof TNumeric
-        ) {
-            return true;
-        }
-
-        if ($container_type_part instanceof TArrayKey
             && ($input_type_part instanceof TInt
                 || $input_type_part instanceof TString)
         ) {
@@ -538,6 +545,15 @@ final class ScalarTypeComparator
                 $allow_interface_equality,
                 $atomic_comparison_result,
             );
+        }
+
+        // the name of a class or a trait is never numeric
+        if (($container_type_part instanceof TNumericString
+                && ($input_type_part instanceof TClassString || $input_type_part instanceof TTraitString))
+            || ($input_type_part instanceof TNumericString
+                && ($container_type_part instanceof TClassString || $container_type_part instanceof TTraitString))
+        ) {
+            return false;
         }
 
         if ($container_type_part instanceof TString && $input_type_part instanceof TTraitString) {

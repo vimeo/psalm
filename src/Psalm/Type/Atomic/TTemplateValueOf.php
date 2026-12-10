@@ -6,6 +6,7 @@ namespace Psalm\Type\Atomic;
 
 use Override;
 use Psalm\Codebase;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
@@ -39,7 +40,8 @@ final class TTemplateValueOf extends Atomic
     #[Override]
     public function getId(bool $exact = true): string
     {
-        if (!$exact) {
+        // a template of a callable type is declared by the callable it is in, which prints it
+        if (!$exact || CallableTemplates::isOwner($this->defining_class)) {
             return 'value-of<' . $this->param_name . '>';
         }
 

@@ -21,6 +21,7 @@ use Psalm\Tests\TestConfig;
 use function array_keys;
 use function count;
 use function getcwd;
+use function str_replace;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -105,6 +106,109 @@ final class ErrorFixTest extends TestCase
 
             $this->assertSame($error_counts[$i], $expected_count);
         }
+    }
+
+    public function testUpdatingAFileKeepsTheGlobalConstantAStubDeclaresToo(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $polyfill = '<?php
+            if (!defined("APP_MODE")) {
+                define("APP_MODE", "dev");
+            }';
+
+        $this->addStubFile($src . 'constants.phpstub', '<?php const APP_MODE = "prod";');
+        $this->file_provider->registerFile($src . 'A.php', $polyfill);
+        $this->file_provider->registerFile($src . 'B.php', '<?php echo APP_MODE;');
+
+        $codebase->addFilesToAnalyze([$src . 'A.php' => $src . 'A.php', $src . 'B.php' => $src . 'B.php']);
+        $codebase->scanFiles();
+        $codebase->config->visitStubFiles($codebase);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame([], IssueBuffer::clear());
+
+        $this->file_provider->registerFile($src . 'A.php', $polyfill . ' // changed');
+        $codebase->reloadFiles($this->project_analyzer, [$src . 'A.php']);
+        $codebase->addFilesToAnalyze([$src . 'B.php' => $src . 'B.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame([], IssueBuffer::clear());
+    }
+
+    public function testAMethodWhoseAnalysisIsKeptKeepsItsParameterUses(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->reportUnusedCode();
+
+        $file = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
+        $contents = '<?php
+            /** @api */
+            class A {
+                public function show(int $count): void {
+                    echo $count;
+                }
+
+                public function other(): void {
+                    echo "a";
+                }
+            }
+
+            $a = new A();
+            $a->show(1);
+            $a->other();';
+
+        $this->file_provider->registerFile($file, $contents);
+        $codebase->addFilesToAnalyze([$file => $file]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        $this->assertSame([], IssueBuffer::clear());
+
+        // only other() is analysed again
+        $this->file_provider->registerFile($file, str_replace('echo "a";', 'echo "b";', $contents));
+        $codebase->reloadFiles($this->project_analyzer, [$file]);
+        $codebase->addFilesToAnalyze([$file => $file]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        $this->assertSame([], IssueBuffer::clear());
+    }
+
+    public function testAMethodOfARequiredFileWhoseAnalysisIsKeptKeepsItsParameterUses(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->reportUnusedCode();
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $this->file_provider->registerFile($src . 'A.php', '<?php
+            /** @api */
+            class A {
+                public function show(int $count): void {
+                    echo $count;
+                }
+            }');
+        $main = '<?php
+            require __DIR__ . "/A.php";
+
+            (new A())->show(1);';
+        $this->file_provider->registerFile($src . 'main.php', $main);
+
+        $codebase->addFilesToAnalyze([$src . 'main.php' => $src . 'main.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        $this->assertSame([], IssueBuffer::clear());
+
+        $this->file_provider->registerFile($src . 'main.php', $main . ' // changed');
+        $codebase->reloadFiles($this->project_analyzer, [$src . 'main.php']);
+        $codebase->addFilesToAnalyze([$src . 'main.php' => $src . 'main.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        $this->assertSame([], IssueBuffer::clear());
     }
 
     /**
@@ -482,6 +586,39 @@ final class ErrorFixTest extends TestCase
                     ],
                 ],
                 'error_counts' => [2, 1],
+            ],
+            'uninitializedPropertyReadInAnUnchangedConstructorThatAssignsTheOthersFirst' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                private string $a;
+                                private string $b;
+
+                                public function __construct(string $a) {
+                                    $this->a = $a;
+                                    echo $this->b;
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                private string $a;
+                                private string $b;
+
+                                public function __construct(string $a) {
+                                    $this->a = $a;
+                                    echo $this->b;
+                                }
+
+                                public function getA(): string {
+                                    return $this->a;
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [2, 2],
             ],
             'missingConstructorForInheritedProperties' => [
                 'files' => [

@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -60,9 +61,9 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_filter;
+use function array_merge;
 use function array_pop;
 use function array_shift;
-use function array_unshift;
 use function array_values;
 use function assert;
 use function count;
@@ -73,6 +74,8 @@ use function is_numeric;
 use function str_contains;
 use function strtolower;
 use function substr;
+
+use const PHP_INT_MAX;
 
 /**
  * @internal
@@ -243,9 +246,18 @@ final class ArrayFunctionArgumentsAnalyzer
         $closure_index = $method_id === 'array_map' ? 0 : 1;
 
         $array_arg_types = [];
+        $unpacked_arg_count = 0;
 
         foreach ($args as $i => $arg) {
             if ($i === 0 && $method_id === 'array_map') {
+                continue;
+            }
+
+            // any number of arrays, the values of the unpacked one
+            if ($arg->unpack && $method_id === 'array_map') {
+                $unpacked_arg_count++;
+                $array_arg_types[] = null;
+
                 continue;
             }
 
@@ -277,7 +289,8 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         if ($closure_arg && $closure_arg_type) {
-            $min_closure_param_count = $max_closure_param_count = count($array_arg_types);
+            $max_closure_param_count = $unpacked_arg_count > 0 ? PHP_INT_MAX : count($array_arg_types);
+            $min_closure_param_count = count($array_arg_types) - $unpacked_arg_count;
 
             if ($method_id === 'array_filter') {
                 $max_closure_param_count = count($args) > 2 ? 2 : 1;
@@ -287,6 +300,23 @@ final class ArrayFunctionArgumentsAnalyzer
 
             $new = [];
             foreach ($closure_arg_type->getAtomicTypes() as $closure_type) {
+                // a generic callback alone is called with the elements of one array, else with its templates at their
+                // bounds
+                if (($closure_type instanceof TClosure || $closure_type instanceof TCallable)
+                    && $closure_type->templates !== null
+                ) {
+                    $closure_type = ($method_id === 'array_map'
+                        && count($array_arg_types) === 1
+                        && $unpacked_arg_count === 0
+                        && $closure_arg_type->isSingleAtomic()
+                        ? CallableTemplates::instantiate(
+                            $statements_analyzer->getCodebase(),
+                            $closure_type,
+                            [$array_arg_types[0]?->type_params[1]],
+                        )
+                        : null) ?? CallableTemplates::atBounds($statements_analyzer->getCodebase(), $closure_type);
+                }
+
                 self::checkClosureType(
                     $statements_analyzer,
                     $context,
@@ -306,6 +336,89 @@ final class ArrayFunctionArgumentsAnalyzer
                 $closure_arg_type->getBuilder()->setTypes($new)->freeze(),
             );
         }
+    }
+
+    /**
+     * Returns the list after one argument of array_push() is appended to it, null when it stays empty
+     */
+    private static function appendToList(
+        TKeyedArray|TArray|null $list,
+        Union $arg_type,
+        bool $unpack,
+    ): TKeyedArray|TArray|null {
+        $properties = $list instanceof TKeyedArray ? $list->properties : [];
+        $fallback_type = $list instanceof TKeyedArray ? $list->fallback_params[1] ?? null : null;
+
+        if ($unpack) {
+            $value_types = [];
+
+            foreach ($arg_type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof TKeyedArray) {
+                    $atomic_type = $atomic_type->getGenericArrayType();
+                }
+
+                $value_types[] = $atomic_type instanceof TArray ? $atomic_type->type_params[1] : Type::getMixed();
+            }
+
+            $value_type = $value_types[0];
+
+            foreach ($value_types as $other_value_type) {
+                $value_type = Type::combineUnionTypes($value_type, $other_value_type);
+            }
+
+            if ($value_type->isNever()) {
+                return $list;
+            }
+        } else {
+            $value_type = $arg_type;
+        }
+
+        // the first offset an added value can have: the one after the items the list surely has
+        $offset = 0;
+
+        while (isset($properties[$offset]) && !$properties[$offset]->possibly_undefined) {
+            $offset++;
+        }
+
+        // a single value always fills that offset, unpacked values may be none at all
+        if (!$unpack) {
+            $previous_type = $properties[$offset] ?? $fallback_type;
+            $properties[$offset] = ($previous_type
+                ? Type::combineUnionTypes($previous_type, $value_type)
+                : $value_type
+            )->setPossiblyUndefined(false);
+        }
+
+        // it can also land on any later offset
+        for ($i = $unpack ? $offset : $offset + 1; isset($properties[$i]); $i++) {
+            $properties[$i] = Type::combineUnionTypes($properties[$i], $value_type)->setPossiblyUndefined(true);
+        }
+
+        // an optional item before it may be missing, which moves the value one offset further than the known items
+        if (!$unpack && $list instanceof TKeyedArray && $offset < count($list->properties)) {
+            // an unpacked value may already be at the new offset
+            $properties[count($list->properties)] = ($fallback_type
+                ? Type::combineUnionTypes($fallback_type, $value_type)
+                : $value_type
+            )->setPossiblyUndefined(true);
+        }
+
+        if ($unpack || $fallback_type) {
+            $fallback_type = $fallback_type
+                ? Type::combineUnionTypes($fallback_type, $value_type)
+                : $value_type;
+        }
+
+        if (!$properties) {
+            return $fallback_type ? Type::getListAtomic($fallback_type) : null;
+        }
+
+        return TKeyedArray::make(
+            $properties,
+            null,
+            $fallback_type ? [Type::getListKey(), $fallback_type] : null,
+            true,
+        );
     }
 
     /**
@@ -350,10 +463,6 @@ final class ArrayFunctionArgumentsAnalyzer
 
                     $context->inside_assignment = $was_inside_assignment;
 
-                    $old_node_data = $statements_analyzer->node_data;
-
-                    $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
                     ArrayAssignmentAnalyzer::analyze(
                         $statements_analyzer,
                         new VirtualArrayDimFetch(
@@ -365,8 +474,6 @@ final class ArrayFunctionArgumentsAnalyzer
                         $args[$i]->value,
                         $statements_analyzer->node_data->getType($args[$i]->value) ?? Type::getMixed(),
                     );
-
-                    $statements_analyzer->node_data = $old_node_data;
 
                     if ($i === 1 && $array_arg instanceof PhpParser\Node\Expr\ArrayDimFetch) {
                         $evaluated_operands = ArrayAssignmentAnalyzer::getOperands($array_arg);
@@ -413,7 +520,12 @@ final class ArrayFunctionArgumentsAnalyzer
                 }
             }
 
+            $is_empty_array = $array_type instanceof TArray && $array_type->isEmptyArray();
+
             $by_ref_type = new Union([$array_type]);
+
+            // single values added so far, in argument order
+            $prepended_types = [];
 
             foreach ($args as $argument_offset => $arg) {
                 if ($argument_offset === 0) {
@@ -428,6 +540,22 @@ final class ArrayFunctionArgumentsAnalyzer
                     return false;
                 }
 
+                // array_push() adds at the end of a list, so the items it already has keep their offsets
+                if ($method_id === 'array_push' && ($objectlike_list || $is_empty_array)) {
+                    $objectlike_list = self::appendToList(
+                        $objectlike_list,
+                        $statements_analyzer->node_data->getType($arg->value) ?? Type::getMixed(),
+                        $arg->unpack,
+                    );
+                    $is_empty_array = !$objectlike_list;
+
+                    if ($objectlike_list) {
+                        $by_ref_type = new Union([$objectlike_list]);
+                    }
+
+                    continue;
+                }
+
                 if ($method_id === 'array_unshift' && $nb_args === 2 && !$unpacked_args) {
                     $new_offset_type = Type::getInt(false, 0);
                 } else {
@@ -437,7 +565,7 @@ final class ArrayFunctionArgumentsAnalyzer
                 // a value of unknown type still goes to the front of a list, which stays a list
                 if ((!($arg_value_type = $statements_analyzer->node_data->getType($arg->value))
                         || $arg_value_type->hasMixed())
-                    && !($objectlike_list && !$arg->unpack)
+                    && !(($objectlike_list || ($is_empty_array && !$unpacked_args)) && !$arg->unpack)
                 ) {
                     $by_ref_type = Type::combineUnionTypes(
                         $by_ref_type,
@@ -466,6 +594,19 @@ final class ArrayFunctionArgumentsAnalyzer
 
                             $arg_value_type->addType($arg_value_atomic_type);
                         }
+
+                        // the values unpacked are added with int keys: an internal function takes no unknown named
+                        // argument, so the keys of the unpacked array are never kept
+                        if ($arg_value_atomic_type instanceof TArray
+                            && !$arg_value_atomic_type->type_params[0]->isInt()
+                        ) {
+                            $arg_value_type->addType(
+                                $arg_value_atomic_type->setTypeParams([
+                                    $new_offset_type,
+                                    $arg_value_atomic_type->type_params[1],
+                                ]),
+                            );
+                        }
                     }
                     $arg_value_type = $arg_value_type->freeze();
 
@@ -474,15 +615,16 @@ final class ArrayFunctionArgumentsAnalyzer
                         $arg_value_type,
                     );
                 } else {
-                    if ($objectlike_list) {
-                        $properties = $objectlike_list->properties;
-                        array_unshift($properties, $arg_value_type ?? Type::getMixed());
+                    if ($objectlike_list instanceof TKeyedArray) {
+                        $prepended_types[] = $arg_value_type ?? Type::getMixed();
 
-                        $by_ref_type = new Union([$objectlike_list->setProperties($properties)]);
-                    } elseif ($array_type instanceof TArray && $array_type->isEmptyArray()) {
-                        $by_ref_type = new Union([TKeyedArray::make([
-                            $arg_value_type,
-                        ], null, null, true)]);
+                        $by_ref_type = new Union([$objectlike_list->setProperties(
+                            array_merge($prepended_types, $objectlike_list->properties),
+                        )]);
+                    } elseif ($is_empty_array) {
+                        $prepended_types[] = $arg_value_type ?? Type::getMixed();
+
+                        $by_ref_type = new Union([TKeyedArray::make($prepended_types, null, null, true)]);
                     } else {
                         $by_ref_type = Type::combineUnionTypes(
                             $by_ref_type,
@@ -491,7 +633,7 @@ final class ArrayFunctionArgumentsAnalyzer
                                     new TNonEmptyArray(
                                         [
                                             $new_offset_type,
-                                            $arg_value_type,
+                                            $arg_value_type ?? Type::getMixed(),
                                         ],
                                     ),
                                 ],
@@ -644,7 +786,7 @@ final class ArrayFunctionArgumentsAnalyzer
                         ...$length_arg_type->getLiteralFloats(),
                     ] as $literal) {
                         if ($literal->isNumericType()
-                            && ($literal_val = LiteralCast::toInt($literal->value) ?? 0)
+                            && ($literal_val = LiteralCast::toInt($literal->value)) !== null
                             && ((isset($length_min) && $length_min> $literal_val) || !isset($length_min))) {
                             $length_min = $literal_val;
                         }
@@ -756,7 +898,7 @@ final class ArrayFunctionArgumentsAnalyzer
             return null;
         }
 
-        $replacement_parent_nodes = $replacement_arg_type?->parent_nodes ?? [];
+        $replacement_parent_nodes = $replacement_arg_type->parent_nodes ?? [];
 
         if ($array_type) {
             AssignmentAnalyzer::assignByRefParam(
@@ -937,6 +1079,25 @@ final class ArrayFunctionArgumentsAnalyzer
 
         if (!$closure_type instanceof TClosure) {
             if ($method_id === 'array_map') {
+                // array_map() has no callable type the callback is compared with: a callable type and an invokable
+                // object are checked as a closure is (a function name or a method array is called with the elements)
+                if ($closure_type instanceof TCallable || $closure_type instanceof TNamedObject) {
+                    $callable = self::getArrayWalkCallable($statements_analyzer, $context, $closure_type);
+
+                    if ($callable !== null && $callable->params !== null) {
+                        self::checkClosureTypeArgs(
+                            $statements_analyzer,
+                            $context,
+                            $method_id,
+                            $callable,
+                            $closure_arg,
+                            $min_closure_param_count,
+                            $max_closure_param_count,
+                            $array_arg_types,
+                        );
+                    }
+                }
+
                 return;
             }
 
@@ -1014,11 +1175,6 @@ final class ArrayFunctionArgumentsAnalyzer
                         continue;
                     }
 
-                    $function_storage = $codebase->functions->getStorage(
-                        $statements_analyzer,
-                        $function_id,
-                    );
-
                     if (InternalCallMapHandler::inCallMap($function_id)) {
                         $callmap_callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
 
@@ -1052,6 +1208,11 @@ final class ArrayFunctionArgumentsAnalyzer
                             $closure_types[] = $callmap_callables[0];
                         }
                     } else {
+                        $function_storage = $codebase->functions->getStorage(
+                            $statements_analyzer,
+                            $function_id,
+                        );
+
                         $closure_types[] = new TClosure(
                             $function_storage->params,
                             $function_storage->return_type ?: Type::getMixed(),
@@ -1319,7 +1480,7 @@ final class ArrayFunctionArgumentsAnalyzer
      *
      * @return array{Union, Union}|null
      */
-    private static function getArrayWalkElementTypes(Union $array_type, Codebase $codebase, bool $recursive): ?array
+    public static function getArrayWalkElementTypes(Union $array_type, Codebase $codebase, bool $recursive): ?array
     {
         $element_types = self::collectArrayWalkElementTypes($array_type, $recursive);
 

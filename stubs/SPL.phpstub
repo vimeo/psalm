@@ -883,8 +883,8 @@ class SplPriorityQueue implements Iterator, Countable {
      * Compare priorities in order to place them correctly in the queue while sifting up
      * @link https://php.net/manual/en/splpriorityqueue.compare.php
      *
-     * @param TValue $priority1 The priority of the first node being compared.
-     * @param TValue $priority2 The priority of the second node being compared.
+     * @param TPriority $priority1 The priority of the first node being compared.
+     * @param TPriority $priority2 The priority of the second node being compared.
      * @return int Positive integer if priority1 is greater than priority2, 0 if they are equal, negative integer otherwise.
      *
      * @since 5.3.0
@@ -1297,14 +1297,14 @@ class SplObjectStorage implements Countable, SeekableIterator, Serializable, Arr
      * Unserializes a storage from its string representation
      * @link https://php.net/manual/en/splobjectstorage.unserialize.php
      *
-     * @param string $serialized The serialized representation of a storage.
+     * @param string $data The serialized representation of a storage.
      * @return void
      *
      * @since 5.2.2
      *
      * @psalm-impure
      */
-    public function unserialize($serialized) {}
+    public function unserialize($data) {}
 
     /**
      * Serializes the storage

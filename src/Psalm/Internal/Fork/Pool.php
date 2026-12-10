@@ -36,17 +36,15 @@ use RuntimeException;
 use Throwable;
 
 use function Amp\Future\await;
-use function Amp\Future\awaitAll;
 use function Amp\async;
+use function array_filter;
 use function array_map;
+use function array_values;
 use function count;
 use function extension_loaded;
-use function file_get_contents;
 use function gc_collect_cycles;
-use function is_file;
-use function ksort;
+use function in_array;
 use function strlen;
-use function unlink;
 
 use const PHP_EOL;
 
@@ -64,6 +62,15 @@ use const PHP_EOL;
 final class Pool
 {
     private readonly WorkerPool $pool;
+
+    /**
+     * The callbacks that were enabled before this pool, such as the ones that read the input of the language server. A
+     * forked worker inherits the event loop and would run them too, so they are disabled as long as the pool lives.
+     *
+     * @var list<string>
+     */
+    private array $paused_callbacks = [];
+
     /**
      * @psalm-pure
      */
@@ -91,6 +98,14 @@ final class Pool
             }
 
             EventLoop::setDriver(new StreamSelectDriver());
+        }
+
+        if ($driver->isRunning()) {
+            $this->paused_callbacks = array_values(array_filter(
+                EventLoop::getIdentifiers(),
+                EventLoop::isEnabled(...),
+            ));
+            array_map(EventLoop::disable(...), $this->paused_callbacks);
         }
 
         $this->pool = new ContextWorkerPool(
@@ -148,8 +163,6 @@ final class Pool
         $total = count($process_task_data_iterator);
         $this->progress->debug("Processing ".$total." tasks...".PHP_EOL);
 
-        $cnt = 0;
-
         // Fork the missing workers before submitting anything. A worker forked while tasks run inherits the
         // parent's event loop, reads of the other workers' channels included, and can take their results.
         $workers = [];
@@ -168,6 +181,7 @@ final class Pool
 
         $submit_failure = null;
         $results = [];
+        $cnt = 0;
 
         try {
             foreach ($process_task_data_iterator as $file) {
@@ -266,6 +280,14 @@ final class Pool
      */
     public function runAll(Task $task): array
     {
+        return array_map(fn(Worker $w): Future => $w->submit($task)->getFuture(), $this->getAllWorkers());
+    }
+
+    /**
+     * @return list<Worker>
+     */
+    private function getAllWorkers(): array
+    {
         if ($this->pool->getIdleWorkerCount() !== $this->pool->getWorkerCount()) {
             throw new AssertionError("Some workers are busy!");
         }
@@ -275,7 +297,25 @@ final class Pool
         for ($x = 0; $x < $this->threads; $x++) {
             $workers []= $this->pool->getWorker();
         }
-        return array_map(fn(Worker $w): Future => $w->submit($task)->getFuture(), $workers);
+        return $workers;
+    }
+
+    public function __destruct()
+    {
+        // a crashed worker ended the analysis
+        $this->resumeCallbacks();
+    }
+
+    private function resumeCallbacks(): void
+    {
+        foreach ($this->paused_callbacks as $callback) {
+            // cancelled meanwhile
+            if (in_array($callback, EventLoop::getIdentifiers(), true)) {
+                EventLoop::enable($callback);
+            }
+        }
+
+        $this->paused_callbacks = [];
     }
 
     /**
@@ -289,13 +329,10 @@ final class Pool
     }
 
     /**
-     * Runs a task on every worker, then kills the workers before handing back
-     * the results one at a time.
+     * Runs a task on every worker and hands back the results as they arrive.
      *
-     * Each worker holds its whole analysis state until it is killed. Waiting
-     * for the pool to go out of scope keeps that state alive while the
-     * results are unpacked and merged, so kill the workers first. The pool
-     * cannot be used again afterwards.
+     * Each worker holds its whole analysis state until it is killed, so a worker is killed as soon as its result is
+     * received, before the result is unpacked. The pool cannot be used again afterwards.
      *
      * @template T
      * @param Task<T, void, void> $task
@@ -303,23 +340,43 @@ final class Pool
      */
     public function runAllThenKill(Task $task): Generator
     {
-        [$errors, $paths] = awaitAll($this->runAll(new FileResultTask($task)));
-        $this->pool->kill();
-        ksort($paths);
+        /**
+         * A generator, as Future::iterate() keeps the futures of an array, results included, until it ends
+         *
+         * @param list<Worker> $workers
+         * @return Generator<int, Future<string>, mixed, void>
+         */
+        $submit = static function (array $workers) use ($task): Generator {
+            foreach ($workers as $worker) {
+                $execution = $worker->submit(new ChunkedResultTask($task));
+                $future = async(static function () use ($execution): string {
+                    $channel = $execution->getChannel();
+                    $serialized = '';
+                    try {
+                        while (true) {
+                            $serialized .= $channel->receive();
+                        }
+                    } catch (ChannelException) {
+                        // the task has ended, and its failure is thrown below
+                    }
+
+                    if ($execution->await() !== strlen($serialized)) {
+                        throw new RuntimeException('The result of a worker was cut short');
+                    }
+
+                    return $serialized;
+                })->finally($worker->kill(...));
+                // a failure is thrown when the loop below reaches it, or not at all if the caller stops first
+                $future->ignore();
+                yield $future;
+            }
+        };
 
         try {
-            foreach ($errors as $error) {
-                throw $error;
-            }
-
             $serializer = self::createSerializer();
-            foreach ($paths as $key => $path) {
-                $serialized = file_get_contents($path);
-                unlink($path);
-                unset($paths[$key]);
-                if ($serialized === false) {
-                    throw new RuntimeException("Could not read the worker result from $path");
-                }
+            foreach (Future::iterate($submit($this->getAllWorkers())) as $future) {
+                $serialized = $future->await();
+                unset($future);
 
                 Perf\Collector::payload(strlen($serialized));
 
@@ -329,11 +386,8 @@ final class Pool
                 yield $result;
             }
         } finally {
-            foreach ($paths as $path) {
-                if (is_file($path)) {
-                    unlink($path);
-                }
-            }
+            $this->pool->kill();
+            $this->resumeCallbacks();
         }
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassStringMap;
@@ -16,6 +17,7 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
 use function assert;
+use function count;
 
 /**
  * @internal
@@ -86,6 +88,7 @@ final class ArrayTypeComparator
 
         if ($container_type_part instanceof TKeyedArray
             && $container_type_part->is_list
+            && !$is_empty_array
             && (
                 ($input_type_part instanceof TKeyedArray
                 && !$input_type_part->is_list)
@@ -109,7 +112,10 @@ final class ArrayTypeComparator
             $container_type_part = $container_type_part->getGenericArrayType();
         }
 
+        $keyed_input = null;
+
         if ($input_type_part instanceof TKeyedArray) {
+            $keyed_input = $input_type_part;
             $input_type_part = $input_type_part->getGenericArrayType();
         }
 
@@ -127,6 +133,22 @@ final class ArrayTypeComparator
             ]);
         }
 
+        $input_values = null;
+
+        // each value fits on its own: combined, the values may merge shapes the container keeps apart
+        if ($keyed_input !== null
+            && count($keyed_input->properties) + ($keyed_input->fallback_params === null ? 0 : 1) > 1
+            && self::containsDisjointShapes($container_type_part->type_params[1])
+        ) {
+            $input_values = [];
+            foreach ($keyed_input->properties as $property) {
+                $input_values[] = $property->setPossiblyUndefined(false);
+            }
+            if ($keyed_input->fallback_params !== null) {
+                $input_values[] = $keyed_input->fallback_params[1];
+            }
+        }
+
         foreach ($input_type_part->type_params as $i => $input_param) {
             $container_param = $container_type_part->type_params[$i];
 
@@ -138,21 +160,23 @@ final class ArrayTypeComparator
                 continue;
             }
 
-            if ($input_param->isNever()
-                && $container_type_part instanceof TNonEmptyArray
-            ) {
-                return false;
+            if ($input_param->isNever()) {
+                if ($container_type_part instanceof TNonEmptyArray) {
+                    return false;
+                }
+
+                continue;
             }
 
-            $param_comparison_result = new TypeComparisonResult();
+            foreach ($i === 1 && $input_values !== null ? $input_values : [$input_param] as $input_part) {
+                $param_comparison_result = new TypeComparisonResult();
 
-            if (!$input_param->isNever()) {
                 if (!UnionTypeComparator::isContainedBy(
                     $codebase,
-                    $input_param,
+                    $input_part,
                     $container_param,
-                    $input_param->ignore_nullable_issues,
-                    $input_param->ignore_falsable_issues,
+                    $input_part->ignore_nullable_issues,
+                    $input_part->ignore_falsable_issues,
                     $param_comparison_result,
                     $allow_interface_equality,
                 )) {
@@ -184,5 +208,16 @@ final class ArrayTypeComparator
         }
 
         return $all_types_contain;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function containsDisjointShapes(Union $type): bool
+    {
+        $visitor = new ContainsDisjointShapesVisitor();
+        $visitor->traverseArray($type->getAtomicTypes());
+
+        return $visitor->matches();
     }
 }

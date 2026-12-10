@@ -73,6 +73,44 @@ final class ArgTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'namedArgumentsOfAVariadicParamOfAUserFunctionOrMethodAreCollected' => [
+                'code' => '<?php
+                    function collect(int ...$named): int {
+                        return count($named);
+                    }
+
+                    final class Collector {
+                        public function collect(int ...$named): int {
+                            return count($named);
+                        }
+                    }
+
+                    function f(array $a, array $b): array {
+                        echo collect(foo: 1, bar: 2) + (new Collector())->collect(x: 1);
+                        echo count(array_map(callback: static fn(int $i): int => $i, array: [1]));
+
+                        return array_intersect($a, $b);
+                    }
+
+                    final class Named {
+                        public function __construct(public int $value = 0) {}
+
+                        public function collect(int ...$named): int {
+                            return count($named);
+                        }
+                    }
+
+                    function native(): void {
+                        echo (new ReflectionClass(Named::class))->newInstance(value: 1)->value;
+                        echo (int) (new ReflectionMethod(Named::class, "collect"))->invoke(new Named(), x: 1);
+                        echo (int) (new ReflectionFunction(static fn(int ...$named): int => count($named)))->invoke(x: 1);
+                        $fiber = new Fiber(static function (int ...$named): void {});
+                        $fiber->start(x: 1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unsealedShapeWhoseFallbackFitsASealedShapeParam' => [
                 'code' => '<?php
                     /** @param array{a?: int, b?: string} $x */
@@ -155,6 +193,14 @@ final class ArgTest extends TestCase
                     $iterator->seek(offset: 1);
                     $iterator->uasort(callback: fn(int $a, int $b): int => $a <=> $b);
                     $iterator->unserialize(data: "");',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '8.0',
+            ],
+            'namedArgumentOfSplObjectStorageUnserializeUsesThePhp8Name' => [
+                'code' => '<?php
+                    $storage = new SplObjectStorage();
+                    $storage->unserialize(data: "");',
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedMethod'],
                 'php_version' => '8.0',
@@ -304,7 +350,7 @@ final class ArgTest extends TestCase
 
                     array_push($a, ...$b);',
                 'assertions' => [
-                    '$a' => 'non-empty-list<string>',
+                    '$a' => 'list{string, string, string}',
                 ],
             ],
             'arrayMergeArgumentUnpacking' => [
@@ -476,7 +522,7 @@ final class ArgTest extends TestCase
                     $a = [3, 5, 7];
                     takeVariadicInts(...$a);',
                 'assertions' => [
-                    '$a' => 'non-empty-list<int>',
+                    '$a' => 'list{int, int, int}',
                 ],
             ],
             'iterableSplat' => [
@@ -845,6 +891,26 @@ final class ArgTest extends TestCase
                     function test(iterable $value): void { accept($value); }
                     PHP,
             ],
+            'untypedArgumentToUnboundedTemplateIsNotMixedArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     */
+                    function f($x): void {}
+                    /** @template T */
+                    class C {
+                        /** @param T $x */
+                        public function f($x): void {}
+                    }
+                    class A {}
+                    function g(C $c): void {
+                        f((new A)->undefined());
+                        $c->f((new A)->undefined());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMethod'],
+            ],
         ];
     }
 
@@ -861,6 +927,17 @@ final class ArgTest extends TestCase
                     function g(array $x): void {}
                     function h(array $o): void { g($o + ["a" => 1]); }',
                 'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'splObjectStorageSubclassKeepingTheLegacyUnserializeParameterNameIsAMismatch' => [
+                'code' => '<?php
+                    /** @extends SplObjectStorage<object, mixed> */
+                    class Storage extends SplObjectStorage
+                    {
+                        public function unserialize($serialized): void {}
+                    }',
+                'error_message' => 'ParamNameMismatch',
+                'error_levels' => ['ImmutableDependency'],
+                'php_version' => '8.0',
             ],
             'unsealedShapeWithAStringKeyedFallbackPassedToASealedShapeParamIsACoercion' => [
                 'code' => '<?php
@@ -893,6 +970,25 @@ final class ArgTest extends TestCase
                     /** @param array<string, object> $o */
                     function h(array $o): void { g($o + ["a" => 1]); }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'numericPassedToAnArrayKeyParamIsInvalid' => [
+                'code' => '<?php
+                    /** @param array-key $k */
+                    function takesKey($k): void {}
+                    /** @param numeric $n */
+                    function a($n): void { takesKey($n); }',
+                'error_message' => 'Argument 1 of takesKey expects array-key, but numeric provided',
+            ],
+            'numericReturnedAsAnArrayKeyIsInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric $n
+                     * @return array-key
+                     */
+                    function toKey($n) {
+                        return $n;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'undefinedVariableStaysUndefinedAfterACall' => [
                 'code' => '<?php
@@ -1165,6 +1261,42 @@ final class ArgTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'namedArgumentNamingTheVariadicParamOfANativeFunction' => [
+                'code' => '<?php
+                    function f(array $a, array $b): void {
+                        array_intersect(array: $a, arrays: $b);
+                    }',
+                'error_message' => 'Parameter $arrays does not exist on function array_intersect',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unknownNamedArgumentAfterAPositionalOneOfANativeVariadicFunction' => [
+                'code' => '<?php
+                    function f(array $a, array $b): void {
+                        array_intersect($a, hello: $b);
+                    }',
+                'error_message' => 'Parameter $hello does not exist on function array_intersect',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackedUnknownStringKeyOfANativeVariadicFunction' => [
+                'code' => '<?php
+                    function f(array $a, array $b): void {
+                        array_intersect($a, ...["hello" => $b]);
+                    }',
+                'error_message' => 'Parameter $hello does not exist on function array_intersect',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackedStringKeyOfANativeVariadicFunction' => [
+                'code' => '<?php
+                    function f(array $a, array $b): void {
+                        array_merge($a, ...["key" => $b]);
+                    }',
+                'error_message' => 'NamedArgumentNotAllowed - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:44',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'namedArgumentUnknownToEveryCallmapOverload' => [
                 'code' => '<?php
                     setcookie("name", "value", nonexistent: "/");',
@@ -1390,6 +1522,172 @@ final class ArgTest extends TestCase
                     f(eval(\'return "42";\'));',
                 'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:23 - Argument 1 of'
                     . ' f cannot be mixed, expecting numeric-string',
+            ],
+            'nonNumericStringInListOfScalarsWithNumericString' => [
+                'code' => '<?php
+                    /** @param list<int|float|bool|numeric-string> $a */
+                    function d(array $a): void {}
+                    d(["a42"]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:23 - Argument 1 of d'
+                    . ' expects list<bool|float|int|numeric-string>, but list{\'a42\'} provided',
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfGeneratedTemplate' => [
+                'code' => '<?php
+                    class A {}
+                    trim((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:26 - Argument 1 of'
+                    . ' trim cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfConditionalParam' => [
+                'code' => '<?php
+                    /** @return ($s is non-empty-string ? int : bool) */
+                    function f(string $s): int|bool {
+                        return $s !== "" ? 1 : false;
+                    }
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+                'php_version' => '8.0',
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T $s
+                     */
+                    function f(string $s): void {}
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfClassStringOfTemplate' => [
+                'code' => '<?php
+                    class A {}
+                    /**
+                     * @template T of A
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting class-string<A',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsValueOfTemplateBoundByPreviousArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @param T $a
+                     * @param value-of<T> $v
+                     */
+                    function f(array $a, int $v): void {}
+                    class A {}
+                    f(["a" => 1], (new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:35 - Argument 2 of'
+                    . ' f cannot be mixed, expecting 1',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfTemplateTheArgumentWouldWiden' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|string
+                     * @param T $a
+                     * @param T $b
+                     */
+                    function f($a, $b): void {}
+                    class A {}
+                    f(1, (new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:26 - Argument 2 of'
+                    . ' f cannot be mixed, expecting int|string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfTemplateBoundedByATemplateDeclaredAfter' => [
+                'code' => '<?php
+                    /**
+                     * @template K of key-of<T>
+                     * @template T of array<string, int>
+                     * @param K $k
+                     */
+                    function f(string $k): void {}
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfTemplateBoundedByAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @param K $k
+                     */
+                    function f(string $k): void {}
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsClassTemplateBoundByReceiver' => [
+                'code' => '<?php
+                    /** @template T */
+                    class C {
+                        /** @param T $x */
+                        public function f($x): void {}
+                    }
+                    class A {}
+                    /** @param C<int> $c */
+                    function g(C $c): void {
+                        $c->f((new A)->undefined());
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:31 - Argument 1 of'
+                    . ' C::f cannot be mixed, expecting int',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionToAVariadicTemplateParam' => [
+                'code' => '<?php
+                    class A {}
+                    function f(array $x): array {
+                        return array_merge((new A)->undefined(), $x);
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:44 - Argument 1 of'
+                    . ' array_merge cannot be mixed, expecting array<array-key, mixed',
+                'error_levels' => ['UndefinedMethod', 'MixedReturnTypeCoercion'],
+            ],
+            'mixedArgumentFromUntypedExpressionAfterTheFirstOfAVariadicTemplateParam' => [
+                'code' => '<?php
+                    class A {}
+                    function f(array $x): array {
+                        return array_merge($x, (new A)->undefined());
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:48 - Argument 2 of'
+                    . ' array_merge cannot be mixed, expecting array<array-key, mixed',
+                'error_levels' => ['UndefinedMethod', 'MixedReturnTypeCoercion'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsTheTypeOfEachArgumentOfAVariadicParam' => [
+                'code' => '<?php
+                    /** @param list<int> ...$xs */
+                    function f(array ...$xs): void {}
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting list<int',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionToAVariadicScalarParam' => [
+                'code' => '<?php
+                    function f(int ...$xs): void {}
+                    class A {}
+                    f(1, (new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Argument 2 of'
+                    . ' f cannot be mixed, expecting int',
+                'error_levels' => ['UndefinedMethod'],
             ],
             'arrayWithoutAllNamedParametersSuppressMixed' => [
                 'code' => '<?php

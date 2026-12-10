@@ -11,8 +11,10 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\InvalidArgument;
+use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -104,12 +106,12 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
             }
         }
 
-        $initial_type = $reduce_return_type;
-
         $closure_types = $function_call_arg_type->getClosureTypes() ?: $function_call_arg_type->getCallableTypes();
 
         if ($closure_types) {
-            $closure_atomic_type = reset($closure_types);
+            $initial_type = $reduce_return_type;
+
+            $closure_atomic_type = CallableTemplates::atBounds($codebase, reset($closure_types));
 
             $closure_return_type = $closure_atomic_type->return_type ?: Type::getMixed();
 
@@ -152,8 +154,25 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                             )
                         )
                 ) {
+                    $possibly_valid = UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $initial_type,
+                        $carry_param->type,
+                    )
+                        && ($closure_return_type->hasMixed()
+                            || UnionTypeComparator::canBeContainedBy(
+                                $codebase,
+                                $closure_return_type,
+                                $carry_param->type,
+                                true,
+                                true,
+                                coerced_parts_match: true,
+                            ));
+
+                    $issue_class = $possibly_valid ? PossiblyInvalidArgument::class : InvalidArgument::class;
+
                     IssueBuffer::maybeAdd(
-                        new InvalidArgument(
+                        new $issue_class(
                             'The first param of the closure passed to array_reduce must take '
                                 . $reduce_return_type . ' but only accepts ' . $carry_param->type,
                             $carry_param->type_location
@@ -162,7 +181,7 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                         $statements_source->getSuppressedIssues(),
                     );
 
-                    return Type::getMixed();
+                    return $possibly_valid ? $reduce_return_type : Type::getMixed();
                 }
 
                 if ($item_param
@@ -175,6 +194,17 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                         $item_param->type,
                     )
                 ) {
+                    if (UnionTypeComparator::canBeContainedBy(
+                        $codebase,
+                        $array_arg_atomic_type->type_params[1],
+                        $item_param->type,
+                        true,
+                        true,
+                        coerced_parts_match: true,
+                    )) {
+                        return $reduce_return_type;
+                    }
+
                     IssueBuffer::maybeAdd(
                         new InvalidArgument(
                             'The second param of the closure passed to array_reduce must take '

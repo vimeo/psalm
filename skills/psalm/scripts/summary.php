@@ -15,7 +15,7 @@ With a filter, lists the matching issues as `SEVERITY file:line:col Type: messag
   --file=PATH       only issues in files whose path contains PATH
   --changed[=REF]   only issues on lines changed since REF (default HEAD, working tree included)
   --snippets        print the code of each listed issue
-  --info            include info-level issues
+  --no-info         leave out the info-level issues, which are bugs to fix too: only to see what fails the run
   --limit=N         at most N lines per section (default 30)
 
 TXT;
@@ -33,7 +33,7 @@ function parseArguments(array $argv): array
         'file' => null,
         'changed' => null,
         'snippets' => false,
-        'info' => false,
+        'info' => true,
         'limit' => 30,
     ];
     foreach (array_slice($argv, 1) as $arg) {
@@ -52,7 +52,10 @@ function parseArguments(array $argv): array
         } elseif ($arg === '--snippets') {
             $options['snippets'] = true;
         } elseif ($arg === '--info') {
+            // the default now
             $options['info'] = true;
+        } elseif ($arg === '--no-info') {
+            $options['info'] = false;
         } elseif (preg_match('/^--limit=(\d+)$/', $arg, $m)) {
             $options['limit'] = max(1, (int) $m[1]);
         } elseif ($arg !== '' && $arg[0] !== '-' || $arg === '-') {
@@ -223,7 +226,7 @@ $issues = array_values($issues);
 
 if ($issues === []) {
     echo $hiddenInfo > 0
-        ? "No matching errors; $hiddenInfo info issues match, shown with --info.\n"
+        ? "No matching errors; $hiddenInfo info issues match, shown without --no-info.\n"
         : "No matching issues.\n";
     exit(0);
 }

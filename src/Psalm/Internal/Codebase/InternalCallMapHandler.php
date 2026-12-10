@@ -19,8 +19,6 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
-use ReflectionClass;
-use ReflectionException;
 use ReflectionFunction;
 use UnexpectedValueException;
 
@@ -28,7 +26,6 @@ use function array_key_first;
 use function array_search;
 use function arsort;
 use function assert;
-use function class_exists;
 use function count;
 use function dirname;
 use function explode;
@@ -37,7 +34,6 @@ use function fgets;
 use function fopen;
 use function function_exists;
 use function intdiv;
-use function interface_exists;
 use function is_int;
 use function is_string;
 use function ltrim;
@@ -53,8 +49,6 @@ use function strpos;
 use function strtolower;
 use function substr;
 
-use const PHP_VERSION;
-
 /**
  * @internal
  *
@@ -67,6 +61,25 @@ final class InternalCallMapHandler
 
     /** The versions of the callmap, from MIN_CALLMAP_VERSION to MAX_CALLMAP_VERSION */
     private const CALLMAP_VERSIONS = [70, 71, 72, 73, 74, 80, 81, 82, 83, 84, 85, 86];
+
+    /**
+     * The extensions of the callmaps that are part of php-src, so their symbols appear in the callmap of the PHP
+     * version that introduced them
+     */
+    private const PHP_SRC_EXTENSIONS = [
+        'bcmath' => true, 'core' => true, 'ctype' => true, 'curl' => true, 'date' => true, 'dom' => true,
+        'ffi' => true, 'fileinfo' => true, 'filter' => true, 'ftp' => true, 'gd' => true, 'gmp' => true,
+        'hash' => true, 'iconv' => true, 'intl' => true, 'json' => true, 'libxml' => true, 'mbstring' => true,
+        'mysqli' => true, 'openssl' => true, 'pcntl' => true, 'pcre' => true, 'pdo' => true, 'pdo_mysql' => true,
+        'pdo_pgsql' => true, 'pdo_sqlite' => true, 'pgsql' => true, 'phar' => true, 'posix' => true,
+        'random' => true, 'readline' => true, 'reflection' => true, 'session' => true, 'simplexml' => true,
+        'snmp' => true, 'soap' => true, 'sodium' => true, 'spl' => true, 'sqlite3' => true, 'standard' => true,
+        'tidy' => true, 'tokenizer' => true, 'uri' => true, 'xml' => true, 'xmlreader' => true,
+        'xmlwriter' => true, 'xsl' => true, 'zend opcache' => true, 'zlib' => true,
+    ];
+
+    /** The first callmap of the extensions PHP had before the callmaps did: opcache is in PHP since 5.5 */
+    private const LATE_CALLMAP_EXTENSIONS = ['zend opcache' => 72];
 
     /** see keepsStateBetweenCalls() */
     private const STATEFUL_FUNCTIONS = ['strtok' => true, 'inflate_add' => true];
@@ -110,7 +123,12 @@ final class InternalCallMapHandler
     private static ?array $taint_store_map = null;
 
     /**
-     * @var array<lowercase-string, non-empty-list<key-of<TaintKind::TAINT_NAMES>>>|null
+     * @var array<lowercase-string, non-empty-list<non-empty-string>>|null
+     */
+    private static ?array $taint_callable_flow_map = null;
+
+    /**
+     * @var array<lowercase-string, non-empty-list<non-empty-string>>|null
      */
     private static ?array $taint_escape_map = null;
 
@@ -473,17 +491,22 @@ final class InternalCallMapHandler
 
     /**
      * The extensions declaring a builtin function (`mb_strlen`) or class (`PDO`) in the PHP versions from the lowest
-     * composer.json allows to the analysed one, as reflection names them (`mbstring`, `zend opcache`), each with the
+     * composer.json allows ($lowest_composer_php_version_id, see Config::getLowestComposerPhpVersionIdOf()) to the
+     * analysed one, as reflection names them (`mbstring`, `zend opcache`), each with the
      * lowest of these versions (as an id) it is part of. A symbol can move: `random_int()` is part of `standard` until
      * PHP 8.1, of `random` from 8.2. A class belongs to the extension of most of its methods: some come from others
      * (`PDO::sqliteCreateFunction()` from `pdo_sqlite`). The stub image of the analysed version may not build an
      * extension yet (zmq for PHP 8.6): its symbols then take their extension from the nearest version whose image
-     * builds it.
+     * builds it. A symbol no callmap has (`zstd_compress()`) takes the extension of the stub of stubs/extensions
+     * declaring it.
      *
      * @return array<string, int>
      */
-    public static function getExtensions(string $function_or_class, bool $is_class): array
-    {
+    public static function getExtensions(
+        string $function_or_class,
+        bool $is_class,
+        ?int $lowest_composer_php_version_id,
+    ): array {
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
         $analysis_version = self::getCallMapVersion(
             $codebase->getMajorAnalysisPhpVersion(),
@@ -491,7 +514,7 @@ final class InternalCallMapHandler
         );
         $lowest_version_id = min(
             $codebase->analysis_php_version_id,
-            $codebase->config->lowest_composer_php_version_id ?? $codebase->analysis_php_version_id,
+            $lowest_composer_php_version_id ?? $codebase->analysis_php_version_id,
         );
         $lowest_version = self::getCallMapVersion(
             intdiv($lowest_version_id, 10_000),
@@ -522,6 +545,18 @@ final class InternalCallMapHandler
 
             if ($extension !== null && !isset($extensions[$extension])) {
                 $extensions[$extension] = intdiv($version, 10) * 10_000 + $version % 10 * 100;
+            }
+        }
+
+        if ($extensions === []) {
+            $location = $is_class
+                ? ($codebase->classlike_storage_provider->has($key)
+                    ? $codebase->classlike_storage_provider->get($key)->location
+                    : null)
+                : ($codebase->functions->getAllStubbedFunctions()[$key] ?? null)?->location;
+            $extension = $location !== null ? $codebase->config->getExtensionOfStub($location->file_path) : null;
+            if ($extension !== null) {
+                $extensions[$extension] = $lowest_version_id;
             }
         }
 
@@ -599,6 +634,7 @@ final class InternalCallMapHandler
         }
 
         self::addTaintStoreFlows($storage, $function_id);
+        self::addCallableTaintFlows($storage, $function_id);
 
         $storage->removed_taints |= self::getReturnRemovedTaints($function_id);
     }
@@ -627,6 +663,85 @@ final class InternalCallMapHandler
         }
 
         return $flows !== [];
+    }
+
+    /**
+     * Makes the builtin function or method $function_id call the callables given to its parameters with what its other
+     * parameters are given, and return what they return, as dictionaries/InternalTaintCallableFlowMap.php says
+     */
+    public static function addCallableTaintFlows(FunctionLikeStorage $storage, string $function_id): void
+    {
+        if (self::$taint_callable_flow_map === null) {
+            /** @var array<lowercase-string, non-empty-list<non-empty-string>> */
+            self::$taint_callable_flow_map = require(
+                dirname(__DIR__, 4) . '/dictionaries/InternalTaintCallableFlowMap.php'
+            );
+        }
+
+        foreach (self::$taint_callable_flow_map[strtolower($function_id)] ?? [] as $annotation) {
+            $flow = TaintFlowAnnotation::parse($annotation);
+            if (is_string($flow)) {
+                throw new UnexpectedValueException($flow . ' in the callable flows of ' . $function_id);
+            }
+
+            $callable_offset = null;
+            if ($flow->kind === TaintFlowAnnotation::CALLABLE_ARGUMENTS) {
+                $callable_offset = self::getAnalysedParamOffset($function_id, (string) $flow->callable_param, $storage);
+                if ($callable_offset === null) {
+                    continue;
+                }
+            } elseif ($flow->kind !== TaintFlowAnnotation::RETURN) {
+                throw new UnexpectedValueException('Only callable and return flows can be in the callable flows of '
+                    . $function_id);
+            }
+
+            foreach ($flow->sources as $source) {
+                // what the callables given to the parameter return
+                $returns = str_ends_with($source, '()');
+                $offset = self::getAnalysedParamOffset(
+                    $function_id,
+                    $returns ? substr($source, 0, -2) : $source,
+                    $storage,
+                );
+                if ($offset === null) {
+                    continue;
+                }
+
+                if ($callable_offset === null) {
+                    if ($returns) {
+                        $storage->return_source_callable_params[$offset] = $flow->path_type;
+                    } else {
+                        $storage->return_source_params[$offset] = $flow->path_type;
+                    }
+                } elseif ($returns) {
+                    $storage->callable_param_argument_callable_sources[$callable_offset][$offset] = $flow->path_type;
+                } else {
+                    $storage->callable_param_argument_sources[$callable_offset][$offset] = $flow->path_type;
+                }
+            }
+        }
+    }
+
+    /**
+     * The offset of the parameter of the builtin $function_id the newest PHP version names $newest_name, or null if
+     * the analysed version has none (see getAnalysedParamName())
+     *
+     * @psalm-capabilities read-props|read-globals|write-globals|io
+     */
+    private static function getAnalysedParamOffset(
+        string $function_id,
+        string $newest_name,
+        FunctionLikeStorage $storage,
+    ): ?int {
+        $name = self::getAnalysedParamName($function_id, $newest_name, $storage->params);
+
+        foreach ($storage->params as $offset => $param) {
+            if ($param->name === $name) {
+                return $offset;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -663,7 +778,7 @@ final class InternalCallMapHandler
 
             foreach ($params as $offset => $param) {
                 if ($param->name === $param_name) {
-                    $flows[$offset] = $path_type;
+                    $flows[$offset] = DecodingCalls::getDeclaredPathType($function_id, $path_type);
                 }
             }
         }
@@ -706,7 +821,8 @@ final class InternalCallMapHandler
             $root = dirname(__DIR__, 4) . '/dictionaries/';
             /** @var array<lowercase-string, mixed> $taint_functions */
             $taint_functions = (require($root . 'InternalTaintFlowMap.php'))
-                + (require($root . 'InternalTaintByRefFlowMap.php'));
+                + (require($root . 'InternalTaintByRefFlowMap.php'))
+                + (require($root . 'InternalTaintCallableFlowMap.php'));
 
             self::$newest_param_names = [];
             $file = fopen($root . 'CallMap_' . self::MAX_CALLMAP_VERSION . '.php', 'rb');
@@ -748,13 +864,24 @@ final class InternalCallMapHandler
     public static function getReturnRemovedTaints(string $function_id): int
     {
         if (self::$taint_escape_map === null) {
-            /** @var array<lowercase-string, non-empty-list<key-of<TaintKind::TAINT_NAMES>>> */
+            /** @var array<lowercase-string, non-empty-list<non-empty-string>> */
             self::$taint_escape_map = require(dirname(__DIR__, 4) . '/dictionaries/InternalTaintEscapeMap.php');
         }
 
         $removed_taints = 0;
         foreach (self::$taint_escape_map[strtolower($function_id)] ?? [] as $taint) {
-            $removed_taints |= TaintKind::TAINT_NAMES[$taint];
+            if ($taint[0] !== '~') {
+                $removed_taints |= TaintKind::TAINT_NAMES[$taint];
+
+                continue;
+            }
+
+            $kept_taints = 0;
+            foreach (explode('|', substr($taint, 1)) as $kept_taint) {
+                $kept_taints |= TaintKind::TAINT_NAMES[$kept_taint];
+            }
+
+            $removed_taints |= TaintKind::ALL & ~$kept_taints;
         }
 
         return $removed_taints;
@@ -787,16 +914,14 @@ final class InternalCallMapHandler
      * or its introduction cannot be dated.
      *
      * The version is the first callmap the key appears in (dictionaries/CallMapIntroductions.php). Only
-     * symbols of extensions bundled with PHP are dated: the callmaps are generated with PECL
-     * extensions (swoole, redis, mongodb, ...) whose versions are unrelated to the PHP version.
-     * Such symbols are only reachable through the runtime's reflection, which tells a bundled
-     * extension apart by its version matching PHP's own.
+     * symbols of the extensions of PHP_SRC_EXTENSIONS are dated: the callmaps are also generated with
+     * PECL extensions (swoole, redis, mongodb, ...) whose versions are unrelated to the PHP version.
      */
     public static function getIntroducingPhpVersionId(string $key): ?int
     {
         $key = strtolower($key);
 
-        if (isset(self::getCallMap()[$key]) || !self::isBundledWithPhp($key)) {
+        if (isset(self::getCallMap()[$key])) {
             return null;
         }
 
@@ -812,9 +937,26 @@ final class InternalCallMapHandler
             return null;
         }
 
+        $extension = self::getVersionExtensions($version)[0][$key] ?? '';
+        if (!isset(self::PHP_SRC_EXTENSIONS[$extension])
+            || $version <= (self::LATE_CALLMAP_EXTENSIONS[$extension] ?? 0)
+        ) {
+            return null;
+        }
+
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+
+        // without a stub or the runtime having it natively, Psalm only knows the function by its polyfills
+        if (!str_contains($key, '::')
+            && !(function_exists($key) && (new ReflectionFunction($key))->isInternal())
+            && !$codebase->functions->hasStubbedFunction($key)
+        ) {
+            return null;
+        }
+
         $php_version_id = intdiv($version, 10) * 10_000 + ($version % 10) * 100;
 
-        return ProjectAnalyzer::getInstance()->getCodebase()->analysis_php_version_id < $php_version_id
+        return $codebase->analysis_php_version_id < $php_version_id
             ? $php_version_id
             : null;
     }
@@ -825,28 +967,5 @@ final class InternalCallMapHandler
     public static function isNativeFunction(string $function_id): bool
     {
         return self::inCallMap($function_id) || self::getIntroducingPhpVersionId($function_id) !== null;
-    }
-
-    private static function isBundledWithPhp(string $key): bool
-    {
-        try {
-            if (str_contains($key, '::')) {
-                $class = explode('::', $key)[0];
-                // don't autoload (and so run) project code
-                if (!class_exists($class, false) && !interface_exists($class, false)) {
-                    return false;
-                }
-                $extension = (new ReflectionClass($class))->getExtension();
-            } else {
-                if (!function_exists($key)) {
-                    return false;
-                }
-                $extension = (new ReflectionFunction($key))->getExtension();
-            }
-        } catch (ReflectionException) {
-            return false;
-        }
-
-        return $extension !== null && $extension->getVersion() === PHP_VERSION;
     }
 }
