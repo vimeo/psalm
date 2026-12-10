@@ -650,6 +650,16 @@ final class ReturnTypeTest extends TestCase
                         return "b";
                     }',
             ],
+            'mixedDocblockReturnTypeOfAGenerator' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function gen(): Generator {
+                        yield 1;
+                        return 1;
+                    }',
+            ],
             'generatorMethodThatThrowsInInfiniteLoop' => [
                 'code' => '<?php
                     class A {
@@ -3935,6 +3945,91 @@ final class ReturnTypeTest extends TestCase
                     function b(): void
                     {
                         return a();
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'mixedDocblockReturnTypeDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(): int {
+                        return null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'mixedDocblockReturnTypeReportsAMixedValueForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(array $a): int {
+                        return $a["x"];
+                    }',
+                'error_message' => 'MixedReturnStatement',
+            ],
+            'mixedDocblockReturnTypeReportsAMissingReturnForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(bool $b): int {
+                        if ($b) {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Not all code paths',
+            ],
+            'mixedDocblockReturnTypeIsLessSpecificThanTheInferredOne' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(): ?int {
+                        return 1;
+                    }',
+                'error_message' => 'LessSpecificReturnType',
+            ],
+            'mixedDocblockReturnTypeOfAnIterableGeneratorHidesItsReturn' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(): iterable {
+                        yield 1;
+                        return 1;
+                    }',
+                'error_message' => 'HiddenGeneratorReturn',
+            ],
+            'mixedDocblockReturnTypeOfATraitMethodDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    trait T {
+                        /**
+                         * @return mixed
+                         */
+                        public function a(): int {
+                            return null;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'error_message' => 'InvalidNullableReturnType',
+            ],
+            'mixedDocblockReturnTypeOfAnArrowFunctionDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    $f = /** @return mixed */ fn(): int => null;',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'mixedUnionDocblockReturnTypeDoesNotTakeAStringForANativeInt' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+                    /**
+                     * @return int|mixed
+                     */
+                    function a(): int {
+                        return "a";
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
