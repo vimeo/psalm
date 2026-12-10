@@ -2699,10 +2699,13 @@ final class ArrayFetchAnalyzer
 
                     $properties[$key_value->value] = $type->fallback_params[1];
 
-                    $array_access_type = $offset_possibly_missing && $context->inside_by_ref_offset
-                        // PHP creates the missing offset, as null
-                        ? Type::combineUnionTypes($type->fallback_params[1], Type::getNull())
-                        : $type->fallback_params[1];
+                    $array_access_type = Type::combineUnionTypes(
+                        $array_access_type,
+                        $offset_possibly_missing && $context->inside_by_ref_offset
+                            // PHP creates the missing offset, as null
+                            ? Type::combineUnionTypes($type->fallback_params[1], Type::getNull())
+                            : $type->fallback_params[1],
+                    );
                 } elseif ($hasMixed) {
                     $has_valid_offset = true;
 

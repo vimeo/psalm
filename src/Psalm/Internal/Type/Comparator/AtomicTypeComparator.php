@@ -1063,6 +1063,20 @@ final class AtomicTypeComparator
             );
         }
 
+        // an object of a class is a callable object only through its __invoke(), like for a callable
+        if ($container_type_part instanceof TCallableObject
+            && $input_type_part instanceof TNamedObject
+        ) {
+            return self::isContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part->callable ?? new TCallable(),
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result,
+            );
+        }
+
         if ($container_type_part instanceof TObject
             && $input_type_part instanceof TNamedObject
         ) {

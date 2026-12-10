@@ -339,6 +339,89 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
+     * Returns the list after one argument of array_push() is appended to it, null when it stays empty
+     */
+    private static function appendToList(
+        TKeyedArray|TArray|null $list,
+        Union $arg_type,
+        bool $unpack,
+    ): TKeyedArray|TArray|null {
+        $properties = $list instanceof TKeyedArray ? $list->properties : [];
+        $fallback_type = $list instanceof TKeyedArray ? $list->fallback_params[1] ?? null : null;
+
+        if ($unpack) {
+            $value_types = [];
+
+            foreach ($arg_type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof TKeyedArray) {
+                    $atomic_type = $atomic_type->getGenericArrayType();
+                }
+
+                $value_types[] = $atomic_type instanceof TArray ? $atomic_type->type_params[1] : Type::getMixed();
+            }
+
+            $value_type = $value_types[0];
+
+            foreach ($value_types as $other_value_type) {
+                $value_type = Type::combineUnionTypes($value_type, $other_value_type);
+            }
+
+            if ($value_type->isNever()) {
+                return $list;
+            }
+        } else {
+            $value_type = $arg_type;
+        }
+
+        // the first offset an added value can have: the one after the items the list surely has
+        $offset = 0;
+
+        while (isset($properties[$offset]) && !$properties[$offset]->possibly_undefined) {
+            $offset++;
+        }
+
+        // a single value always fills that offset, unpacked values may be none at all
+        if (!$unpack) {
+            $previous_type = $properties[$offset] ?? $fallback_type;
+            $properties[$offset] = ($previous_type
+                ? Type::combineUnionTypes($previous_type, $value_type)
+                : $value_type
+            )->setPossiblyUndefined(false);
+        }
+
+        // it can also land on any later offset
+        for ($i = $unpack ? $offset : $offset + 1; isset($properties[$i]); $i++) {
+            $properties[$i] = Type::combineUnionTypes($properties[$i], $value_type)->setPossiblyUndefined(true);
+        }
+
+        // an optional item before it may be missing, which moves the value one offset further than the known items
+        if (!$unpack && $list instanceof TKeyedArray && $offset < count($list->properties)) {
+            // an unpacked value may already be at the new offset
+            $properties[count($list->properties)] = ($fallback_type
+                ? Type::combineUnionTypes($fallback_type, $value_type)
+                : $value_type
+            )->setPossiblyUndefined(true);
+        }
+
+        if ($unpack || $fallback_type) {
+            $fallback_type = $fallback_type
+                ? Type::combineUnionTypes($fallback_type, $value_type)
+                : $value_type;
+        }
+
+        if (!$properties) {
+            return $fallback_type ? Type::getListAtomic($fallback_type) : null;
+        }
+
+        return TKeyedArray::make(
+            $properties,
+            null,
+            $fallback_type ? [Type::getListKey(), $fallback_type] : null,
+            true,
+        );
+    }
+
+    /**
      * @param   list<PhpParser\Node\Arg>          $args
      * @return  false|null
      */
@@ -457,6 +540,22 @@ final class ArrayFunctionArgumentsAnalyzer
                     return false;
                 }
 
+                // array_push() adds at the end of a list, so the items it already has keep their offsets
+                if ($method_id === 'array_push' && ($objectlike_list || $is_empty_array)) {
+                    $objectlike_list = self::appendToList(
+                        $objectlike_list,
+                        $statements_analyzer->node_data->getType($arg->value) ?? Type::getMixed(),
+                        $arg->unpack,
+                    );
+                    $is_empty_array = !$objectlike_list;
+
+                    if ($objectlike_list) {
+                        $by_ref_type = new Union([$objectlike_list]);
+                    }
+
+                    continue;
+                }
+
                 if ($method_id === 'array_unshift' && $nb_args === 2 && !$unpacked_args) {
                     $new_offset_type = Type::getInt(false, 0);
                 } else {
@@ -516,7 +615,7 @@ final class ArrayFunctionArgumentsAnalyzer
                         $arg_value_type,
                     );
                 } else {
-                    if ($objectlike_list) {
+                    if ($objectlike_list instanceof TKeyedArray) {
                         $prepended_types[] = $arg_value_type ?? Type::getMixed();
 
                         $by_ref_type = new Union([$objectlike_list->setProperties(
@@ -534,7 +633,7 @@ final class ArrayFunctionArgumentsAnalyzer
                                     new TNonEmptyArray(
                                         [
                                             $new_offset_type,
-                                            $arg_value_type,
+                                            $arg_value_type ?? Type::getMixed(),
                                         ],
                                     ),
                                 ],
