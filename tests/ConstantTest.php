@@ -309,6 +309,42 @@ final class ConstantTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classConstantOfATernaryIsTheUnionOfItsBranches' => [
+                'code' => '<?php
+                    abstract class C {
+                        const X = (PHP_VERSION_ID > 80000) ? 1 : 5;
+                        const Y = self::X + 5;
+                    }
+
+                    $y = C::Y;',
+                'assertions' => ['$y===' => '6|10'],
+            ],
+            'classConstantWithAValueNoInferrerUnderstandsIsDefined' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var int */
+                        const A = PHP_VERSION_ID ?? 1;
+                        const B = PHP_VERSION_ID ?? 1;
+                    }
+
+                    $a = C::A;
+                    $b = C::B;',
+                'assertions' => ['$a===' => 'int', '$b===' => 'mixed'],
+                'ignored_issues' => ['MixedAssignment', 'RedundantCondition', 'TypeDoesNotContainNull'],
+            ],
+            'classConstantOfATernaryOnALaterConstantTakesItsBranch' => [
+                'code' => '<?php
+                    final class C {
+                        const A = self::LATER ? "yes" : "no";
+                        const LATER = false;
+                        const B = true ? 1 : self::B;
+                    }
+
+                    $a = C::A;
+                    $b = C::B;',
+                'assertions' => ['$a===' => "'no'", '$b===' => '1'],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
             'constantFetchedOnANonVariableExpressionHasTheTypeOfTheConstant' => [
                 'code' => '<?php
                     final class Foo {

@@ -1925,7 +1925,7 @@ final class ClassLikeNodeScanner
                     $exists = true;
                 } else {
                     $exists = false;
-                    $const_type = Type::getMixed();
+                    $const_type ??= Type::getMixed();
                 }
             }
             /** @var Identifier|IntersectionType|Name|NullableType|UnionType|null $parser_const_type */
@@ -2073,19 +2073,18 @@ final class ClassLikeNodeScanner
                 $case_type = $constant_storage->inferred_type;
             }
 
-            if ($case_type) {
-                if ($case_type->isSingleIntLiteral()) {
-                    $enum_value = $case_type->getSingleIntLiteral();
-                } elseif ($case_type->isSingleStringLiteral()) {
-                    $enum_value = $case_type->getSingleStringLiteral();
-                } else {
-                    $this->file_storage->scan_issues[] = new InvalidEnumCaseValue(
-                        'Case of a backed enum should have either string or int value',
-                        $case_location,
-                        $fq_classlike_name,
-                    );
-                }
+            if ($case_type?->isSingleIntLiteral()) {
+                $enum_value = $case_type->getSingleIntLiteral();
+            } elseif ($case_type?->isSingleStringLiteral()) {
+                $enum_value = $case_type->getSingleStringLiteral();
+            } elseif ($case_type && !$case_type->allIntLiterals() && !$case_type->allStringLiterals()) {
+                $this->file_storage->scan_issues[] = new InvalidEnumCaseValue(
+                    'Case of a backed enum should have either string or int value',
+                    $case_location,
+                    $fq_classlike_name,
+                );
             } else {
+                // one of several values, as of a ternary, is left to the resolver like an unknown one
                 $enum_value = ExpressionResolver::getUnresolvedClassConstExpr(
                     $stmt->expr,
                     $this->aliases,
