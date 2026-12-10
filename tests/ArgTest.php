@@ -73,6 +73,21 @@ final class ArgTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nonEmptyArrayForAnUnsealedShapeWithOptionalKeys' => [
+                'code' => '<?php
+                    /** @param array{id?: int, ...} $row */
+                    function getId(array $row): int {
+                        return $row["id"] ?? 0;
+                    }
+
+                    /**
+                     * @param non-empty-array<string, int> $counts
+                     * @param array<string, int> $checked
+                     */
+                    function f(array $counts, array $checked): int {
+                        return getId($counts) + (isset($checked["id"]) ? getId($checked) : 0);
+                    }',
+            ],
             'namedArgumentsOfAVariadicParamOfAUserFunctionOrMethodAreCollected' => [
                 'code' => '<?php
                     function collect(int ...$named): int {
@@ -921,6 +936,30 @@ final class ArgTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nonEmptyArrayForAnUnsealedShapeWithARequiredKey' => [
+                'code' => '<?php
+                    /** @param array{id: int, ...} $row */
+                    function getId(array $row): int {
+                        return $row["id"];
+                    }
+
+                    /** @param non-empty-array<string, int> $counts */
+                    function f(array $counts): int {
+                        return getId($counts);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'nonEmptyArrayReturnedAsAnUnsealedShapeWithARequiredKey' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<string, int> $counts
+                     * @return array{id: int, ...<string, int>}
+                     */
+                    function f(array $counts): array {
+                        return $counts;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
             'arrayUnionPassedToASealedShapeParamIsAMixedCoercion' => [
                 'code' => '<?php
                     /** @param array{a?: int, b?: string} $x */

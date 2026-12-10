@@ -125,6 +125,27 @@ final class EmptyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nonEmptyOffsetOfAGenericArrayIsAKeyOfTheArray' => [
+                'code' => '<?php
+                    /** @param array{id: int, ...} $row */
+                    function getId(array $row): int {
+                        return $row["id"];
+                    }
+
+                    /** @param array<string, int> $a */
+                    function f(array $a): int {
+                        return !empty($a["id"]) ? getId($a) : 0;
+                    }
+
+                    /** @var array<string, int> $a */
+                    $a = [];
+
+                    $checked = !empty($a["id"]) ? $a : null;',
+                'assertions' => [
+                    '$checked===' => 'array{id: int, ...<string, int>}|null',
+                ],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
             'whileLeftOnceAnOffsetOfAMixedVariableIsSetLeavesTheVariableSet' => [
                 'code' => '<?php
                     /** @return mixed */
