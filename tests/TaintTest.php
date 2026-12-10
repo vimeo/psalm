@@ -440,6 +440,116 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A flow skips the nodes it only passes through (see TaintFlowResolution::contractPassThroughNodes()): the traces
+     * still show them, and what they decide still holds
+     *
+     * @param list<string> $expected_traces
+     */
+    #[DataProvider('providerPassThroughNodes')]
+    public function testPassThroughNodes(string $code, array $expected_traces, bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $traces = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (!str_starts_with($issue->type, 'Tainted')) {
+                continue;
+            }
+
+            $nodes = [];
+
+            foreach ($issue->taint_trace ?? [] as $node) {
+                $nodes[] = $node instanceof DataFlowNodeData
+                    ? $node->label . ' (' . $node->line_from . ')'
+                    : (string) $node['label'];
+            }
+
+            $traces[] = $issue->type . ': ' . implode(' -> ', $nodes);
+        }
+
+        self::assertEqualsCanonicalizing($expected_traces, $traces);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, bool}>
+     */
+    public static function providerPassThroughNodes(): iterable
+    {
+        $cases = [
+            'assignmentChain' => [
+                '<?php
+                    function show(): void {
+                        $a = $_GET["x"];
+                        $b = $a;
+                        $c = $b;
+                        $d = $c;
+                        echo $d;
+                    }',
+                ['$_GET (3) -> $_GET[\'x\'] (3) -> $a (3) -> $b (4) -> $c (5) -> $d (6) -> call to echo (7)'],
+            ],
+            'foreachSlotDroppedInAChain' => [
+                '<?php
+                    /** @param array<string, mixed> $data */
+                    function show(array $data): void {
+                        $result = [];
+                        foreach ($data as $key => $value) {
+                            $result[$key] = $previous ?? "";
+                            $previous = $value;
+                        }
+                        echo $result["city"] ?? "";
+                    }
+
+                    $data = [];
+                    $data["name_tail"] = $_GET["name_tail"] ?? "";
+                    $data["city"] = "Moscow";
+                    show($data);',
+                ['$_GET (13) -> $_GET[\'name_tail\'] (13) -> coalesce (13) -> $data (13) -> $data (14) -> call to show (15)'
+                    . ' -> show#1 (3) -> $data (3) -> arrayvalue-fetch (5) -> $value (5) -> $previous (7) -> coalesce (6)'
+                    . ' -> $result (6) -> $result[\'city\'] (9) -> coalesce (9) -> call to echo (9)'],
+            ],
+            'chainInASpecializedCall' => [
+                '<?php
+                    /** @psalm-suppress MissingParamType */
+                    function wrap($s): mixed {
+                        $t = $s;
+                        $u = $t;
+                        return $u;
+                    }
+
+                    $a = wrap($_GET["x"]);
+                    $b = wrap("safe");
+                    echo $a;
+                    echo $b;',
+                ['$_GET (9) -> $_GET[\'x\'] (9) -> call to wrap (9) -> wrap#1 (3) -> $s (3) -> $t (4) -> $u (5) -> wrap (3)'
+                    . ' -> $a (9) -> call to echo (11)'],
+            ],
+        ];
+
+        foreach ($cases as $name => [$code, $traces]) {
+            $expected_traces = [];
+
+            foreach ($traces as $trace) {
+                $expected_traces[] = 'TaintedHtml: ' . $trace;
+                $expected_traces[] = 'TaintedTextWithQuotes: ' . $trace;
+            }
+
+            yield $name => [$code, $expected_traces, false];
+            yield $name . ' tracking unused variables' => [$code, $expected_traces, true];
+        }
+    }
+
+    /**
      * Every level of this chain of specialized functions calls the next level
      * twice, the second time with what the first call stored in a static
      * property, and every call site of the outermost function is a distinct
