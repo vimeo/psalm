@@ -2920,15 +2920,20 @@ final class ArgumentsAnalyzer
 
     /**
      * The argument passed for the parameter at $position called $name: by its name, or by its position if it isn't
-     * named. Null if it isn't passed or an argument before it is unpacked
+     * named. Null if it isn't passed or, with $stop_at_unpack, an argument before it is unpacked; without it, an
+     * unpacked argument at $position is returned
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
      */
-    public static function getArgByPositionOrName(array $args, int $position, string $name): ?PhpParser\Node\Arg
-    {
+    public static function getArgByPositionOrName(
+        array $args,
+        int $position,
+        string $name,
+        bool $stop_at_unpack = true,
+    ): ?PhpParser\Node\Arg {
         foreach ($args as $i => $arg) {
-            if ($arg->unpack) {
+            if ($arg->unpack && $stop_at_unpack) {
                 return null;
             }
 
@@ -4274,12 +4279,10 @@ final class ArgumentsAnalyzer
             return false;
         }
 
-        foreach ($args as $offset => $arg) {
-            if ($arg->name !== null ? $arg->name->name === 'return' : $offset === 1) {
-                return $statements_analyzer->node_data->getType($arg->value)?->isTrue() ?? false;
-            }
-        }
+        $return_arg = self::getArgByPositionOrName($args, 1, 'return', stop_at_unpack: false);
 
-        return false;
+        $return_type = $return_arg ? $statements_analyzer->node_data->getType($return_arg->value) : null;
+
+        return $return_type !== null && $return_type->isTrue();
     }
 }

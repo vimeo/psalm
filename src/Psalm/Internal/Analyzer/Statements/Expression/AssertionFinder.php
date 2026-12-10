@@ -4284,8 +4284,8 @@ final class AssertionFinder
         bool $negated = false,
     ): array {
         $args = $expr->getArgs();
-        $pattern_arg = self::getPregMatchArg($args, 0, 'pattern');
-        $subject_arg = self::getPregMatchArg($args, 1, 'subject');
+        $pattern_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'pattern', stop_at_unpack: false);
+        $subject_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'subject', stop_at_unpack: false);
 
         // from an offset, the start of the subject isn't matched
         if ($pattern_arg === null || $subject_arg === null || self::hasNonZeroOffsetArg($expr, $source)) {
@@ -4407,22 +4407,6 @@ final class AssertionFinder
         return false;
     }
 
-    /**
-     * The argument of preg_match() given to the parameter at $position, named $name
-     *
-     * @param list<PhpParser\Node\Arg> $args
-     * @psalm-mutation-free
-     */
-    private static function getPregMatchArg(array $args, int $position, string $name): ?PhpParser\Node\Arg
-    {
-        foreach ($args as $offset => $arg) {
-            if ($arg->name !== null ? $arg->name->name === $name : $offset === $position) {
-                return $arg;
-            }
-        }
-
-        return null;
-    }
 
     /**
      * The preg_match() call of `preg_match(...) === 1` or `1 !== preg_match(...)`, which tell whether it matched
