@@ -31,6 +31,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\ReferenceConstraint;
+use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
@@ -157,6 +158,52 @@ final class ForeachAnalyzer
     ];
 
     /**
+     * Gives the variables the foreach doesn't assign the types the @var of the foreach declares
+     *
+     * @param list<VarDocblockComment> $var_comments
+     * @param array<string, true> $safe_var_ids
+     */
+    private static function applyVarCommentsOfOtherVars(
+        StatementsAnalyzer $statements_analyzer,
+        array $var_comments,
+        array $safe_var_ids,
+        Context $context,
+    ): void {
+        foreach ($var_comments as $var_comment) {
+            if (!$var_comment->var_id || !$var_comment->type) {
+                continue;
+            }
+
+            if (isset($safe_var_ids[$var_comment->var_id])) {
+                continue;
+            }
+
+            [$comment_type, $type_location] = AssignmentAnalyzer::getVarDocblockType(
+                $statements_analyzer,
+                $var_comment,
+                $var_comment->type,
+                $context,
+            );
+
+            if (isset($context->vars_in_scope[$var_comment->var_id])
+                || VariableFetchAnalyzer::isSuperGlobal($var_comment->var_id)
+                // outside a class, it declares what the code is bound to
+                || $var_comment->var_id === '$this'
+            ) {
+                AssignmentAnalyzer::setVarTypeFromDocblock(
+                    $statements_analyzer,
+                    $var_comment,
+                    $var_comment->var_id,
+                    $comment_type,
+                    $type_location,
+                    $context,
+                    true,
+                );
+            }
+        }
+    }
+
+    /**
      * @return  false|null
      */
     public static function analyze(
@@ -208,36 +255,7 @@ final class ForeachAnalyzer
             }
         }
 
-        foreach ($var_comments as $var_comment) {
-            if (!$var_comment->var_id || !$var_comment->type) {
-                continue;
-            }
-
-            if (isset($safe_var_ids[$var_comment->var_id])) {
-                continue;
-            }
-
-            [$comment_type, $type_location] = AssignmentAnalyzer::getVarDocblockType(
-                $statements_analyzer,
-                $var_comment,
-                $var_comment->type,
-                $context,
-            );
-
-            if (isset($context->vars_in_scope[$var_comment->var_id])
-                || VariableFetchAnalyzer::isSuperGlobal($var_comment->var_id)
-            ) {
-                AssignmentAnalyzer::setVarTypeFromDocblock(
-                    $statements_analyzer,
-                    $var_comment,
-                    $var_comment->var_id,
-                    $comment_type,
-                    $type_location,
-                    $context,
-                    true,
-                );
-            }
-        }
+        self::applyVarCommentsOfOtherVars($statements_analyzer, $var_comments, $safe_var_ids, $context);
 
         // read by ScopeAnalyzer::getControlActions()
         $stmt->setAttribute('alwaysEntered', false);
@@ -441,6 +459,10 @@ final class ForeachAnalyzer
             }
 
             $foreach_context->vars_in_scope[$var_comment->var_id] = $comment_type;
+
+            if ($var_comment->var_id === '$this') {
+                AssignmentAnalyzer::scopeToDocblockThis($statements_analyzer, $comment_type, $foreach_context);
+            }
         }
 
         self::trackKeyAndValueNodes($stmt, $iterator_type, $foreach_marker, $foreach_context);

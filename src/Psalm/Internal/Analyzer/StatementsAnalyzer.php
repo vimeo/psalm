@@ -892,16 +892,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         $var_comment,
                         $context,
                     );
-
-                    $this_type = $var_comment->var_id === '$this' && $var_comment->type?->isSingleAtomic()
-                        ? $var_comment->type->getSingleAtomic()
-                        : null;
-
-                    if ($this_type instanceof TNamedObject
-                        && $codebase->classExists($this_type->value, null, $context)
-                    ) {
-                        $statements_analyzer->setFQCLN($this_type->value);
-                    }
                 }
             }
         }
