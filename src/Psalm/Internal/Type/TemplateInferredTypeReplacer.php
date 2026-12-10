@@ -145,6 +145,7 @@ final class TemplateInferredTypeReplacer
                     $atomic_type,
                     $inferred_lower_bounds,
                     $key,
+                    $template_result,
                 );
 
                 if ($template_type) {
@@ -747,6 +748,7 @@ final class TemplateInferredTypeReplacer
         TTemplateParam $atomic_type,
         array $inferred_lower_bounds,
         string $key,
+        TemplateResult $template_result,
     ): ?Union {
         $template_type = null;
 
@@ -762,7 +764,10 @@ final class TemplateInferredTypeReplacer
             $template_type = $traversed_type;
 
             if ($template_type->isMixed() && !$atomic_type->as->isMixed()) {
-                $template_type = $atomic_type->as;
+                // a bound that names other templates is what they were inferred as
+                $template_type = $atomic_type->as->getTemplateTypes()
+                    ? self::replaceTypes($atomic_type->as, $template_result, $codebase)
+                    : $atomic_type->as;
             }
 
             if ($atomic_type->extra_types) {
