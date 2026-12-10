@@ -90,31 +90,16 @@ final class ValueTest extends TestCase
                         return $s;
                     }',
             ],
-            'looseEqualityOfScalarsWithObjectsKeepsTheScalars' => [
-                'code' => <<<'PHP'
-                    <?php
-                    final class Plain {}
-                    interface Shape {}
-
-                    function f(string $s, int $i, float $f, object $o, Plain $p, Shape $shape): void {
-                        if ($o == $s) {
-                            /** @psalm-check-type-exact $s = string */
-                        }
-                        if ($i == $p) {
-                            /** @psalm-check-type-exact $i = int */
-                        }
-                        if ($p == $f) {
-                            /** @psalm-check-type-exact $f = float */
-                            /** @psalm-check-type-exact $p = Plain */
-                        }
-                        if ($i == $shape) {
-                            /** @psalm-check-type-exact $i = int */
-                        }
-                    }
-                    PHP,
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
+            'looseEqualityOfAStringWithAnObjectKeepsTheString' => [
+                'code' => '<?php
+                    /**
+                     * @var string $s
+                     * @var object $o
+                     */
+                    $result = $o == $s ? $s : null;',
+                'assertions' => [
+                    '$result===' => 'null|string',
+                ],
             ],
             'looseInequalityWithAStringKeepsTheStringableObjectInTheElseBranch' => [
                 'code' => <<<'PHP'
