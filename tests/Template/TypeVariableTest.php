@@ -212,7 +212,8 @@ final class TypeVariableTest extends TestCase
                 }',
             'expected_issues' => [
                 'InvalidArgument 21:30: Argument 1 of Coll::each expects callable[impure](A):void, '
-                    . 'but Closure[pure](C):void provided',
+                    . 'but Closure[pure](C):void provided'
+                    . "\n  parameter \$x of the callable takes C, A is passed",
             ],
         ];
 
@@ -321,7 +322,8 @@ final class TypeVariableTest extends TestCase
                 }',
             'expected_issues' => [
                 'ArgumentTypeCoercion 12:32: Argument 1 of Box::each expects Closure[impure](object):void, '
-                    . 'but parent type Closure[pure](stdClass):void provided',
+                    . 'but parent type Closure[pure](stdClass):void provided'
+                    . "\n  parameter \$_item of the callable takes stdClass, object is passed",
             ],
         ];
 

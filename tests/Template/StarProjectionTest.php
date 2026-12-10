@@ -177,9 +177,12 @@ final class StarProjectionTest extends TestCase
                 'Argument 1 of Box::setNonEmptyListOfBoxes expects never, but array<never, never> provided',
                 'Argument 1 of Box::setNestedShape expects never, but array<never, never> provided',
                 'Argument 1 of Box::setShapeWithCount expects never, but array{count: 1} provided',
-                'Argument 1 of Box::setIterable expects iterable<mixed, never>, but list{array<never, never>} provided',
-                'Argument 1 of Box::setReader expects Reader<never>, but Reader<array<never, never>> provided',
-                'Argument 1 of Box::setFactory expects Closure[impure]():never, but Closure[pure]():array<never, never> provided',
+                'Argument 1 of Box::setIterable expects iterable<mixed, never>, but list{array<never, never>} provided'
+                    . "\n  values expect never, array<never, never> provided",
+                'Argument 1 of Box::setReader expects Reader<never>, but Reader<array<never, never>> provided'
+                    . "\n  @template T expects never, array<never, never> provided",
+                'Argument 1 of Box::setFactory expects Closure[impure]():never, but Closure[pure]():array<never, never> provided'
+                    . "\n  the callable returns array<never, never>, never expected",
             ],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
         );
