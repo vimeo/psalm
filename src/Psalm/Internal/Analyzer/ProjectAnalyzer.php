@@ -25,6 +25,7 @@ use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Type\DerivedTypeCache;
 use Psalm\Issue\ClassMustBeFinal;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidFalsableReturnType;
@@ -58,8 +59,6 @@ use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
-use Psalm\Type\Atomic\TGenericObject;
-use Psalm\Type\Atomic\TKeyedArray;
 use UnexpectedValueException;
 
 use function array_combine;
@@ -273,8 +272,7 @@ final class ProjectAnalyzer
         self::$instance = $this;
 
         NamespaceAnalyzer::clearCache();
-        TKeyedArray::clearCache();
-        TGenericObject::clearCache();
+        DerivedTypeCache::clear();
     }
 
     private bool $extra_files_initialized = false;

@@ -48,6 +48,7 @@ use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
+use Psalm\Internal\Type\DerivedTypeCache;
 use Psalm\Internal\ZstdSerializer;
 use Psalm\Issue\ArgumentIssue;
 use Psalm\Issue\ClassConstantIssue;
@@ -2536,6 +2537,8 @@ final class Config
 
         $socket->registerHooksFromClass(HtmlFunctionTainter::class);
         $socket->registerHooksFromClass(JsonFunctionTainter::class);
+
+        DerivedTypeCache::clear();
     }
 
     private function loadPlugin(ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface

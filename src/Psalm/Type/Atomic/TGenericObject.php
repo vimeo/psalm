@@ -7,6 +7,7 @@ namespace Psalm\Type\Atomic;
 use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\DerivedTypeCache;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeArgumentProjection;
@@ -15,7 +16,6 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
-use WeakMap;
 
 use function array_values;
 use function count;
@@ -54,22 +54,6 @@ final class TGenericObject extends TNamedObject
      */
     private array $projections = [];
 
-    /**
-     * Of each object, what getKey() returns, by $include_extra. Kept outside the object, so a clone starts without
-     * it and it is neither serialized nor compared.
-     *
-     * @var ?WeakMap<self, array<int, string>>
-     */
-    private static ?WeakMap $keys = null;
-
-    /**
-     * @internal
-     * @psalm-capabilities write-globals
-     */
-    public static function clearCache(): void
-    {
-        self::$keys = null;
-    }
 
     /**
      * @param string                $value the name of the object
@@ -233,11 +217,11 @@ final class TGenericObject extends TNamedObject
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        /** @psalm-suppress ImpureStaticProperty Used for caching */
-        $cached = self::$keys[$this] ?? [];
+        /** @psalm-suppress ImpureMethodCall Used for caching */
+        $cached = DerivedTypeCache::getGenericObjectKey($this, $include_extra);
 
-        if (isset($cached[(int) $include_extra])) {
-            return $cached[(int) $include_extra];
+        if ($cached !== null) {
+            return $cached;
         }
 
         [$type_params, $purity_args] = $this->getTypeParamsAndPurityArgs();
@@ -248,14 +232,12 @@ final class TGenericObject extends TNamedObject
             ? static fn(Union $type_param): string => $type_param->getId()
             : self::getTypeParamKey(...);
 
-        $cached[(int) $include_extra] = $key = $this->value
+        $key = $this->value
             . self::formatTypeParams($type_params, $purity_args, $to_string, $this)
             . ($include_extra ? $this->getIntersectionTypesId(true) : '');
 
-        /** @psalm-suppress ImpureStaticProperty Used for caching */
-        self::$keys ??= new WeakMap();
-        /** @psalm-suppress ImpureStaticProperty Used for caching */
-        self::$keys[$this] = $cached;
+        /** @psalm-suppress ImpureMethodCall Used for caching */
+        DerivedTypeCache::setGenericObjectKey($this, $include_extra, $key);
 
         return $key;
     }

@@ -11,6 +11,7 @@ use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\AtomicKind;
+use Psalm\Internal\Type\DerivedTypeCache;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -20,7 +21,6 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 use Throwable;
-use WeakMap;
 
 use function array_key_first;
 use function array_map;
@@ -110,30 +110,6 @@ final class TKeyedArray extends Atomic
      */
     public bool $refines_native_array = false;
 
-    /**
-     * Of each shape, what getGenericValueType() returns, by $possibly_undefined. Kept outside the object, so a clone
-     * starts without it and it is neither serialized nor compared.
-     *
-     * @var ?WeakMap<self, array<int, Union>>
-     */
-    private static ?WeakMap $generic_value_types = null;
-
-    /**
-     * Of each shape, what getGenericArrayType() returns without a list variable
-     *
-     * @var ?WeakMap<self, TArray>
-     */
-    private static ?WeakMap $generic_array_types = null;
-
-    /**
-     * @internal
-     * @psalm-capabilities write-globals
-     */
-    public static function clearCache(): void
-    {
-        self::$generic_value_types = null;
-        self::$generic_array_types = null;
-    }
 
     /**
      * @internal
@@ -588,11 +564,11 @@ final class TKeyedArray extends Atomic
 
     public function getGenericValueType(bool $possibly_undefined = false): Union
     {
-        /** @psalm-suppress ImpureStaticProperty Used for caching */
-        $cached = self::$generic_value_types[$this] ?? [];
+        /** @psalm-suppress ImpureMethodCall Used for caching */
+        $cached = DerivedTypeCache::getGenericValueType($this, $possibly_undefined);
 
-        if (isset($cached[(int) $possibly_undefined])) {
-            return $cached[(int) $possibly_undefined];
+        if ($cached !== null) {
+            return $cached;
         }
 
         $value_type = null;
@@ -601,7 +577,7 @@ final class TKeyedArray extends Atomic
             $value_type = Type::combineUnionTypes($property, $value_type);
         }
 
-        $cached[(int) $possibly_undefined] = $value_type = Type::combineUnionTypes(
+        $value_type = Type::combineUnionTypes(
             $this->fallback_params[1] ?? null,
             $value_type,
             null,
@@ -611,10 +587,8 @@ final class TKeyedArray extends Atomic
             $possibly_undefined,
         );
 
-        /** @psalm-suppress ImpureStaticProperty Used for caching */
-        self::$generic_value_types ??= new WeakMap();
-        /** @psalm-suppress ImpureStaticProperty Used for caching */
-        self::$generic_value_types[$this] = $cached;
+        /** @psalm-suppress ImpureMethodCall Used for caching */
+        DerivedTypeCache::setGenericValueType($this, $possibly_undefined, $value_type);
 
         return $value_type;
     }
@@ -640,8 +614,8 @@ final class TKeyedArray extends Atomic
     public function getGenericArrayType(?string $list_var_id = null): TArray
     {
         if ($list_var_id === null) {
-            /** @psalm-suppress ImpureStaticProperty Used for caching */
-            $cached = self::$generic_array_types[$this] ?? null;
+            /** @psalm-suppress ImpureMethodCall Used for caching */
+            $cached = DerivedTypeCache::getGenericArrayType($this);
 
             if ($cached !== null) {
                 return $cached;
@@ -658,10 +632,8 @@ final class TKeyedArray extends Atomic
         }
 
         if ($list_var_id === null) {
-            /** @psalm-suppress ImpureStaticProperty Used for caching */
-            self::$generic_array_types ??= new WeakMap();
-            /** @psalm-suppress ImpureStaticProperty Used for caching */
-            self::$generic_array_types[$this] = $array_type;
+            /** @psalm-suppress ImpureMethodCall Used for caching */
+            DerivedTypeCache::setGenericArrayType($this, $array_type);
         }
 
         return $array_type;

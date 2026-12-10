@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Type;
 
+use Psalm\Internal\Type\DerivedTypeCache;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Tests\TestCase;
 use Psalm\Type;
@@ -16,6 +17,24 @@ use function serialize;
 
 final class DerivedTypeCacheTest extends TestCase
 {
+    public function testShapeKeepsWhatItDerives(): void
+    {
+        $shape = TKeyedArray::make(['a' => Type::getInt(), 'b' => Type::getString()]);
+        $this->assertInstanceOf(TKeyedArray::class, $shape);
+
+        $value_type = $shape->getGenericValueType();
+        $this->assertSame($value_type, $shape->getGenericValueType());
+        $this->assertSame($shape->getGenericValueType(true), $shape->getGenericValueType(true));
+        $this->assertNotSame($value_type, $shape->getGenericValueType(true));
+
+        $array_type = $shape->getGenericArrayType();
+        $this->assertSame($array_type, $shape->getGenericArrayType());
+
+        DerivedTypeCache::clear();
+        $this->assertNotSame($value_type, $shape->getGenericValueType());
+        $this->assertNotSame($array_type, $shape->getGenericArrayType());
+    }
+
     public function testShapeVariantsDeriveTheirOwnTypes(): void
     {
         $shape = TKeyedArray::make(['a' => Type::getInt(), 'b' => Type::getInt(true)], null, [
@@ -30,6 +49,7 @@ final class DerivedTypeCacheTest extends TestCase
         $this->assertSame('non-empty-array<string, int>', $shape->getGenericArrayType()->getId());
 
         $other_values = $shape->setProperties(['a' => Type::getString(), 'b' => Type::getInt(true)]);
+        $this->assertInstanceOf(TKeyedArray::class, $other_values);
         $this->assertSame('int|string', $other_values->getGenericValueType()->getId());
         $this->assertSame('non-empty-array<string, int|string>', $other_values->getGenericArrayType()->getId());
 
@@ -75,17 +95,21 @@ final class DerivedTypeCacheTest extends TestCase
     public function testDerivedTypesAreNeitherSerializedNorCompared(): void
     {
         $shape = TKeyedArray::make(['a' => Type::getInt()]);
+        $this->assertInstanceOf(TKeyedArray::class, $shape);
         $box = new TGenericObject('Box', [Type::getInt()]);
         $serialized_shape = serialize($shape);
         $serialized_box = serialize($box);
 
-        $shape->getGenericValueType();
-        $shape->getGenericArrayType();
-        $box->getKey();
+        $value_type = $shape->getGenericValueType();
+        $array_type = $shape->getGenericArrayType();
+        $key = $box->getKey();
 
         $this->assertSame($serialized_shape, serialize($shape));
         $this->assertSame($serialized_box, serialize($box));
         $this->assertEquals(TKeyedArray::make(['a' => Type::getInt()]), $shape);
         $this->assertEquals(new TGenericObject('Box', [Type::getInt()]), $box);
+        $this->assertSame('int', $value_type->getId());
+        $this->assertSame("non-empty-array<'a', int>", $array_type->getId());
+        $this->assertSame('Box<int>', $key);
     }
 }
