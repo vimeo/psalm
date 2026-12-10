@@ -2101,7 +2101,7 @@ final class ArgumentAnalyzer
                                     return;
                                 }
 
-                                if (!$codebase->methodExists($function_id_part)
+                                if (!$codebase->methodExists($function_id_part, with_pseudo: true)
                                     && !$codebase->methodExists($call_method_id)
                                 ) {
                                     $non_existent_method_ids[] = $function_id_part;

@@ -155,6 +155,35 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'callableArrayOfAMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method int magic()
+                     */
+                    interface Foo {}
+
+                    function call(callable $_c): void {}
+
+                    function f(Foo $f): void {
+                        call([$f, "magic"]);
+                    }
+
+                    function g(Foo $f): array {
+                        return array_map([$f, "magic"], [1]);
+                    }',
+            ],
+            'callableArrayOfAMethodAssertedByMethodExists' => [
+                'code' => '<?php
+                    interface Foo {}
+
+                    function call(callable $_c): void {}
+
+                    function f(Foo $f): void {
+                        if (method_exists($f, "magic")) {
+                            call([$f, "magic"]);
+                        }
+                    }',
+            ],
             'invokableObjectGivenForAnIntersectionWithACallableSignature' => [
                 'code' => '<?php
                     final class CountedInt implements Countable {
@@ -6254,6 +6283,20 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callableArrayOfAMethodNeitherDeclaredNorTagged' => [
+                'code' => '<?php
+                    /**
+                     * @method int magic()
+                     */
+                    interface Foo {}
+
+                    function call(callable $_c): void {}
+
+                    function f(Foo $f): void {
+                        call([$f, "nope"]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'invokableObjectOfAnotherSignatureGivenForAnIntersectionWithACallable' => [
                 'code' => '<?php
                     final class CountedString implements Countable {
