@@ -93,27 +93,20 @@ final class NamespaceAnalyzer extends SourceAnalyzer
             } else {
                 // so that FileAnalyzer::getMethodMutations() finds the methods of a class declared in an `if`, e.g. a
                 // parent constructor, as for an `if` outside a namespace (see FileAnalyzer::populateCheckers())
-                if ($stmt instanceof PhpParser\Node\Stmt\If_) {
-                    $branches = [$stmt, ...$stmt->elseifs];
-
-                    if ($stmt->else) {
-                        $branches[] = $stmt->else;
-                    }
-
-                    foreach ($branches as $branch) {
-                        foreach ($branch->stmts as $if_stmt) {
-                            if (($if_stmt instanceof PhpParser\Node\Stmt\Class_
-                                    || $if_stmt instanceof PhpParser\Node\Stmt\Enum_)
-                                && $if_stmt->name
-                                && $this->isScannedDeclaration($if_stmt)
-                            ) {
-                                $fq_class_name = Type::getFQCLNFromString($if_stmt->name->name, $this->getAliases());
-                                $this->source->addConditionalClassAnalyzer(
-                                    $fq_class_name,
-                                    new ClassAnalyzer($if_stmt, $this, $fq_class_name),
-                                );
-                            }
-                        }
+                foreach (FileAnalyzer::getClassLikesDeclaredInBlocks($stmt) as $conditional_stmt) {
+                    if (($conditional_stmt instanceof PhpParser\Node\Stmt\Class_
+                            || $conditional_stmt instanceof PhpParser\Node\Stmt\Enum_)
+                        && $conditional_stmt->name
+                        && $this->isScannedDeclaration($conditional_stmt)
+                    ) {
+                        $fq_class_name = Type::getFQCLNFromString(
+                            $conditional_stmt->name->name,
+                            $this->getAliases(),
+                        );
+                        $this->source->addConditionalClassAnalyzer(
+                            $fq_class_name,
+                            new ClassAnalyzer($conditional_stmt, $this, $fq_class_name),
+                        );
                     }
                 }
 
