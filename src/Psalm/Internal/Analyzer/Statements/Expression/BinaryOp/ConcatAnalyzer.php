@@ -402,13 +402,12 @@ final class ConcatAnalyzer
         Context $context,
         ?Union &$result_type = null,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
-
         $left_type = $statements_analyzer->node_data->getType($left);
         $right_type = $statements_analyzer->node_data->getType($right);
-        $config = Config::getInstance();
 
         if ($left_type && $right_type) {
+            $codebase = $statements_analyzer->getCodebase();
+
             $left_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type);
             $right_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type);
             $result_type = Type::getString();
@@ -448,6 +447,7 @@ final class ConcatAnalyzer
                 if ($combinations < self::MAX_LITERALS) {
                     $literal_concat = true;
                     $result_type_parts = [];
+                    $config = Config::getInstance();
 
                     foreach ($left_type_parts as $left_type_part) {
                         foreach ($right_type_parts as $right_type_part) {
@@ -535,25 +535,26 @@ final class ConcatAnalyzer
                 );
 
                 $has_non_empty = $left_non_empty || $right_non_empty;
-                $all_non_empty = $left_non_empty && $right_non_empty;
-
-                // 0, 0.0 and '0' become the falsy '0'
-                $non_falsy_string = $numeric_type->getBuilder()->addType(new TNonFalsyString())->freeze();
-                $left_non_falsy = $left_type->isAlwaysTruthy() && UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $left_type,
-                    $non_falsy_string,
-                );
-
-                $right_non_falsy = $right_type->isAlwaysTruthy() && UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $right_type,
-                    $non_falsy_string,
-                );
 
                 $all_literals = $left_type->allLiterals() && $right_type->allLiterals();
 
                 if ($has_non_empty) {
+                    $all_non_empty = $left_non_empty && $right_non_empty;
+
+                    // 0, 0.0 and '0' become the falsy '0'
+                    $non_falsy_string = $numeric_type->getBuilder()->addType(new TNonFalsyString())->freeze();
+                    $left_non_falsy = $left_type->isAlwaysTruthy() && UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $left_type,
+                        $non_falsy_string,
+                    );
+
+                    $right_non_falsy = $right_type->isAlwaysTruthy() && UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $right_type,
+                        $non_falsy_string,
+                    );
+
                     if ($all_literals) {
                         $result_type = new Union([new TNonEmptyNonspecificLiteralString]);
                     } elseif ($all_lowercase) {

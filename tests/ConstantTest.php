@@ -1553,6 +1553,87 @@ final class ConstantTest extends TestCase
                     foo(C::STR);
                 ',
             ],
+            'classConstantSpreadingListKeepsUnknownLength' => [
+                'code' => '<?php
+                    class A {
+                        /** @var list<string> */
+                        public const BASE = ["id", "name"];
+                        /** @var non-empty-list<string> */
+                        public const FILLED = ["id", "name"];
+
+                        public const COPY = [...self::BASE];
+                        public const APPENDED = [...self::BASE, "email"];
+                        public const TWICE = [...self::FILLED, ...self::BASE];
+                    }
+                    $copy = A::COPY;
+                    $appended = A::APPENDED;
+                    $twice = A::TWICE;
+                ',
+                'assertions' => [
+                    '$copy===' => 'list<string>',
+                    '$appended===' => 'non-empty-list<string>',
+                    '$twice===' => 'non-empty-list<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classConstantSpreadingStringKeysIsNotAList' => [
+                'code' => '<?php
+                    class A {
+                        /** @var array<string, int> */
+                        public const MAP = ["a" => 1];
+                        /** @var array{id: int, ...<string, int>} */
+                        public const OPEN = ["id" => 1];
+                        /** @var array<int, int> */
+                        public const NUMS = [1, 2];
+                        public const SHAPE = ["b" => 2];
+
+                        public const MAP_COPY = [...self::MAP];
+                        public const OPEN_COPY = [...self::OPEN];
+                        public const MIXED_KEYS = [...self::SHAPE, ...self::NUMS];
+                    }
+                    $map_copy = A::MAP_COPY;
+                    $open_copy = A::OPEN_COPY;
+                    $mixed_keys = A::MIXED_KEYS;
+                ',
+                'assertions' => [
+                    '$map_copy===' => 'array<string, int>',
+                    '$open_copy===' => 'non-empty-array<string, int>',
+                    '$mixed_keys===' => 'non-empty-array<\'b\'|int, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classConstantSpreadingSealedShapeWithOptionalIntKey' => [
+                'code' => '<?php
+                    class P {
+                        /** @var array{0: string, 1?: string} */
+                        public const S = ["a"];
+                        public const X = [...self::S, "z"];
+                    }
+                    $x = P::X;
+                ',
+                'assertions' => [
+                    '$x===' => 'non-empty-list<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classConstantExplicitKeyAfterUnknownLengthSpread' => [
+                'code' => '<?php
+                    class A {
+                        /** @var list<string> */
+                        public const BASE = ["id"];
+                        public const X = [...self::BASE, 5 => "x", "y"];
+                    }
+                    $x = A::X;
+                ',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'lateConstantResolutionSpreadEmptyArray' => [
                 'code' => '<?php
                     class A {
@@ -2000,6 +2081,24 @@ final class ConstantTest extends TestCase
                     }
 
                     echo Clazz::cons2;',
+            ],
+            'ternaryBranchNotTakenMayReferToTheConstant' => [
+                'code' => '<?php
+                    class A {
+                        const X = true ? 1 : self::X;
+                        const Y = false ? self::Y : 2;
+                        const Z = 0 ? self::Z : 3;
+                    }
+
+                    $x = A::X;
+                    $y = A::Y;
+                    $z = A::Z;',
+                'assertions' => [
+                    '$x===' => '1',
+                    '$y===' => '2',
+                    '$z===' => '3',
+                ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'classConstantClassReferencedLazily' => [
                 'code' => '<?php
@@ -4808,6 +4907,33 @@ final class ConstantTest extends TestCase
                     class C {
                         const FOO = A::FOO;
                     }',
+                'error_message' => 'CircularReference',
+            ],
+            'cyclicConstReferenceInTernaryBranchTaken' => [
+                'code' => '<?php
+                    class A {
+                        const X = true ? self::X : 1;
+                    }
+
+                    echo A::X;',
+                'error_message' => 'CircularReference',
+            ],
+            'cyclicConstReferenceInTernaryElseOfFalsyLiteral' => [
+                'code' => '<?php
+                    class A {
+                        const X = 0 ? 1 : self::X;
+                    }
+
+                    echo A::X;',
+                'error_message' => 'CircularReference',
+            ],
+            'cyclicConstReferenceInTernaryWithUnknownCondition' => [
+                'code' => '<?php
+                    class A {
+                        const X = PHP_OS ? self::X : 1;
+                    }
+
+                    echo A::X;',
                 'error_message' => 'CircularReference',
             ],
             'keyOfBadValue' => [

@@ -126,6 +126,7 @@ use function reset;
 use function sort;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function strpos;
 use function strtolower;
 use function strval;
@@ -668,6 +669,35 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this instanceof ClosureAnalyzer ? $this->captured_by_ref_types_at_return[$var_id] ?? [] : [],
                     $codebase,
                 );
+            }
+
+            // so do its offsets and properties: one that a call does not leave known where it ends is not known
+            if ($this instanceof ClosureAnalyzer) {
+                foreach ($context->vars_in_scope as $var_id => $_) {
+                    $root_var_id = substr($var_id, 0, strcspn($var_id, '[-'));
+
+                    if ($root_var_id === $var_id || !isset($byref_uses[$root_var_id])) {
+                        continue;
+                    }
+
+                    $type = isset($ref_context->vars_in_scope[$var_id])
+                        ? $this->getTypeWithTypesAtExits(
+                            Type::combineUnionTypes(
+                                $context->vars_in_scope[$var_id],
+                                $ref_context->vars_in_scope[$var_id],
+                                $codebase,
+                            ),
+                            $var_id,
+                            $codebase,
+                        )
+                        : null;
+
+                    if ($type !== null) {
+                        $context->vars_in_scope[$var_id] = $type;
+                    } else {
+                        $context->remove($var_id, false);
+                    }
+                }
             }
 
             // the body saw the literals of what it captured by reference widened, as the enclosing scope can change
@@ -1680,6 +1710,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $method_id_lc,
                     $i,
                     $method_id_lc,
+                    $this->getFilePath(),
                 );
 
                 $method_name_lc = strtolower($storage->cased_name);
@@ -1693,6 +1724,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         strtolower((string) $parent_method_id),
                         $i,
                         $method_id_lc,
+                        $this->getFilePath(),
                     );
                 }
             }
@@ -3620,7 +3652,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         FunctionLikeStorage $storage,
         bool $add_mutations,
     ): ?array {
-        $classlike_storage_provider = $codebase->classlike_storage_provider;
         $real_method_id = null;
         $method_id = null;
 
@@ -3637,6 +3668,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $real_method_id = $this->getMethodId();
 
             $method_id = $this->getMethodId($context->self);
+
+            $classlike_storage_provider = $codebase->classlike_storage_provider;
 
             $fq_class_name = (string)$context->self;
             $appearing_class_storage = $classlike_storage_provider->get($fq_class_name);

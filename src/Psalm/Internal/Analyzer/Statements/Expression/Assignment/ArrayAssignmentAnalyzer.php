@@ -28,11 +28,11 @@ use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\Comparator\ArrayTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
-use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
 use Psalm\Internal\TypeVisitor\DisjointShapeCollapser;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InvalidArrayAssignment;
@@ -671,14 +671,9 @@ final class ArrayAssignmentAnalyzer
             }
 
             $array_type = $context->vars_in_scope[$array_id];
-            $holds_mixed = $item_type->hasMixed();
 
             foreach ($array_type->getAtomicTypes() as $atomic_type) {
-                if ($atomic_type instanceof TKeyedArray) {
-                    $holds_mixed = $holds_mixed || $atomic_type->getGenericValueType()->hasMixed();
-                } elseif ($atomic_type instanceof TArray) {
-                    $holds_mixed = $holds_mixed || $atomic_type->type_params[1]->hasMixed();
-                } else {
+                if (!$atomic_type instanceof TKeyedArray && !$atomic_type instanceof TArray) {
                     return;
                 }
             }
@@ -712,6 +707,16 @@ final class ArrayAssignmentAnalyzer
                 }
 
                 // as for an assignment, an item under any of the keys that may be anything is mixed
+                $holds_mixed = $item_type->hasMixed();
+
+                foreach ($array_type->getAtomicTypes() as $atomic_type) {
+                    if ($atomic_type instanceof TKeyedArray) {
+                        $holds_mixed = $holds_mixed || $atomic_type->getGenericValueType()->hasMixed();
+                    } elseif ($atomic_type instanceof TArray) {
+                        $holds_mixed = $holds_mixed || $atomic_type->type_params[1]->hasMixed();
+                    }
+                }
+
                 $array_type = Type::combineUnionTypes(
                     $array_type,
                     new Union([new TNonEmptyArray([$key_type, $holds_mixed ? Type::getMixed() : $item_type])]),
@@ -1822,24 +1827,15 @@ final class ArrayAssignmentAnalyzer
         Union $array_type,
         Union $written_type,
     ): Union {
-        if (self::containsDisjointShapes($array_type) || self::containsDisjointShapes($written_type)) {
+        if (ArrayTypeComparator::containsDisjointShapes($array_type)
+            || ArrayTypeComparator::containsDisjointShapes($written_type)
+        ) {
             return $combined_type;
         }
 
         (new DisjointShapeCollapser())->traverse($combined_type);
 
         return $combined_type;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function containsDisjointShapes(Union $type): bool
-    {
-        $visitor = new ContainsDisjointShapesVisitor();
-        $visitor->traverseArray($type->getAtomicTypes());
-
-        return $visitor->matches();
     }
 
     /**
@@ -1932,7 +1928,11 @@ final class ArrayAssignmentAnalyzer
                             && $key_type_as_type->param_name === $root_atomic_type->param_name
                             && $key_type_as_type->defining_class === $root_atomic_type->defining_class
                             && $value_atomic_type->array_param_name === $root_atomic_type->param_name
-                            && $value_atomic_type->offset_param_name === $key_type_type->param_name
+                            && $value_atomic_type->offset->isSingleAtomic()
+                            && ($offset_atomic_type = $value_atomic_type->offset->getSingleAtomic())
+                                instanceof TTemplateParam
+                            && $offset_atomic_type->param_name === $key_type_type->param_name
+                            && $offset_atomic_type->defining_class === $key_type_type->defining_class
                             && $value_atomic_type->defining_class === $root_atomic_type->defining_class
                         ) {
                             $templated_assignment = true;
@@ -2021,7 +2021,6 @@ final class ArrayAssignmentAnalyzer
 
             if (isset($atomic_root_types['array'])) {
                 $atomic_root_type_array = $atomic_root_types['array'];
-
 
                 if ($array_atomic_type_class_string) {
                     $array_atomic_type = new TNonEmptyArray([
@@ -2163,7 +2162,6 @@ final class ArrayAssignmentAnalyzer
 
             if (isset($atomic_root_types['array'])) {
                 $atomic_root_type_array = $atomic_root_types['array'];
-
 
                 if ($atomic_root_type_array instanceof TNonEmptyArray
                     && $atomic_root_type_array->count !== null

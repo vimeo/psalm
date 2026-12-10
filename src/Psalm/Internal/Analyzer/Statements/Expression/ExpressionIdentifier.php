@@ -25,6 +25,7 @@ use function is_string;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
+use function str_contains;
 use function stripslashes;
 use function strtolower;
 use function substr;
@@ -209,6 +210,10 @@ final class ExpressionIdentifier
         ?string $this_class_name,
         ?FileSource $source = null,
     ): ?string {
+        if ($stmt instanceof PhpParser\Node\Expr\Variable && is_string($stmt->name)) {
+            return '$' . $stmt->name;
+        }
+
         // the value of `$a ??= $b`, `$a += $b`, `++$a` and `--$a` is the value `$a` has afterwards
         if ($stmt instanceof PhpParser\Node\Expr\Assign
             || $stmt instanceof PhpParser\Node\Expr\AssignRef
@@ -222,9 +227,9 @@ final class ExpressionIdentifier
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             $root_var_id = self::getExtendedVarId($stmt->var, $this_class_name, $source);
 
-            $offset = null;
-
             if ($root_var_id) {
+                $offset = null;
+
                 if ($stmt->dim instanceof PhpParser\Node\Scalar\String_
                     || $stmt->dim instanceof PhpParser\Node\Scalar\Int_
                 ) {
@@ -400,7 +405,8 @@ final class ExpressionIdentifier
         // the characters that can directly follow a variable inside a key: the brackets
         // and operators of property/offset access, and the arithmetic operators of an
         // expression offset (`$arr[($i+1)]`, see getArithmeticOffsetKey())
-        return preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
+        return str_contains($key, $var_id)
+            && preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
     }
 
     /**

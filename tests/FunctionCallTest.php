@@ -443,6 +443,18 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'quoteStringReturnsANonEmptyString' => [
+                'code' => '<?php
+                    $m = new mysqli();
+                    $method = $m->quote_string("");
+                    $function = mysqli_quote_string($m, "");',
+                'assertions' => [
+                    '$method===' => 'non-empty-string',
+                    '$function===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
             'functionImportedWithAnAliasIsCalledWithoutAWrongCaseIssue' => [
                 'code' => '<?php
                     namespace App;
@@ -1369,6 +1381,130 @@ final class FunctionCallTest extends TestCase
                     '$knownMinAndNotANumberMax===' => 'false|int',
                     '$bigMinAndKnownMax===' => 'false|int',
                     '$knownRange===' => '5',
+                ],
+            ],
+            'filterVarOnALiteralUsesTheFlagsOfTheCall' => [
+                'code' => '<?php
+                    $hex = filter_var("0x1A", FILTER_VALIDATE_INT, FILTER_FLAG_ALLOW_HEX);
+                    $octal = filter_var("0755", FILTER_VALIDATE_INT, ["flags" => FILTER_FLAG_ALLOW_OCTAL]);
+                    $hexWithOctalFlag = filter_var("0x1A", FILTER_VALIDATE_INT, FILTER_FLAG_ALLOW_OCTAL);
+                    $notOctal = filter_var(
+                        "0799",
+                        FILTER_VALIDATE_INT,
+                        FILTER_FLAG_ALLOW_OCTAL | FILTER_NULL_ON_FAILURE,
+                    );
+                    $hexOutOfRange = filter_var(
+                        "0x1A",
+                        FILTER_VALIDATE_INT,
+                        ["flags" => FILTER_FLAG_ALLOW_HEX, "options" => ["min_range" => 0, "max_range" => 10]],
+                    );
+                    $hexInArray = filter_var("0x1A", FILTER_VALIDATE_INT, FILTER_FLAG_ALLOW_HEX | FILTER_FORCE_ARRAY);
+                    $thousand = filter_var("1,000.5", FILTER_VALIDATE_FLOAT, FILTER_FLAG_ALLOW_THOUSAND);
+                    $fraction = filter_var("12.50 EUR", FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+                    $fractionOfFloat = filter_var(1.5, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+                    $scientific = filter_var("1e3x", FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_SCIENTIFIC);
+                    $thousandKept = filter_var("1,000.5", FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_THOUSAND);
+                    $hexWithoutFlag = filter_var("0x1A", FILTER_VALIDATE_INT);
+                    $thousandWithoutFlag = filter_var("1,000.5", FILTER_VALIDATE_FLOAT);
+                    $fractionWithoutFlag = filter_var("12.50 EUR", FILTER_SANITIZE_NUMBER_FLOAT);',
+                'assertions' => [
+                    '$hex===' => '26',
+                    '$octal===' => '493',
+                    '$hexWithOctalFlag===' => 'false',
+                    '$notOctal===' => 'null',
+                    '$hexOutOfRange===' => 'false',
+                    '$hexInArray===' => 'list{26}',
+                    '$thousand===' => 'float(1000.5)',
+                    '$fraction===' => "'12.50'",
+                    '$fractionOfFloat===' => "'1.5'",
+                    '$scientific===' => "'1e3'",
+                    '$thousandKept===' => "'1,0005'",
+                    '$hexWithoutFlag===' => 'false',
+                    '$thousandWithoutFlag===' => 'false',
+                    '$fractionWithoutFlag===' => "'1250'",
+                ],
+            ],
+            'filterVarFloatUsesTheDecimalOption' => [
+                'code' => '<?php
+                    $separator = rand(0, 1) ? "." : ",";
+                    $float = (float) rand();
+                    /** @var list<"1,5"|"2,5"> $list */
+                    $list = [];
+                    /** @var array<string, "1,5"> $map */
+                    $map = [];
+                    /** @var list{"1,5", ...<"2,5">} $unsealedList */
+                    $unsealedList = ["1,5"];
+                    $maybeMin = ["decimal" => ","];
+                    if (rand(0, 1)) {
+                        $maybeMin["min_range"] = 1;
+                    }
+
+                    $comma = filter_var("1,5", FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $dot = filter_var("1.5", FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $thousand = filter_var(
+                        "1.000,5",
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_FLAG_ALLOW_THOUSAND, "options" => ["decimal" => ","]],
+                    );
+                    $belowMin = filter_var(
+                        "1,5",
+                        FILTER_VALIDATE_FLOAT,
+                        ["options" => ["decimal" => ",", "min_range" => 2]],
+                    );
+                    $unknown = filter_var("1,5", FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => $separator]]);
+                    $floatLiteral = filter_var(1.5, FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $wholeFloatLiteral = filter_var(2.0, FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $floatLiteralUnknown = filter_var(
+                        1.5,
+                        FILTER_VALIDATE_FLOAT,
+                        ["options" => ["decimal" => $separator]],
+                    );
+                    $anyFloat = filter_var($float, FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $anyFloatWithDot = filter_var($float, FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => "."]]);
+                    $shape = filter_var(
+                        ["a" => "1,5"],
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_REQUIRE_ARRAY, "options" => ["decimal" => ","]],
+                    );
+                    $filteredList = filter_var(
+                        $list,
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_REQUIRE_ARRAY, "options" => ["decimal" => ","]],
+                    );
+                    $filteredMap = filter_var(
+                        $map,
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_REQUIRE_ARRAY, "options" => ["decimal" => ","]],
+                    );
+                    $filteredUnsealedList = filter_var(
+                        $unsealedList,
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_REQUIRE_ARRAY, "options" => ["decimal" => ","]],
+                    );
+                    $unknownRange = filter_var("1,5", FILTER_VALIDATE_FLOAT, ["options" => $maybeMin]);
+                    $fromInput = filter_input(
+                        INPUT_SERVER,
+                        "REQUEST_TIME_FLOAT",
+                        FILTER_VALIDATE_FLOAT,
+                        ["options" => ["decimal" => ","]],
+                    );',
+                'assertions' => [
+                    '$comma===' => 'float(1.5)',
+                    '$dot===' => 'false',
+                    '$thousand===' => 'float(1000.5)',
+                    '$belowMin===' => 'false',
+                    '$unknown===' => 'false|float',
+                    '$floatLiteral===' => 'false',
+                    '$wholeFloatLiteral===' => 'float(2)',
+                    '$floatLiteralUnknown===' => 'false|float',
+                    '$anyFloat===' => 'false|float',
+                    '$anyFloatWithDot===' => 'float',
+                    '$shape===' => 'array{a: float(1.5)}|false',
+                    '$filteredList===' => 'false|list<float(1.5)|float(2.5)>',
+                    '$filteredMap===' => 'array<string, float(1.5)>|false',
+                    '$filteredUnsealedList===' => 'false|list{float(1.5), ...<float(2.5)>}',
+                    '$unknownRange===' => 'false|float',
+                    '$fromInput===' => 'false|float|null',
                 ],
             ],
 
@@ -2714,6 +2850,62 @@ final class FunctionCallTest extends TestCase
                     '$a' => 'list<string>',
                 ],
             ],
+            'iteratorToArrayOfAnArrayOrAnIteratorTakesTheArrayToo' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $map_or_generator
+                     * @param array{x: int}|ArrayIterator<int, string> $shape_or_iterator
+                     * @param list<int> $list
+                     * @param array<string, int>|iterable<int, string> $map_or_iterable
+                     */
+                    function f($map_or_generator, $shape_or_iterator, $list, $map_or_iterable): void {
+                        $from_a_map_or_a_generator = iterator_to_array($map_or_generator);
+                        $renumbered = iterator_to_array($map_or_generator, false);
+                        $from_a_shape_or_an_iterator = iterator_to_array($shape_or_iterator);
+                        $from_a_list = iterator_to_array($list);
+                        $from_a_map_or_an_iterable = iterator_to_array($map_or_iterable);
+                        /** @psalm-check-type-exact $from_a_map_or_a_generator = array<string, int|string> */
+                        /** @psalm-check-type-exact $renumbered = list<int|string> */
+                        /** @psalm-check-type-exact $from_a_shape_or_an_iterator = array<"x"|int, int|string> */
+                        /** @psalm-check-type-exact $from_a_list = array<int<0, max>, int> */
+                        /** @psalm-check-type-exact $from_a_map_or_an_iterable = array<int|string, int|string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'iteratorToArrayOfAnArrayOrAnIteratorKeepsWhatTheIteratorGives' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Iterator<string, string> $map_or_iterator
+                     * @param array<string, int>|Iterator $map_or_untyped_iterator
+                     * @param Iterator<int, string>|IteratorAggregate<string, float> $two_iterators
+                     */
+                    function f($map_or_iterator, $map_or_untyped_iterator, $two_iterators): void {
+                        $from_a_map_or_an_iterator = iterator_to_array($map_or_iterator);
+                        $from_a_map_or_an_untyped_iterator = iterator_to_array($map_or_untyped_iterator);
+                        $from_two_iterators = iterator_to_array($two_iterators);
+                        /** @psalm-check-type-exact $from_a_map_or_an_iterator = array<string, int|string> */
+                        /** @psalm-check-type-exact $from_a_map_or_an_untyped_iterator = array<array-key, mixed> */
+                        /** @psalm-check-type-exact $from_two_iterators = array<int|string, float|string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'iteratorToArrayOfAnArrayOrAnIteratorBeforePhp82TakesOnlyTheIterator' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $map_or_generator
+                     */
+                    function f($map_or_generator): void {
+                        $from_the_generator = iterator_to_array($map_or_generator);
+                        /** @psalm-check-type-exact $from_the_generator = array<string, string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument'],
+                'php_version' => '8.1',
+            ],
             'strtrWithPossiblyFalseFirstArg' => [
                 'code' => '<?php
                     /**
@@ -3124,6 +3316,25 @@ final class FunctionCallTest extends TestCase
                     foreach (range("a", "z") as $x) {
                         foo($x);
                     }',
+            ],
+            'rangeWithNumericOrNonNumericStrings' => [
+                'code' => '<?php
+                    function months(string $from, string $to): void {
+                        foreach (range($from, $to) as $m) {
+                            if (is_int($m)) {
+                                echo "int";
+                            }
+                        }
+                    }
+
+                    $letters = range("a", "z");
+                    $numbers = range("1", "12");
+                    $lettersWithFloatStep = range("a", "c", 1.5);',
+                'assertions' => [
+                    '$letters===' => 'non-empty-list<string>',
+                    '$numbers===' => 'non-empty-list<float|int|string>',
+                    '$lettersWithFloatStep===' => 'non-empty-list<float|int|string>',
+                ],
             ],
             'rangeWithFloatStep' => [
                 'code' => '<?php
@@ -5197,6 +5408,16 @@ final class FunctionCallTest extends TestCase
                         return stristr($text, "<x");
                     }',
             ],
+            'typeCheckOfARememberedCallReturningAnIntThatMayOverflowIsNotRedundant' => [
+                'code' => '<?php
+                    function isInt(int $i): void {
+                        if (is_int(pow($i, 2))) {}
+                    }
+
+                    function isFloat(int $i): void {
+                        if (is_float(pow($i, 2))) {}
+                    }',
+            ],
             'builtinCalledWithVariablesIsRememberedWhileAnotherVariableChanges' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle, string $other, bool $change): int {
@@ -5347,6 +5568,7 @@ final class FunctionCallTest extends TestCase
             ],
             'rememberedCallKeepsWhatTheFunctionAssertsOfItsArguments' => [
                 'code' => '<?php
+                    /** @param non-empty-string $needle */
                     function check(string $haystack, string $needle): void {
                         if (strpos($haystack, $needle)) {
                             /** @psalm-check-type-exact $haystack = non-empty-string */
@@ -5877,6 +6099,22 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'iteratorToArrayOfAnArrayOrAGeneratorKeepsTheValuesOfTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $a
+                     */
+                    function f($a): int {
+                        foreach (iterator_to_array($a) as $v) {
+                            return strlen($v);
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'filterVarPossiblyUndefinedOptionsKeyOfWrongType' => [
                 'code' => '<?php
                     /** @param array{options?: string} $options */
@@ -6396,6 +6634,44 @@ final class FunctionCallTest extends TestCase
                         return strlen(getenv("HOME"));
                     }',
                 'error_message' => 'PossiblyFalseArgument',
+            ],
+            'typeCheckOfARememberedBuiltinCallWithAVariableIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        if (is_float(round($f))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'typeCheckOfARememberedBuiltinCallWithLiteralsIsRedundant' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (is_float(round(3.5))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'typeCheckOfACallRememberedBeforeTheConditionIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        echo round($f);
+
+                        if (is_float(round($f))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'isFloatOfARememberedCallThatIsNotAnIntIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): float {
+                        if (is_int(pow($i, 2))) {
+                            return 0.0;
+                        }
+
+                        if (is_float(pow($i, 2))) {
+                            return pow($i, 2);
+                        }
+
+                        return 1.0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
             ],
             'rememberedCallIsForgottenWhenAnArgumentIsAssigned' => [
                 'code' => '<?php

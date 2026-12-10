@@ -1247,6 +1247,100 @@ final class PropertyTypeTest extends TestCase
                         /** @psalm-check-type-exact $i = 1 */;
                     }',
             ],
+            'objectOfAnIncrementedPropertyIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public static int $total = 0;
+                    }
+
+                    $counters = [new Counter(), new Counter()];
+                    $i = 0;
+                    $counters[$i++]->count++;
+
+                    $names = ["count"];
+                    $j = 0;
+                    $counters[0]->{$names[$j++]}++;
+
+                    $classes = [Counter::class];
+                    $k = 0;
+                    $classes[$k++]::$total++;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '1',
+                    '$k===' => '1',
+                ],
+            ],
+            'nameOfAnIncrementedStaticPropertyIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Counter {
+                        public static int $total = 0;
+                    }
+
+                    $names = ["total"];
+                    $i = 0;
+                    --Counter::${$names[$i++]};',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'MixedOperand'],
+            ],
+            'keyOfAnIncrementedPropertyItemIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var list<int> */
+                        public array $items = [1, 2];
+
+                        /** @var list<int> */
+                        public static array $all = [1, 2];
+                    }
+
+                    $b = new Box();
+                    $i = 0;
+                    $b->items[$i++]++;
+
+                    $j = 0;
+                    Box::$all[$j++]++;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '1',
+                ],
+            ],
+            'objectOfAPropertyAssignedFromItsValueIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public ?string $n = null;
+                        public int $x = 0;
+                        public static string $s = "";
+                    }
+
+                    $objects = [new A(), new A(), new A()];
+                    $i = 0;
+                    $objects[$i++]->a .= "x";
+
+                    $j = 0;
+                    $objects[$j++]->n ??= "x";
+
+                    $names = ["a"];
+                    $k = 0;
+                    $objects[0]->{$names[$k++]} .= "x";
+
+                    $classes = [A::class];
+                    $l = 0;
+                    $classes[$l++]::$s .= "x";
+
+                    $m = 0;
+                    $objects[$m++]->x += ($v = $m);',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '1',
+                    '$k===' => '1',
+                    '$l===' => '1',
+                    '$m===' => '1',
+                    '$v===' => '1',
+                ],
+            ],
             'intersectionOfClassConstantsWithACommonValueAsAPropertyType' => [
                 'code' => '<?php
                     namespace App;

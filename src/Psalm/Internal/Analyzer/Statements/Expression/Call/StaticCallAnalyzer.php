@@ -117,7 +117,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         // collected by the atomic analyzers; a call nothing describes may do anything
         $stmt->setAttribute(NewAnalyzer::CALLEE_CAPABILITIES_ATTRIBUTE, null);
-        $source = $statements_analyzer->getSource();
 
         $config = $codebase->config;
 
@@ -229,7 +228,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $does_class_exist = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $fq_class_name,
-                        new CodeLocation($source, $stmt->class),
+                        new CodeLocation($statements_analyzer->getSource(), $stmt->class),
                         !$context->collect_initializations
                             ? $context
                             : null,
@@ -383,6 +382,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         if (!$statements_analyzer->node_data->getType($stmt)) {
             $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+        }
+
+        if ($statements_analyzer->node_data->getType($stmt)?->isNever()) {
+            ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
         }
 
         return true;

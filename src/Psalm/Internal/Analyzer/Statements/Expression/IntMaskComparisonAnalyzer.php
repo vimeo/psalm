@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Issue\IntMaskComparison;
@@ -104,8 +105,9 @@ final class IntMaskComparisonAnalyzer
 
         [$needle_position, $needle_name, $haystack_position, $haystack_name] = self::SEARCH_FUNCTIONS[$function_id];
 
-        $needle = self::getArg($stmt, $needle_position, $needle_name);
-        $haystack = self::getArg($stmt, $haystack_position, $haystack_name);
+        $args = $stmt->getArgs();
+        $needle = ArgumentsAnalyzer::getArgByPositionOrName($args, $needle_position, $needle_name)?->value;
+        $haystack = ArgumentsAnalyzer::getArgByPositionOrName($args, $haystack_position, $haystack_name)?->value;
 
         $needle_type = $needle ? $statements_analyzer->node_data->getType($needle) : null;
         $haystack_type = $haystack ? $statements_analyzer->node_data->getType($haystack) : null;
@@ -191,27 +193,6 @@ final class IntMaskComparisonAnalyzer
         }
 
         return false;
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private static function getArg(
-        PhpParser\Node\Expr\FuncCall $stmt,
-        int $position,
-        string $name,
-    ): ?PhpParser\Node\Expr {
-        foreach ($stmt->getArgs() as $i => $arg) {
-            if ($arg->unpack) {
-                return null;
-            }
-
-            if ($arg->name !== null ? $arg->name->name === $name : $i === $position) {
-                return $arg->value;
-            }
-        }
-
-        return null;
     }
 
     private static function report(

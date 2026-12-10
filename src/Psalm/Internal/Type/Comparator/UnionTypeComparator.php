@@ -231,11 +231,15 @@ final class UnionTypeComparator
             $unconditional_match = false;
             $part_by_reference_mismatch = null;
 
-            $container_parts_to_compare = self::getPartsThatCanContain(
-                $input_type_part,
-                $container_type_parts,
-                $container_parts_by_key,
-            );
+            $container_parts_to_compare = $input_type_part::class === TLiteralInt::class
+                || $input_type_part::class === TLiteralString::class
+                || $input_type_part::class === TEnumCase::class
+                ? self::getPartsThatCanContain(
+                    $input_type_part,
+                    $container_type_parts,
+                    $container_parts_by_key,
+                )
+                : $container_type_parts;
 
             foreach ($container_parts_to_compare as $container_type_part) {
                 if ($ignore_null
@@ -1265,13 +1269,28 @@ final class UnionTypeComparator
     /**
      * @psalm-pure
      */
-    private static function hasTemplateProjection(Union $type): bool
+    public static function hasTemplateKeyOrValueOf(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateKeyOf
-                || $atomic_type instanceof TTemplateValueOf
-                || $atomic_type instanceof TTemplateIndexedAccess
-            ) {
+            if ($atomic_type instanceof TTemplateKeyOf || $atomic_type instanceof TTemplateValueOf) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasTemplateProjection(Union $type): bool
+    {
+        if (self::hasTemplateKeyOrValueOf($type)) {
+            return true;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateIndexedAccess) {
                 return true;
             }
         }
@@ -1323,13 +1342,13 @@ final class UnionTypeComparator
 
         foreach ($atomic_types as $atomic_type) {
             if ($atomic_type instanceof TConditional) {
-                $key = $atomic_type->param_name . ':' . $atomic_type->defining_class;
                 $if_bounds = $narrowed_bounds;
                 $else_bounds = $narrowed_bounds;
 
                 // a template the condition is on is within the conditional type in the if branch, outside it in the
                 // else branch
                 if ($atomic_type->subject_type === null) {
+                    $key = $atomic_type->param_name . ':' . $atomic_type->defining_class;
                     $as_type = $narrowed_bounds[$key] ?? $atomic_type->as_type;
 
                     if (self::isContainedBy($codebase, $atomic_type->conditional_type, $as_type)) {

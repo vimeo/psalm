@@ -4976,6 +4976,61 @@ final class ClassTemplateTest extends TestCase
                     }
                 ',
             ],
+            'explicitImportNamedLikeClassTemplateInTheSameNamespaceInDocblockMethodReturn' => [
+                'code' => '<?php
+                    namespace Project {
+                        class Row {}
+                    }
+
+                    namespace Project {
+                        use Project\Row;
+
+                        /**
+                         * @template Row
+                         * @method item(): Row
+                         */
+                        interface Box {}
+
+                        /** @param Box<int> $box */
+                        function f(Box $box): Row {
+                            return $box->item();
+                        }
+                    }
+                ',
+            ],
+            'importAliasInAPseudoMethodIsNotTheClassTemplateItResolvesTo' => [
+                'code' => '<?php
+                    namespace {
+                        /**
+                         * @psalm-purity-template P
+                         * @psalm-purity-template D
+                         */
+                        final class Worker {}
+                    }
+
+                    namespace App {
+                        use Worker as External;
+
+                        /**
+                         * @template Worker
+                         * @method work(): External[pure, io]
+                         */
+                        class Jobs {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        /** @param Jobs<int> $jobs */
+                        function f(Jobs $jobs): void {
+                            $x = $jobs->work();
+                            /** @psalm-check-type-exact $x = \Worker[pure, io] */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classTemplateShadowsImportAliasInDocblockMethodParam' => [
                 'code' => '<?php
                     namespace Vendor {
