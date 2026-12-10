@@ -30,6 +30,7 @@ use Psalm\CodeLocation\Raw;
 use Psalm\Config\IssueHandler;
 use Psalm\Config\ProjectFileFilter;
 use Psalm\Config\TaintAnalysisFileFilter;
+use Psalm\DocComment;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\ConfigNotFoundException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -3305,6 +3306,20 @@ final class Config
             return;
         }
 
+        // what a preloaded stub overrides is scanned first, as it is before the other stubs: the original isn't scanned
+        // once the stub declared it
+        $overridden = [];
+        foreach ($this->preloaded_stub_files as $file_path) {
+            foreach (self::getOverridingClassLikes($file_path) as $fq_classlike_name) {
+                $codebase->scanner->queueClassLikeForScanning($fq_classlike_name, false, false);
+                $overridden[] = $fq_classlike_name;
+            }
+        }
+
+        if ($overridden !== []) {
+            $codebase->scanFiles(1, 'scan.stubs');
+        }
+
         $user_stub_paths = [];
         foreach ($stub_files as $file_path) {
             $is_user_stub = isset($this->preloaded_stub_files[$file_path]);
@@ -3614,6 +3629,38 @@ final class Config
         }
 
         return self::$library_stubs[$dir] = $library_stubs;
+    }
+
+    /**
+     * The class-likes a stub marks `@psalm-stub-override`, itself or one of its methods
+     *
+     * @return list<string>
+     */
+    private static function getOverridingClassLikes(string $file_path): array
+    {
+        $stmts = (new NodeTraverser(new NameResolver()))->traverse(
+            (new ParserFactory())->createForHostVersion()->parse((string) file_get_contents($file_path)) ?? [],
+        );
+
+        $classlikes = [];
+        foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
+            if ($classlike->namespacedName === null) {
+                continue;
+            }
+
+            foreach ([$classlike, ...$classlike->getMethods()] as $node) {
+                $doc_comment = $node->getDocComment();
+
+                if ($doc_comment !== null
+                    && isset(DocComment::parsePreservingLength($doc_comment)->tags['psalm-stub-override'])
+                ) {
+                    $classlikes[] = $classlike->namespacedName->toString();
+                    break;
+                }
+            }
+        }
+
+        return $classlikes;
     }
 
     /**

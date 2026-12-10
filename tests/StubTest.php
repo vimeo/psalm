@@ -2692,6 +2692,66 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testPreloadedStubOverridingALibraryClass(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/preloaded_library_class_override.phpstub" preloadClasses="true" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->visitPreloadedStubFiles($codebase);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                $comment = new PhpParser\Comment("/** x */");
+                $text = $comment->getText();
+                $reformatted = $comment->getReformattedText();',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        // the stub overrides the method it declares, the others are those of the library
+        self::assertSame('non-empty-string', $context->vars_in_scope['$text']->getId());
+        self::assertSame('string', $context->vars_in_scope['$reformatted']->getId());
+    }
+
+    public function testPreloadedStubOverridingMissingClass(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/MissingClass.phpstub" preloadClasses="true" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $this->expectException(InvalidClasslikeOverrideException::class);
+
+        $codebase->config->visitPreloadedStubFiles($codebase);
+    }
+
     public function testStubOverridingMissingMethod(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
