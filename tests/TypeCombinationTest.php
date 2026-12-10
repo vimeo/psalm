@@ -697,6 +697,20 @@ final class TypeCombinationTest extends TestCase
                     'non-empty-array<"a"|"b", int>',
                 ],
             ],
+            'shapeAndNonEmptyArrayOfClassStringKeys' => [
+                'non-empty-array{Exception::class?: int, b?: int, x?: int}',
+                [
+                    'array{x: int}',
+                    'non-empty-array<Exception::class|"b", int>',
+                ],
+            ],
+            'shapeWithAStringKeyAndNonEmptyArrayOfThatKeyAsAClassString' => [
+                'non-empty-array{Exception?: int|string, b?: int}',
+                [
+                    'array{Exception: string}',
+                    'non-empty-array<Exception::class|"b", int>',
+                ],
+            ],
             'shapeAndNonEmptyArrayOfItsOnlyKey' => [
                 'array{a: int|string}',
                 [

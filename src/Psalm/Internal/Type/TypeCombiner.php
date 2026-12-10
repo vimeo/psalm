@@ -3118,7 +3118,12 @@ final class TypeCombiner
 
             $literal_keys = [];
             foreach ($combination->array_type_params[0]->getLiteralStrings() as $literal_key_type) {
-                $literal_keys[$literal_key_type->value] = true;
+                $key = $literal_key_type->value;
+                $literal_keys[$key] = true;
+                // a key is a class-string only when each array has it as one
+                $combination->objectlike_class_string_keys[$key]
+                    = ($combination->objectlike_class_string_keys[$key] ?? true)
+                        && $literal_key_type instanceof TLiteralClassString;
             }
 
             // the array holds a key of its own for sure only when it has a single one
