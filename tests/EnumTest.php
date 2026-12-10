@@ -12,6 +12,8 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
+use function implode;
+use function range;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -121,7 +123,41 @@ final class EnumTest extends TestCase
     #[Override]
     public static function providerValidCodeParse(): iterable
     {
+        $hundred_cases = range(0, 99);
+
         return [
+            'casesOfAnEnumWithAsManyCasesAsAShapeHoldsAreAShape' => [
+                'code' => '<?php
+                    enum Icon {
+                        ' . implode("\n", array_map(static fn(int $i): string => "case C$i;", $hundred_cases)) . '
+                    }
+
+                    $cases = Icon::cases();',
+                'assertions' => [
+                    '$cases===' => 'list{'
+                        . implode(', ', array_map(static fn(int $i): string => "enum(Icon::C$i)", $hundred_cases))
+                        . '}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'casesOfAnEnumWithMoreCasesThanAShapeHoldsAreAList' => [
+                'code' => '<?php
+                    enum Icon: string {
+                        ' . implode("\n", array_map(static fn(int $i): string => "case C$i = \"v$i\";", range(0, 100))) . '
+                    }
+
+                    $cases = Icon::cases();
+                    foreach (Icon::cases() as $case) {
+                        $value = $case->value;
+                    }',
+                'assertions' => [
+                    '$cases===' => 'non-empty-list<Icon>',
+                    '$case===' => 'Icon',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'classStringOfAnEnumCaseIsTheClassStringOfTheEnum' => [
                 'code' => '<?php
                     enum Suit {
