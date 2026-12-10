@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
@@ -217,6 +218,10 @@ final class ReturnAnalyzer
                 }
 
                 $context->vars_in_scope[$var_comment->var_id] = $comment_type;
+
+                if ($var_comment->var_id === '$this') {
+                    AssignmentAnalyzer::scopeToDocblockThis($statements_analyzer, $comment_type, $context);
+                }
             }
         }
 
