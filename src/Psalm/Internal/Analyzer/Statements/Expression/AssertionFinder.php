@@ -2721,7 +2721,6 @@ final class AssertionFinder
      * follows from the comparison not holding.
      *
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
-     * @psalm-capabilities read-props
      */
     private static function getNonEmptyCountAssertions(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -2776,11 +2775,10 @@ final class AssertionFinder
         }
 
         /** @var PhpParser\Node\Expr\FuncCall $count_expr */
-        $var_name = ExpressionIdentifier::getExtendedVarId(
-            $count_expr->getArgs()[0]->value,
-            $this_class_name,
-            $source,
-        );
+        $counted_arg = $count_expr->getArgs()[0] ?? null;
+        $var_name = $counted_arg
+            ? ExpressionIdentifier::getExtendedVarId($counted_arg->value, $this_class_name, $source)
+            : null;
 
         return $var_name !== null ? [[$var_name => [[new NonEmptyCountable(false)]]]] : [];
     }
