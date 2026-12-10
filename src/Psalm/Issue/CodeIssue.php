@@ -41,6 +41,13 @@ abstract class CodeIssue
     public ?string $group_key = null;
 
     /**
+     * The message without the lines that follow it to explain a type mismatch, when it has them
+     *
+     * @internal
+     */
+    public ?string $headline = null;
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(
@@ -132,6 +139,7 @@ abstract class CodeIssue
             $this instanceof SecurityIssue,
             $this->group_key,
             static::CWE_IDS,
+            headline: $this->headline,
         );
     }
 }

@@ -55,6 +55,8 @@ final class IssueData
         public readonly array $cwe_ids = [],
         /** Whether `--alter` can fix the issue */
         public bool $is_fixable = false,
+        /** The message without the lines that follow it to explain a type mismatch, when it has them */
+        public readonly ?string $headline = null,
     ) {
         $this->link = match (true) {
             $documentation_url !== null => $documentation_url,

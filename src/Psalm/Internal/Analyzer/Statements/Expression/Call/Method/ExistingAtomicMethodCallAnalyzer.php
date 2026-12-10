@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnaly
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -757,10 +758,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                         $issue = $union_comparison_results->type_coerced_from_mixed
                             ? new MixedPropertyTypeCoercion($message . $reasons, $location, $property_id)
                             : new PropertyTypeCoercion($message . $reasons, $location, $property_id);
-                        // the reasons do not tell the issue from another one at the same place
-                        $issue->dupe_key = $message;
-
-                        IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+                        IssueBuffer::maybeAdd(
+                            TypeMismatchReporter::explained($issue, $message),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
                     }
 
                     if ($reports_mismatch) {
@@ -785,9 +786,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                             $issue = new InvalidPropertyAssignmentValue($message . $reasons, $location, $property_id);
                         }
 
-                        $issue->dupe_key = $message;
-
-                        IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+                        IssueBuffer::maybeAdd(
+                            TypeMismatchReporter::explained($issue, $message),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
                     }
                 }
                 break;

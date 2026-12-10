@@ -84,9 +84,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             $this->cased_method_id,
             self::getOriginLocation($this->statements_analyzer, $this->value_type, $this->location),
         );
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $message);
     }
 
     #[Override]
@@ -103,9 +101,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             $this->location,
             $this->cased_method_id,
         );
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $message);
     }
 
     /**
@@ -146,10 +142,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             $issue = new InvalidArgument($message . $this->explain(), $this->location, $this->cased_method_id);
         }
 
-        // the reasons do not tell the issue from another one at the same place
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $message);
     }
 
     /**

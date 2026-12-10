@@ -12,7 +12,6 @@ use Psalm\Report;
 
 use function array_map;
 use function array_values;
-use function explode;
 use function hash;
 
 /**
@@ -66,14 +65,14 @@ final class CodeClimateReport extends Report
     }
 
     /**
-     * calculate a unique fingerprint for a given issue, from the first line of its message: the lines that follow
-     * (the reasons of a type mismatch) change with the wording of a reason, not with the issue
+     * calculate a unique fingerprint for a given issue, without the lines that explain a type mismatch: they change
+     * with the wording of a reason, not with the issue
      *
      * @psalm-mutation-free
      */
     private function calculateFingerprint(IssueData $issue): string
     {
-        $message = explode("\n", $issue->message, 2)[0];
+        $message = $issue->headline ?? $issue->message;
 
         return hash('xxh3', $issue->type.$message.$issue->file_name.$issue->from.$issue->to);
     }
@@ -97,10 +96,15 @@ final class CodeClimateReport extends Report
      */
     private function mapToNewStructure(IssueData $issue): array
     {
+        $message = self::getMessageWithCwe($issue);
+        // the description is one line: the whole message, the lines that explain a type mismatch included, is the body
+        $description = self::getOneLineMessageWithCwe($issue);
+
         return [
             'type' => 'issue',
             'check_name' => $issue->type,
-            'description' => self::getMessageWithCwe($issue),
+            'description' => $description,
+            ...($description !== $message ? ['content' => ['body' => $message]] : []),
             'categories' => [$issue->type],
             'severity' => $this->convertSeverity($issue->severity),
             'fingerprint' => $this->calculateFingerprint($issue),

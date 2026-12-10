@@ -57,9 +57,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
             $this->location,
             $this->property_id,
         );
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $message);
     }
 
     #[Override]
@@ -72,9 +70,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
             $this->location,
             $this->property_id,
         );
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $message);
     }
 
     /**
@@ -160,8 +156,6 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
             $issue = new InvalidPropertyAssignmentValue($message . $reasons, $this->location, $this->property_id);
         }
 
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $message);
     }
 }

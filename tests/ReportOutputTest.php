@@ -821,28 +821,38 @@ final class ReportOutputTest extends TestCase
         );
     }
 
-    public function testCodeClimateFingerprintIsTheSameWhateverTheLinesThatFollowTheFirstOneOfTheMessage(): void
+    public function testCodeClimateReportKeepsTheLinesThatExplainAMismatchOutOfTheFingerprintAndTheDescription(): void
     {
         $codeclimate_report_options = new ReportOptions();
         $codeclimate_report_options->format = Report::TYPE_CODECLIMATE;
 
-        $fingerprints = [];
+        $message = 'Argument 1 of f expects array{a: int, b: int}, but array{a: \'x\'} provided';
+        $reasons = "\n  key 'b' is missing\n  offset 'a' expects int, 'x' provided";
 
-        foreach (['', "\n  key 'b' is missing\n  offset 'a' expects int, 'x' provided"] as $reasons) {
-            /** @var list<array{fingerprint: string}> $report */
-            $report = json_decode(
-                IssueBuffer::getOutput(
-                    ['somefile.php' => [self::getMismatchIssueData('Argument 1 of f expects int' . $reasons)]],
-                    $codeclimate_report_options,
-                ),
-                true,
-                512,
-                JSON_THROW_ON_ERROR,
-            );
-            $fingerprints[] = $report[0]['fingerprint'];
-        }
+        /** @var list<array{description: string, fingerprint: string, content?: array{body: string}}> $report */
+        $report = json_decode(
+            IssueBuffer::getOutput(
+                ['somefile.php' => [
+                    self::getMismatchIssueData($message),
+                    self::getMismatchIssueData($message . $reasons, $message),
+                    // a plugin's message with lines of its own
+                    self::getMismatchIssueData($message . "\n  a line of a plugin"),
+                ]],
+                $codeclimate_report_options,
+            ),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
 
-        $this->assertSame($fingerprints[0], $fingerprints[1]);
+        $this->assertSame($report[0]['fingerprint'], $report[1]['fingerprint']);
+        $this->assertNotSame($report[0]['fingerprint'], $report[2]['fingerprint']);
+        $this->assertSame(
+            $message . "; key 'b' is missing; offset 'a' expects int, 'x' provided",
+            $report[1]['description'],
+        );
+        $this->assertSame(['body' => $message . $reasons], $report[1]['content'] ?? null);
+        $this->assertArrayNotHasKey('content', $report[0]);
     }
 
     public function testCheckstyleReport(): void
@@ -1234,7 +1244,7 @@ final class ReportOutputTest extends TestCase
     /**
      * @psalm-pure
      */
-    private static function getMismatchIssueData(string $message): IssueData
+    private static function getMismatchIssueData(string $message, ?string $headline = null): IssueData
     {
         return new IssueData(
             IssueData::SEVERITY_ERROR,
@@ -1253,6 +1263,7 @@ final class ReportOutputTest extends TestCase
             5,
             17,
             4,
+            headline: $headline,
         );
     }
 }

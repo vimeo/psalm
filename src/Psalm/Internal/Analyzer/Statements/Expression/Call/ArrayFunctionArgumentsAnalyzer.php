@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
@@ -1651,9 +1652,9 @@ final class ArrayFunctionArgumentsAnalyzer
             $issue = new InvalidArgument($message . $reasons, $location, $method_id);
         }
 
-        // the reasons do not tell the issue from another one at the same place
-        $issue->dupe_key = $message;
-
-        IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+        IssueBuffer::maybeAdd(
+            TypeMismatchReporter::explained($issue, $message),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 }

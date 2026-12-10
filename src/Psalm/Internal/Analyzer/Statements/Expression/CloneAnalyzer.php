@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAss
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -604,10 +605,10 @@ final class CloneAnalyzer
             );
         }
 
-        // the reasons do not tell the issue from another one at the same place
-        $issue->dupe_key = $message;
-
-        IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+        IssueBuffer::maybeAdd(
+            TypeMismatchReporter::explained($issue, $message),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /** Returns the single named class behind $object_type, or null if not exactly one. */

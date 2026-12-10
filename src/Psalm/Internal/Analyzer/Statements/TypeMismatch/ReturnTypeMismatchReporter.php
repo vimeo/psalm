@@ -57,9 +57,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
             $message . $this->explain(),
             $this->location,
         );
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $message);
     }
 
     #[Override]
@@ -70,9 +68,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
             $message . $this->explain(),
             $this->location,
         );
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $message);
     }
 
     /**
@@ -97,9 +93,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
             $message . $this->explain(),
             $this->location,
         );
-        $issue->dupe_key = $message;
-
-        return $issue;
+        return self::explained($issue, $message);
     }
 
     /**

@@ -134,6 +134,24 @@ abstract class TypeMismatchReporter
     }
 
     /**
+     * Keeps the lines that explain the mismatch, which the message of the issue has after $headline, out of what
+     * identifies the issue: the key that dedupes it and its CodeClimate fingerprint
+     *
+     * @template T of CodeIssue
+     * @param T $issue
+     * @return T
+     */
+    public static function explained(CodeIssue $issue, string $headline): CodeIssue
+    {
+        if ($issue->message !== $headline) {
+            $issue->dupe_key = $headline;
+            $issue->headline = $headline;
+        }
+
+        return $issue;
+    }
+
+    /**
      * The location the value comes from, when it comes from one other place
      */
     public static function getOriginLocation(
