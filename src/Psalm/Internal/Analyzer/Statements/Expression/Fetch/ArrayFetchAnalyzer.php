@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -827,34 +828,7 @@ final class ArrayFetchAnalyzer
             return false;
         }
 
-        return self::mayBeString($type);
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function mayBeString(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TTemplateParam) {
-                if (self::mayBeString($atomic->as)) {
-                    return true;
-                }
-            } elseif (!$atomic instanceof TArray
-                && !$atomic instanceof TKeyedArray
-                && !$atomic instanceof TClassStringMap
-                && !$atomic instanceof TNamedObject
-                && !$atomic instanceof TObject
-                && !$atomic instanceof TNull
-                && !$atomic instanceof TBool
-                && !$atomic instanceof TInt
-                && !$atomic instanceof TFloat
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        return CastAnalyzer::mayBeString($type);
     }
 
     /**
