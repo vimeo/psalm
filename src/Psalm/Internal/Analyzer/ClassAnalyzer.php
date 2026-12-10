@@ -45,6 +45,7 @@ use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedInterface;
+use Psalm\Issue\DeprecatedProperty;
 use Psalm\Issue\DeprecatedTrait;
 use Psalm\Issue\DuplicateEnumCaseValue;
 use Psalm\Issue\ExtensionRequirementViolation;
@@ -911,6 +912,30 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     }
 
                     // a readonly property may implement an abstract (get-only hooked) one
+                    if ($guide_property_storage->deprecated
+                        && !$guide_property_storage->is_abstract
+                        && !$property_storage->deprecated
+                        && !$storage->deprecated
+                        && $property_class_name === $fq_class_name
+                        && $property_storage->location
+                        && $storage->parent_class !== null
+                        && strtolower($guide_class_name) === strtolower(
+                            $codebase->classlike_storage_provider->get($storage->parent_class)
+                                ->declaring_property_ids[$property_name] ?? '',
+                        )
+                    ) {
+                        IssueBuffer::maybeAdd(
+                            new DeprecatedProperty(
+                                'Property ' . $fq_class_name . '::$' . $property_name
+                                    . ' overrides the deprecated property '
+                                    . $guide_class_name . '::$' . $property_name,
+                                $property_storage->location,
+                                $guide_class_name . '::$' . $property_name,
+                            ),
+                            [...$property_storage->suppressed_issues, ...$storage->suppressed_issues],
+                        );
+                    }
+
                     if ($property_storage->native_readonly !== $guide_property_storage->native_readonly
                         && !$guide_property_storage->is_abstract
                         && $property_class_name === $fq_class_name
