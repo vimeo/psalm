@@ -2232,7 +2232,7 @@ final class ArrayFunctionCallTest extends TestCase
                     }
                     $sixth = $acc[6] ?? null;',
                 'assertions' => [
-                    '$sixth===' => '1|float|null',
+                    '$sixth===' => 'float|null',
                 ],
             ],
             'arrayMergeOfAShapeWithStringAndIntKeysWithItselfKeepsIt' => [
@@ -2241,7 +2241,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $x = $GLOBALS["x"];
                     $doubled = array_merge($x, $x);',
                 'assertions' => [
-                    '$doubled===' => 'array{0: string, 10: string, 11: string, 12: string, 13: string, 14: string, 15: string, 1: string, 2: string, 3: string, 4: string, 5: string, 6: string, 7: string, 8: string, 9: string, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int}',
+                    '$doubled===' => 'array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, ...<int, string>}',
                 ],
             ],
             'arrayReplaceRecursiveGenericArrays' => [
@@ -6636,8 +6636,28 @@ final class ArrayFunctionCallTest extends TestCase
                         $before_list = array_merge($first, [true]);
                         $after_list = array_merge([1.5], $first);
                         /** @psalm-check-type-exact $after_first = array{a: 1, ...<int, int|string>} */
-                        /** @psalm-check-type-exact $after_middle = array{0: int, a: 1, ...<int, bool|string>} */
+                        /** @psalm-check-type-exact $after_middle = array{a: 1, ...<int, bool|int|string>} */
                         /** @psalm-check-type-exact $after_string_key = array{a: 1, b: int, ...<int, bool|string>} */
+                        /** @psalm-check-type-exact $before_list = non-empty-list<int|string|true> */
+                        /** @psalm-check-type-exact $after_list = list{1.5, ...<int|string>} */
+                    }',
+            ],
+            'arrayMergeOfAShapeThatIsNotAListPutsItsSeveralIntKeysInTheRest' => [
+                'code' => '<?php
+                    /**
+                     * @param array{1: int, 0?: string} $optional_last
+                     * @param array{5: int, 3: string} $sealed
+                     * @param array{0: int, 1: string} $in_order
+                     */
+                    function f(array $optional_last, array $sealed, array $in_order): void {
+                        $after_optional_last = array_merge(["a" => 1], $optional_last);
+                        $after_sealed = array_merge(["a" => 1], $sealed);
+                        $after_in_order = array_merge(["a" => 1], $in_order);
+                        $before_list = array_merge($sealed, [true]);
+                        $after_list = array_merge([1.5], $sealed);
+                        /** @psalm-check-type-exact $after_optional_last = array{a: 1, ...<int, int|string>} */
+                        /** @psalm-check-type-exact $after_sealed = array{a: 1, ...<int, int|string>} */
+                        /** @psalm-check-type-exact $after_in_order = array{a: 1, ...<int, int|string>} */
                         /** @psalm-check-type-exact $before_list = non-empty-list<int|string|true> */
                         /** @psalm-check-type-exact $after_list = list{1.5, ...<int|string>} */
                     }',
@@ -6662,7 +6682,7 @@ final class ArrayFunctionCallTest extends TestCase
                     /**
                      * @param list{int, ...<string>} $list_rest
                      * @param array{9: int, ...<string, string>} $string_rest
-                     * @param array{5: int, 3: string} $sealed
+                     * @param array{7: int} $single
                      * @param array{b?: string, 1: int} $optional_string_key
                      * @param list{0: int, 1?: string} $optional_last
                      * @param array{0?: string, 1: int} $replaced
@@ -6670,20 +6690,20 @@ final class ArrayFunctionCallTest extends TestCase
                     function f(
                         array $list_rest,
                         array $string_rest,
-                        array $sealed,
+                        array $single,
                         array $optional_string_key,
                         array $optional_last,
                         array $replaced
                     ): void {
                         $after_list_rest = array_merge(["a" => 1], $list_rest);
                         $after_string_rest = array_merge(["a" => 1], $string_rest);
-                        $after_sealed = array_merge(["a" => 1], $sealed);
+                        $after_single = array_merge(["a" => 1], $single);
                         $after_optional_string_key = array_merge(["a" => 1], $optional_string_key);
                         $after_optional_last = array_merge($optional_last, [true]);
                         $after_replace = array_replace(["a" => 1], $replaced);
                         /** @psalm-check-type-exact $after_list_rest = array{0: int, a: 1, ...<int<0, max>, string>} */
                         /** @psalm-check-type-exact $after_string_rest = array{0: int, a: 1|string, ...<string, string>} */
-                        /** @psalm-check-type-exact $after_sealed = array{0: int, 1: string, a: 1} */
+                        /** @psalm-check-type-exact $after_single = array{0: int, a: 1} */
                         /** @psalm-check-type-exact $after_optional_string_key = array{0: int, a: 1, b?: string} */
                         /** @psalm-check-type-exact $after_optional_last = list{int, ...<string|true>} */
                         /** @psalm-check-type-exact $after_replace = array{0?: string, 1: int, a: 1} */
