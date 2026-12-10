@@ -92,6 +92,9 @@ final class ArgTest extends TestCase
                 /** @param array{a: int}|class-string<Box<int>> $x */
                 function takesShapeOrClass(array|string $x): void {}
 
+                /** @param array{a: Box<int>}|ArrayObject<string, Box<int>> $x */
+                function takesShapeOrMap(array|ArrayObject $x): void {}
+
                 /** @param Box<int>|Other<int> $x */
                 function takesBoxOrOther(object $x): void {}
 
@@ -217,6 +220,8 @@ final class ArgTest extends TestCase
                  * @param Closure(int): string|Closure(string): void $closures
                  * @param iterable<int, string> $strings_by_int
                  * @param class-string<Box<string>> $box_class
+                 * @param array{a: Box<string>}|ArrayObject<string, Box<int>> $shape_or_map
+                 * @param array{0: string, 2?: string} $maybe_list
                  * @param array<string, string> $strings
                  * @param non-empty-array<string, string> $non_empty
                  * @param Pair<string, *> $pair
@@ -238,6 +243,8 @@ final class ArgTest extends TestCase
                     Closure $closures,
                     iterable $strings_by_int,
                     string $box_class,
+                    array|ArrayObject $shape_or_map,
+                    array $maybe_list,
                     array $strings,
                     array $non_empty,
                     Pair $pair,
@@ -265,6 +272,8 @@ final class ArgTest extends TestCase
                     }
                     takesIterableOrList($strings_by_int);
                     takesShapeOrClass($box_class);
+                    takesShapeOrMap($shape_or_map);
+                    takesIterableOrList($maybe_list);
                     takesNonEmpty($strings);
                     takesAB($non_empty);
                     takesPair($pair);
@@ -291,7 +300,7 @@ final class ArgTest extends TestCase
 
         $messages = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
 
-        self::assertCount(36, $messages);
+        self::assertCount(38, $messages);
 
         foreach ($messages as $message) {
             self::assertStringNotContainsString("\n", $message);
@@ -616,6 +625,8 @@ final class ArgTest extends TestCase
                  * @param Flipped<int, string> $flipped
                  * @param callable(int, int, int): void $three
                  * @param Generator<int, int, mixed, int> $returning
+                 * @param Closure(string $one): void|Closure(string $two): void $one_or_two
+                 * @param Closure(string $two): void|Closure(string $one): void $two_or_one
                  */
                 function f(
                     Box $b,
@@ -635,6 +646,8 @@ final class ArgTest extends TestCase
                     Flipped $flipped,
                     callable $three,
                     Generator $returning,
+                    Closure $one_or_two,
+                    Closure $two_or_one,
                 ): void {
                     box($b);
                     cell($c);
@@ -657,6 +670,8 @@ final class ArgTest extends TestCase
                     base($string_base);
                     pair($flipped);
                     generator($returning);
+                    takesInt($one_or_two);
+                    takesInt($two_or_one);
                     takesInt(function (int $a, int $b, int $c): void {});
                     takesOneOrTwo(function (int $a, int $b, int $c): void {});
                     shapeOfOneOrTwo(["cb" => $three]);
@@ -745,6 +760,11 @@ final class ArgTest extends TestCase
                 'Argument 1 of generator expects Generator<int, int, mixed, void>,'
                     . ' but Generator<int, int, mixed, int> provided'
                     . "\n  @template TReturn expects void, int provided",
+                // the names of the params of a union of closures are those of one of them
+                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
+                    . "\n  parameter 1 of the callable takes string, int is passed",
+                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
+                    . "\n  parameter 1 of the callable takes string, int is passed",
                 'Argument 1 of takesInt expects callable[impure](int):void,'
                     . ' but Closure[pure](int, int, int):void provided'
                     . "\n  parameter \$b of the callable is required, but only 1 argument is passed"
