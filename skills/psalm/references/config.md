@@ -80,7 +80,7 @@ replaces the default issue message. Calls Psalm cannot resolve to a declared met
 | `runTaintAnalysis` | `true` | `SECURITY` findings |
 | `phpVersion` | from `composer.json` | target PHP version; `--php-version` overrides it |
 | `ensureOverrideAttribute` | `true` | `MissingOverrideAttribute` for overriding methods without `#[\Override]` |
-| `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal, `array_fill()` with literal arguments or a `count()` check on a list; past it, the remaining items get the generic type. `array_merge()`, `array_replace()` and `array_merge_recursive()` keep a result with no more keys than their biggest argument, or with fewer than 64 keys and either fewer than 16 or fewer than twice that argument's keys; a merge that appends no item under a new int key also keeps one of up to this many keys; otherwise the result is a generic array |
+| `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal, `array_fill()` with literal arguments or a `count()` check on a list; past it, the remaining items get the generic type. Also the most keys of a shape `array_merge()` / `array_replace()` return when they add no item under a new int key |
 | `maxDisjointShapes` | `8` | most array shapes a union keeps apart, so that a check of a tag key narrows it to one; past it, the shapes combine into one whose keys hold the types of all of them |
 | `hoistConstants` | `false` | constants count as defined from the start of their file: no `UndefinedConstant` for a use before the `const` |
 
