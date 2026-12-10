@@ -434,6 +434,8 @@ final class Analyzer
                     function (int $issues) use ($task_done_closure, $pool, &$remaining, &$merged): void {
                         $task_done_closure($issues);
 
+                        // run() returns only once every worker is merged, so the merge phase starts with the last
+                        // file; workers merged before it are not part of it
                         if (--$remaining === 0) {
                             Perf\Collector::poolStep('run_us');
                             Perf\Collector::stage('analysis.merge');
