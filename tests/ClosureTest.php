@@ -2885,6 +2885,31 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:ClassStringMethodTemplateBoundByArrayMap' => [
+                'code' => '<?php
+                    final class Factory {
+                        /**
+                         * @template TObj of object
+                         * @param class-string<TObj> $cls
+                         * @return TObj
+                         * @psalm-suppress MixedMethodCall
+                         */
+                        public function make(string $cls): object {
+                            return new $cls();
+                        }
+                    }
+
+                    /**
+                     * @param list<class-string<ArrayObject>> $classes
+                     * @return list<ArrayObject>
+                     */
+                    function makeAll(Factory $factory, array $classes): array {
+                        return array_map($factory->make(...), $classes);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'FirstClassCallable:NestedMethodTemplatesBoundByArrayMap' => [
                 'code' => '<?php
                     final class Util {
