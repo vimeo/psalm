@@ -9,7 +9,6 @@ use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Variable;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -219,7 +218,7 @@ final class CallableTypeComparator
                     // the expected callable passes no argument for this param
                     $reasons[] = new MismatchReason(
                         MismatchKind::Missing,
-                        self::getParamName($codebase, $input_type_part, $input_param, $i),
+                        self::getParamName($input_type_part, $input_param, $i),
                         $container_type_part,
                         null,
                         null,
@@ -388,7 +387,7 @@ final class CallableTypeComparator
 
         return new MismatchReason(
             MismatchKind::NotContained,
-            self::getParamName($codebase, $input_type_part, $input_param, $offset),
+            self::getParamName($input_type_part, $input_param, $offset),
             $input_type_part,
             $input_param_type,
             $container_param_type,
@@ -399,59 +398,25 @@ final class CallableTypeComparator
     }
 
     /**
-     * The name of a param of a closure whose signature is known, else its position from 1: a callable type keeps the
-     * names of one of the callables of a union it was combined from, and an overridable method may be called through
-     * an override that names its params otherwise
+     * The name of a param of a closure made from a closure literal or a function, else its position from 1: a
+     * callable type keeps the names of one of the callables of a union it was combined from, and a method may be
+     * called through another one that names its params otherwise (an override, a trait alias, `static::`)
      *
      * @psalm-capabilities read-props
      */
     private static function getParamName(
-        Codebase $codebase,
         TClosure|TCallable $callable,
         FunctionLikeParameter $param,
         int $offset,
     ): int|string {
+        $callable_id = $callable instanceof TClosure ? $callable->callable_id : null;
+
+        // the id of a closure literal ends with `:-:closure`, the id of a method has `::`
         return $param->name !== ''
-            && $callable instanceof TClosure
-            && $callable->callable_id !== null
-            && self::hasKnownSignature($codebase, $callable->callable_id)
+            && $callable_id !== null
+            && (str_ends_with($callable_id, ':-:closure') || !str_contains($callable_id, ':'))
             ? $param->name
             : $offset + 1;
-    }
-
-    /**
-     * Whether the closure of the id is the one function, method or closure literal it was made from: a closure
-     * literal, a function, or a method no class can override (private, final, of a final class or an enum)
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function hasKnownSignature(Codebase $codebase, string $callable_id): bool
-    {
-        if (str_ends_with($callable_id, ':-:closure')) {
-            return true;
-        }
-
-        $separator = strpos($callable_id, '::');
-
-        if ($separator === false) {
-            return !str_contains($callable_id, ':');
-        }
-
-        $class_name = substr($callable_id, 0, $separator);
-        $method_name = substr($callable_id, $separator + 2);
-
-        if (!$codebase->classlike_storage_provider->has($class_name)) {
-            return false;
-        }
-
-        $class_storage = $codebase->classlike_storage_provider->get($class_name);
-        $method_storage = $class_storage->methods[$method_name] ?? null;
-
-        return $method_storage !== null
-            && ($class_storage->final
-                || $class_storage->is_enum
-                || $method_storage->final
-                || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE);
     }
 
     /**

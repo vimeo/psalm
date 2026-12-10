@@ -605,6 +605,12 @@ final class ArgTest extends TestCase
 
                 function takesString(string $s): void {}
 
+                enum Exact {
+                    case One;
+
+                    public function call(string $enum_param): void {}
+                }
+
                 /** @param callable(int, int=): void $c */
                 function takesOneOrTwo(callable $c): void {}
 
@@ -688,6 +694,7 @@ final class ArgTest extends TestCase
                     takesInt($named->call(...));
                     takesInt($actual->call(...));
                     takesInt(takesString(...));
+                    takesInt(Exact::One->call(...));
                     takesInt(function (int $a, int $b, int $c): void {});
                     takesOneOrTwo(function (int $a, int $b, int $c): void {});
                     shapeOfOneOrTwo(["cb" => $three]);
@@ -699,6 +706,19 @@ final class ArgTest extends TestCase
                         /** @param array{id: string} ...$rows */
                         function (array ...$rows): void {},
                     );
+                }
+
+                class StaticBase {
+                    private static function shadow(string $private_name): void {}
+
+                    public static function probe(): void {
+                        takesInt(static::shadow(...));
+                        takesInt(self::shadow(...));
+                    }
+                }
+
+                final class StaticActual extends StaticBase {
+                    public static function shadow(string $shadow_actual): void {}
                 }',
         );
 
@@ -781,13 +801,16 @@ final class ArgTest extends TestCase
                     . "\n  parameter 1 of the callable takes string, int is passed",
                 'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
                     . "\n  parameter 1 of the callable takes string, int is passed",
-                // an override may name the params of the method it is called through otherwise
+                // a method may be called through another one that names its params otherwise: an override,
+                // `static::`
                 'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
                     . "\n  parameter 1 of the callable takes string, int is passed",
                 'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
-                    . "\n  parameter \$actual of the callable takes string, int is passed",
+                    . "\n  parameter 1 of the callable takes string, int is passed",
                 'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
                     . "\n  parameter \$s of the callable takes string, int is passed",
+                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
+                    . "\n  parameter 1 of the callable takes string, int is passed",
                 'Argument 1 of takesInt expects callable[impure](int):void,'
                     . ' but Closure[pure](int, int, int):void provided'
                     . "\n  parameter \$b of the callable is required, but only 1 argument is passed"
@@ -808,6 +831,10 @@ final class ArgTest extends TestCase
                     . ' array{id: int}, array{id: int}, array{id: int}):void,'
                     . ' but Closure[pure](array{id: string}...):void provided'
                     . "\n  offset ['id'] of parameter \$rows of the callable takes string, int is passed",
+                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
+                    . "\n  parameter 1 of the callable takes string, int is passed",
+                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
+                    . "\n  parameter 1 of the callable takes string, int is passed",
             ],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
         );
