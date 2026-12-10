@@ -1670,77 +1670,75 @@ final class InstancePropertyAssignmentAnalyzer
             $has_magic_setter = true;
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-            if ($var_id || $possible_name_arg !== null) {
-                if (isset($class_storage->pseudo_property_set_types['$' . $prop_name])) {
-                    $class_property_type = TypeExpander::expandUnion(
+            if (isset($class_storage->pseudo_property_set_types['$' . $prop_name])) {
+                $class_property_type = TypeExpander::expandUnion(
+                    $codebase,
+                    $class_storage->pseudo_property_set_types['$' . $prop_name],
+                    $fq_class_name,
+                    $fq_class_name,
+                    $class_storage->parent_class,
+                );
+
+                $localizing_type_part = self::getLocalizingTypePart(
+                    $statements_analyzer,
+                    $codebase,
+                    $context,
+                    $lhs_var_id,
+                    $lhs_type_part,
+                    $fq_class_name,
+                );
+
+                if ($localizing_type_part !== null) {
+                    $class_property_type = AtomicPropertyFetchAnalyzer::localizePropertyType(
                         $codebase,
-                        $class_storage->pseudo_property_set_types['$' . $prop_name],
-                        $fq_class_name,
-                        $fq_class_name,
-                        $class_storage->parent_class,
-                    );
-
-                    $localizing_type_part = self::getLocalizingTypePart(
-                        $statements_analyzer,
-                        $codebase,
-                        $context,
-                        $lhs_var_id,
-                        $lhs_type_part,
-                        $fq_class_name,
-                    );
-
-                    if ($localizing_type_part !== null) {
-                        $class_property_type = AtomicPropertyFetchAnalyzer::localizePropertyType(
-                            $codebase,
-                            $class_property_type,
-                            $localizing_type_part,
-                            $class_storage,
-                            $class_storage,
-                            true,
-                        );
-                    }
-
-                    $has_regular_setter = true;
-
-                    if (!$context->collect_initializations && $possible_name_arg === null) {
-                        self::taintProperty(
-                            $statements_analyzer,
-                            $stmt,
-                            $property_id,
-                            $class_storage,
-                            $assignment_value_type,
-                            $context,
-                        );
-                    }
-
-                    // a value the property can't be read as isn't what a read gives: `__set()` stored something else
-                    $read_type = null;
-                    if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
-                        $declared_read_type = AtomicPropertyFetchAnalyzer::getPseudoPropertyReadType(
-                            $codebase,
-                            $class_storage,
-                            $prop_name,
-                            $lhs_type_part,
-                            null,
-                        );
-
-                        if (!UnionTypeComparator::isContainedBy(
-                            $codebase,
-                            $assignment_value_type,
-                            $declared_read_type,
-                        )) {
-                            $read_type = $declared_read_type;
-                        }
-                    }
-
-                    return new AssignedProperty(
                         $class_property_type,
-                        $property_id,
-                        $assignment_value_type,
-                        $read_type !== null,
-                        $read_type,
+                        $localizing_type_part,
+                        $class_storage,
+                        $class_storage,
+                        true,
                     );
                 }
+
+                $has_regular_setter = true;
+
+                if (!$context->collect_initializations && $possible_name_arg === null) {
+                    self::taintProperty(
+                        $statements_analyzer,
+                        $stmt,
+                        $property_id,
+                        $class_storage,
+                        $assignment_value_type,
+                        $context,
+                    );
+                }
+
+                // a value the property can't be read as isn't what a read gives: `__set()` stored something else
+                $read_type = null;
+                if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
+                    $declared_read_type = AtomicPropertyFetchAnalyzer::getPseudoPropertyReadType(
+                        $codebase,
+                        $class_storage,
+                        $prop_name,
+                        $lhs_type_part,
+                        null,
+                    );
+
+                    if (!UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $assignment_value_type,
+                        $declared_read_type,
+                    )) {
+                        $read_type = $declared_read_type;
+                    }
+                }
+
+                return new AssignedProperty(
+                    $class_property_type,
+                    $property_id,
+                    $assignment_value_type,
+                    $read_type !== null,
+                    $read_type,
+                );
             }
 
             if ($assignment_value
@@ -1777,9 +1775,7 @@ final class InstancePropertyAssignmentAnalyzer
              * If we have an explicit list of all allowed magic properties on the class, and we're
              * not in that list, fall through
              */
-            if (($var_id === null && $possible_name_arg === null)
-                || !$class_storage->hasSealedProperties($codebase->config)
-            ) {
+            if (!$class_storage->hasSealedProperties($codebase->config)) {
                 if (!$context->collect_initializations && $possible_name_arg === null) {
                     self::taintProperty(
                         $statements_analyzer,
