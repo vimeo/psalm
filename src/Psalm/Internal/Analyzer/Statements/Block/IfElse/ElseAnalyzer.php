@@ -250,8 +250,8 @@ final class ElseAnalyzer
             }
         }
 
-        // if it doesn't end in a return
-        if (!$has_leaving_statements) {
+        // if it doesn't end in a return (an implicit else that no value reaches assigns nothing either)
+        if (!$has_leaving_statements && !$if_scope->implicit_else_is_impossible) {
             // updateIfScope() gets the context from before the else, not the one the code after the if continues in
             $outer_context->detachReferencesReboundIn($else_context, $statements_analyzer, $else->stmts ?? []);
 
