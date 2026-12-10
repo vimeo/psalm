@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use InvalidArgumentException;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -25,13 +26,17 @@ use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TEmptyMixed;
+use Psalm\Type\Atomic\TEmptyScalar;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntMask;
+use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -74,7 +79,10 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_shift;
+use function array_slice;
 use function array_values;
+use function arsort;
 use function assert;
 use function count;
 use function is_int;
@@ -83,6 +91,7 @@ use function min;
 use function strcspn;
 use function strtolower;
 use function substr;
+use function usort;
 
 use const ARRAY_FILTER_USE_BOTH;
 
@@ -91,7 +100,10 @@ use const ARRAY_FILTER_USE_BOTH;
  */
 final class TypeCombiner
 {
-    public const MAX_DISJOINT_SHAPES = 8;
+    /**
+     * Any greater number of int ranges and literals with gaps between them is merged across the smallest gaps
+     */
+    public const MAX_DISJOINT_INT_RANGES = 8;
 
     /**
      * Any greater number of literals of one kind is merged to their scalar type. 512 keeps every set of a 9-bit
@@ -391,7 +403,11 @@ final class TypeCombiner
             if ($combination->strings) {
                 foreach ($combination->strings as $k => $string) {
                     if ($string instanceof TLiteralClassString) {
-                        $combination->class_string_types[$string->value] = new TNamedObject($string->value);
+                        $combination->class_string_types = self::addPlainClassStringBound(
+                            $combination->class_string_types,
+                            $combination->class_string_kinds,
+                            new TNamedObject($string->value),
+                        )[0];
                         unset($combination->class_string_kinds[$string->value]);
                         unset($combination->strings[$k]);
                     }
@@ -808,6 +824,17 @@ final class TypeCombiner
                 continue;
             }
 
+            if ($type instanceof TIntRange && $combination->int_ranges !== []) {
+                foreach (self::getIntRanges($combination, $type) as $range) {
+                    $new_types[] = ($range->min_bound !== null && $range->min_bound === $range->max_bound
+                        ? new TLiteralInt($range->min_bound)
+                        : $range
+                    )->setFromDocblock($from_docblock);
+                }
+
+                continue;
+            }
+
             $new_types[] = $type->setFromDocblock($from_docblock);
         }
 
@@ -904,6 +931,58 @@ final class TypeCombiner
     }
 
     /**
+     * The scalars a combination holds, besides a `scalar`
+     *
+     * @return list<Scalar>
+     * @psalm-capabilities read-props
+     */
+    private static function getScalarTypes(TypeCombination $combination): array
+    {
+        $scalar_types = [];
+
+        foreach ($combination->value_types as $key => $value_type) {
+            if ($key !== 'scalar' && $value_type instanceof Scalar) {
+                $scalar_types[] = $value_type;
+            }
+        }
+
+        foreach ([$combination->strings, $combination->ints, $combination->floats] as $literals) {
+            foreach ($literals ?? [] as $literal) {
+                $scalar_types[] = $literal;
+            }
+        }
+
+        return $scalar_types;
+    }
+
+    /**
+     * Whether an `empty-scalar` or a `non-empty-scalar` holds the scalar
+     *
+     * @psalm-pure
+     */
+    private static function isInScalarOfATruthiness(Scalar $scalar_type, TScalar $scalar): bool
+    {
+        return $scalar instanceof TEmptyScalar ? $scalar_type->isFalsy() : $scalar_type->isTruthy();
+    }
+
+    /**
+     * Widens an `empty-scalar` or a `non-empty-scalar` already combined to `scalar` if it doesn't hold the scalar
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function addToScalar(Scalar $type, TypeCombination $combination): void
+    {
+        $scalar = $combination->value_types['scalar'] ?? null;
+
+        if ($scalar instanceof TScalar
+            && $scalar::class !== TScalar::class
+            && !self::isInScalarOfATruthiness($type, $scalar)
+        ) {
+            $combination->value_types['scalar'] = new TScalar();
+        }
+    }
+
+    /**
      * @psalm-suppress ComplexMethod Unavoidably complex method
      */
     private static function scrapeTypeProperties(
@@ -946,6 +1025,56 @@ final class TypeCombiner
             if (!$allow_mixed_union) {
                 return Type::getMixed($combination->mixed_from_loop_isset);
             }
+        }
+
+        // shortcut for the most common types: no check before the scalar ones applies to them
+        if ($type instanceof TString || $type instanceof TInt || $type instanceof TFloat) {
+            if (isset($combination->value_types['scalar'])) {
+                self::addToScalar($type, $combination);
+
+                return null;
+            }
+
+            $type_key = $type->getKey();
+
+            if ($type instanceof TString) {
+                self::scrapeStringProperties(
+                    $type_key,
+                    $type,
+                    $combination,
+                    $codebase,
+                    $literal_limit,
+                );
+            } elseif ($type instanceof TInt) {
+                self::scrapeIntProperties(
+                    $type_key,
+                    $type,
+                    $combination,
+                    $literal_limit,
+                );
+            } elseif ($type instanceof TLiteralFloat) {
+                if ($combination->floats !== null && count($combination->floats) < $literal_limit) {
+                    $combination->floats[$type_key] = $type;
+                } else {
+                    if ($combination->floats !== null) {
+                        Perf\Collector::cap('literals.combine.float');
+                    }
+
+                    $combination->floats = null;
+                    $combination->value_types['float'] = new TFloat();
+                }
+            } else {
+                $combination->floats = null;
+                $combination->value_types['float'] = $type;
+            }
+
+            return null;
+        }
+
+        if ($type instanceof TNull) {
+            $combination->value_types['null'] = $type;
+
+            return null;
         }
 
         // deal with false|bool => bool
@@ -1406,12 +1535,12 @@ final class TypeCombiner
             }
 
             if ($combination->array_min_counts !== null) {
-                $min_prop_count = count(
-                    array_filter(
-                        $type->properties,
-                        static fn(Union $p): bool => !$p->possibly_undefined,
-                    ),
-                );
+                $min_prop_count = 0;
+                foreach ($type->properties as $property) {
+                    if (!$property->possibly_undefined) {
+                        $min_prop_count++;
+                    }
+                }
                 $combination->array_min_counts[$min_prop_count] = true;
             }
 
@@ -1618,6 +1747,16 @@ final class TypeCombiner
         }
 
         if ($type instanceof TScalar) {
+            // `empty-scalar` and `non-empty-scalar` hold only the falsy or truthy scalars: with another, it's `scalar`
+            if ($type::class !== TScalar::class) {
+                foreach (self::getScalarTypes($combination) as $scalar_type) {
+                    if (!self::isInScalarOfATruthiness($scalar_type, $type)) {
+                        $type = new TScalar();
+                        break;
+                    }
+                }
+            }
+
             $combination->strings = null;
             $combination->ints = null;
             $combination->floats = null;
@@ -1642,6 +1781,17 @@ final class TypeCombiner
         }
 
         if ($type instanceof Scalar && isset($combination->value_types['scalar'])) {
+            self::addToScalar($type, $combination);
+
+            return null;
+        }
+
+        if ($type instanceof TKeyOf) {
+            // unresolved: the keys it stands for aren't known yet, so it can't hold the strings and ints
+            if (!isset($combination->value_types['array-key'])) {
+                $combination->value_types[$type_key] = $type;
+            }
+
             return null;
         }
 
@@ -1653,49 +1803,6 @@ final class TypeCombiner
                 $combination->value_types['int'],
             );
             $combination->value_types[$type_key] = $type;
-
-            return null;
-        }
-
-        if ($type instanceof TString) {
-            self::scrapeStringProperties(
-                $type_key,
-                $type,
-                $combination,
-                $codebase,
-                $literal_limit,
-            );
-
-            return null;
-        }
-
-        if ($type instanceof TInt) {
-            self::scrapeIntProperties(
-                $type_key,
-                $type,
-                $combination,
-                $literal_limit,
-            );
-
-            return null;
-        }
-
-        if ($type instanceof TFloat) {
-            if ($type instanceof TLiteralFloat) {
-                if ($combination->floats !== null && count($combination->floats) < $literal_limit) {
-                    $combination->floats[$type_key] = $type;
-                } else {
-                    if ($combination->floats !== null) {
-                        Perf\Collector::cap('literals.combine.float');
-                    }
-
-                    $combination->floats = null;
-                    $combination->value_types['float'] = new TFloat();
-                }
-            } else {
-                $combination->floats = null;
-                $combination->value_types['float'] = $type;
-            }
 
             return null;
         }
@@ -1820,7 +1927,7 @@ final class TypeCombiner
         $result_keys = [];
         foreach ($object_type->getAtomicTypes() as $object_atomic_type) {
             if ($object_atomic_type instanceof TNamedObject) {
-                $kind_key = $object_atomic_type->value;
+                $kind_key = self::getClassStringBoundKey($object_atomic_type);
             } elseif ($object_atomic_type instanceof TObject) {
                 $kind_key = 'object';
             } else {
@@ -1866,6 +1973,58 @@ final class TypeCombiner
         return $class_strings;
     }
 
+    /**
+     * The key of a class-string bound in TypeCombination::$class_string_types and $class_string_kinds: the class, or
+     * the whole intersection
+     *
+     * @psalm-pure
+     */
+    private static function getClassStringBoundKey(TNamedObject $bound): string
+    {
+        return $bound->extra_types === [] ? $bound->value : $bound->getKey();
+    }
+
+    /**
+     * A plain class-string of a class is wider than the class-strings of its intersections, which keep their kind
+     * only if the plain one has it too
+     *
+     * @param array<string, TNamedObject|TObject> $class_string_types
+     * @param array<string, array{bool, bool}> $class_string_kinds
+     * @return array{non-empty-array<string, TNamedObject|TObject>, array<string, array{bool, bool}>}
+     * @psalm-pure
+     */
+    private static function addPlainClassStringBound(
+        array $class_string_types,
+        array $class_string_kinds,
+        TNamedObject $bound,
+    ): array {
+        foreach ($class_string_types as $key => $existing) {
+            if ($key === $bound->value
+                || !$existing instanceof TNamedObject
+                || $existing->value !== $bound->value
+            ) {
+                continue;
+            }
+
+            $kind = $class_string_kinds[$key] ?? [false, false];
+            unset($class_string_types[$key], $class_string_kinds[$key]);
+
+            if (isset($class_string_kinds[$bound->value])) {
+                $plain_kind = $class_string_kinds[$bound->value];
+
+                if (($plain_kind[0] && $kind[0]) || ($plain_kind[1] && $kind[1])) {
+                    $class_string_kinds[$bound->value] = [$plain_kind[0] && $kind[0], $plain_kind[1] && $kind[1]];
+                } else {
+                    unset($class_string_kinds[$bound->value]);
+                }
+            }
+        }
+
+        $class_string_types[$bound->value] = $bound;
+
+        return [$class_string_types, $class_string_kinds];
+    }
+
     private static function scrapeStringProperties(
         string $type_key,
         Atomic $type,
@@ -1906,7 +2065,12 @@ final class TypeCombiner
         if ($type instanceof TTemplateParamClass) {
             $combination->value_types[$type_key] = $type;
         } elseif ($type instanceof TClassString) {
-            $kind_key = $type->as_type ? $type->as : 'object';
+            $kind_key = $type->as_type ? self::getClassStringBoundKey($type->as_type) : 'object';
+
+            // a plain class-string of the first class is wider than its intersections, which it absorbs
+            if ($type->as_type && isset($combination->class_string_types[$type->as_type->value])) {
+                $kind_key = $type->as_type->value;
+            }
 
             // only non-plain kinds are recorded; an absent key is a plain class-string
             if (!$type->is_interface && !$type->is_enum) {
@@ -1930,21 +2094,18 @@ final class TypeCombiner
 
             if (!$type->as_type) {
                 $combination->class_string_types['object'] = new TObject();
-            } else {
-                if (isset($combination->class_string_types[$type->as])
-                    && $combination->class_string_types[$type->as] instanceof TNamedObject
-                ) {
-                    if ($combination->class_string_types[$type->as]->extra_types === []) {
-                        // do nothing, existing type is wider or the same
-                    } elseif ($type->as_type->extra_types === []) {
-                        $combination->class_string_types[$type->as] = $type->as_type;
-                    } else {
-                        // todo: figure out what to do with class-string<A&B>|class-string<A&C>
-                        $combination->class_string_types[$type->as] = $type->as_type;
-                    }
-                } else {
-                    $combination->class_string_types[$type->as] = $type->as_type;
+            } elseif ($kind_key === $type->as_type->value) {
+                if (!isset($combination->class_string_types[$kind_key])) {
+                    [$combination->class_string_types, $combination->class_string_kinds]
+                        = self::addPlainClassStringBound(
+                            $combination->class_string_types ?? [],
+                            $combination->class_string_kinds,
+                            $type->as_type,
+                        );
                 }
+            } else {
+                // intersections that differ in their other types are kept apart
+                $combination->class_string_types[$kind_key] = $type->as_type;
             }
         } elseif ($type instanceof TLiteralString) {
             $string_type = $combination->value_types['string'] ?? null;
@@ -2018,7 +2179,12 @@ final class TypeCombiner
                     if ($mutual) {
                         $first_class = array_keys($mutual)[0];
 
-                        $combination->class_string_types[$first_class] = new TNamedObject($first_class);
+                        [$combination->class_string_types, $combination->class_string_kinds]
+                            = self::addPlainClassStringBound(
+                                $combination->class_string_types ?? [],
+                                $combination->class_string_kinds,
+                                new TNamedObject($first_class),
+                            );
                         unset($combination->class_string_kinds[$first_class]);
                     } else {
                         $combination->class_string_types['object'] = new TObject();
@@ -2404,6 +2570,17 @@ final class TypeCombiner
         }
 
         if ($type instanceof TLiteralInt) {
+            $current_int_type = $combination->value_types['int'] ?? null;
+
+            if ($combination->ints === null && $current_int_type instanceof TIntRange) {
+                self::setIntRanges($combination, self::mergeIntRanges([
+                    ...self::getIntRanges($combination, $current_int_type),
+                    new TIntRange($type->value, $type->value),
+                ]));
+
+                return;
+            }
+
             // a literal already combined adds nothing
             $is_below_limit = $combination->ints !== null
                 && (isset($combination->ints[$type_key]) || count($combination->ints) < $literal_limit);
@@ -2419,42 +2596,20 @@ final class TypeCombiner
                     static fn($int): bool => $int->value < 0,
                 );
 
-                if (isset($combination->value_types['int'])) {
-                    $current_int_type = $combination->value_types['int'];
-                    if ($current_int_type instanceof TIntRange) {
-                        $min_bound = $current_int_type->min_bound;
-                        $max_bound = $current_int_type->max_bound;
-                        foreach ($combination->ints as $int) {
-                            if (!$current_int_type->contains($int->value)) {
-                                $min_bound = TIntRange::getNewLowestBound(
-                                    $min_bound,
-                                    $int->value,
-                                );
-                                $max_bound = TIntRange::getNewHighestBound(
-                                    $max_bound,
-                                    $int->value,
-                                );
-                            }
-                        }
-                        if ($min_bound !== $current_int_type->min_bound
-                            || $max_bound !== $current_int_type->max_bound
-                        ) {
-                            $combination->value_types['int'] = new TIntRange(
-                                $min_bound,
-                                $max_bound,
-                            );
-                        }
-                    }
-                }
-
                 $combination->ints = null;
 
                 if (!isset($combination->value_types['int'])) {
-                    $combination->value_types['int'] = $all_nonnegative
-                        ? new TIntRange(0, null) // improvement: use min and max literals to bound
-                        : new TNonspecificLiteralInt();
+                    if ($all_nonnegative) {
+                        // improvement: use min and max literals to bound
+                        self::setIntRanges($combination, [new TIntRange(0, null)]);
+                    } else {
+                        $combination->value_types['int'] = new TNonspecificLiteralInt();
+                    }
                 }
             }
+        } elseif ($type instanceof TIntMask || $type instanceof TIntMaskOf) {
+            // unresolved: the ints it stands for aren't known yet, so it can't hold the other ints
+            $combination->value_types[$type_key] = $type;
         } else {
             if ($type instanceof TNonspecificLiteralInt) {
                 if ($combination->ints || !isset($combination->value_types['int'])) {
@@ -2466,30 +2621,23 @@ final class TypeCombiner
                     $combination->value_types['int'] = new TInt();
                 }
             } elseif ($type instanceof TIntRange) {
-                $min_bound = $type->min_bound;
-                $max_bound = $type->max_bound;
-                if ($combination->ints) {
-                    foreach ($combination->ints as $int) {
-                        if (!$type->contains($int->value)) {
-                            $min_bound = TIntRange::getNewLowestBound($min_bound, $int->value);
-                            $max_bound = TIntRange::getNewHighestBound($max_bound, $int->value);
-                        }
-                    }
-                    $type = new TIntRange($min_bound, $max_bound);
+                $old_type = $combination->value_types['int'] ?? null;
 
-                    $combination->value_types['int'] = $type;
-                } elseif (!isset($combination->value_types['int'])) {
-                    $combination->value_types['int'] = $type;
-                } else {
-                    $old_type = $combination->value_types['int'];
-                    if ($old_type instanceof TIntRange) {
-                        $min_bound = TIntRange::getNewLowestBound($old_type->min_bound, $min_bound);
-                        $max_bound = TIntRange::getNewHighestBound($old_type->max_bound, $max_bound);
-                        $type = new TIntRange($min_bound, $max_bound);
-                    } else {
-                        $type = new TInt();
+                if ($combination->ints) {
+                    $ranges = [$type];
+                    foreach ($combination->ints as $int) {
+                        $ranges[] = new TIntRange($int->value, $int->value);
                     }
-                    $combination->value_types['int'] = $type;
+                    self::setIntRanges($combination, self::mergeIntRanges($ranges));
+                } elseif ($old_type === null) {
+                    self::setIntRanges($combination, [$type]);
+                } elseif ($old_type instanceof TIntRange) {
+                    self::setIntRanges($combination, self::mergeIntRanges([
+                        ...self::getIntRanges($combination, $old_type),
+                        $type,
+                    ]));
+                } else {
+                    $combination->value_types['int'] = new TInt();
                 }
             } else {
                 $combination->value_types['int'] = $type;
@@ -2497,6 +2645,115 @@ final class TypeCombiner
 
             $combination->ints = null;
         }
+    }
+
+    /**
+     * @return non-empty-list<TIntRange>
+     * @psalm-mutation-free
+     */
+    private static function getIntRanges(TypeCombination $combination, TIntRange $int_type): array
+    {
+        $ranges = $combination->int_ranges;
+
+        if ($ranges !== []
+            && $ranges[0]->min_bound === $int_type->min_bound
+            && $ranges[count($ranges) - 1]->max_bound === $int_type->max_bound
+        ) {
+            return $ranges;
+        }
+
+        return [$int_type];
+    }
+
+    /**
+     * @param non-empty-list<TIntRange> $ranges sorted, with gaps between them
+     */
+    private static function setIntRanges(TypeCombination $combination, array $ranges): void
+    {
+        if (count($ranges) > self::MAX_DISJOINT_INT_RANGES) {
+            Perf\Collector::cap('int_ranges.disjoint');
+            $ranges = self::closeSmallestIntRangeGaps($ranges);
+        }
+
+        if (count($ranges) === 1) {
+            $combination->value_types['int'] = $ranges[0];
+            $combination->int_ranges = [];
+
+            return;
+        }
+
+        $combination->value_types['int'] = new TIntRange($ranges[0]->min_bound, $ranges[count($ranges) - 1]->max_bound);
+        $combination->int_ranges = $ranges;
+    }
+
+    /**
+     * Sorts ranges and merges those that overlap or touch
+     *
+     * @param non-empty-list<TIntRange> $ranges
+     * @return non-empty-list<TIntRange>
+     * @psalm-pure
+     */
+    private static function mergeIntRanges(array $ranges): array
+    {
+        usort(
+            $ranges,
+            static fn(TIntRange $a, TIntRange $b): int => $a->min_bound === null || $b->min_bound === null
+                ? ($b->min_bound === null) <=> ($a->min_bound === null)
+                : $a->min_bound <=> $b->min_bound,
+        );
+
+        $merged = [];
+        $last = array_shift($ranges);
+
+        foreach ($ranges as $range) {
+            if ($last->max_bound !== null
+                && $range->min_bound !== null
+                && $range->min_bound > $last->max_bound
+                && $range->min_bound - $last->max_bound !== 1
+            ) {
+                $merged[] = $last;
+                $last = $range;
+            } elseif ($last->max_bound !== null
+                && ($range->max_bound === null || $range->max_bound > $last->max_bound)
+            ) {
+                $last = new TIntRange($last->min_bound, $range->max_bound);
+            }
+        }
+
+        $merged[] = $last;
+
+        return $merged;
+    }
+
+    /**
+     * Merges the ranges across their smallest gaps until MAX_DISJOINT_INT_RANGES are left
+     *
+     * @param non-empty-list<TIntRange> $ranges sorted, with gaps between them
+     * @return non-empty-list<TIntRange>
+     * @psalm-pure
+     */
+    private static function closeSmallestIntRangeGaps(array $ranges): array
+    {
+        $gaps = [];
+        for ($i = 1, $count = count($ranges); $i < $count; $i++) {
+            // only the first range can start at min, and only the last can end at max
+            $gaps[$i] = (int) $ranges[$i]->min_bound - (int) $ranges[$i - 1]->max_bound;
+        }
+
+        arsort($gaps);
+        $kept_gaps = array_slice($gaps, 0, self::MAX_DISJOINT_INT_RANGES - 1, true);
+
+        $closed = [];
+        $start = $ranges[0];
+        for ($i = 1; $i < $count; $i++) {
+            if (isset($kept_gaps[$i])) {
+                $closed[] = new TIntRange($start->min_bound, $ranges[$i - 1]->max_bound);
+                $start = $ranges[$i];
+            }
+        }
+        $closed[] = new TIntRange($start->min_bound, $ranges[$count - 1]->max_bound);
+
+        return $closed;
     }
 
     /**
@@ -2595,7 +2852,7 @@ final class TypeCombiner
 
         $shapes[] = $shape;
 
-        if (count($shapes) > self::MAX_DISJOINT_SHAPES) {
+        if (count($shapes) > Config::getInstance()->max_disjoint_shapes) {
             Perf\Collector::cap('shapes.disjoint');
 
             return null;
@@ -2659,14 +2916,11 @@ final class TypeCombiner
             return false;
         }
 
+        // keys first: comparing the values costs much more
         foreach ($input->properties as $key => $input_property) {
             $container_property = $container->properties[$key] ?? null;
             if ($container_property === null
                 || ($input_property->possibly_undefined && !$container_property->possibly_undefined)
-                || ($input_property->getId() !== $container_property->getId()
-                    && !($codebase
-                        ? self::propertyHoldsProperty($container_property, $input_property, $codebase)
-                        : self::propertyHasTypesOfProperty($container_property, $input_property)))
             ) {
                 return false;
             }
@@ -2674,6 +2928,17 @@ final class TypeCombiner
 
         foreach ($container->properties as $key => $container_property) {
             if (!isset($input->properties[$key]) && !$container_property->possibly_undefined) {
+                return false;
+            }
+        }
+
+        foreach ($input->properties as $key => $input_property) {
+            $container_property = $container->properties[$key];
+            if ($input_property->getId() !== $container_property->getId()
+                && !($codebase
+                    ? self::propertyHoldsProperty($container_property, $input_property, $codebase)
+                    : self::propertyHasTypesOfProperty($container_property, $input_property))
+            ) {
                 return false;
             }
         }
@@ -2851,11 +3116,39 @@ final class TypeCombiner
             && $combination->array_type_params[0]->allStringLiterals()
             && $combination->array_always_filled
         ) {
-            foreach ($combination->array_type_params[0]->getAtomicTypes() as $atomic_key_type) {
-                if ($atomic_key_type instanceof TLiteralString) {
-                    $combination->objectlike_entries[$atomic_key_type->value]
-                        = $combination->array_type_params[1];
+            $array_value_type = $combination->array_type_params[1];
+
+            $literal_keys = [];
+            foreach ($combination->array_type_params[0]->getLiteralStrings() as $literal_key_type) {
+                $key = $literal_key_type->value;
+                $literal_keys[$key] = true;
+                // a key is a class-string only when each array has it as one
+                $combination->objectlike_class_string_keys[$key]
+                    = ($combination->objectlike_class_string_keys[$key] ?? true)
+                        && $literal_key_type instanceof TLiteralClassString;
+            }
+
+            // the array holds a key of its own for sure only when it has a single one
+            $array_may_lack_each_key = count($literal_keys) > 1;
+
+            // the array holds no key outside its key type: the other keys of the shapes may be missing
+            foreach ($combination->objectlike_entries as $key => $objectlike_entry) {
+                if (!isset($literal_keys[$key])) {
+                    $combination->objectlike_entries[$key] = $objectlike_entry->setPossiblyUndefined(true);
                 }
+            }
+
+            foreach ($literal_keys as $key => $_) {
+                $objectlike_entry = $combination->objectlike_entries[$key] ?? null;
+                // a shape that lists no such key may still hold it in its fallback
+                if ($objectlike_entry === null && $combination->fallbackKeyContains($key)) {
+                    $objectlike_entry = $combination->objectlike_value_type->setPossiblyUndefined(true);
+                }
+
+                $combination->objectlike_entries[$key] = $objectlike_entry !== null
+                    ? Type::combineUnionTypes($objectlike_entry, $array_value_type)
+                        ->setPossiblyUndefined($objectlike_entry->possibly_undefined || $array_may_lack_each_key)
+                    : $array_value_type->setPossiblyUndefined(true);
             }
 
             $combination->array_type_params = [];

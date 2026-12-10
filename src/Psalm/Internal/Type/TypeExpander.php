@@ -20,38 +20,57 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TGlobalConstant;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntMask;
 use Psalm\Type\Atomic\TIntMaskOf;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNonEmptyLowercaseString;
+use Psalm\Type\Atomic\TNonEmptyMixed;
+use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyString;
+use Psalm\Type\Atomic\TNonspecificLiteralInt;
+use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
+use Psalm\Type\Atomic\TResource;
+use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TUnknownClassString;
@@ -64,6 +83,7 @@ use function array_all;
 use function array_any;
 use function array_fill;
 use function array_filter;
+use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -81,6 +101,41 @@ use const ARRAY_FILTER_USE_BOTH;
  */
 final class TypeExpander
 {
+    /**
+     * Exact classes of the atomics no expansion changes. Subclasses that do expand (TClassString, TKeyOf, TIntMask,
+     * TCallableObject...) are matched by exact class, so they are not in it.
+     */
+    private const NEVER_EXPANDED = [
+        TString::class => true,
+        TNonEmptyString::class => true,
+        TNonFalsyString::class => true,
+        TLowercaseString::class => true,
+        TNonEmptyLowercaseString::class => true,
+        TNumericString::class => true,
+        TLiteralString::class => true,
+        TNonspecificLiteralString::class => true,
+        TInt::class => true,
+        TLiteralInt::class => true,
+        TIntRange::class => true,
+        TNonspecificLiteralInt::class => true,
+        TFloat::class => true,
+        TLiteralFloat::class => true,
+        TBool::class => true,
+        TTrue::class => true,
+        TFalse::class => true,
+        TNull::class => true,
+        TMixed::class => true,
+        TNonEmptyMixed::class => true,
+        TVoid::class => true,
+        TNever::class => true,
+        TArrayKey::class => true,
+        TNumeric::class => true,
+        TScalar::class => true,
+        TResource::class => true,
+        TClosedResource::class => true,
+        TObject::class => true,
+    ];
+
     /**
      * @param bool $final whether `static` is the class of $static_class_type, not late static: the class is final, or
      *                    the object a method is called on isn't late static itself
@@ -104,7 +159,16 @@ final class TypeExpander
         $changed = $int_mask_bits !== null;
 
         foreach ($return_type->getAtomicTypes() as $return_type_part) {
-            $is_int_mask = self::isIntMask($codebase, $return_type_part, $self_class);
+            if (isset(self::NEVER_EXPANDED[$return_type_part::class])) {
+                $new_return_type_parts[] = $return_type_part;
+
+                continue;
+            }
+
+            $is_int_mask = $return_type_part instanceof TIntMask
+                || $return_type_part instanceof TIntMaskOf
+                || ($return_type_part instanceof TTypeAlias
+                    && self::isIntMaskAlias($codebase, $return_type_part, $self_class));
             $original_part = $return_type_part;
 
             $parts = self::expandAtomic(
@@ -146,6 +210,23 @@ final class TypeExpander
 
         // keeps the type, its cached ids and the types that hold it, with what a rebuilt type would reset
         if (!$changed) {
+            // the usual case, where the type already has the values set below, without the dynamic reads of
+            // setProperties(): keep both lists in sync
+            if (!$return_type->from_calculation
+                && $return_type->initialized_class === null
+                && !$return_type->failed_reconciliation
+                && !$return_type->ignore_isset
+                && !$return_type->from_template_default
+                && !$return_type->reference_free
+                && !$return_type->closure_state
+                && $return_type->allow_mutations
+                && $return_type->has_mutations
+                && !$return_type->propagate_parent_nodes
+                && !$return_type->different
+            ) {
+                return $return_type;
+            }
+
             return $return_type->setProperties([
                 'from_calculation' => false,
                 'initialized_class' => null,
@@ -248,21 +329,12 @@ final class TypeExpander
     }
 
     /**
-     * Whether an atomic type is an int-mask type, or an alias of one, before it is expanded to the
-     * literals of its bits.
+     * Whether a type alias is an alias of an int-mask type, before it is expanded to the literals of its bits.
      *
      * @psalm-mutation-free
      */
-    private static function isIntMask(Codebase $codebase, Atomic $atomic, ?string $self_class): bool
+    private static function isIntMaskAlias(Codebase $codebase, TTypeAlias $atomic, ?string $self_class): bool
     {
-        if ($atomic instanceof TIntMask || $atomic instanceof TIntMaskOf) {
-            return true;
-        }
-
-        if (!$atomic instanceof TTypeAlias) {
-            return false;
-        }
-
         $declaring_fq_classlike_name = $atomic->declaring_fq_classlike_name === 'self' && $self_class !== null
             ? $self_class
             : $atomic->declaring_fq_classlike_name;
@@ -484,7 +556,10 @@ final class TypeExpander
                     $return_type->from_docblock,
                 );
             }
-        } elseif ($return_type instanceof TTemplateParam) {
+        } elseif ($return_type instanceof TTemplateParam
+            // a template a callable type declares is no type of its own until the callable is called
+            && $return_type->defining_class !== CallableTemplates::OWNER
+        ) {
             $new_as_type = self::expandUnion(
                 $codebase,
                 $expand_generic
@@ -684,8 +759,6 @@ final class TypeExpander
             $potential_ints = [];
 
             foreach ($return_type->values as $value_type) {
-                $is_global_constant = $value_type instanceof TGlobalConstant;
-
                 $new_value_type = self::expandAtomic(
                     $codebase,
                     $value_type,
@@ -705,13 +778,15 @@ final class TypeExpander
                 if (!$new_value_type instanceof TLiteralInt) {
                     // a global constant that is not defined or not an int stays in the type, for the checker to
                     // report it
-                    return $is_global_constant && !$new_value_type instanceof TInt ? [$return_type] : [new TInt()];
+                    return $value_type instanceof TGlobalConstant && !$new_value_type instanceof TInt
+                        ? [$return_type]
+                        : [new TInt()];
                 }
 
                 $potential_ints[] = $new_value_type->value;
             }
 
-            return TypeParser::getComputedIntsFromMask($potential_ints);
+            return TypeParser::getComputedIntsFromMask($potential_ints, $return_type->from_docblock);
         }
 
         if ($return_type instanceof TIntMaskOf) {
@@ -762,7 +837,7 @@ final class TypeExpander
                 return [new TInt()];
             }
 
-            return TypeParser::getComputedIntsFromMask($potential_ints);
+            return TypeParser::getComputedIntsFromMask($potential_ints, $return_type->from_docblock);
         }
 
         if ($return_type instanceof TIntersection) {
@@ -779,6 +854,27 @@ final class TypeExpander
                 $expand_templates,
                 $throw_on_unresolvable_constant,
             );
+        }
+
+        if ($return_type instanceof TTemplateIndexedAccess) {
+            return [new TTemplateIndexedAccess(
+                $return_type->array_param_name,
+                self::expandUnion(
+                    $codebase,
+                    $return_type->offset,
+                    $self_class,
+                    $static_class_type,
+                    $parent_class,
+                    $evaluate_class_constants,
+                    $evaluate_conditional_types,
+                    $final,
+                    $expand_generic,
+                    false,
+                    $throw_on_unresolvable_constant,
+                ),
+                $return_type->defining_class,
+                $return_type->from_docblock,
+            )];
         }
 
         if ($return_type instanceof TConditional) {
@@ -1094,6 +1190,34 @@ final class TypeExpander
                     $throw_on_unresolvable_constant,
                 ));
             }
+
+            if ($return_type->templates !== null) {
+                $templates = [];
+
+                foreach ($return_type->templates as $template) {
+                    $expanded = ['as' => $template->as, 'default' => $template->default];
+
+                    foreach ($expanded as $key => $type) {
+                        $expanded[$key] = $type === null ? null : self::expandUnion(
+                            $codebase,
+                            $type,
+                            $self_class,
+                            $static_class_type,
+                            $parent_class,
+                            $evaluate_class_constants,
+                            $evaluate_conditional_types,
+                            $final,
+                            $expand_generic,
+                            $expand_templates,
+                            $throw_on_unresolvable_constant,
+                        );
+                    }
+
+                    $templates[] = $template->replace($expanded['as'] ?? $template->as, $expanded['default']);
+                }
+
+                $return_type = $return_type->setTemplates($templates);
+            }
         }
 
         return [$return_type];
@@ -1168,14 +1292,31 @@ final class TypeExpander
                     static fn($type_map): bool => !reset($type_map)->hasMixed(),
                 )
             ) {
+                $omitted_arguments = [];
+
+                foreach ($container_class_storage->template_types as $template_name => $type_map) {
+                    $omitted_arguments[$template_name][array_key_first($type_map)]
+                        = PurityArguments::getOmittedArgument(reset($type_map));
+                }
+
+                $type_params = [];
+
+                // a bound naming the other templates of the class (`TIterator as Iterator[TPurity]<TKey, TValue>`)
+                // holds what they are left to
+                foreach ($omitted_arguments as $template_name => $omitted_argument) {
+                    $other_arguments = $omitted_arguments;
+                    unset($other_arguments[$template_name]);
+
+                    $type_params[] = TemplateDefaults::resolve(
+                        reset($omitted_argument),
+                        new TemplateResult([], $other_arguments),
+                        null,
+                    );
+                }
+
                 $return_type = (new TGenericObject(
                     $return_type->value,
-                    array_values(
-                        array_map(
-                            static fn($type_map) => PurityArguments::getOmittedArgument(reset($type_map)),
-                            $container_class_storage->template_types,
-                        ),
-                    ),
+                    $type_params,
                 ))->setProjections(array_fill(
                     0,
                     PurityArguments::countTypeTemplates($container_class_storage),

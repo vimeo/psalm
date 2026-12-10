@@ -2122,6 +2122,26 @@ final class ReturnTypeTest extends TestCase
                         return $a;
                     }',
             ],
+            'compareNonEmptyArrayOfOneLiteralKeyToAShapeWithThatKey' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<"from", bool> $a
+                     * @return array{from: bool}
+                     */
+                    function foo(array $a) : array {
+                        return $a;
+                    }',
+            ],
+            'compareNonEmptyArrayOfLiteralKeysToANonEmptyShape' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<"from"|"to", bool> $a
+                     * @return non-empty-array{from?: bool, to?: bool}
+                     */
+                    function foo(array $a) : array {
+                        return $a;
+                    }',
+            ],
             'returnStaticThis' => [
                 'code' => '<?php
                     namespace Foo;
@@ -3548,6 +3568,27 @@ final class ReturnTypeTest extends TestCase
                         return $a;
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'shapeReturnStatementNamesEachKeyThatDoesNotFit' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: string} */
+                    function f(): array {
+                        return ["a" => "x"];
+                    }',
+                'error_message' => 'for f' . "\n"
+                    . '  key \'b\' is missing' . "\n"
+                    . '  offset \'a\' expects int, \'x\' provided',
+            ],
+            'shapeReturnTypeNamesEachKeyThatDoesNotFit' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: string} */
+                    function f(): array {
+                        return ["a" => "x"];
+                    }',
+                'error_message' => 'got \'array{a: \'x\'}\'' . "\n"
+                    . '  key \'b\' is missing' . "\n"
+                    . '  offset \'a\' expects int, \'x\' provided',
+                'error_levels' => ['InvalidReturnStatement'],
             ],
             'generatorReturnsImplicitlyOnAPath' => [
                 'code' => '<?php

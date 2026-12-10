@@ -31,6 +31,7 @@ use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\GenericTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -234,6 +235,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $class_context = null,
         ?Context $global_context = null,
     ): void {
+        $class_context ??= $this->createClassLikeContext($global_context);
+
         // an anonymous class using a trait whose method creates it again is analysed while it already is
         if (!$this->class instanceof PhpParser\Node\Stmt\Class_ || $this->class->name !== null) {
             $this->analyzeClass($class_context, $global_context);
@@ -288,7 +291,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     private function analyzeClass(
-        ?Context $class_context,
+        Context $class_context,
         ?Context $global_context,
     ): void {
         $class = $this->class;
@@ -297,7 +300,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             throw new LogicException('Something went badly wrong');
         }
 
-        $fq_class_name = $class_context && $class_context->self ? $class_context->self : $this->fq_class_name;
+        $fq_class_name = $class_context->self ?? $this->fq_class_name;
 
         $storage = $this->storage;
 
@@ -377,11 +380,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         self::reportDocblockIssues($this, $storage, $storage->suppressed_issues + $this->getSuppressedIssues());
 
         $parent_fq_class_name = $this->parent_fq_class_name;
-
-        if (!$class_context) {
-            $class_context = new Context($this->fq_class_name);
-            $class_context->parent = $parent_fq_class_name;
-        }
 
         if ($class instanceof PhpParser\Node\Stmt\Class_ && $class->extends && $parent_fq_class_name) {
             $this->checkParentClass(
@@ -604,24 +602,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         );
                     }
 
-                    $const_id = strtolower($this->fq_class_name) . '::' . $const->name;
-
-                    foreach ($codebase->class_constants_to_rename as $original_const_id => $new_const_name) {
-                        if ($const_id === $original_const_id) {
-                            $file_manipulations = [
-                                new FileManipulation(
-                                    (int) $const->name->getAttribute('startFilePos'),
-                                    (int) $const->name->getAttribute('endFilePos') + 1,
-                                    $new_const_name,
-                                ),
-                            ];
-
-                            FileManipulationBuffer::add(
-                                $this->getFilePath(),
-                                $file_manipulations,
-                            );
-                        }
-                    }
+                    $this->renameClassConstant($codebase, $const);
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\EnumCase) {
                 $case_storage = $storage->enum_cases[$stmt->name->name] ?? null;
@@ -649,9 +630,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         ClassConstAnalyzer::analyze($storage, $this->getCodebase());
 
-        $config = Config::getInstance();
-
         if ($class instanceof PhpParser\Node\Stmt\Class_) {
+            $config = Config::getInstance();
+
             $this->checkPropertyInitialization(
                 $codebase,
                 $config,
@@ -1088,6 +1069,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         // therefore invariance is not a problem, if the parent type contains the child type
                     } elseif ($property_storage->location
                         && !$property_type->equals($guide_property_type, false)
+                        // callables differing only in the names of their templates are the same
+                        && !CallableTemplates::areAlphaEquivalent($codebase, $property_type, $guide_property_type)
                         && $guide_class_storage->user_defined
                     ) {
                         IssueBuffer::maybeAdd(
@@ -2503,7 +2486,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $actual_method_id = $method_analyzer->getMethodId();
 
-        $project_analyzer = $source->getProjectAnalyzer();
         $codebase = $source->getCodebase();
 
         $analyzed_method_id = $actual_method_id;
@@ -2575,6 +2557,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             && $method_already_analyzed
             && !$class_context->collect_initializations
         ) {
+            $project_analyzer = $source->getProjectAnalyzer();
+
             $project_analyzer->progress->debug(
                 'Skipping analysis of pre-analyzed method ' . $analyzed_method_id . "\n",
             );
@@ -2966,17 +2950,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $fq_interface_name_lc = strtolower($fq_interface_name);
 
-            $codebase->analyzer->addNodeReference(
-                $this->getFilePath(),
-                $interface_name,
-                $codebase->classlikes->interfaceExists($fq_interface_name, null, $class_context)
-                    ? $fq_interface_name
-                    : '*'
-                        . ($interface_name instanceof PhpParser\Node\Name\FullyQualified
-                            ? '\\'
-                            : $this->getNamespace() . '-')
-                        . $interface_name->toString(),
-            );
+            if ($codebase->store_node_types) {
+                $codebase->analyzer->addNodeReference(
+                    $this->getFilePath(),
+                    $interface_name,
+                    $codebase->classlikes->interfaceExists($fq_interface_name, null, $class_context)
+                        ? $fq_interface_name
+                        : '*'
+                            . ($interface_name instanceof PhpParser\Node\Name\FullyQualified
+                                ? '\\'
+                                : $this->getNamespace() . '-')
+                            . $interface_name->toString(),
+                );
+            }
 
             $interface_location = new CodeLocation($this, $interface_name);
 
@@ -3285,8 +3271,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         Codebase $codebase,
         ?Context $class_context,
     ): void {
-        $classlike_storage_provider = $codebase->classlike_storage_provider;
-
         if (!$parent_fq_class_name) {
             throw new UnexpectedValueException('Parent class should be filled in for ' . $fq_class_name);
         }
@@ -3315,7 +3299,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         try {
-            $parent_class_storage = $classlike_storage_provider->get($parent_fq_class_name);
+            $parent_class_storage = $codebase->classlike_storage_provider->get($parent_fq_class_name);
 
             $code_location = new CodeLocation(
                 $this,

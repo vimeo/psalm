@@ -25,6 +25,8 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
@@ -66,7 +68,6 @@ use function array_diff;
 use function array_filter;
 use function array_values;
 use function count;
-use function implode;
 use function in_array;
 use function str_starts_with;
 use function strtolower;
@@ -271,6 +272,7 @@ final class ReturnTypeAnalyzer
             $function_stmts,
             $inferred_yield_types,
             true,
+            !$function_like_storage || $function_like_storage->has_yield,
         );
 
         if (!$inferred_return_type_parts) {
@@ -776,27 +778,26 @@ final class ReturnTypeAnalyzer
             if (!$type_match_found) {
                 // is the declared return type more specific than the inferred one?
                 if ($union_comparison_results->type_coerced) {
-                    if ($union_comparison_results->type_coerced_from_mixed) {
-                        if (!$union_comparison_results->type_coerced_from_as_mixed) {
-                            if (IssueBuffer::accepts(
-                                new MixedReturnTypeCoercion(
-                                    'The declared return type \'' . $declared_return_type->getId() . '\' for '
-                                        . $cased_method_id . ' is more specific than the inferred return type '
-                                        . '\'' . $inferred_return_type->getId() . '\'',
-                                    $return_type_location,
-                                ),
-                                $suppressed_issues,
-                            )) {
-                                return false;
-                            }
-                        }
-                    } else {
+                    if (!$union_comparison_results->type_coerced_from_mixed
+                        || !$union_comparison_results->type_coerced_from_as_mixed
+                    ) {
+                        $before = 'The declared return type \'' . $declared_return_type->getId() . '\' for '
+                            . $cased_method_id . ' is more specific than the inferred return type \'';
+                        $explanation = MismatchReasonPrinter::explain(
+                            $codebase,
+                            $inferred_return_type,
+                            $declared_return_type,
+                        );
+                        $message = $before . $inferred_return_type->getId() . '\'' . $explanation->lines;
+
                         if (IssueBuffer::accepts(
-                            new MoreSpecificReturnType(
-                                'The declared return type \'' . $declared_return_type->getId() . '\' for '
-                                    . $cased_method_id . ' is more specific than the inferred return type '
-                                    . '\'' . $inferred_return_type->getId() . '\'',
-                                $return_type_location,
+                            TypeMismatchReporter::explained(
+                                $union_comparison_results->type_coerced_from_mixed
+                                    ? new MixedReturnTypeCoercion($message, $return_type_location)
+                                    : new MoreSpecificReturnType($message, $return_type_location),
+                                $explanation,
+                                $before,
+                                '\'',
                             ),
                             $suppressed_issues,
                         )) {
@@ -827,20 +828,23 @@ final class ReturnTypeAnalyzer
                         return null;
                     }
 
+                    $before = 'The declared return type \'' . $declared_return_type->getId()
+                        . '\' for ' . $cased_method_id . ' is incorrect, got \'';
+                    $explanation = MismatchReasonPrinter::explain(
+                        $codebase,
+                        $inferred_return_type,
+                        $declared_return_type,
+                    );
+
                     if (IssueBuffer::accepts(
-                        new InvalidReturnType(
-                            'The declared return type \''
-                                . $declared_return_type->getId()
-                                . '\' for ' . $cased_method_id
-                                . ' is incorrect, got \''
-                                . $inferred_return_type->getId()
-                                . '\''
-                                . ($union_comparison_results->missing_shape_fields
-                                    ? ' which is different due to additional array shape fields ('
-                                        . implode(', ', $union_comparison_results->missing_shape_fields)
-                                        . ')'
-                                    : ''),
-                            $return_type_location,
+                        TypeMismatchReporter::explained(
+                            new InvalidReturnType(
+                                $before . $inferred_return_type->getId() . '\'' . $explanation->lines,
+                                $return_type_location,
+                            ),
+                            $explanation,
+                            $before,
+                            '\'',
                         ),
                         $suppressed_issues,
                         true,

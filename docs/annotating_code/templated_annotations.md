@@ -914,6 +914,16 @@ function b(Box $b): void {} // InvalidDocblock: not before the argument
 function c(Box $c): void {} // no issue
 ```
 
+`invariant` is the argument as written, so `Box<invariant Animal>` is `Box<Animal>`. It follows the same placement rules, and also fits a builtin generic such as `list<invariant Animal>`:
+
+```php
+<?php
+/** @param Box<invariant Animal> $a */
+function a(Box $a): void {
+    /** @psalm-check-type-exact $a = Box<Animal> */
+}
+```
+
 ## Builtin templated classes and interfaces
 
 Psalm declares templates for many builtin classes and interfaces. Extend or implement them like your own templated classes:
