@@ -833,6 +833,13 @@ final class AlgebraTest extends TestCase
         ]);
 
         $this->assertSame(['$a is ' . $type->getId(), '$a is int'], self::clauseStrings($simplified_formula));
+
+        $simplified_formula = Algebra::simplifyCNF([
+            self::clause(['$a' => [new IsIdentical($type)]], 1),
+            self::clause(['$a' => [new IsNotIdentical($type), new IsType(new TInt())]], 2),
+        ]);
+
+        $this->assertSame(['$a is ' . $type->getAssertionString(), '$a is int'], self::clauseStrings($simplified_formula));
     }
 
     /**
