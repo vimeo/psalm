@@ -12,6 +12,8 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\Union;
 
 use function serialize;
 
@@ -33,6 +35,16 @@ final class DerivedTypeCacheTest extends TestCase
         DerivedTypeCache::clear();
         $this->assertNotSame($value_type, $shape->getGenericValueType());
         $this->assertNotSame($array_type, $shape->getGenericArrayType());
+    }
+
+    public function testShapeHoldingATypeVariableDoesNotKeepWhatItDerives(): void
+    {
+        $box = new TGenericObject('Box', [new Union([new TTypeVariable('`_0')])]);
+        $shape = TKeyedArray::make(['a' => Type::getInt(), 'b' => new Union([$box])]);
+        $this->assertInstanceOf(TKeyedArray::class, $shape);
+
+        $this->assertNotSame($shape->getGenericValueType(), $shape->getGenericValueType());
+        $this->assertNotSame($shape->getGenericArrayType(), $shape->getGenericArrayType());
     }
 
     public function testShapeVariantsDeriveTheirOwnTypes(): void
