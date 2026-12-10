@@ -1850,13 +1850,13 @@ final class FormulaGenerator
 
         if ($conditional->left instanceof PhpParser\Node\Expr\NullsafeMethodCall
             && $conditional->right instanceof PhpParser\Node\Expr\ConstFetch
-            && self::isBoolLiteral($conditional->right)
+            && AssertionFinder::isBoolLiteral($conditional->right)
         ) {
             $nullsafe_call = $conditional->left;
             $literal_is_true = strtolower($conditional->right->name->getFirst()) === 'true';
         } elseif ($conditional->right instanceof PhpParser\Node\Expr\NullsafeMethodCall
             && $conditional->left instanceof PhpParser\Node\Expr\ConstFetch
-            && self::isBoolLiteral($conditional->left)
+            && AssertionFinder::isBoolLiteral($conditional->left)
         ) {
             $nullsafe_call = $conditional->right;
             $literal_is_true = strtolower($conditional->left->name->getFirst()) === 'true';
@@ -2056,12 +2056,6 @@ final class FormulaGenerator
         $traverser->traverse($nodes);
 
         return $visitor->targets;
-    }
-
-    private static function isBoolLiteral(PhpParser\Node\Expr $expr): bool
-    {
-        return $expr instanceof PhpParser\Node\Expr\ConstFetch
-            && (strtolower($expr->name->getFirst()) === 'true' || strtolower($expr->name->getFirst()) === 'false');
     }
 
     /**

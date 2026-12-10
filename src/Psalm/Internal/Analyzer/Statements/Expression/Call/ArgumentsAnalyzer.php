@@ -133,6 +133,35 @@ final class ArgumentsAnalyzer
         'reflectionobject::newinstance' => true,
     ];
 
+    /** The by-reference argument is typed by the function's own handling, not with the parameter's out type */
+    private const BY_REF_OWN_OUT_TYPE = 1;
+
+    /** The by-reference array is analysed even when not set, and the first argument is handled as an array */
+    private const BY_REF_ARRAY_FUNCTION = 2;
+
+    /** The functions whose by-reference arguments get their own handling */
+    private const SPECIAL_BY_REF_FUNCTIONS = [
+        'ksort' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'asort' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'krsort' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'arsort' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'natcasesort' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'natsort' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'reset' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'end' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'next' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'prev' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'array_pop' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'array_shift' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'extract' => self::BY_REF_ARRAY_FUNCTION,
+        'array_push' => self::BY_REF_OWN_OUT_TYPE,
+        'array_unshift' => self::BY_REF_OWN_OUT_TYPE,
+        'socket_select' => self::BY_REF_OWN_OUT_TYPE,
+        'array_splice' => self::BY_REF_OWN_OUT_TYPE,
+        'FFI::memcmp' => self::BY_REF_OWN_OUT_TYPE,
+        'FFI::cast' => self::BY_REF_OWN_OUT_TYPE,
+    ];
+
     /**
      * @see self::getByRefFlowInputs()
      * @var array<lowercase-string, array<string, array<int|string, string>>>|null
@@ -2578,15 +2607,7 @@ final class ArgumentsAnalyzer
             return false;
         }
 
-        if (!in_array(
-            $method_id,
-            [
-                'ksort', 'asort', 'krsort', 'arsort', 'natcasesort', 'natsort',
-                'reset', 'end', 'next', 'prev', 'array_pop', 'array_shift',
-                'array_push', 'array_unshift', 'socket_select', 'array_splice', 'FFI::memcmp', 'FFI::cast',
-            ],
-            true,
-        )) {
+        if (((self::SPECIAL_BY_REF_FUNCTIONS[$method_id] ?? 0) & self::BY_REF_OWN_OUT_TYPE) === 0) {
             $by_ref_type = null;
             $by_ref_out_type = null;
             $source_param = null;
@@ -3321,10 +3342,8 @@ final class ArgumentsAnalyzer
             && VariableFetchAnalyzer::isReadAsSetSuperGlobal($var_id);
 
         try {
-            $builtin_array_functions = [
-                'ksort', 'asort', 'krsort', 'arsort', 'natcasesort', 'natsort',
-                'reset', 'end', 'next', 'prev', 'array_pop', 'array_shift', 'extract',
-            ];
+            $is_array_function = $method_id !== null
+                && ((self::SPECIAL_BY_REF_FUNCTIONS[$method_id] ?? 0) & self::BY_REF_ARRAY_FUNCTION) !== 0;
 
             // passing a variable by reference defines it, as null when it was not set (a superglobal is read as set)
             if ($var_id !== null
@@ -3341,12 +3360,7 @@ final class ArgumentsAnalyzer
             }
 
             if (($var_id && (isset($context->vars_in_scope[$var_id]) || $read_as_set_superglobal))
-                || ($method_id
-                    && in_array(
-                        $method_id,
-                        $builtin_array_functions,
-                        true,
-                    ))
+                || $is_array_function
             ) {
                 $was_inside_assignment = $context->inside_assignment;
                 $context->inside_assignment = true;
@@ -3367,14 +3381,7 @@ final class ArgumentsAnalyzer
             }
 
             // special handling for array sort
-            if ($argument_offset === 0
-                && $method_id
-                && in_array(
-                    $method_id,
-                    $builtin_array_functions,
-                    true,
-                )
-            ) {
+            if ($argument_offset === 0 && $is_array_function) {
                 if (in_array($method_id, ['array_pop', 'array_shift'], true)) {
                     ArrayFunctionArgumentsAnalyzer::handleByRefArrayAdjustment(
                         $statements_analyzer,
