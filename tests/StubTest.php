@@ -3722,7 +3722,7 @@ final class StubTest extends DeferredAnalyzerTestCase
     public function testNativeObjectTypeOfAProjectFileBeforePhp72IsStillAClass(): void
     {
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessage('ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:38 - object is a reserved word');
+        $this->expectExceptionMessageMatches('/^ReservedWord - .*somefile\\.php:2:38 - object is a reserved word$/');
 
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
