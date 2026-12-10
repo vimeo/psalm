@@ -4559,6 +4559,27 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'privatePropertyOfSelfReadOnAChildWithATaintedMagicGetter' => [
+                'code' => '<?php
+                    class P {
+                        private ?string $name = null;
+
+                        public function show(C $c): void {
+                            if (isset($c->name)) {
+                                echo $c->name;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        /**
+                         * @psalm-taint-source input
+                         */
+                        public function __get(string $n): string {
+                            return $n;
+                        }
+                    }',
+            ],
             'magicGetterWithoutTaintReadBehindIsset' => [
                 'code' => '<?php
                     /**

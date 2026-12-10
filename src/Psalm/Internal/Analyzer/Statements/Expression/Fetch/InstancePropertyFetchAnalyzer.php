@@ -725,14 +725,22 @@ final class InstancePropertyFetchAnalyzer
                     if (!$in_assignment
                         && $statements_analyzer->data_flow_graph
                         && !isset($class_storage->pseudo_property_get_types['$' . $stmt->name->name])
-                        && (!$codebase->properties->propertyExists($codebase, $property_id, true)
-                            || PropertyAccessAnalyzer::isInaccessibleFromOutside(
+                        && ($codebase->properties->propertyExists($codebase, $property_id, true)
+                            ? PropertyAccessAnalyzer::isInaccessibleFromOutside(
                                 $statements_analyzer,
                                 $stmt,
                                 $context,
                                 $property_id,
                                 $lhs_type_part->value,
                                 $stmt_var_id,
+                                false,
+                            )
+                            : !PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
+                                $statements_analyzer,
+                                $stmt,
+                                $context,
+                                $lhs_type_part->value,
+                                $stmt->name->name,
                                 false,
                             ))
                         && PropertyAccessAnalyzer::magicMethodExists(
