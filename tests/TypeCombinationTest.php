@@ -690,13 +690,6 @@ final class TypeCombinationTest extends TestCase
                     'non-empty-array<"a"|"b", int>',
                 ],
             ],
-            'nonEmptyArrayOfLiteralKeysAndShape' => [
-                'non-empty-array{a?: int|string, b?: int}',
-                [
-                    'non-empty-array<"a"|"b", int>',
-                    'array{a: string}',
-                ],
-            ],
             'shapeAndNonEmptyArrayOfOtherLiteralKeys' => [
                 'non-empty-array{a?: int, b?: int, c?: string}',
                 [
@@ -729,6 +722,35 @@ final class TypeCombinationTest extends TestCase
                 'non-empty-array{a?: int|string, c?: string}',
                 [
                     'array{a?: string, c: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfAnotherSingleLiteralKey' => [
+                'non-empty-array{a?: int, c?: string}',
+                [
+                    'array{c: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'unsealedShapeAndNonEmptyArrayOfAKeyInItsFallback' => [
+                'non-empty-array{a?: float|int, c?: string, ...<string, float>}',
+                [
+                    'array{c: string, ...<string, float>}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'twoShapesAndNonEmptyArrayOfALiteralKey' => [
+                'non-empty-array{a?: int|string, b?: float}',
+                [
+                    'array{a: string}',
+                    'array{b: float}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'listAndNonEmptyArrayOfALiteralKey' => [
+                'non-empty-array{0?: string, a?: int, ...<int<0, max>, string>}',
+                [
+                    'non-empty-list<string>',
                     'non-empty-array<"a", int>',
                 ],
             ],
