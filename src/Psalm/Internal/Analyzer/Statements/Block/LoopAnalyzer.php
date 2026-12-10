@@ -2344,7 +2344,7 @@ final class LoopAnalyzer
 
                     // a property or an offset not known at every `continue` is forgotten, as after an `if`
                     if (!self::isLoopVar($var) && $at_continues->possibly_undefined) {
-                        unset($continue_context->vars_in_scope[$var]);
+                        $continue_context->removePossibleReference($var);
                     } else {
                         $continue_context->vars_in_scope[$var] = Type::combineUnionTypes($type, $at_continues);
                     }
