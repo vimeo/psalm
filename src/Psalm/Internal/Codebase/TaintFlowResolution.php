@@ -659,8 +659,9 @@ final class TaintFlowResolution
      */
 
     /**
-     * The number of a convergence's node (see $node_numbers) << 32 | the open assignments its walk starts with, or
-     * the node id of a specialized call entry . ' ' . open assignments . ' ' . hidden shadows => entry
+     * The open assignments the walk of a convergence starts with << 32 | the number of its node (see $node_numbers),
+     * or the node id of a specialized call entry . ' ' . open assignments . ' ' . hidden shadows => entry. An int
+     * key is hashed by its low bits: those of the node tell apart the convergences of a few open assignments.
      *
      * @var array<int|string, int>
      */
@@ -920,7 +921,8 @@ final class TaintFlowResolution
     private array $entry_taint_dependents = [];
 
     /**
-     * Entry << 32 | the state of the specialized node entered by a call entering it => the id of the
+     * Entry << 32 | (the state of the specialized node entered by a call entering it ^ entry), whose low bits, which
+     * an int key is hashed by, tell apart the callers of an entry and the filters a caller enters => the id of the
      * specialization key of the call (see $specialization_keys) shifted 8 bits up, above how many times the call
      * had got more taints (see $later_reaches) when it last entered it (fewer than 256: each gives it a taint it
      * didn't have)
@@ -3161,7 +3163,7 @@ final class TaintFlowResolution
     ): int {
         // a convergence hides no shadows
         $entry_key = $kind === self::ENTRY_CONVERGENCE
-            ? (($this->node_numbers[$id] ??= count($this->node_numbers)) << 32) | $open_assignments
+            ? ($open_assignments << 32) | ($this->node_numbers[$id] ??= count($this->node_numbers))
             : $id . ' ' . $open_assignments . ' ' . $hidden;
 
         if (isset($this->entry_ids[$entry_key])) {
@@ -3330,7 +3332,7 @@ final class TaintFlowResolution
             return;
         }
 
-        $previous = $this->entry_callers[($entry << 32) | $caller] ?? null;
+        $previous = $this->entry_callers[($entry << 32) | ($caller ^ $entry)] ?? null;
 
         if ($previous !== null && ($previous & 0xFF) === $version) {
             return;
@@ -3346,7 +3348,7 @@ final class TaintFlowResolution
             $this->specialization_keys[] = $specialization_key;
         }
 
-        $this->entry_callers[($entry << 32) | $caller] = ($specialization_key_id << 8) | $version;
+        $this->entry_callers[($entry << 32) | ($caller ^ $entry)] = ($specialization_key_id << 8) | $version;
         if (!isset($this->entry_first_caller_times[$entry])) {
             $this->entry_first_caller_times[$entry] = $this->sequence++;
             $this->entry_first_callers[$entry] = $caller;
@@ -3436,7 +3438,7 @@ final class TaintFlowResolution
      */
     private function getSpecializationKey(int $entry, int $caller): ?string
     {
-        return $this->specialization_keys[($this->entry_callers[($entry << 32) | $caller] ?? 0) >> 8];
+        return $this->specialization_keys[($this->entry_callers[($entry << 32) | ($caller ^ $entry)] ?? 0) >> 8];
     }
 
     /**
