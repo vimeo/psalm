@@ -143,7 +143,7 @@ final class TypeExpander
      * of expandParamType(), true for the type itself, which as a value would keep its own key alive; false for a type
      * holding a type variable, whose bounds keep growing
      *
-     * @var ?WeakMap<Codebase, WeakMap<Union, array{bool, array<string, Union|true>}|false>>
+     * @var ?WeakMap<Codebase, WeakMap<Union, array{has_static: bool, expansions: array<string, Union|true>}|false>>
      */
     private static ?WeakMap $param_type_expansions = null;
 
@@ -172,22 +172,24 @@ final class TypeExpander
         self::$param_type_expansions ??= new WeakMap();
         $expansions = self::$param_type_expansions[$codebase] ??= new WeakMap();
 
-        if (!isset($expansions[$param_type])) {
+        $memo = $expansions[$param_type] ?? null;
+
+        if ($memo === null) {
             $type_variable_visitor = new ContainsTypeVariableVisitor();
             $type_variable_visitor->traverse($param_type);
 
             if ($type_variable_visitor->matches()) {
-                $expansions[$param_type] = false;
+                $memo = false;
             } else {
                 $static_visitor = new ContainsStaticVisitor();
                 $static_visitor->traverse($param_type);
-                $expansions[$param_type] = [$static_visitor->matches(), []];
+                $memo = ['has_static' => $static_visitor->matches(), 'expansions' => []];
             }
+
+            $expansions[$param_type] = $memo;
         }
 
-        $memo = $expansions[$param_type];
-
-        if ($memo !== false && !($memo[0] && $static_class_type instanceof TNamedObject)) {
+        if ($memo !== false && !($memo['has_static'] && $static_class_type instanceof TNamedObject)) {
             $key = $self_class
                 . "\0" . ($static_class_type instanceof TNamedObject
                     ? "\1" . $static_class_type->value
@@ -195,8 +197,10 @@ final class TypeExpander
                 . "\0" . (string) $parent_class
                 . "\0" . ($final ? '1' : '0');
 
-            if (isset($memo[1][$key])) {
-                return $memo[1][$key] === true ? $param_type : $memo[1][$key];
+            $memoized = $memo['expansions'][$key] ?? null;
+
+            if ($memoized !== null) {
+                return $memoized === true ? $param_type : $memoized;
             }
         } else {
             $key = null;
@@ -215,7 +219,7 @@ final class TypeExpander
         );
 
         if ($memo !== false && $key !== null) {
-            $memo[1][$key] = $expanded === $param_type ? true : $expanded;
+            $memo['expansions'][$key] = $expanded === $param_type ? true : $expanded;
             $expansions[$param_type] = $memo;
         }
 
