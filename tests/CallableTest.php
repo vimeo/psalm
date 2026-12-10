@@ -187,6 +187,18 @@ final class CallableTest extends TestCase
                     }
 
                     /**
+                     * @param "handle"|"strlen"|"nope" $name
+                     * @return "handle"|"strlen"
+                     */
+                    function callableNamesInElse(string $name): string {
+                        if (!is_callable($name)) {
+                            return "strlen";
+                        } else {
+                            return $name;
+                        }
+                    }
+
+                    /**
                      * @template T of "handle"|"nope"
                      * @param T $name
                      * @return "handle"
