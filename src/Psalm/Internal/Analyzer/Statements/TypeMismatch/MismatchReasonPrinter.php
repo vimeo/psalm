@@ -92,13 +92,17 @@ final class MismatchReasonPrinter
         $groups = [];
         $leaves = self::flatten($reasons, []);
 
+        foreach ($leaves as [$reason]) {
+            // the ids of two different types can read the same (a long literal is cut): such a line would not say
+            // what differs, and the others would not be the whole of the mismatch
+            if ($reason->expected !== null && $reason->expected->getId() === $reason->provided?->getId()) {
+                return '';
+            }
+        }
+
         foreach (MismatchKind::cases() as $kind) {
             foreach ($leaves as [$reason, $path]) {
-                if ($reason->kind !== $kind
-                    // the ids of two different types can read the same (a long literal is cut): such a line would
-                    // not say what differs
-                    || ($reason->expected !== null && $reason->expected->getId() === $reason->provided?->getId())
-                ) {
+                if ($reason->kind !== $kind) {
                     continue;
                 }
 
@@ -112,10 +116,6 @@ final class MismatchReasonPrinter
 
                 $groups[] = [$reason, [$path]];
             }
-        }
-
-        if ($groups === []) {
-            return '';
         }
 
         $lines = [];

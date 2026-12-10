@@ -82,6 +82,9 @@ final class ArgTest extends TestCase
                 /** @param array{a: int, x: "' . $long . 'A"}|array{b: int, x: "' . $long . 'B"} $x */
                 function takesLongLiterals(array $x): void {}
 
+                /** @param array{x: "' . $long . 'A", y: int} $x */
+                function takesLongLiteralAndInt(array $x): void {}
+
                 /**
                  * @template T as array{a: int}|iterable<string, string>
                  * @param T $x
@@ -126,6 +129,7 @@ final class ArgTest extends TestCase
                     takesIterableOrShape(["id" => 1, "name" => 2, "extra" => null]);
                     takesLongLiteral(["x" => "' . $long . 'B"]);
                     takesLongLiterals(["a" => 1, "x" => "wrong"]);
+                    takesLongLiteralAndInt(["x" => "' . $long . 'B", "y" => "no"]);
                 }',
         );
 
@@ -133,7 +137,7 @@ final class ArgTest extends TestCase
 
         $messages = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
 
-        self::assertCount(12, $messages);
+        self::assertCount(13, $messages);
 
         foreach ($messages as $message) {
             self::assertStringNotContainsString("\n", $message);
