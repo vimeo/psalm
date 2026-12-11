@@ -2288,6 +2288,51 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'freshResultOfAMixinMethodStaysFreshWhenTheClassHandsBackItselfOnlyForStatic' => [
+                'code' => '<?php
+                    final class Payload
+                    {
+                        public int $value = 0;
+                    }
+
+                    class Mx
+                    {
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-return-fresh
+                         */
+                        public function make(): Payload
+                        {
+                            return new Payload();
+                        }
+                    }
+
+                    /** @mixin Mx */
+                    final class Host
+                    {
+                        /**
+                         * @psalm-pure
+                         * @param list<mixed> $args
+                         * @return static|mixed
+                         */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function make(): Payload
+                    {
+                        $payload = Host::make();
+                        $payload->value = 1;
+
+                        return $payload;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'validSimpleAnnotations' => [
                 'code' => '<?php
                     class ParentClass {
