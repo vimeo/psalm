@@ -150,8 +150,7 @@ final class TypeCombiner
      * @param  non-empty-list<Atomic>    $types
      * @param  int    $literal_limit any greater number of literal types than this
      *                               will be merged to a scalar
-     * @param  bool   $overwrite_array_values whether $overwrite_empty_array applies to the values of the arrays too,
-     *                               and not only to the empty arrays among them
+     * @param  bool   $overwrite_array_values whether $overwrite_empty_array applies to the values of the arrays too
      */
     public static function combine(
         array $types,
@@ -350,8 +349,8 @@ final class TypeCombiner
                 $codebase,
                 $combination,
                 $overwrite_empty_array,
+                $overwrite_array_values,
                 $allow_mixed_union,
-                $type,
                 $combination->array_type_params,
                 $from_docblock,
             );
@@ -761,25 +760,6 @@ final class TypeCombiner
     {
         // setTypes() takes from_docblock from the types alone
         return $entry->setTypes($types)->setProperties(['from_docblock' => $entry->from_docblock]);
-    }
-
-    /**
-     * Without $overwrite_array_values, a value written into the array only overwrites an empty array it held
-     *
-     * @psalm-pure
-     */
-    private static function overwritesValues(
-        bool $overwrite_empty_array,
-        bool $overwrite_array_values,
-        ?Union $existing_type,
-    ): bool {
-        if (!$overwrite_empty_array || $overwrite_array_values) {
-            return $overwrite_empty_array;
-        }
-
-        $array = $existing_type?->getAtomicTypes()['array'] ?? null;
-
-        return $array instanceof TArray && $array->isEmptyArray();
     }
 
     /**
@@ -1247,11 +1227,7 @@ final class TypeCombiner
                     $combination->array_type_params[$i] ?? null,
                     $type_param,
                     $codebase,
-                    self::overwritesValues(
-                        $overwrite_empty_array,
-                        $overwrite_array_values,
-                        $combination->array_type_params[$i] ?? null,
-                    ),
+                    $overwrite_empty_array && $overwrite_array_values,
                 );
             }
 
@@ -1300,11 +1276,7 @@ final class TypeCombiner
                     $combination->array_type_params[$i] ?? null,
                     $type_param,
                     $codebase,
-                    self::overwritesValues(
-                        $overwrite_empty_array,
-                        $overwrite_array_values,
-                        $combination->array_type_params[$i] ?? null,
-                    ),
+                    $overwrite_empty_array && $overwrite_array_values,
                 );
             }
 
@@ -1320,11 +1292,7 @@ final class TypeCombiner
                     $combination->class_string_map_value_param,
                     $type->value_param,
                     $codebase,
-                    self::overwritesValues(
-                        $overwrite_empty_array,
-                        $overwrite_array_values,
-                        $combination->class_string_map_value_param,
-                    ),
+                    $overwrite_empty_array && $overwrite_array_values,
                 );
             }
 
@@ -1364,11 +1332,7 @@ final class TypeCombiner
                     $combination->builtin_type_params[$type_key][$i] ?? null,
                     $type_param,
                     $codebase,
-                    self::overwritesValues(
-                        $overwrite_empty_array,
-                        $overwrite_array_values,
-                        $combination->builtin_type_params[$type_key][$i] ?? null,
-                    ),
+                    $overwrite_empty_array && $overwrite_array_values,
                 );
             }
 
@@ -1382,11 +1346,7 @@ final class TypeCombiner
                     $combination->object_type_params[$type_key][$i] ?? null,
                     $type_param,
                     $codebase,
-                    self::overwritesValues(
-                        $overwrite_empty_array,
-                        $overwrite_array_values,
-                        $combination->object_type_params[$type_key][$i] ?? null,
-                    ),
+                    $overwrite_empty_array && $overwrite_array_values,
                 );
             }
 
@@ -1456,11 +1416,7 @@ final class TypeCombiner
                         $value_type,
                         $candidate_property_type,
                         $codebase,
-                        self::overwritesValues(
-                            $overwrite_empty_array,
-                            $overwrite_array_values,
-                            $value_type,
-                        ),
+                        $overwrite_empty_array && $overwrite_array_values,
                     );
                     if ((!$value_type->possibly_undefined || !$candidate_property_type->possibly_undefined)
                         && $overwrite_empty_array
@@ -1483,11 +1439,7 @@ final class TypeCombiner
                         $combination->objectlike_entries[$candidate_property_name],
                         $combination->objectlike_value_type,
                         $codebase,
-                        self::overwritesValues(
-                            $overwrite_empty_array,
-                            $overwrite_array_values,
-                            $combination->objectlike_value_type,
-                        ),
+                        $overwrite_empty_array && $overwrite_array_values,
                     );
                 }
 
@@ -1518,11 +1470,7 @@ final class TypeCombiner
                     $type->fallback_params[1],
                     $combination->objectlike_value_type,
                     $codebase,
-                    self::overwritesValues(
-                        $overwrite_empty_array,
-                        $overwrite_array_values,
-                        $combination->objectlike_value_type,
-                    ),
+                    $overwrite_empty_array && $overwrite_array_values,
                 );
             }
 
@@ -1572,11 +1520,7 @@ final class TypeCombiner
                         $combination->objectlike_entries[$k],
                         $type->fallback_params[1],
                         $codebase,
-                        self::overwritesValues(
-                            $overwrite_empty_array,
-                            $overwrite_array_values,
-                            $combination->objectlike_entries[$k],
-                        ),
+                        $overwrite_empty_array && $overwrite_array_values,
                     );
                 }
             }
@@ -3283,13 +3227,15 @@ final class TypeCombiner
         ?Codebase $codebase,
         TypeCombination $combination,
         bool $overwrite_empty_array,
+        bool $overwrite_array_values,
         bool $allow_mixed_union,
-        Atomic $type,
         array $generic_type_params,
         bool $from_docblock,
     ): Atomic {
         if ($combination->objectlike_entries) {
             $objectlike_generic_type = null;
+            // a write that leaves the values of the other keys as they are keeps an empty array among them
+            $overwrite_values = $overwrite_empty_array && $overwrite_array_values;
 
             $objectlike_keys = [];
             $class_string_keys = array_filter($combination->objectlike_class_string_keys);
@@ -3299,7 +3245,7 @@ final class TypeCombiner
                     $property_type,
                     $objectlike_generic_type,
                     $codebase,
-                    $overwrite_empty_array,
+                    $overwrite_values,
                     true,
                     self::LITERAL_LIMIT,
                     false,
@@ -3319,7 +3265,7 @@ final class TypeCombiner
                     $combination->objectlike_value_type,
                     $objectlike_generic_type,
                     $codebase,
-                    $overwrite_empty_array,
+                    $overwrite_values,
                     true,
                     self::LITERAL_LIMIT,
                     false,

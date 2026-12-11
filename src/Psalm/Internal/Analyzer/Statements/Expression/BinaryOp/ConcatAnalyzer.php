@@ -65,6 +65,7 @@ use function count;
 use function in_array;
 use function preg_match;
 use function reset;
+use function str_replace;
 use function strlen;
 use function strpbrk;
 use function strtolower;
@@ -95,11 +96,17 @@ final class ConcatAnalyzer
      * After a prefix fixing the scheme of a URL to one that doesn't run code (see StringContext::fixesUrlScheme()), a
      * path, a query or `https:`, what follows can't make it a `javascript:` URL either (`url_scheme` taint).
      *
+     * Browsers drop the tabs and line breaks in a URL, so the prefix is read without them: `/\n/` is `//`, the start of
+     * a host. A file path keeps them: only a prefix with none fixes a network scheme for it.
+     *
      * @psalm-pure
      */
     public static function getTaintsRemovedAfterUrlOrigin(string $prefix): int
     {
         $scheme_removed_taints = StringContext::fixesUrlScheme($prefix) ? TaintKind::INPUT_URL_SCHEME : 0;
+        $url_prefix = str_replace(["\t", "\n", "\r"], '', $prefix);
+        $file_removed_taints = $url_prefix === $prefix ? TaintKind::INPUT_FILE : 0;
+        $prefix = $url_prefix;
 
         if (preg_match('~^/[^/\\\\]~', $prefix) === 1) {
             $removed_taints = strpbrk(substr($prefix, 1), '/?#') === false
@@ -110,7 +117,7 @@ final class ConcatAnalyzer
             $removed_taints = TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
 
             if (($matches[1] ?? '') !== '') {
-                $removed_taints |= TaintKind::INPUT_FILE;
+                $removed_taints |= $file_removed_taints;
             }
 
             // from the `/`, `?` or `#` ending the host

@@ -25,7 +25,6 @@ use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
-use Psalm\Type;
 use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TNull;
@@ -579,6 +578,16 @@ final class Context
      * @var array<string, true>
      */
     public array $list_key_bound_lists = [];
+
+    /**
+     * The type an array had before the first write under a computed key, by the written item (`$a[$k]`), with the id
+     * of the type the last such write gave the array. A later write under the key combines with it while the item
+     * stays known and the array keeps that type.
+     *
+     * @internal
+     * @var array<string, array{Union, string}>
+     */
+    public array $arrays_before_item_writes = [];
 
     private static int $clause_removal_count = 0;
 
