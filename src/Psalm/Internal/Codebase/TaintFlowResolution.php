@@ -221,6 +221,16 @@ final class TaintFlowResolution
     private const FORGETTING_STATES = 256;
 
     /**
+     * How many states a node keeps at most for the flows of convergences widened there that keep the open
+     * assignments of the flows entering their convergence (see widenOpenAssignments()); the others are widened
+     * as in a specialized call. Each such state is a caller that the walks of the convergences past it tell apart
+     * by those open assignments, in filters of its own convergence, and so on through the convergences it went
+     * through (see passesFetch()). With up to FORGETTING_STATES of them, those filters made the resolution of large
+     * code bases much slower and larger; the first 32 at a node hold nearly all the precision they bring.
+     */
+    private const KEPT_STATES = 32;
+
+    /**
      * How many filters an entry has at most (see getFilter()): each fact a filter knows about the calls entering
      * it can be combined with the others, in a filter of the filter, so they grow with the product of the keys
      * fetched at each depth (a constructor of a value object reading every property of its arguments, ...). Past
@@ -485,7 +495,7 @@ final class TaintFlowResolution
     /**
      * Node id => how many of its states a convergence's flows were widened into keeping the open assignments of
      * its callers (see widenOpenAssignments()): they don't count towards WIDENING_STATES and FORGETTING_STATES,
-     * and are bounded on their own, by FORGETTING_STATES
+     * and are bounded on their own, by KEPT_STATES
      *
      * @var array<string, int>
      */
@@ -2431,8 +2441,10 @@ final class TaintFlowResolution
      */
     private function widenOpenAssignments(int $open_assignments, bool $outside_of_calls): int
     {
-        if (isset($this->open_assignment_widenings[$open_assignments][(int) $outside_of_calls])) {
-            return $this->open_assignment_widenings[$open_assignments][(int) $outside_of_calls];
+        $widened = $this->open_assignment_widenings[$open_assignments][(int) $outside_of_calls] ?? null;
+
+        if ($widened !== null) {
+            return $widened;
         }
 
         [$made, $closed] = $this->open_assignments[$open_assignments];
@@ -2597,7 +2609,7 @@ final class TaintFlowResolution
         if ($states >= self::FORGETTING_STATES) {
             $open_assignments = $this->forgetOpenAssignments($open_assignments);
         } elseif ($states >= self::WIDENING_STATES) {
-            $keeps_calls = $kept_states < self::FORGETTING_STATES && $this->isOutsideOfCalls($context);
+            $keeps_calls = $kept_states < self::KEPT_STATES && $this->isOutsideOfCalls($context);
             $widened = $this->widenOpenAssignments($open_assignments, $keeps_calls);
 
             if ($keeps_calls
