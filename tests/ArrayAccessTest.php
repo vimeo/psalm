@@ -1781,6 +1781,41 @@ final class ArrayAccessTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'intOffsetOfAShapeReadsOnlyItsIntKeysAndAFallbackOfIntKeys' => [
+                'code' => '<?php
+                    /** @param array{0: int, name: string, ...<string, float>} $p */
+                    function stringFallback(array $p, int $i): void {
+                        $w = $p[$i] ?? null;
+                        /** @psalm-check-type-exact $w = int|null */;
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = int */;
+                    }
+
+                    /** @param array{\'0\': int, name: string} $p */
+                    function numericStringKey(array $p, int $i): void {
+                        $v = $p[$i] ?? null;
+                        /** @psalm-check-type-exact $v = int|null */;
+                    }
+
+                    /**
+                     * @param array{0: int, 1: bool, name: string} $p
+                     * @param int<0, 1> $r
+                     * @param 0|1 $u
+                     * @param non-negative-int $n
+                     */
+                    function offsets(array $p, int $r, int $u, int $n): void {
+                        $x = $p[$r];
+                        /** @psalm-check-type-exact $x = bool|int */;
+                        $y = $p[$u];
+                        /** @psalm-check-type-exact $y = bool|int */;
+                        $z = $p[$n] ?? null;
+                        /** @psalm-check-type-exact $z = bool|int|null */;
+                        if (isset($p[$n])) {
+                            $q = $p[$n];
+                            /** @psalm-check-type-exact $q = bool|int */;
+                        }
+                    }',
+            ],
             'intOffsetOfAShapeDoesNotReadItsStringKeys' => [
                 'code' => '<?php
                     /** @param array{data: string, 0: int, ...<int, float>} $p */
