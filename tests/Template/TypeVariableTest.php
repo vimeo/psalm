@@ -654,6 +654,32 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'aBoundRecordedAfterTheTypeWasPrintedIsInItsId' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /**
+                         * @param T $v
+                         */
+                        public function set($v): void {}
+
+                        /**
+                         * @param Box<int> $v
+                         */
+                        public function setIntBox(Box $v): void {}
+                    }
+
+                    /** @var Box<string> */
+                    $strings = new Box();
+                    $ints = new Box();
+                    $strings->setIntBox($ints);',
+                'assertions' => [
+                    '$ints===' => 'Box<`_1:int>',
+                    '$ints' => 'Box<int>',
+                ],
+            ],
             'constructorClassStringOrTemplateParamIsBoundToTheTemplateOfAClassString' => [
                 'code' => '<?php
                     /** @template TModel */
