@@ -8,7 +8,6 @@ use Psalm\Internal\Crash\CrashReport;
 use RuntimeException;
 use Throwable;
 
-use function class_exists;
 use function error_reporting;
 use function fwrite;
 use function implode;
@@ -104,13 +103,13 @@ final class ErrorHandler
                 exit(1);
             }
 
-            // Psalm's autoloader comes after the project's, so a project autoloader that throws leaves no report
-            if (!class_exists(CrashReport::class)) {
+            try {
+                CrashReport::print($throwable, ErrorHandler::$args);
+            } catch (Throwable) {
+                // Psalm's autoloader comes after the project's, which may fail to load the classes of the report
                 fwrite(STDERR, PHP_EOL . 'Uncaught ' . $throwable->__toString() . PHP_EOL);
-                exit(1);
             }
 
-            CrashReport::print($throwable, ErrorHandler::$args);
             exit(1);
         });
     }
