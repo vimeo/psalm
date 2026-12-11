@@ -918,6 +918,11 @@ final class ReturnTypeAnalyzer
                         || $function->isPrivate()
                     ) {
                         $check_for_less_specific_type = true;
+                    } elseif ($function_like_storage instanceof MethodStorage
+                        && $compatible_method_ids === []
+                        && self::cannotBeOverridden($codebase, $function, $function_like_storage)
+                    ) {
+                        $check_for_less_specific_type = true;
                     } elseif ($source instanceof StatementsAnalyzer) {
                         if ($function_like_storage instanceof MethodStorage) {
                             $check_for_less_specific_type = !$function_like_storage->overridden_somewhere;
@@ -1507,5 +1512,25 @@ final class ReturnTypeAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * A method no other can override, as private ones: final, or of a final class (enums included), and not declared
+     * in a trait, whose methods each class using it may override. A class `@final` only in its docblock may still be
+     * extended.
+     */
+    private static function cannotBeOverridden(
+        Codebase $codebase,
+        ClassMethod $function,
+        MethodStorage $method_storage,
+    ): bool {
+        if ($method_storage->defining_fqcln === null) {
+            return false;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($method_storage->defining_fqcln);
+
+        return !$class_storage->is_trait
+            && ($function->isFinal() || ($class_storage->final && !$class_storage->final_from_docblock));
     }
 }

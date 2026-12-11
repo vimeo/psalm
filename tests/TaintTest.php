@@ -440,6 +440,43 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The graph frees its edges once the resolution holds its own copy, unless --dump-taint-graph is to print them
+     */
+    #[DataProvider('providerGraphKeepsItsEdgesOnlyForTheDump')]
+    public function testGraphKeepsItsEdgesOnlyForTheDump(bool $keep_edges, bool $edges_left): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(string $s): string { return $s; }
+                echo f((string) $_GET["x"]);',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $graph = $this->project_analyzer->getCodebase()->taint_flow_graph;
+        $this->assertNotNull($graph);
+        $graph->keep_edges = $keep_edges;
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame($edges_left, $graph->summarizeEdges() !== []);
+    }
+
+    /**
+     * @return iterable<string, array{bool, bool}>
+     * @psalm-pure
+     */
+    public static function providerGraphKeepsItsEdgesOnlyForTheDump(): iterable
+    {
+        yield 'freed' => [false, false];
+        yield 'kept for the dump' => [true, true];
+    }
+
+    /**
      * A flow skips the nodes it only passes through (see TaintFlowResolution::contractPassThroughNodes()): the traces
      * still show them, and what they decide still holds
      *
@@ -5752,6 +5789,39 @@ final class TaintTest extends TestCase
                     function fetch(string $url): void {}
 
                     fetch(substr("https://example.com/" . input(), 20));',
+            ],
+            'nestedWriteThroughAnArrayAccessNarrowedByIssetDoesNotStoreWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<mixed, mixed> */
+                    final class Req implements ArrayAccess {
+                        public function offsetExists(mixed $o): bool { return true; }
+                        public function offsetGet(mixed $o): mixed { return $_GET["x"]; }
+                        public function offsetSet(mixed $o, mixed $v): void {}
+                        public function offsetUnset(mixed $o): void {}
+                    }
+
+                    final class Hooks {
+                        private array $hooks = [];
+
+                        public function register(string $hook, callable $callback): void {
+                            if (!isset($this->hooks[$hook]["k"])) {
+                                $this->hooks[$hook]["k"] = [];
+                            }
+
+                            $this->hooks[$hook]["k"][] = $callback;
+                        }
+
+                        public function run(string $hook): void {
+                            foreach ($this->hooks[$hook]["k"] as $cb) {
+                                /** @var callable $cb */
+                                call_user_func($cb);
+                            }
+                        }
+                    }
+
+                    function f(Req $r): mixed {
+                        return $r["a"];
+                    }',
             ],
             'methodNamedByInputNarrowedToALiteral' => [
                 'code' => '<?php
@@ -12818,6 +12888,36 @@ final class TaintTest extends TestCase
                         echo (string) $model->toArray()["body"];
                     }',
             ],
+            'propertyBagElementsSetUnderOneOfSomeNamesAreOnlyReadUnderThem' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function getByName(string $name): mixed;
+                    }
+
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title", "subtitle"] as $name) {
+                            $model->set($name, (string) $_GET["x"]);
+                        }
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->get("body");
+                        echo (string) $model->getByName("body");
+                    }',
+            ],
             'propertyBagNeverHoldsTheDeclaredProperties' => [
                 'code' => '<?php
                     /** @psalm-taint-property-bag $properties */
@@ -13866,6 +13966,56 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'nestedItemOfAnArrayAccessPassedByReferenceKeepsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<mixed, mixed> */
+                    final class Req implements ArrayAccess {
+                        public function offsetExists(mixed $o): bool { return true; }
+                        public function offsetGet(mixed $o): mixed { return $_GET["x"]; }
+                        public function offsetSet(mixed $o, mixed $v): void {}
+                        public function offsetUnset(mixed $o): void {}
+                    }
+
+                    /** @psalm-impure */
+                    function show(mixed &$s): void {
+                        echo (string) $s;
+                    }
+
+                    function f(Req $r): void {
+                        show($r["a"]["b"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'compoundAssignmentToAnArrayAccessItemPassesTheValueToOffsetSet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<mixed, string> */
+                    final class Out implements ArrayAccess {
+                        public function offsetExists(mixed $o): bool { return true; }
+                        public function offsetGet(mixed $o): string { return ""; }
+                        public function offsetSet(mixed $o, mixed $v): void { echo (string) $v; }
+                        public function offsetUnset(mixed $o): void {}
+                    }
+
+                    function f(Out $o): void {
+                        $o["a"] .= (string) $_GET["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'nestedWriteThroughAnArrayOrArrayAccessNarrowedByIssetKeepsTheValueWritten' => [
+                'code' => '<?php
+                    function g(array|ArrayAccess $hooks, string $hook): void {
+                        if (!isset($hooks[$hook]["k"])) {
+                            $hooks[$hook]["k"] = [];
+                        }
+
+                        $hooks[$hook]["k"][] = (string) $_GET["x"];
+
+                        /** @var list<string> $written */
+                        $written = $hooks[$hook]["k"];
+                        echo implode("", $written);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheStringConversionOfANullableObjectWhoseToStringReturnsItsTaints' => [
                 'code' => '<?php // --taint-analysis
                     final class Name {
@@ -23435,6 +23585,108 @@ final class TaintTest extends TestCase
 
                     function show(Model $model): void {
                         echo (string) $model->get("title");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetUnderOneOfSomeNamesIsReadUnderThatName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function getByName(string $name): mixed;
+
+                        public function show(): void {
+                            echo (string) json_encode($this->properties);
+                        }
+                    }
+
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title", "subtitle"] as $name) {
+                            $model->set($name, (string) $_GET["x"]);
+                        }
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->get("subtitle");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetUnderOneOfSomeNamesIsReadByAnyName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function getByName(string $name): mixed;
+
+                        public function show(): void {
+                            echo (string) json_encode($this->properties);
+                        }
+                    }
+
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title", "subtitle"] as $name) {
+                            $model->set($name, (string) $_GET["x"]);
+                        }
+                    }
+
+                    function show(Model $model, string $name): void {
+                        echo (string) $model->getByName($name);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetByAFlowIsInTheArrayTheClassReads' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function getByName(string $name): mixed;
+
+                        public function show(): void {
+                            echo (string) json_encode($this->properties);
+                        }
+                    }
+
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title", "subtitle"] as $name) {
+                            $model->set($name, (string) $_GET["x"]);
+                        }
+                    }
+
+                    function show(Model $model): void {
+                        $model->show();
                     }',
                 'error_message' => 'TaintedHtml',
             ],
