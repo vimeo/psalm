@@ -2494,7 +2494,63 @@ final class DisjointArrayShapesTest extends TestCase
                     $k = "x";
                     $ary[$k] = ["c" => true];',
                 'assertions' => [
-                    '$ary===' => 'non-empty-array<int<0, max>|string, array{a?: int, b?: string}|array{c: true}>',
+                    '$ary===' => 'non-empty-array<int<0, max>|string, array<never, never>|array{a: int, b: string}|array{c: true}>',
+                ],
+            ],
+            'shapesBesideTheEmptyArrayOfAListAreKeptWhenAnIntKeyIsWritten' => [
+                'code' => '<?php
+                    /** @var list<array{a: int, b: string}|array{}> $ary */
+                    $ary = [];
+                    /** @var int $k */
+                    $k = 5;
+                    $ary[$k] = ["c" => true];',
+                'assertions' => [
+                    '$ary===' => 'non-empty-array<int, array<never, never>|array{a: int, b: string}|array{c: true}>',
+                ],
+            ],
+            'shapesBesideTheEmptyArrayOfTheItemsOfAListAreKeptWhenAnIntKeyIsWritten' => [
+                'code' => '<?php
+                    /** @var list{array{a: int, b: string}|array{}, array{c: int, d: string}|array{}} $ary */
+                    $ary = [[], []];
+                    /** @var int $k */
+                    $k = 5;
+                    $ary[$k] = ["e" => true];',
+                'assertions' => [
+                    '$ary===' => 'non-empty-array<int, array<never, never>|array{a: int, b: string}|array{c: int, d: string}|array{e: true}>',
+                ],
+            ],
+            'shapesBesideTheEmptyArrayOfAListAreKeptWhenTheEmptyArrayIsWritten' => [
+                'code' => '<?php
+                    /** @var list<array{a: int, b: string}|array{}> $ary */
+                    $ary = [];
+                    /** @var int $k */
+                    $k = 5;
+                    $ary[$k] = [];',
+                'assertions' => [
+                    '$ary===' => 'non-empty-array<int, array<never, never>|array{a: int, b: string}>',
+                ],
+            ],
+            'shapesBesideTheEmptyArrayOfANestedListAreKeptWhenAnIntKeyIsWritten' => [
+                'code' => '<?php
+                    /** @var array<string, list<array{a: int, b: string}|array{}>> $ary */
+                    $ary = [];
+                    /** @var int $k */
+                    $k = 5;
+                    $ary["x"][$k] = ["c" => true];
+                    $x = $ary["x"];',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<int, array<never, never>|array{a: int, b: string}|array{c: true}>',
+                ],
+            ],
+            'unionOfShapesOfAListIsKeptWhenAnIntKeyIsWritten' => [
+                'code' => '<?php
+                    /** @var list<array{a: int, b: string}|array{c: true}> $ary */
+                    $ary = [];
+                    /** @var int $k */
+                    $k = 5;
+                    $ary[$k] = ["d" => 1];',
+                'assertions' => [
+                    '$ary===' => 'non-empty-array<int, array{a: int, b: string}|array{c: true}|array{d: 1}>',
                 ],
             ],
             'countIsNotRedundantWhenOneShapeMayHaveFewerItems' => [
