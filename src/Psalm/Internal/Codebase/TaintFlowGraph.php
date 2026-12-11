@@ -74,6 +74,7 @@ use function pack;
 use function preg_match;
 use function spl_object_id;
 use function str_contains;
+use function str_ends_with;
 use function str_starts_with;
 use function strcmp;
 use function strlen;
@@ -286,6 +287,33 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, true>
      */
     private array $empty_arrays = [];
+
+    /**
+     * The ids of outer array nodes created by ArrayAnalyzer whose taint is completely represented by
+     * nested parent nodes on the array's keys/values (see markNestedTaintNode()). Only used while
+     * analysing the function-like they are in, so never merged by addGraph().
+     *
+     * @var array<string, true>
+     */
+    private array $nested_taint_nodes = [];
+
+    /**
+     * The ids of nodes whose nested-only tracking has been explicitly invalidated and must not be
+     * re-marked on the same item or in a later analysis pass. Only used while analysing the
+     * function-like they are in, so never merged by addGraph().
+     *
+     * @var array<string, true>
+     */
+    private array $invalidated_nested_taint_nodes = [];
+
+    /**
+     * Plain '=' assignment predecessors of nodes that may propagate nested-taint coverage, or false
+     * once a node receives any non-covered or non-'=' path (or taint source). Only used while
+     * analysing the function-like they are in, so never merged by addGraph().
+     *
+     * @var array<string, list<string>|false>
+     */
+    private array $nested_taint_assignments = [];
 
     /**
      * The ids of the nodes the virtual calls of a method would dispatch to its overrides through, when no class
@@ -510,6 +538,128 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Whether every non-empty branch of $type carries its taint through parent nodes nested inside
+     * its array keys or values (so outer parent nodes on $type can be suppressed safely without
+     * losing taint).
+     *
+     * @psalm-pure
+     */
+    public static function hasNestedParentNodes(Union $type): bool
+    {
+        if ($type->containsFromTypeVariable()) {
+            return false;
+        }
+
+        $has_nested = false;
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type->isFromTypeVariable()) {
+                return false;
+            }
+
+            if ($atomic_type instanceof TKeyedArray) {
+                $disjoint_shapes = $atomic_type->disjoint_shapes ?? $atomic_type->disjoint_shapes_beside_empty;
+                $shapes = $disjoint_shapes ?? [$atomic_type];
+
+                foreach ($shapes as $shape) {
+                    $shape_state = self::keyedArrayHasNestedParentNodes($shape);
+                    if ($shape_state === false) {
+                        return false;
+                    }
+
+                    if ($shape_state === true) {
+                        $has_nested = true;
+                    }
+                }
+            } elseif ($atomic_type instanceof TArray) {
+                if ($atomic_type->type_params[0]->isNever()) {
+                    continue;
+                }
+
+                $params_state = self::arrayTypeParamsHasNestedParentNodes($atomic_type->type_params);
+                if ($params_state === false) {
+                    return false;
+                }
+
+                if ($params_state === true) {
+                    $has_nested = true;
+                }
+            } else {
+                return false;
+            }
+        }
+
+        return $has_nested;
+    }
+
+    /**
+     * Returns true if the shape carries nested parent nodes for all non-literal parts, null if it
+     * only holds specific literals/null (so it cannot carry untracked outer taint), or false if
+     * some non-literal part lacks nested parent nodes.
+     *
+     * @psalm-pure
+     */
+    private static function keyedArrayHasNestedParentNodes(TKeyedArray $shape): ?bool
+    {
+        if ($shape->isFromTypeVariable()) {
+            return false;
+        }
+
+        $has_nested = false;
+
+        foreach ($shape->properties as $property_type) {
+            if ($property_type->parent_nodes || self::hasNestedParentNodes($property_type)) {
+                $has_nested = true;
+            } elseif ($property_type->isFromTypeVariable()
+                || (!$property_type->allSpecificLiterals() && !$property_type->isNull())
+            ) {
+                return false;
+            }
+        }
+
+        $type_params = $shape->fallback_params;
+        if ($type_params !== null && !$type_params[0]->isNever()) {
+            $params_state = self::arrayTypeParamsHasNestedParentNodes($type_params);
+            if ($params_state === false) {
+                return false;
+            }
+
+            if ($params_state === true) {
+                $has_nested = true;
+            }
+        }
+
+        return $has_nested ? true : null;
+    }
+
+    /**
+     * @param array{Union, Union} $type_params
+     * @psalm-pure
+     */
+    private static function arrayTypeParamsHasNestedParentNodes(array $type_params): ?bool
+    {
+        $has_nested = false;
+
+        if ($type_params[0]->parent_nodes || self::hasNestedParentNodes($type_params[0])) {
+            $has_nested = true;
+        } elseif ($type_params[0]->isFromTypeVariable()
+            || (!$type_params[0]->isInt() && !$type_params[0]->allSpecificLiterals())
+        ) {
+            return false;
+        }
+
+        if ($type_params[1]->parent_nodes || self::hasNestedParentNodes($type_params[1])) {
+            $has_nested = true;
+        } elseif ($type_params[1]->isFromTypeVariable()
+            || (!$type_params[1]->allSpecificLiterals() && !$type_params[1]->isNull())
+        ) {
+            return false;
+        }
+
+        return $has_nested ? true : null;
+    }
+
+    /**
      * Adds paths into $node from the parent nodes found in the array keys and values of $type,
      * at any depth, as the array assignments that put them there. Returns whether it added any.
      *
@@ -545,7 +695,10 @@ final class TaintFlowGraph extends DataFlowGraph
             if ($type_params !== null) {
                 $added = $this->addPathsFromParentNodes($node, $type_params[0], 'arraykey-assignment', $location)
                     || $added;
-                $added = $this->addPathsFromParentNodes($node, $type_params[1], 'arrayvalue-assignment', $location)
+                $value_path_type = $type_params[0]->isInt()
+                    ? 'arrayvalue-assignment-' . self::INTEGER_KEY
+                    : 'arrayvalue-assignment';
+                $added = $this->addPathsFromParentNodes($node, $type_params[1], $value_path_type, $location)
                     || $added;
             }
         }
@@ -567,7 +720,17 @@ final class TaintFlowGraph extends DataFlowGraph
     ): bool {
         if ($type->parent_nodes) {
             foreach ($type->parent_nodes as $parent_node) {
-                $this->addPath($parent_node, $node, $path_type);
+                // a parent node shared across multiple keys (e.g. a non-list shape's combined int values) needs
+                // a path variant so later keys don't overwrite the earlier key's assignment edge
+                $existing = $this->forward_edges[$parent_node->id][$node->id] ?? null;
+                if ($existing !== null && $existing->type !== $path_type) {
+                    $variant_node = DataFlowNode::getForPathVariant($parent_node->id, $parent_node, $path_type);
+                    $this->addNode($variant_node);
+                    $this->addPath($parent_node, $variant_node, $path_type);
+                    $this->addPath($variant_node, $node, '=');
+                } else {
+                    $this->addPath($parent_node, $node, $path_type);
+                }
             }
 
             return true;
@@ -665,6 +828,42 @@ final class TaintFlowGraph extends DataFlowGraph
             || $to->id === DataFlowNode::getForClosureUse()->id
         ) {
             return;
+        }
+
+        $to_id = $to->id;
+        $existing_assignments = $this->nested_taint_assignments[$to_id] ?? [];
+        if (($path_type === '=' || str_starts_with($path_type, 'arrayvalue-overwrite-'))
+            && $added_taints === 0
+            && $restored_taints === 0
+            && $to->code_location !== null
+            && $existing_assignments !== false
+        ) {
+            $from_id = $from->id;
+            if ($from_id !== $to_id) {
+                if (isset($this->nested_taint_nodes[$from_id])
+                    || (isset($this->nested_taint_assignments[$from_id])
+                        && $this->nested_taint_assignments[$from_id] !== false)
+                ) {
+                    unset($this->nested_taint_nodes[$to_id]);
+                    $existing_assignments[] = $from_id;
+                    $this->nested_taint_assignments[$to_id] = $existing_assignments;
+                } else {
+                    unset($this->nested_taint_nodes[$to_id]);
+                    $this->nested_taint_assignments[$to_id] = false;
+                }
+            }
+        } elseif ($added_taints === 0
+            && $restored_taints === 0
+            && $to->code_location !== null
+            && str_starts_with($path_type, "arrayvalue-assignment-'")
+            && str_ends_with($path_type, "'")
+        ) {
+            // Exact literal-key item assignments onto a nested-tracked array are also recorded in
+            // its TKeyedArray property parent_nodes; preserve outer tracking without making $to_id
+            // tracked on its own.
+        } else {
+            unset($this->nested_taint_nodes[$to_id]);
+            $this->nested_taint_assignments[$to_id] = false;
         }
 
         // a key or a name in a path type can have a + too
@@ -798,6 +997,8 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $this->sources[$node->id] = $this->table->encode($node);
+        unset($this->nested_taint_nodes[$node->id]);
+        $this->nested_taint_assignments[$node->id] = false;
     }
 
     /**
@@ -1115,6 +1316,95 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records that outer array node $node only carries taint already represented by the nested
+     * parent nodes on the array's keys/values.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function markNestedTaintNode(DataFlowNode $node): void
+    {
+        if ($node->code_location === null
+            || isset($this->sources[$node->id])
+            || isset($this->invalidated_nested_taint_nodes[$node->id])
+        ) {
+            return;
+        }
+
+        $this->nested_taint_nodes[$node->id] = true;
+        unset($this->nested_taint_assignments[$node->id]);
+    }
+
+    /**
+     * Explicitly invalidates nested-only tracking for $node (e.g. when a later loop pass widens
+     * an array node so its taint can no longer be represented solely by nested parent nodes).
+     *
+     * @psalm-external-mutation-free
+     */
+    public function unmarkNestedTaintNode(DataFlowNode $node): void
+    {
+        unset($this->nested_taint_nodes[$node->id]);
+        $this->invalidated_nested_taint_nodes[$node->id] = true;
+        $this->nested_taint_assignments[$node->id] = false;
+    }
+
+    /**
+     * Whether outer array node $node_id only carries taint represented by nested parent nodes
+     * (either created directly by ArrayAnalyzer or reached solely via plain '=' assignments from
+     * such nodes).
+     *
+     * @psalm-mutation-free
+     */
+    public function isNestedTaintNode(string $node_id): bool
+    {
+        $stack = [$node_id];
+        $visited = [];
+        $reached_leaf = false;
+
+        while ($stack) {
+            $current_id = array_pop($stack);
+
+            if (isset($visited[$current_id])) {
+                continue;
+            }
+
+            $visited[$current_id] = true;
+
+            if (isset($this->nested_taint_nodes[$current_id])) {
+                $reached_leaf = true;
+                continue;
+            }
+
+            $sources = $this->nested_taint_assignments[$current_id] ?? false;
+            if ($sources === false || $sources === []) {
+                return false;
+            }
+
+            foreach ($sources as $source_id) {
+                if (!isset($visited[$source_id])) {
+                    $stack[] = $source_id;
+                }
+            }
+        }
+
+        return $reached_leaf;
+    }
+
+    /**
+     * @param array<string, DataFlowNode> $nodes
+     * @psalm-mutation-free
+     */
+    public function allNestedTaintNodes(array $nodes): bool
+    {
+        foreach ($nodes as $node) {
+            if (!$this->isNestedTaintNode($node->id)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Records that the virtual calls would dispatch nothing through $node: no override may run instead of the method
      *
      * @psalm-external-mutation-free
@@ -1304,6 +1594,9 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['forward_edges'],
             $data['call_specialized_dispatches'],
             $data['memory_streams'],
+            $data['nested_taint_nodes'],
+            $data['invalidated_nested_taint_nodes'],
+            $data['nested_taint_assignments'],
         );
 
         $ids = [];
@@ -2365,7 +2658,13 @@ final class TaintFlowGraph extends DataFlowGraph
             $assigned = array_pop($keys) ?? '';
             $fetched = substr($path_type, strlen('arrayvalue-fetch'));
 
-            return $assigned !== '' && $fetched !== '' && $fetched[0] === '-' && $assigned !== $fetched ? null : $keys;
+            if ($assigned === '' || $fetched === '' || $fetched[0] !== '-') {
+                return $keys;
+            }
+
+            return $assigned[0] === '-' && self::keysMayBeEqual(substr($assigned, 1), substr($fetched, 1))
+                ? $keys
+                : null;
         }
 
         return str_starts_with($path_type, 'arraykey-') || str_starts_with($path_type, 'property-') ? null : $keys;
