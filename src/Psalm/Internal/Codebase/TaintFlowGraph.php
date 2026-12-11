@@ -289,31 +289,168 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $empty_arrays = [];
 
     /**
-     * The ids of outer array nodes created by ArrayAnalyzer whose taint is completely represented by
-     * nested parent nodes on the array's keys/values (see markNestedTaintNode()). Only used while
-     * analysing the function-like they are in, so never merged by addGraph().
+     * Scope key => (node id => true) for outer array nodes created by ArrayAnalyzer whose taint is
+     * completely represented by nested parent nodes on the array's keys/values (see
+     * markNestedTaintNode()). Only used while analysing, so never serialized nor merged by
+     * addGraph().
      *
-     * @var array<string, true>
+     * @var array<string, array<string, true>>
      */
     private array $nested_taint_nodes = [];
 
     /**
-     * The ids of nodes whose nested-only tracking has been explicitly invalidated and must not be
-     * re-marked on the same item or in a later analysis pass. Only used while analysing the
-     * function-like they are in, so never merged by addGraph().
+     * Scope key => (node id => true) for nodes whose nested-only tracking has been explicitly
+     * invalidated and must not be re-marked on the same item or in a later analysis pass. Only
+     * used while analysing, so never serialized nor merged by addGraph().
      *
-     * @var array<string, true>
+     * @var array<string, array<string, true>>
      */
     private array $invalidated_nested_taint_nodes = [];
 
     /**
-     * Plain '=' assignment predecessors of nodes that may propagate nested-taint coverage, or false
-     * once a node receives any non-covered or non-'=' path (or taint source). Only used while
-     * analysing the function-like they are in, so never merged by addGraph().
+     * Per-scope reverse index of incoming edges recorded for tracked scopes while nested taint
+     * tracking is active: target scope key => (to node id => (from node id => true)). Cleared
+     * when top-level file analysis finishes (except retained trait-declaring files). Never
+     * serialized nor merged by addGraph().
      *
-     * @var array<string, list<string>|false>
+     * @var array<string, array<string, array<string, true>>>
      */
-    private array $nested_taint_assignments = [];
+    private array $nested_taint_incoming = [];
+
+    /**
+     * Per-scope genuine ArrayAnalyzer creation edges recorded inside
+     * beginNestedTaintLeafCreation(): target scope key => (leaf node id => (from node id => true)).
+     * Cleared alongside $nested_taint_incoming. Never serialized nor merged by addGraph().
+     *
+     * @var array<string, array<string, array<string, true>>>
+     */
+    private array $nested_taint_leaf_creation_edges = [];
+
+    /**
+     * Active nested taint tracking scopes by scope key (scope key => nesting count). Never
+     * serialized nor merged by addGraph().
+     *
+     * @var array<string, int>
+     */
+    private array $active_nested_taint_files = [];
+
+    /**
+     * Trait-declaring file scopes whose per-scope nested taint maps are retained across using
+     * classes. Never serialized nor merged by addGraph().
+     *
+     * @var array<string, true>
+     */
+    private array $retained_nested_taint_files = [];
+
+    /**
+     * Scopes whose per-scope nested taint maps have already been cleared after top-level analysis
+     * finished. Value is whether all edges into the scope were observed while tracked (false if
+     * unindexed or targeted while cleared). Never serialized nor merged by addGraph().
+     *
+     * @var array<string, bool>
+     */
+    private array $cleared_nested_taint_files = [];
+
+    /**
+     * Scope key => (leaf node id => true) for array-literal leaf nodes that received a non-creation
+     * incoming edge while tracked. Preserved across scope clearing so re-included files still
+     * reject disqualified leaves without falsely rejecting prior clean creation edges. Never
+     * serialized nor merged by addGraph().
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $disqualified_nested_taint_leaves = [];
+
+    /**
+     * Re-entered scopes whose prior pass(es) observed all incoming edges while tracked, so leaf
+     * checks can trust $disqualified_nested_taint_leaves plus the current pass incoming index.
+     * Never serialized nor merged by addGraph().
+     *
+     * @var array<string, true>
+     */
+    private array $reentered_indexed_nested_taint_files = [];
+
+    /**
+     * Source scope key => (node id => true) for local nodes that propagated via '=' or
+     * 'arrayvalue-overwrite-*' into a different file scope; evaluated before the source scope is
+     * cleared so re-included files still recognize clean arrays passed from cleared callers.
+     * Never serialized nor merged by addGraph().
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $cross_scope_nested_taint_candidates = [];
+
+    /**
+     * Cleared scope key => (node id => true) for cross-scope nodes verified as nested-taint nodes
+     * when their scope finished. Invalidated if the scope is targeted while cleared, re-entered,
+     * or merged via addGraph(). Never serialized nor merged by addGraph().
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $preserved_nested_taint_nodes = [];
+
+    /**
+     * Cleared scope key => (leaf node id => true) for clean array-literal leaves from scopes that
+     * may be re-included, restored on indexed re-entry so pass-1 leaves not re-created in pass 2
+     * stay recognized. Invalidated if targeted while cleared or merged via addGraph(). Never
+     * serialized nor merged by addGraph().
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $preserved_nested_taint_leaves = [];
+
+    /**
+     * Scopes analyzed inside a nested include/require (or inherited-body trait) scope, deferred
+     * for clearing until the enclosing top-level analysis finishes: scope key => whether the scope
+     * may be re-included (preserve clean leaves on clear). Never serialized nor merged by
+     * addGraph().
+     *
+     * @var array<string, bool>
+     */
+    private array $pending_cleared_nested_taint_files = [];
+
+    /**
+     * Scopes whose local assignment nodes received an edge while inactive or were re-entered after
+     * clearing, so the first query lazily rebuilds $nested_taint_incoming (or scans $forward_edges
+     * outside tracking). Never serialized nor merged by addGraph().
+     *
+     * @var array<string, true>
+     */
+    private array $unindexed_nested_taint_files = [];
+
+    /**
+     * Nesting depth of active nested taint tracking scopes. Never serialized nor merged by
+     * addGraph().
+     */
+    private int $nested_taint_tracking_depth = 0;
+
+    /**
+     * Whether $nested_taint_incoming has observed all graph edges added since the graph was empty
+     * (false if edges were added outside tracking or merged via addGraph()). Never serialized nor
+     * merged by addGraph().
+     */
+    private bool $nested_taint_incoming_complete = false;
+
+    /**
+     * Node id currently receiving genuine array-creation edges from ArrayAnalyzer, or null outside
+     * beginNestedTaintLeafCreation(). Never serialized nor merged by addGraph().
+     */
+    private ?string $creating_nested_taint_leaf_id = null;
+
+    /**
+     * Current inherited-method body suffix active for nested taint tracking (see
+     * InheritedMethodTaints::analyzeBody()), or null outside inherited-body analysis. Never
+     * serialized nor merged by addGraph().
+     */
+    private ?string $nested_taint_body_suffix = null;
+
+    /**
+     * Saved outer $nested_taint_body_suffix values for nested inherited-body analyses. Never
+     * serialized nor merged by addGraph().
+     *
+     * @var list<?string>
+     */
+    private array $nested_taint_body_suffix_stack = [];
 
     /**
      * The ids of the nodes the virtual calls of a method would dispatch to its overrides through, when no class
@@ -830,44 +967,94 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
+        // a key or a name in a path type can have a + too
+        $is_steps_path = str_contains($path_type, '+') && preg_match(self::STEPS_REGEX, $path_type) === 1;
         $to_id = $to->id;
-        $existing_assignments = $this->nested_taint_assignments[$to_id] ?? [];
-        if (($path_type === '=' || str_starts_with($path_type, 'arrayvalue-overwrite-'))
-            && $added_taints === 0
-            && $restored_taints === 0
-            && $to->code_location !== null
-            && $existing_assignments !== false
-        ) {
-            $from_id = $from->id;
-            if ($from_id !== $to_id) {
-                if (isset($this->nested_taint_nodes[$from_id])
-                    || (isset($this->nested_taint_assignments[$from_id])
-                        && $this->nested_taint_assignments[$from_id] !== false)
-                ) {
-                    unset($this->nested_taint_nodes[$to_id]);
-                    $existing_assignments[] = $from_id;
-                    $this->nested_taint_assignments[$to_id] = $existing_assignments;
-                } else {
-                    unset($this->nested_taint_nodes[$to_id]);
-                    $this->nested_taint_assignments[$to_id] = false;
-                }
-            }
-        } elseif ($added_taints === 0
-            && $restored_taints === 0
-            && $to->code_location !== null
-            && str_starts_with($path_type, "arrayvalue-assignment-'")
-            && str_ends_with($path_type, "'")
-        ) {
-            // Exact literal-key item assignments onto a nested-tracked array are also recorded in
-            // its TKeyedArray property parent_nodes; preserve outer tracking without making $to_id
-            // tracked on its own.
-        } else {
-            unset($this->nested_taint_nodes[$to_id]);
-            $this->nested_taint_assignments[$to_id] = false;
+        $to_file = $to->code_location?->file_path;
+
+        if ($this->nested_taint_tracking_depth === 0 && $this->nested_taint_incoming_complete) {
+            $this->nested_taint_incoming_complete = false;
         }
 
-        // a key or a name in a path type can have a + too
-        if (str_contains($path_type, '+') && preg_match(self::STEPS_REGEX, $path_type) === 1) {
+        if ($to_file !== null && DataFlowNode::isLocalAssignmentId($to_id)) {
+            $to_scope = $this->getNestedTaintScopeKey($to_file);
+            if ($this->nested_taint_body_suffix !== null && !str_ends_with($to_id, $this->nested_taint_body_suffix)) {
+                if (isset($this->cleared_nested_taint_files[$to_file])) {
+                    $this->cleared_nested_taint_files[$to_file] = false;
+                } elseif (isset($this->nested_taint_nodes[$to_file][$to_id])) {
+                    $this->removeNestedTaintNode($to_file, $to_id);
+                    $this->invalidated_nested_taint_nodes[$to_file][$to_id] = true;
+                }
+                unset(
+                    $this->preserved_nested_taint_nodes[$to_file],
+                    $this->preserved_nested_taint_leaves[$to_file],
+                );
+            }
+            if (isset($this->cleared_nested_taint_files[$to_scope])) {
+                $this->cleared_nested_taint_files[$to_scope] = false;
+                unset(
+                    $this->preserved_nested_taint_nodes[$to_scope],
+                    $this->preserved_nested_taint_leaves[$to_scope],
+                );
+            } elseif (!$this->isNestedTaintFileTracked($to_scope)) {
+                $this->unindexed_nested_taint_files[$to_scope] = true;
+                unset(
+                    $this->preserved_nested_taint_nodes[$to_scope],
+                    $this->preserved_nested_taint_leaves[$to_scope],
+                );
+            } elseif ($is_steps_path) {
+                $this->removeNestedTaintNode($to_scope, $to_id);
+                if ($this->nested_taint_tracking_depth > 0 || $this->nested_taint_nodes !== []) {
+                    $this->invalidated_nested_taint_nodes[$to_scope][$to_id] = true;
+                }
+            } elseif ($from->id !== $to_id) {
+                if ($this->nested_taint_tracking_depth > 0) {
+                    $this->nested_taint_incoming[$to_scope][$to_id][$from->id] = true;
+
+                    if ($added_taints === 0
+                        && $restored_taints === 0
+                        && self::isNestedTaintPropagationPathType($path_type)
+                    ) {
+                        $from_file = $from->code_location?->file_path;
+                        if ($from_file !== null
+                            && $from_file !== $to_file
+                            && DataFlowNode::isLocalAssignmentId($from->id)
+                        ) {
+                            $from_scope = $this->getNestedTaintScopeKey($from_file);
+                            if ($this->isNestedTaintFileTracked($from_scope)) {
+                                $this->cross_scope_nested_taint_candidates[$from_scope][$from->id] = true;
+                            }
+                        }
+                    }
+                }
+
+                $is_leaf_creation_edge = $this->creating_nested_taint_leaf_id === $to_id
+                    && $added_taints === 0
+                    && $restored_taints === 0;
+
+                if ($is_leaf_creation_edge) {
+                    $this->nested_taint_leaf_creation_edges[$to_scope][$to_id][$from->id] = true;
+                } else {
+                    if (isset($this->nested_taint_leaf_creation_edges[$to_scope][$to_id][$from->id])) {
+                        unset($this->nested_taint_leaf_creation_edges[$to_scope][$to_id][$from->id]);
+                        if ($this->nested_taint_leaf_creation_edges[$to_scope][$to_id] === []) {
+                            unset($this->nested_taint_leaf_creation_edges[$to_scope][$to_id]);
+                        }
+                    }
+
+                    if ($this->nested_taint_tracking_depth > 0 && self::isArrayLiteralLeafNodeId($to_id)) {
+                        $this->disqualified_nested_taint_leaves[$to_scope][$to_id] = true;
+                    }
+
+                    if (isset($this->nested_taint_nodes[$to_scope][$to_id])) {
+                        $this->removeNestedTaintNode($to_scope, $to_id);
+                        $this->invalidated_nested_taint_nodes[$to_scope][$to_id] = true;
+                    }
+                }
+            }
+        }
+
+        if ($is_steps_path) {
             // each step leads to a node of its own, as two nodes have one path
             foreach (explode('|', $path_type) as $steps) {
                 $step_node = $from;
@@ -997,8 +1184,16 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $this->sources[$node->id] = $this->table->encode($node);
-        unset($this->nested_taint_nodes[$node->id]);
-        $this->nested_taint_assignments[$node->id] = false;
+        if ($node->code_location !== null) {
+            $file_path = $node->code_location->file_path;
+            $scope_key = $this->getNestedTaintScopeKey($file_path);
+            $this->removeNestedTaintNode($scope_key, $node->id);
+            $this->invalidatePreservedNestedTaintScope($scope_key, $node->id);
+            if ($scope_key !== $file_path) {
+                $this->removeNestedTaintNode($file_path, $node->id);
+                $this->invalidatePreservedNestedTaintScope($file_path, $node->id);
+            }
+        }
     }
 
     /**
@@ -1316,6 +1511,320 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Enters a nested taint tracking scope for $file_path so per-scope incoming edges are indexed
+     * for O(local) nested taint queries and freed once top-level file analysis completes.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function beginNestedTaintTracking(
+        string $file_path,
+        bool $retain = false,
+        ?string $body_suffix = null,
+    ): void {
+        if ($this->nested_taint_tracking_depth === 0 && $this->forward_edges === []) {
+            $this->nested_taint_incoming_complete = true;
+        }
+
+        if ($body_suffix !== null) {
+            $this->nested_taint_body_suffix_stack[] = $this->nested_taint_body_suffix;
+            $this->nested_taint_body_suffix = $body_suffix;
+        }
+
+        $scope_key = $this->getNestedTaintScopeKey($file_path);
+
+        if (isset($this->cleared_nested_taint_files[$scope_key])) {
+            $was_indexed = $this->cleared_nested_taint_files[$scope_key];
+            unset(
+                $this->cleared_nested_taint_files[$scope_key],
+                $this->preserved_nested_taint_nodes[$scope_key],
+            );
+            $this->unindexed_nested_taint_files[$scope_key] = true;
+            if ($was_indexed) {
+                $this->reentered_indexed_nested_taint_files[$scope_key] = true;
+                if (isset($this->preserved_nested_taint_leaves[$scope_key])) {
+                    foreach ($this->preserved_nested_taint_leaves[$scope_key] as $leaf_id => $_) {
+                        if (!isset($this->sources[$leaf_id])
+                            && !isset($this->invalidated_nested_taint_nodes[$scope_key][$leaf_id])
+                            && !isset($this->disqualified_nested_taint_leaves[$scope_key][$leaf_id])
+                        ) {
+                            $this->nested_taint_nodes[$scope_key][$leaf_id] = true;
+                        }
+                    }
+                }
+            }
+            unset($this->preserved_nested_taint_leaves[$scope_key]);
+
+            if ($this->nested_taint_body_suffix === null) {
+                $this->retained_nested_taint_files[$scope_key] = true;
+            }
+        }
+
+        $this->nested_taint_tracking_depth++;
+        $this->active_nested_taint_files[$scope_key] = ($this->active_nested_taint_files[$scope_key] ?? 0) + 1;
+
+        if ($retain && $this->nested_taint_body_suffix === null) {
+            $this->retained_nested_taint_files[$scope_key] = true;
+        }
+    }
+
+    /**
+     * Exits a nested taint tracking scope for $file_path, releasing per-scope nested taint tracking
+     * state for non-retained scopes once the enclosing top-level file finishes.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function endNestedTaintTracking(
+        string $file_path,
+        bool $retain,
+        bool $is_included,
+        ?string $body_suffix = null,
+        bool $may_be_reincluded = false,
+    ): void {
+        $scope_key = $this->getNestedTaintScopeKey($file_path);
+        $effective_retain = $retain && $this->nested_taint_body_suffix === null;
+
+        // Preserve verified cross-scope nested taint nodes while all scopes are still active and indexed
+        if ($this->nested_taint_tracking_depth === 1) {
+            if (!$effective_retain
+                && $body_suffix === null
+                && !isset($this->retained_nested_taint_files[$scope_key])
+                && ($this->active_nested_taint_files[$scope_key] ?? 0) <= 1
+            ) {
+                $this->preserveCrossScopeNestedTaintNodes($scope_key);
+            }
+
+            if ($body_suffix === null) {
+                foreach ($this->pending_cleared_nested_taint_files as $pending_scope => $_) {
+                    if (!isset($this->retained_nested_taint_files[$pending_scope])
+                        && !str_contains($pending_scope, "\0")
+                    ) {
+                        $this->preserveCrossScopeNestedTaintNodes($pending_scope);
+                    }
+                }
+            }
+        }
+
+        if ($this->nested_taint_tracking_depth > 0) {
+            $this->nested_taint_tracking_depth--;
+        }
+
+        if (isset($this->active_nested_taint_files[$scope_key])) {
+            if ($this->active_nested_taint_files[$scope_key] <= 1) {
+                unset($this->active_nested_taint_files[$scope_key]);
+            } else {
+                $this->active_nested_taint_files[$scope_key]--;
+            }
+        }
+
+        if ($body_suffix !== null) {
+            $this->nested_taint_body_suffix = array_pop($this->nested_taint_body_suffix_stack);
+        }
+
+        if ($effective_retain) {
+            $this->retained_nested_taint_files[$scope_key] = true;
+        } elseif (!isset($this->retained_nested_taint_files[$scope_key])
+            && !isset($this->active_nested_taint_files[$scope_key])
+        ) {
+            if ($body_suffix !== null) {
+                $this->clearNestedTaintFile($scope_key, false);
+            } elseif ($is_included || $this->nested_taint_tracking_depth > 0) {
+                $this->pending_cleared_nested_taint_files[$scope_key]
+                    = ($this->pending_cleared_nested_taint_files[$scope_key] ?? false) || $may_be_reincluded;
+            } else {
+                $this->clearNestedTaintFile($scope_key, true, $may_be_reincluded);
+            }
+        }
+
+        if ($this->nested_taint_tracking_depth === 0 && $this->pending_cleared_nested_taint_files !== []) {
+            foreach ($this->pending_cleared_nested_taint_files as $pending_scope => $pending_may_reinclude) {
+                if (!isset($this->retained_nested_taint_files[$pending_scope])) {
+                    $this->clearNestedTaintFile($pending_scope, true, $pending_may_reinclude);
+                }
+            }
+
+            $this->pending_cleared_nested_taint_files = [];
+        }
+    }
+
+    /**
+     * Marks that subsequent addPath() calls targeting $node are genuine ArrayAnalyzer leaf
+     * creation edges until endNestedTaintLeafCreation() is called.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function beginNestedTaintLeafCreation(DataFlowNode $node): void
+    {
+        $this->creating_nested_taint_leaf_id = $node->id;
+    }
+
+    /**
+     * Ends a beginNestedTaintLeafCreation() scope.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function endNestedTaintLeafCreation(): void
+    {
+        $this->creating_nested_taint_leaf_id = null;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function getNestedTaintScopeKey(string $file_path): string
+    {
+        return $this->nested_taint_body_suffix !== null
+            ? $file_path . "\0" . $this->nested_taint_body_suffix
+            : $file_path;
+    }
+
+    /**
+     * Evaluates cross-scope propagation candidates belonging to $scope_key before it is cleared.
+     *
+     * @psalm-external-mutation-free
+     */
+    private function preserveCrossScopeNestedTaintNodes(string $scope_key): void
+    {
+        if (!isset($this->cross_scope_nested_taint_candidates[$scope_key])) {
+            return;
+        }
+
+        $candidates = $this->cross_scope_nested_taint_candidates[$scope_key];
+        unset($this->cross_scope_nested_taint_candidates[$scope_key]);
+
+        foreach ($candidates as $node_id => $_) {
+            if ($this->isNestedTaintNodeInScope($node_id, $scope_key)) {
+                $this->preserved_nested_taint_nodes[$scope_key][$node_id] = true;
+            }
+        }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function invalidatePreservedNestedTaintScope(string $scope_key, string $node_id): void
+    {
+        unset(
+            $this->preserved_nested_taint_nodes[$scope_key],
+            $this->preserved_nested_taint_leaves[$scope_key][$node_id],
+        );
+
+        if (($this->preserved_nested_taint_leaves[$scope_key] ?? null) === []) {
+            unset($this->preserved_nested_taint_leaves[$scope_key]);
+        }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function clearNestedTaintFile(
+        string $scope_key,
+        bool $mark_cleared,
+        bool $preserve_leaves = false,
+    ): void {
+        $was_leaf_indexed = $this->nested_taint_incoming_complete
+            && (!isset($this->unindexed_nested_taint_files[$scope_key])
+                || isset($this->reentered_indexed_nested_taint_files[$scope_key]));
+
+        if ($mark_cleared
+            && $preserve_leaves
+            && $was_leaf_indexed
+            && isset($this->nested_taint_nodes[$scope_key])
+        ) {
+            foreach ($this->nested_taint_nodes[$scope_key] as $leaf_id => $_) {
+                if (!isset($this->sources[$leaf_id])
+                    && !isset($this->invalidated_nested_taint_nodes[$scope_key][$leaf_id])
+                    && !isset($this->disqualified_nested_taint_leaves[$scope_key][$leaf_id])
+                ) {
+                    $this->preserved_nested_taint_leaves[$scope_key][$leaf_id] = true;
+                }
+            }
+        }
+
+        unset(
+            $this->nested_taint_nodes[$scope_key],
+            $this->nested_taint_incoming[$scope_key],
+            $this->nested_taint_leaf_creation_edges[$scope_key],
+            $this->unindexed_nested_taint_files[$scope_key],
+            $this->reentered_indexed_nested_taint_files[$scope_key],
+            $this->cross_scope_nested_taint_candidates[$scope_key],
+        );
+
+        if ($mark_cleared) {
+            $this->cleared_nested_taint_files[$scope_key] = $was_leaf_indexed;
+        } else {
+            unset(
+                $this->invalidated_nested_taint_nodes[$scope_key],
+                $this->disqualified_nested_taint_leaves[$scope_key],
+                $this->preserved_nested_taint_nodes[$scope_key],
+                $this->preserved_nested_taint_leaves[$scope_key],
+            );
+        }
+    }
+
+    /**
+     * Releases all transient nested-taint tracking state once analysis finishes and taint graph
+     * resolution begins.
+     *
+     * @psalm-external-mutation-free
+     */
+    private function clearNestedTaintTrackingState(): void
+    {
+        $this->nested_taint_nodes = [];
+        $this->invalidated_nested_taint_nodes = [];
+        $this->nested_taint_incoming = [];
+        $this->nested_taint_leaf_creation_edges = [];
+        $this->active_nested_taint_files = [];
+        $this->retained_nested_taint_files = [];
+        $this->cleared_nested_taint_files = [];
+        $this->disqualified_nested_taint_leaves = [];
+        $this->reentered_indexed_nested_taint_files = [];
+        $this->cross_scope_nested_taint_candidates = [];
+        $this->preserved_nested_taint_nodes = [];
+        $this->preserved_nested_taint_leaves = [];
+        $this->pending_cleared_nested_taint_files = [];
+        $this->unindexed_nested_taint_files = [];
+        $this->nested_taint_tracking_depth = 0;
+        $this->nested_taint_incoming_complete = false;
+        $this->creating_nested_taint_leaf_id = null;
+        $this->nested_taint_body_suffix = null;
+        $this->nested_taint_body_suffix_stack = [];
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function removeNestedTaintNode(string $scope_key, string $node_id): void
+    {
+        if (!isset($this->nested_taint_nodes[$scope_key][$node_id])) {
+            return;
+        }
+
+        unset($this->nested_taint_nodes[$scope_key][$node_id]);
+
+        if ($this->nested_taint_nodes[$scope_key] === []) {
+            unset($this->nested_taint_nodes[$scope_key]);
+        }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function isNestedTaintFileTracked(string $scope_key): bool
+    {
+        if (isset($this->cleared_nested_taint_files[$scope_key])) {
+            return false;
+        }
+
+        if ($this->nested_taint_tracking_depth === 0) {
+            return true;
+        }
+
+        return isset($this->active_nested_taint_files[$scope_key])
+            || isset($this->pending_cleared_nested_taint_files[$scope_key])
+            || isset($this->retained_nested_taint_files[$scope_key]);
+    }
+
+    /**
      * Records that outer array node $node only carries taint already represented by the nested
      * parent nodes on the array's keys/values.
      *
@@ -1323,44 +1832,110 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function markNestedTaintNode(DataFlowNode $node): void
     {
-        if ($node->code_location === null
+        $file_path = $node->code_location?->file_path;
+        if ($file_path === null || !DataFlowNode::isLocalAssignmentId($node->id)) {
+            return;
+        }
+
+        $scope_key = $this->getNestedTaintScopeKey($file_path);
+        if (!$this->isNestedTaintFileTracked($scope_key)
             || isset($this->sources[$node->id])
-            || isset($this->invalidated_nested_taint_nodes[$node->id])
+            || isset($this->invalidated_nested_taint_nodes[$scope_key][$node->id])
         ) {
             return;
         }
 
-        $this->nested_taint_nodes[$node->id] = true;
-        unset($this->nested_taint_assignments[$node->id]);
+        if ($this->hasDisqualifyingLeafIncomingEdge($node->id, $scope_key)) {
+            $this->removeNestedTaintNode($scope_key, $node->id);
+            $this->invalidated_nested_taint_nodes[$scope_key][$node->id] = true;
+
+            return;
+        }
+
+        $this->nested_taint_nodes[$scope_key][$node->id] = true;
     }
 
     /**
      * Explicitly invalidates nested-only tracking for $node (e.g. when a later loop pass widens
-     * an array node so its taint can no longer be represented solely by nested parent nodes).
+     * an array node or a by-ref fetch/assignment writes back into it so its taint can no longer
+     * be represented solely by nested parent nodes).
      *
      * @psalm-external-mutation-free
      */
     public function unmarkNestedTaintNode(DataFlowNode $node): void
     {
-        unset($this->nested_taint_nodes[$node->id]);
-        $this->invalidated_nested_taint_nodes[$node->id] = true;
-        $this->nested_taint_assignments[$node->id] = false;
+        $file_path = $node->code_location?->file_path;
+        if ($file_path === null || !DataFlowNode::isLocalAssignmentId($node->id)) {
+            return;
+        }
+
+        $scope_key = $this->getNestedTaintScopeKey($file_path);
+        $had_nested_tracking = $this->nested_taint_tracking_depth > 0 || $this->nested_taint_nodes !== [];
+        $this->invalidatePreservedNestedTaintScope($scope_key, $node->id);
+        $this->removeNestedTaintNode($scope_key, $node->id);
+
+        if ($had_nested_tracking || isset($this->cleared_nested_taint_files[$scope_key])) {
+            $this->invalidated_nested_taint_nodes[$scope_key][$node->id] = true;
+        }
+
+        if ($scope_key !== $file_path) {
+            $this->invalidatePreservedNestedTaintScope($file_path, $node->id);
+            $this->removeNestedTaintNode($file_path, $node->id);
+            if ($had_nested_tracking || isset($this->cleared_nested_taint_files[$file_path])) {
+                $this->invalidated_nested_taint_nodes[$file_path][$node->id] = true;
+            }
+        }
     }
 
     /**
      * Whether outer array node $node_id only carries taint represented by nested parent nodes
-     * (either created directly by ArrayAnalyzer or reached solely via plain '=' assignments from
-     * such nodes).
+     * (either created directly by ArrayAnalyzer or reached solely via plain '=' or
+     * 'arrayvalue-overwrite-*' assignments from such nodes).
      *
-     * @psalm-mutation-free
+     * @psalm-external-mutation-free
      */
     public function isNestedTaintNode(string $node_id): bool
     {
+        return $this->isNestedTaintNodeInScope($node_id, null);
+    }
+
+    /**
+     * Evaluates whether $node_id is a nested-only taint node. When $restrict_to_scope is non-null,
+     * the proof must remain strictly within that single tracked scope and never rely on
+     * cross-scope predecessors or previously preserved scopes.
+     *
+     * @psalm-external-mutation-free
+     */
+    private function isNestedTaintNodeInScope(string $node_id, ?string $restrict_to_scope = null): bool
+    {
+        if (isset($this->sources[$node_id]) || !DataFlowNode::isLocalAssignmentId($node_id)) {
+            return false;
+        }
+
+        if ($restrict_to_scope !== null) {
+            if (!isset($this->nested_taint_nodes[$restrict_to_scope])
+                || !$this->isNestedTaintFileTracked($restrict_to_scope)
+            ) {
+                return false;
+            }
+        } elseif ($this->nested_taint_nodes === [] && $this->preserved_nested_taint_nodes === []) {
+            return false;
+        }
+
+        $initial_state = $this->resolveNestedTaintNodeState($node_id, $restrict_to_scope);
+        if ($initial_state === true) {
+            return true;
+        }
+        if ($initial_state === null) {
+            return false;
+        }
+
         $stack = [$node_id];
+        /** @var array<string, true> $visited */
         $visited = [];
         $reached_leaf = false;
 
-        while ($stack) {
+        while ($stack !== []) {
             $current_id = array_pop($stack);
 
             if (isset($visited[$current_id])) {
@@ -1369,20 +1944,40 @@ final class TaintFlowGraph extends DataFlowGraph
 
             $visited[$current_id] = true;
 
-            if (isset($this->nested_taint_nodes[$current_id])) {
-                $reached_leaf = true;
-                continue;
-            }
-
-            $sources = $this->nested_taint_assignments[$current_id] ?? false;
-            if ($sources === false || $sources === []) {
-                return false;
-            }
-
-            foreach ($sources as $source_id) {
-                if (!isset($visited[$source_id])) {
-                    $stack[] = $source_id;
+            if ($current_id === $node_id) {
+                $current_state = $initial_state;
+            } else {
+                if (isset($this->sources[$current_id]) || !DataFlowNode::isLocalAssignmentId($current_id)) {
+                    return false;
                 }
+
+                $current_state = $this->resolveNestedTaintNodeState($current_id, $restrict_to_scope);
+                if ($current_state === true) {
+                    $reached_leaf = true;
+                    continue;
+                }
+                if ($current_state === null) {
+                    return false;
+                }
+            }
+
+            $has_propagation_pred = false;
+            foreach ($this->getNestedTaintIncomingEdges($current_state, $current_id) as $from_id => $path) {
+                $classification = self::classifyNestedTaintIncomingEdge($from_id, $current_id, $path);
+                if ($classification === 'reject') {
+                    return false;
+                }
+
+                if ($classification === 'propagate') {
+                    $has_propagation_pred = true;
+                    if (!isset($visited[$from_id])) {
+                        $stack[] = $from_id;
+                    }
+                }
+            }
+
+            if (!$has_propagation_pred) {
+                return false;
             }
         }
 
@@ -1390,8 +1985,268 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * @param array<string, DataFlowNode> $nodes
+     * Resolves a local assignment node's nested-taint status: true if it is a valid leaf or
+     * preserved node, null if rejected, or the tracked scope key to inspect incoming edges in.
+     *
+     * @return string|true|null
      * @psalm-mutation-free
+     */
+    private function resolveNestedTaintNodeState(string $node_id, ?string $restrict_to_scope): string|bool|null
+    {
+        $row = $this->nodes[$node_id] ?? null;
+        $file_path = $row !== null ? $this->table->getFilePath($row) : null;
+
+        if ($file_path === null) {
+            if ($row === null) {
+                if ($restrict_to_scope !== null) {
+                    return isset($this->nested_taint_nodes[$restrict_to_scope][$node_id])
+                        && !isset($this->invalidated_nested_taint_nodes[$restrict_to_scope][$node_id])
+                        ? true
+                        : null;
+                }
+
+                return $this->isMarkedNestedTaintLeaf($node_id) ? true : null;
+            }
+
+            return null;
+        }
+
+        $scope_key = $this->getNestedTaintScopeKey($file_path);
+        if ($restrict_to_scope !== null && $scope_key !== $restrict_to_scope) {
+            return null;
+        }
+
+        if (isset($this->invalidated_nested_taint_nodes[$scope_key][$node_id])) {
+            return null;
+        }
+
+        if (!$this->isNestedTaintFileTracked($scope_key)) {
+            return $restrict_to_scope === null && isset($this->preserved_nested_taint_nodes[$scope_key][$node_id])
+                ? true
+                : null;
+        }
+
+        if (isset($this->nested_taint_nodes[$scope_key][$node_id])) {
+            return true;
+        }
+
+        return $scope_key;
+    }
+
+    /**
+     * Lazily rebuilds the per-scope incoming index once for an unindexed active scope so repeated
+     * queries and DFS hops stay O(local) instead of rescanning $forward_edges.
+     *
+     * @psalm-external-mutation-free
+     */
+    private function ensureNestedTaintIncomingIndexed(string $scope_key): void
+    {
+        if (!isset($this->unindexed_nested_taint_files[$scope_key])) {
+            return;
+        }
+
+        $nul_pos = strpos($scope_key, "\0");
+        $scope_file = $nul_pos !== false ? substr($scope_key, 0, $nul_pos) : $scope_key;
+        $scope_suffix = $nul_pos !== false ? substr($scope_key, $nul_pos + 1) : null;
+        $skip_reentered_leaves = isset($this->reentered_indexed_nested_taint_files[$scope_key]);
+
+        foreach ($this->forward_edges as $from_id => $targets) {
+            foreach ($targets as $to_id => $_) {
+                if ($from_id === $to_id
+                    || ($skip_reentered_leaves && self::isArrayLiteralLeafNodeId($to_id))
+                    || ($scope_suffix !== null && !str_ends_with($to_id, $scope_suffix))
+                    || !DataFlowNode::isLocalAssignmentId($to_id)
+                ) {
+                    continue;
+                }
+
+                $to_row = $this->nodes[$to_id] ?? null;
+                if ($to_row !== null && $this->table->getFilePath($to_row) === $scope_file) {
+                    $this->nested_taint_incoming[$scope_key][$to_id][$from_id] = true;
+
+                    if (!$skip_reentered_leaves
+                        && self::isArrayLiteralLeafNodeId($to_id)
+                        && !isset($this->nested_taint_leaf_creation_edges[$scope_key][$to_id][$from_id])
+                    ) {
+                        $this->disqualified_nested_taint_leaves[$scope_key][$to_id] = true;
+                    }
+                }
+            }
+        }
+
+        unset(
+            $this->unindexed_nested_taint_files[$scope_key],
+            $this->reentered_indexed_nested_taint_files[$scope_key],
+        );
+    }
+
+    /**
+     * @return array<string, Path>
+     * @psalm-external-mutation-free
+     */
+    private function getNestedTaintIncomingEdges(string $scope_key, string $node_id): array
+    {
+        $edges = [];
+
+        if ($this->nested_taint_tracking_depth > 0 && $this->nested_taint_incoming_complete) {
+            if (isset($this->unindexed_nested_taint_files[$scope_key])) {
+                $this->ensureNestedTaintIncomingIndexed($scope_key);
+            }
+
+            foreach ($this->nested_taint_incoming[$scope_key][$node_id] ?? [] as $from_id => $_) {
+                $path = $this->forward_edges[$from_id][$node_id] ?? null;
+                if ($path !== null) {
+                    $edges[$from_id] = $path;
+                }
+            }
+
+            return $edges;
+        }
+
+        foreach ($this->forward_edges as $from_id => $targets) {
+            $path = $targets[$node_id] ?? null;
+            if ($path !== null) {
+                $edges[$from_id] = $path;
+            }
+        }
+
+        return $edges;
+    }
+
+    /**
+     * @return 'skip'|'reject'|'propagate'
+     * @psalm-pure
+     */
+    private static function classifyNestedTaintIncomingEdge(string $from_id, string $current_id, Path $path): string
+    {
+        if ($path->added_taints !== 0 || $path->restored_taints !== 0) {
+            return 'reject';
+        }
+
+        if (self::isLiteralKeyArrayValueAssignmentPathType($path->type)) {
+            return 'skip';
+        }
+
+        if (self::isNestedTaintPropagationPathType($path->type)) {
+            return $from_id !== $current_id ? 'propagate' : 'skip';
+        }
+
+        return 'reject';
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function isMarkedNestedTaintLeaf(string $node_id): bool
+    {
+        foreach ($this->nested_taint_nodes as $scope_key => $scope_nodes) {
+            if (isset($scope_nodes[$node_id])
+                && $this->isNestedTaintFileTracked($scope_key)
+                && !isset($this->invalidated_nested_taint_nodes[$scope_key][$node_id])
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Checks whether $node_id already has an incoming edge that was not recorded as a clean
+     * ArrayAnalyzer leaf creation edge inside beginNestedTaintLeafCreation().
+     *
+     * @psalm-external-mutation-free
+     */
+    private function hasDisqualifyingLeafIncomingEdge(string $node_id, string $scope_key): bool
+    {
+        if (isset($this->disqualified_nested_taint_leaves[$scope_key][$node_id])) {
+            return true;
+        }
+
+        $creation_edges = $this->nested_taint_leaf_creation_edges[$scope_key][$node_id] ?? [];
+
+        if ($this->nested_taint_tracking_depth > 0 && $this->nested_taint_incoming_complete) {
+            if (isset($this->unindexed_nested_taint_files[$scope_key])
+                && !(isset($this->reentered_indexed_nested_taint_files[$scope_key])
+                    && self::isArrayLiteralLeafNodeId($node_id))
+            ) {
+                $this->ensureNestedTaintIncomingIndexed($scope_key);
+
+                if (isset($this->disqualified_nested_taint_leaves[$scope_key][$node_id])) {
+                    return true;
+                }
+            }
+
+            foreach ($this->nested_taint_incoming[$scope_key][$node_id] ?? [] as $from_id => $_) {
+                $path = $this->forward_edges[$from_id][$node_id] ?? null;
+                if ($path !== null
+                    && self::isDisqualifyingLeafIncomingEdge($from_id, $path, $creation_edges)
+                ) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        foreach ($this->forward_edges as $from_id => $targets) {
+            $path = $targets[$node_id] ?? null;
+            if ($path !== null && self::isDisqualifyingLeafIncomingEdge($from_id, $path, $creation_edges)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, true> $creation_edges
+     * @psalm-pure
+     */
+    private static function isDisqualifyingLeafIncomingEdge(
+        string $from_id,
+        Path $path,
+        array $creation_edges,
+    ): bool {
+        return $path->added_taints !== 0
+            || $path->restored_taints !== 0
+            || !isset($creation_edges[$from_id]);
+    }
+
+    /**
+     * Whether $node_id is an array-literal leaf node created by ArrayAnalyzer
+     * ('array from ...' or 'array[...] from ...'), excluding path-variant and intermediate nodes.
+     *
+     * @psalm-pure
+     */
+    private static function isArrayLiteralLeafNodeId(string $node_id): bool
+    {
+        return !str_contains($node_id, ' via ')
+            && (str_starts_with($node_id, 'array from ')
+                || (str_starts_with($node_id, 'array[') && str_contains($node_id, '] from ')));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isNestedTaintPropagationPathType(string $path_type): bool
+    {
+        return $path_type === '=' || str_starts_with($path_type, 'arrayvalue-overwrite-');
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isLiteralKeyArrayValueAssignmentPathType(string $path_type): bool
+    {
+        return strlen($path_type) > 23
+            && str_starts_with($path_type, "arrayvalue-assignment-'")
+            && str_ends_with($path_type, "'");
+    }
+
+    /**
+     * @param array<string, DataFlowNode> $nodes
+     * @psalm-external-mutation-free
      */
     public function allNestedTaintNodes(array $nodes): bool
     {
@@ -1596,7 +2451,23 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['memory_streams'],
             $data['nested_taint_nodes'],
             $data['invalidated_nested_taint_nodes'],
-            $data['nested_taint_assignments'],
+            $data['nested_taint_incoming'],
+            $data['nested_taint_leaf_creation_edges'],
+            $data['active_nested_taint_files'],
+            $data['retained_nested_taint_files'],
+            $data['cleared_nested_taint_files'],
+            $data['disqualified_nested_taint_leaves'],
+            $data['reentered_indexed_nested_taint_files'],
+            $data['cross_scope_nested_taint_candidates'],
+            $data['preserved_nested_taint_nodes'],
+            $data['preserved_nested_taint_leaves'],
+            $data['pending_cleared_nested_taint_files'],
+            $data['unindexed_nested_taint_files'],
+            $data['nested_taint_tracking_depth'],
+            $data['nested_taint_incoming_complete'],
+            $data['creating_nested_taint_leaf_id'],
+            $data['nested_taint_body_suffix'],
+            $data['nested_taint_body_suffix_stack'],
         );
 
         $ids = [];
@@ -1900,6 +2771,45 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->speculative_calls[$key] = ($this->speculative_calls[$key] ?? []) + $map;
         }
 
+        if ($other->forward_edges !== [] || $other->sources !== []) {
+            $this->preserved_nested_taint_nodes = [];
+            $this->preserved_nested_taint_leaves = [];
+        }
+
+        if ($other->sources !== [] && $this->nested_taint_nodes !== []) {
+            foreach ($this->nested_taint_nodes as $scope_key => $file_nodes) {
+                foreach ($file_nodes as $node_id => $_) {
+                    if (isset($other->sources[$node_id])) {
+                        $this->removeNestedTaintNode($scope_key, $node_id);
+                    }
+                }
+            }
+        }
+
+        if ($other->forward_edges !== []) {
+            if ($this->nested_taint_incoming_complete) {
+                $this->nested_taint_incoming_complete = false;
+            }
+
+            if ($this->nested_taint_nodes !== []) {
+                $merged_targets = [];
+                foreach ($other->forward_edges as $targets) {
+                    foreach ($targets as $to_id => $_) {
+                        $merged_targets[$to_id] = true;
+                    }
+                }
+
+                foreach ($this->nested_taint_nodes as $scope_key => $file_nodes) {
+                    foreach ($file_nodes as $node_id => $_) {
+                        if (isset($merged_targets[$node_id])) {
+                            $this->removeNestedTaintNode($scope_key, $node_id);
+                            $this->invalidated_nested_taint_nodes[$scope_key][$node_id] = true;
+                        }
+                    }
+                }
+            }
+        }
+
         foreach ($other->forward_edges as $key => $map) {
             if (!isset($this->forward_edges[$key])) {
                 $this->forward_edges[$key] = $map;
@@ -2018,6 +2928,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
     public function connectSinksAndSources(Progress $progress): void
     {
+        $this->clearNestedTaintTrackingState();
         $progress->startPhase(Phase::TAINT_GRAPH_RESOLUTION);
         Perf\Collector::step('taint.prepare.sort');
 

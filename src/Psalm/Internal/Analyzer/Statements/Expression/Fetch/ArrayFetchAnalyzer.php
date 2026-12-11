@@ -783,6 +783,8 @@ final class ArrayFetchAnalyzer
                         $added_taints,
                         $removed_taints,
                     );
+
+                    $statements_analyzer->getTaintFlowGraphWithSuppressed()?->unmarkNestedTaintNode($parent_node);
                 }
 
                 if ($array_key_node) {

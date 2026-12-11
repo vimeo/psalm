@@ -149,13 +149,18 @@ final class InheritedMethodTaints
         $method_id_lc = strtolower((string) $declaring_method_id);
         $old_method_suffix = DataFlowNode::$method_suffixes[$method_id_lc] ?? null;
 
+        $taint_flow_graph = $file_analyzer->getCodebase()->taint_flow_graph;
+        $declaring_file_path = $file_analyzer->getFilePath();
+
         DataFlowNode::$body_suffix = $suffix;
         DataFlowNode::$method_suffixes[$method_id_lc] = $suffix;
         IssueBuffer::startRecording();
+        $taint_flow_graph?->beginNestedTaintTracking($declaring_file_path, false, $suffix);
 
         try {
             $class_analyzer->analyzeMethodForInheritingClass($declaring_method_id->method_name, $context);
         } finally {
+            $taint_flow_graph?->endNestedTaintTracking($declaring_file_path, false, false, $suffix);
             IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
             DataFlowNode::$body_suffix = $old_body_suffix;

@@ -18,6 +18,7 @@ use function ltrim;
 use function max;
 use function preg_match;
 use function str_contains;
+use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function strpos;
@@ -1102,6 +1103,40 @@ final class DataFlowNode implements Stringable
         int $taints,
     ): self {
         return new self($id, $unspecialized_id, $specialization_key, $label, $code_location, $taints);
+    }
+
+    /**
+     * Whether $node_id represents a local assignment/expression node (or a narrowing / key-removal
+     * wrapper around one), as opposed to a cross-file parameter, return, dispatch, property,
+     * global, closure, specialized, path-variant, argument/return-key, or $this node.
+     *
+     * @psalm-pure
+     */
+    public static function isLocalAssignmentId(string $node_id): bool
+    {
+        if (str_contains($node_id, ' via ') || str_contains($node_id, ' specialized in ')) {
+            return false;
+        }
+
+        if (str_starts_with($node_id, self::NARROWED_TO_SCALAR)) {
+            $node_id = substr($node_id, strlen(self::NARROWED_TO_SCALAR));
+        } elseif (str_starts_with($node_id, self::NARROWED_AWAY)) {
+            $colon = strpos($node_id, ': ', strlen(self::NARROWED_AWAY));
+            if ($colon === false) {
+                return false;
+            }
+            $node_id = substr($node_id, $colon + 2);
+        }
+
+        if (str_starts_with($node_id, self::KEY_REMOVED)) {
+            return true;
+        }
+
+        return str_contains($node_id, ' from ')
+            && !str_ends_with($node_id, "']")
+            && !str_contains($node_id, ':-:closure')
+            && !str_starts_with($node_id, '$this in ')
+            && !str_starts_with($node_id, '$this out of ');
     }
 
     /**

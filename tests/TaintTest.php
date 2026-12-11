@@ -11295,6 +11295,19 @@ final class TaintTest extends TestCase
                     }',
                 'php_version' => '8.1',
             ],
+            'noTaintThroughRespreadOfSharedParentNodeInLoop' => [
+                'code' => '<?php
+                    function f(bool $cond): void {
+                        while ($cond) {
+                            $v = (string) $_GET["x"];
+                            $a = ["k1" => $v, "k2" => $v, "safe" => "ok"];
+                            $b = [...$a];
+                            $c = [...$b];
+                            echo $c["safe"];
+                        }
+                    }',
+                'php_version' => '8.1',
+            ],
             'writingToTheTerminalIsNotAnHtmlSink' => [
                 'code' => '<?php
                     fwrite(STDOUT, (string) $_GET["a"]);',
@@ -32861,6 +32874,57 @@ final class TaintTest extends TestCase
                         echo $r["k_a"];
                     }
                     f("a");',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadAfterLoopByRefBackEdge' => [
+                'code' => '<?php
+                    function f(string $dyn_key): void {
+                        for ($i = 0; $i < 2; $i++) {
+                            $clean = htmlentities((string) $_GET["y"]);
+                            $a = ["a" => $clean, "b" => "safe"];
+                            $b = &$a;
+                            $b[$dyn_key] = (string) $_GET["x"];
+                            $c = [...$a];
+                            echo $c["b"];
+                        }
+                    }
+                    f("b");',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadAfterByRefLiteralKeyWrite' => [
+                'code' => '<?php
+                    $clean = htmlentities((string) $_GET["y"]);
+                    $a = ["a" => $clean, "b" => "safe"];
+                    $b = &$a;
+                    $b["b"] = (string) $_GET["x"];
+                    $c = [...$a];
+                    echo $c["b"];',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadAfterByRefArrayFetchAlias' => [
+                'code' => '<?php
+                    $clean = htmlentities((string) $_GET["y"]);
+                    $a = ["a" => $clean, "b" => "safe"];
+                    $b = &$a;
+                    $r = &$b["b"];
+                    $r = (string) $_GET["x"];
+                    $d = [...$a];
+                    echo $d["b"];',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfUnsealedTaintedShapeWithOverwrittenKey' => [
+                'code' => '<?php
+                    /** @param array{a?: string, ...} $tainted */
+                    function f(array $tainted): void {
+                        $x = [...$tainted, "a" => "safe"];
+                        $y = [...$x];
+                        echo (string) ($y["b"] ?? "");
+                    }
+                    f(["a" => "safe", "b" => (string) $_GET["x"]]);',
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.1',
             ],

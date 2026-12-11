@@ -30,6 +30,7 @@ use Psalm\Node\Stmt\VirtualNop;
 use Psalm\NodeTypeProvider;
 use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeFileAnalysisEvent;
+use Psalm\Storage\FileStorage;
 use Psalm\Type;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -142,6 +143,40 @@ class FileAnalyzer extends SourceAnalyzer
             return;
         }
 
+        $taint_flow_graph = $codebase->taint_flow_graph;
+        $has_trait = false;
+        if ($taint_flow_graph !== null) {
+            foreach ($file_storage->classlikes_in_file as $fq_classlike_name) {
+                if ($codebase->classlike_storage_provider->has($fq_classlike_name)
+                    && $codebase->classlike_storage_provider->get($fq_classlike_name)->is_trait
+                ) {
+                    $has_trait = true;
+                    break;
+                }
+            }
+
+            $taint_flow_graph->beginNestedTaintTracking($this->file_path, $has_trait);
+        }
+
+        try {
+            $this->analyzeWithTracking($codebase, $file_storage, $file_context, $global_context);
+        } finally {
+            $taint_flow_graph?->endNestedTaintTracking(
+                $this->file_path,
+                $has_trait,
+                $this->parent_file_paths !== [],
+                null,
+                $this->parent_file_paths !== [] || $file_storage->classlikes_in_file === [],
+            );
+        }
+    }
+
+    private function analyzeWithTracking(
+        Codebase $codebase,
+        FileStorage $file_storage,
+        ?Context $file_context,
+        ?Context $global_context,
+    ): void {
         if ($file_context) {
             $this->context = $file_context;
         }
