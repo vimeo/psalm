@@ -19,6 +19,7 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\DeprecatedSyntax;
+use Psalm\Issue\MixedOperand;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
@@ -30,6 +31,7 @@ use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function count;
@@ -103,6 +105,8 @@ final class EncapsulatedStringAnalyzer
                 $non_empty_parts += $part->value !== "" ? 1 : 0;
                 $non_falsy = $non_falsy || $non_empty_parts > 1;
             } elseif ($part_type = $statements_analyzer->node_data->getType($part)) {
+                self::reportMixedPart($statements_analyzer, $context, $part, $part_type);
+
                 $casted_part_type = CastAnalyzer::castStringAttempt(
                     $statements_analyzer,
                     $context,
@@ -274,6 +278,42 @@ final class EncapsulatedStringAnalyzer
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
         return true;
+    }
+
+    /**
+     * Report a part that may not convert to a string, as a concatenation with it does
+     */
+    private static function reportMixedPart(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Expr $part,
+        Union $part_type,
+    ): void {
+        if ($part_type->hasMixed()) {
+            ConcatAnalyzer::reportMixedOperand(
+                $statements_analyzer,
+                $context,
+                $part,
+                $part_type,
+                'Interpolated value cannot be mixed',
+            );
+
+            return;
+        }
+
+        foreach ($part_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam && $atomic_type->as->hasMixed()) {
+                IssueBuffer::maybeAdd(
+                    new MixedOperand(
+                        'Interpolated value cannot be a non-string template param',
+                        new CodeLocation($statements_analyzer->getSource(), $part),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+
+                return;
+            }
+        }
     }
 
     /**

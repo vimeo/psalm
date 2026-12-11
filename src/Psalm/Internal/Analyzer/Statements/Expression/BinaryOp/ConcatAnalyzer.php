@@ -643,22 +643,16 @@ final class ConcatAnalyzer
     }
 
     /**
-     * Report the mixed operand of a concatenation and check the other one, returning the type of the result if the
-     * other one tells it
+     * Report a mixed value converted to a string by a concatenation or an interpolation, pointing to where it came from
      */
-    private static function analyzeOperandsWithAMixedOne(
+    public static function reportMixedOperand(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr $left,
-        PhpParser\Node\Expr $right,
-        Union $left_type,
-        Union $right_type,
         Context $context,
-    ): ?Union {
+        PhpParser\Node\Expr $operand,
+        Union $operand_type,
+        string $message,
+    ): void {
         $statements_analyzer->countMixed($context, true);
-
-        [$side, $operand, $operand_type] = $left_type->hasMixed()
-            ? ['Left', $left, $left_type]
-            : ['Right', $right, $right_type];
 
         $arg_location = new CodeLocation($statements_analyzer->getSource(), $operand);
         $origin_locations = [];
@@ -679,12 +673,33 @@ final class ConcatAnalyzer
         }
 
         IssueBuffer::maybeAdd(
-            new MixedOperand(
-                $side . ' operand cannot be mixed',
-                $arg_location,
-                $origin_location,
-            ),
+            new MixedOperand($message, $arg_location, $origin_location),
             $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * Report the mixed operand of a concatenation and check the other one, returning the type of the result if the
+     * other one tells it
+     */
+    private static function analyzeOperandsWithAMixedOne(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        Union $left_type,
+        Union $right_type,
+        Context $context,
+    ): ?Union {
+        [$side, $operand, $operand_type] = $left_type->hasMixed()
+            ? ['Left', $left, $left_type]
+            : ['Right', $right, $right_type];
+
+        self::reportMixedOperand(
+            $statements_analyzer,
+            $context,
+            $operand,
+            $operand_type,
+            $side . ' operand cannot be mixed',
         );
 
         // what the other operand can be concatenated with doesn't depend on the mixed one

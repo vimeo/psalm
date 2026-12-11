@@ -1768,6 +1768,19 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'interpolatedValuesThatConvertToStrings' => [
+                'code' => '<?php
+                    /**
+                     * @template T as string
+                     * @param T $t
+                     */
+                    function show($t, int|float|string|bool|null $scalar): string {
+                        return "{$t} {$scalar}";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'interpolatedStringWithAnIntIsNotALiteralUnion' => [
                 'code' => '<?php
                     /** @var "a"|"b" $lit */
@@ -4597,6 +4610,36 @@ final class BinaryOperationTest extends TestCase
                     }',
                 'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:48 - Cannot concatenate with a Cart',
                 'error_levels' => ['MixedOperand'],
+            ],
+            'interpolatedMixedValue' => [
+                'code' => '<?php
+                    function greet(mixed $name): string {
+                        return "hello {$name} world";
+                    }',
+                'error_message' => 'MixedOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:40 - Interpolated value cannot be mixed',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'interpolatedMixedArrayItemInAHeredoc' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $row */
+                    function label(array $row): string {
+                        return <<<TXT
+                            label: {$row["label"]}
+                            TXT;
+                    }',
+                'error_message' => 'Interpolated value cannot be mixed',
+            ],
+            'interpolatedTemplateWithoutABound' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     */
+                    function show($value): string {
+                        return "value: $value";
+                    }',
+                'error_message' => 'Interpolated value cannot be a non-string template param',
             ],
             'concatOfAnArrayAndAMixed' => [
                 'code' => '<?php
