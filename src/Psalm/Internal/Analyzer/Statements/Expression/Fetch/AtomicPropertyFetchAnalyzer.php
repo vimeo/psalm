@@ -1433,6 +1433,7 @@ final class AtomicPropertyFetchAnalyzer
         PhpParser\Node\Expr\PropertyFetch $stmt,
         ?string $stmt_var_id,
         string $property_id,
+        ClassLikeStorage $class_storage,
         bool $has_magic_getter,
         ?string $var_id,
         bool &$missing_in_isset,
@@ -1461,11 +1462,13 @@ final class AtomicPropertyFetchAnalyzer
             $has_magic_getter,
         );
 
+        // a dynamic property holds what was assigned to it (see InstancePropertyAssignmentAnalyzer::taintProperty())
+        $stmt_type = Type::getMixed();
+        self::processTaints($statements_analyzer, $stmt, $stmt_type, $property_id, $class_storage, false, $context);
+
         // what the property of an earlier part of the type of the object holds flows on, and so does what a call of
         // __get() returns (see propertyFetchCanBeAnalyzed())
-        $stmt_type = Type::getMixed()->setParentNodes(
-            $statements_analyzer->node_data->getType($stmt)->parent_nodes ?? [],
-        );
+        $stmt_type = $stmt_type->addParentNodes($statements_analyzer->node_data->getType($stmt)->parent_nodes ?? []);
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
@@ -1783,6 +1786,7 @@ final class AtomicPropertyFetchAnalyzer
             $stmt,
             $stmt_var_id,
             $property_id,
+            $class_storage,
             $has_magic_getter,
             $var_id,
             $missing_in_isset,
