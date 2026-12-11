@@ -814,7 +814,7 @@ final class ExpressionAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     public static function isMock(string $fq_class_name): bool
     {

@@ -2025,7 +2025,6 @@ final class FunctionCallReturnTypeFetcher
 
         // the return value of a builtin whose calls return what was given to the others is the same for every call
         $return_node = DataFlowNode::getForCallableReturn(
-            'builtin',
             $function_id,
             InternalCallMapHandler::keepsStateBetweenCalls($function_id)
                 ? null
@@ -2218,7 +2217,7 @@ final class FunctionCallReturnTypeFetcher
             );
         }
 
-        $return_node = DataFlowNode::getForCallableReturn('builtin', 'array_column', $location);
+        $return_node = DataFlowNode::getForCallableReturn('array_column', $location);
         $graph->addNode($return_node);
 
         $rows_are_arrays = self::holdsOnlyArrays($array_type);

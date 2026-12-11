@@ -162,6 +162,24 @@ final class ArrayAssignmentTest extends TestCase
                 '$w' => 'non-empty-array<5|6|7|8|string, \'u\'|\'v\'|\'w\'|\'x\'|1|9|float(1.5)|float(2.5)|float(3.5)|null>',
             ],
         ];
+
+        yield 'constantsSpreadBesideAnotherClassConstant' => [
+            '<?php
+                class A {
+                    const TYPE = "smm";
+                }
+                class C {
+                    const M = ["a" => 1, "b" => "x", "c" => null, "d" => 2.5, "e" => 3.5];
+                    const T = [...self::M, "type" => A::TYPE];
+                    const K = [...self::M, A::TYPE . "_count" => 9];
+                }
+                $t = C::T;
+                $k = C::K;',
+            [
+                '$t' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'type\', \'smm\'|\'x\'|1|float(2.5)|float(3.5)|null>',
+                '$k' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'smm_count\', \'x\'|1|9|float(2.5)|float(3.5)|null>',
+            ],
+        ];
     }
 
     /**
