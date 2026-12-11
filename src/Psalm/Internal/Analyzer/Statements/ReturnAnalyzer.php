@@ -403,6 +403,14 @@ final class ReturnAnalyzer
                     $declared_return_type = $storage->signature_return_type;
                 }
 
+                // a value the docblock accepts as mixed still has to be what PHP enforces
+                if ($declared_return_type
+                    && $declared_return_type->hasUnconstrainedMixed()
+                    && $storage->signature_return_type
+                ) {
+                    $declared_return_type = $storage->signature_return_type;
+                }
+
                 if ($declared_return_type && !$declared_return_type->hasUnconstrainedMixed()) {
                     $local_return_type = $source->getLocalReturnType(
                         $declared_return_type,
@@ -499,8 +507,24 @@ final class ReturnAnalyzer
                         );
                     }
 
-                    if ($local_return_type->isMixed() && $local_return_type->hasUnconstrainedMixed()) {
-                        return;
+                    if ($local_return_type->hasUnconstrainedMixed()) {
+                        // a conditional return type with a mixed branch
+                        if (!$storage->signature_return_type
+                            || $storage->signature_return_type->hasUnconstrainedMixed()
+                        ) {
+                            return;
+                        }
+
+                        $local_return_type = TypeExpander::expandUnion(
+                            $codebase,
+                            $storage->signature_return_type,
+                            $source->getFQCLN(),
+                            $source->getFQCLN(),
+                            $source->getParentFQCLN(),
+                            true,
+                            true,
+                            $storage instanceof MethodStorage && $storage->final,
+                        );
                     }
 
                     $statements_analyzer->countMixed($context, false);

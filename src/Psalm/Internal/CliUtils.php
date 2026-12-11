@@ -890,6 +890,14 @@ final class CliUtils
         file_put_contents($config_file, $amended_config_file_contents);
     }
 
+    public static function rejectSeveralConfigs(array $options): void
+    {
+        if (isset($options['c']) && is_array($options['c'])) {
+            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
+            exit(1);
+        }
+    }
+
     public static function getPathToConfig(array $options): ?string
     {
         $path_to_config = isset($options['c']) && is_string($options['c']) ? realpath($options['c']) : null;

@@ -337,24 +337,9 @@ final class NewAnalyzer extends CallAnalyzer
 
         if ($stmt->class instanceof PhpParser\Node\Name) {
             if (!in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)) {
-                $aliases = $statements_analyzer->getAliases();
-
-                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
-                    $stmt->class,
-                    $aliases,
+                $fq_class_name = $codebase->classlikes->getUnAliasedName(
+                    ClassLikeAnalyzer::getFQCLNFromNameReference($statements_analyzer, $stmt->class, $context),
                 );
-
-                $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
-
-                if ($context->calling_method_id
-                    && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
-                ) {
-                    $codebase->addReferenceToUseAlias(
-                        $stmt->class->getFirst(),
-                        $statements_analyzer->getFilePath(),
-                        $context,
-                    );
-                }
             } elseif ($context->self !== null) {
                 switch ($stmt->class->getFirst()) {
                     case 'self':
@@ -1201,7 +1186,6 @@ final class NewAnalyzer extends CallAnalyzer
 
         if (!$method_storage) {
             $method_source = DataFlowNode::getForCallableReturn(
-                'builtin',
                 $fq_class_name . '::__construct',
                 $storage->isExternalMutationFree() ? $code_location : null,
             );
