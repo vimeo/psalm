@@ -1218,7 +1218,7 @@ final class AtomicStaticCallAnalyzer
             return false;
         }
 
-        if (ArgumentsAnalyzer::checkArgumentsMatch(
+        ArgumentsAnalyzer::checkArgumentsMatch(
             $statements_analyzer,
             $args,
             $method_id,
@@ -1228,9 +1228,7 @@ final class AtomicStaticCallAnalyzer
             $template_result,
             new CodeLocation($statements_analyzer, $stmt),
             $context,
-        ) === false) {
-            return false;
-        }
+        );
 
         ClassTemplateParamCollector::markStarBindings(
             $template_result,
