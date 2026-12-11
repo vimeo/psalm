@@ -23,13 +23,28 @@ use function strlen;
 final class TTemplateIndexedAccess extends Atomic
 {
     use UnserializeMemoryUsageSuppressionTrait;
+
+    /**
+     * @param ?Union $as the array template or its bound, as in `value-of<T>`, which holds every `T[offset]`
+     */
     public function __construct(
         public string $array_param_name,
         public Union $offset,
         public string $defining_class,
         bool $from_docblock = false,
+        public ?Union $as = null,
     ) {
         parent::__construct($from_docblock);
+    }
+
+    /**
+     * `value-of<T>`, which holds what `T[offset]` is, when the bound of `T` is known
+     */
+    public function getValueOf(): ?TTemplateValueOf
+    {
+        return $this->as === null
+            ? null
+            : new TTemplateValueOf($this->array_param_name, $this->defining_class, $this->as, $this->from_docblock);
     }
 
     /**

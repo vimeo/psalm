@@ -694,6 +694,21 @@ final class AtomicTypeComparator
             return true;
         }
 
+        // T[K] is one of the values of T, but only a T[K] is within T[K]
+        if ($input_type_part instanceof TTemplateIndexedAccess
+            && !$container_type_part instanceof TTemplateIndexedAccess
+            && ($value_of = $input_type_part->getValueOf()) !== null
+        ) {
+            return self::isContainedBy(
+                $codebase,
+                $value_of,
+                $container_type_part,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result,
+            );
+        }
+
         if ($container_type_part instanceof TTemplateValueOf) {
             if (!$input_type_part instanceof TTemplateValueOf) {
                 return false;
@@ -720,32 +735,6 @@ final class AtomicTypeComparator
                     $allow_interface_equality,
                     $allow_float_int_equality,
                     $atomic_comparison_result?->stopRecordingReasons(),
-                )) {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        if ($input_type_part instanceof TTemplateIndexedAccess
-            && !$container_type_part instanceof TTemplateIndexedAccess
-        ) {
-            // `TArray[TKey]` is within what the values of the bound of `TArray` are within
-            $array_value_type = self::getIndexedAccessValueBound($codebase, $input_type_part);
-
-            if ($array_value_type === null) {
-                return false;
-            }
-
-            foreach ($array_value_type->getAtomicTypes() as $array_value_atomic) {
-                if (!self::isContainedBy(
-                    $codebase,
-                    $array_value_atomic,
-                    $container_type_part,
-                    $allow_interface_equality,
-                    $allow_float_int_equality,
-                    $atomic_comparison_result,
                 )) {
                     return false;
                 }
@@ -1735,18 +1724,6 @@ final class AtomicTypeComparator
                 $shape->from_docblock,
             ),
         ]);
-    }
-
-    public static function getIndexedAccessValueBound(Codebase $codebase, TTemplateIndexedAccess $type): ?Union
-    {
-        if (!$codebase->classlike_storage_provider->has($type->defining_class)) {
-            return null;
-        }
-
-        $class_storage = $codebase->classlike_storage_provider->get($type->defining_class);
-        $array_bound = $class_storage->template_types[$type->array_param_name][$type->defining_class] ?? null;
-
-        return $array_bound ? TValueOf::getValueType($array_bound, $codebase) : null;
     }
 
     /**
