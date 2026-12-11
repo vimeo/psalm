@@ -1026,6 +1026,58 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'methodCallOnAnObjectShapeIntersectedWithAClassResolvesOnTheClass' => [
+                'code' => '<?php
+                    class Card
+                    {
+                        public function brand(): string { return "visa"; }
+                    }
+
+                    /** @param object{last4: string}&Card $shapeFirst */
+                    function shapeFirst(object $shapeFirst): string {
+                        return $shapeFirst->brand();
+                    }
+
+                    /** @param Card&object{last4: string} $classFirst */
+                    function classFirst(object $classFirst): string {
+                        return $classFirst->brand();
+                    }',
+            ],
+            'methodCallOnAnObjectShapeIntersectedWithTwoInterfacesFindsTheSecondOne' => [
+                'code' => '<?php
+                    interface I1 { public function one(): int; }
+                    interface I2 { public function two(): string; }
+
+                    /** @param object{a: int}&I1&I2 $o */
+                    function f(object $o): string {
+                        return $o->two();
+                    }',
+            ],
+            'methodCallOnAnObjectShapeIntersectedWithAClassKeepsTheShapeOfTheReceiver' => [
+                'code' => '<?php
+                    interface A {
+                        /** @psalm-this-out static */
+                        public function touch(): void;
+                        /** @psalm-if-this-is A&object{p: int} */
+                        public function checked(): void;
+                    }
+
+                    /** @param object{p: int}&A $o */
+                    function guarded(object $o): void {
+                        if (method_exists($o, "extra")) {
+                            $o->extra();
+                        }
+                        if (method_exists($o, "checked")) {
+                            $o->checked();
+                        }
+                    }
+
+                    /** @param object{p: int}&A $o */
+                    function bindsStatic(object $o): int {
+                        $o->touch();
+                        return $o->p;
+                    }',
+            ],
             'classKeywordsWhateverTheirCase' => [
                 'code' => '<?php
                     class A {
@@ -1619,6 +1671,60 @@ final class MethodCallTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
+            ],
+            'overloadWithStaticParamOnDeclaredMethod' => [
+                'code' => '<?php
+                    class RealOv {
+                        /**
+                         * @psalm-overload (static $o): int
+                         * @psalm-overload (int $o): string
+                         * @param static|int $o
+                         * @return int|string
+                         */
+                        public function pick($o) {
+                            return $o instanceof self ? 1 : "a";
+                        }
+
+                        public function inside(): int {
+                            return $this->pick($this);
+                        }
+                    }
+
+                    final class FinalOv extends RealOv {}
+
+                    function realov(RealOv $r, FinalOv $f): array {
+                        $a = $r->pick($r);
+                        $b = $f->pick($f);
+                        $c = $r->pick(1);
+                        return [$a, $b, $c];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+            ],
+            'overloadWithStaticParamOnDeclaredStaticMethod' => [
+                'code' => '<?php
+                    class RealStaticOv {
+                        /**
+                         * @psalm-overload (static $o): int
+                         * @psalm-overload (int $o): string
+                         * @param static|int $o
+                         * @return int|string
+                         */
+                        public static function pick($o) {
+                            return $o instanceof self ? 1 : "a";
+                        }
+
+                        public function inside(): int {
+                            return static::pick($this);
+                        }
+                    }
+
+                    $a = RealStaticOv::pick(new RealStaticOv());
+                    $b = RealStaticOv::pick(1);',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                ],
             ],
             'argumentsOfACallANullsafeOperatorShortCircuits' => [
                 'code' => '<?php
@@ -3941,6 +4047,68 @@ final class MethodCallTest extends TestCase
                         );
                     }',
             ],
+            'isCallableOfANonPublicMethodIsNotKnown' => [
+                'code' => '<?php
+                    final class Job {
+                        protected function handle(): void {}
+                        private function secret(): void {}
+                        public function run(): void {
+                            $this->handle();
+                            $this->secret();
+                        }
+                    }
+
+                    final class Task {
+                        public function handle(): void {}
+                    }
+
+                    trait Handles {
+                        public function handle(): void {}
+                    }
+
+                    final class Hidden {
+                        use Handles { handle as private; }
+                        public function run(): void {
+                            $this->handle();
+                        }
+                    }
+
+                    class Base {
+                        protected function handle(): void {}
+                    }
+
+                    final class Child extends Base {
+                        public function run(): void {
+                            $this->handle();
+                        }
+                    }
+
+                    function dispatch(Job $job, Hidden $hidden, Child $child): void {
+                        if (!is_callable([$job, "handle"])) {
+                            $job->run();
+                        }
+                        if (is_callable([$job, "secret"])) {
+                            echo "callable";
+                        }
+                        if (!is_callable([$hidden, "handle"])) {
+                            $hidden->run();
+                        }
+                        if (!is_callable([$child, "handle"])) {
+                            $child->run();
+                        }
+                    }
+
+                    function dispatchAny(Job|Task $worker): void {
+                        if (is_callable([$worker, "handle"])) {
+                            /** @psalm-check-type-exact $worker = Job|Task */;
+                        } else {
+                            /** @psalm-check-type-exact $worker = Job */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodExistsDoesntExhaustMemory' => [
                 'code' => '<?php
                     class C {}
@@ -5773,6 +5941,35 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'isCallableOfAPublicMethodIsRedundant' => [
+                'code' => '<?php
+                    final class Task {
+                        public function handle(): void {}
+                    }
+
+                    function dispatch(Task $task): void {
+                        if (is_callable([$task, "handle"])) {
+                            $task->handle();
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'methodExistsOfAPrivateMethodIsRedundant' => [
+                'code' => '<?php
+                    final class Job {
+                        private function secret(): void {}
+                        public function run(): void {
+                            $this->secret();
+                        }
+                    }
+
+                    function dispatch(Job $job): void {
+                        if (method_exists($job, "secret")) {
+                            $job->run();
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
             'pdoStatementLobStreamContentsCanBeFalse' => [
                 'code' => '<?php
                     function read(\PDOStatement $stmt): string {
@@ -5970,6 +6167,16 @@ final class MethodCallTest extends TestCase
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'undefinedMethodOnAnObjectShapeIntersectedWithAClassIsReported' => [
+                'code' => '<?php
+                    class Card {}
+
+                    /** @param object{last4: string}&Card $card */
+                    function f(object $card): void {
+                        $card->missing();
+                    }',
+                'error_message' => 'UndefinedMethod',
             ],
             'mixedMethodCallOnAnObjectShapeNamesItsMethods' => [
                 'code' => '<?php

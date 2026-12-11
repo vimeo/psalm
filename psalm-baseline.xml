@@ -712,8 +712,6 @@
       <code><![CDATA[$function_storage->template_types]]></code>
       <code><![CDATA[$method_id]]></code>
       <code><![CDATA[$method_id]]></code>
-      <code><![CDATA[$method_id]]></code>
-      <code><![CDATA[$method_id]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
@@ -792,7 +790,6 @@
       <code><![CDATA[$second_arg_type]]></code>
       <code><![CDATA[$second_arg_type]]></code>
       <code><![CDATA[$second_arg_type]]></code>
-      <code><![CDATA[$second_arg_type]]></code>
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$class_template_params]]></code>
@@ -856,7 +853,6 @@
       <code><![CDATA[$lhs_type_part]]></code>
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$fq_class_name]]></code>
       <code><![CDATA[$fq_class_name]]></code>
       <code><![CDATA[$storage->template_types]]></code>
@@ -869,7 +865,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$class_storage->parent_class]]></code>
       <code><![CDATA[$child_fq_class_name]]></code>
-      <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context->self]]></code>
     </RiskyTruthyFalsyComparison>
@@ -1017,7 +1012,6 @@
       <code><![CDATA[!$prop_name]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
-      <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
@@ -1102,9 +1096,6 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/UnusedAssignmentRemover.php">
     <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$token_list[$iter]]]></code>
-      <code><![CDATA[$token_list[$iter]]]></code>
-      <code><![CDATA[$token_list[$iter]]]></code>
       <code><![CDATA[$token_list[$iter]]]></code>
       <code><![CDATA[$token_list[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>

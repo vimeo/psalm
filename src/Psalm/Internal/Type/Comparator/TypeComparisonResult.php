@@ -50,8 +50,25 @@ final class TypeComparisonResult
 
     public ?Atomic $replacement_atomic_type = null;
 
-    /** @var ?non-empty-list<int|string> */
-    public ?array $missing_shape_fields = null;
+    /**
+     * The parts of the input that do not fit the container, each with its reason, when the comparison is made to
+     * explain a mismatch (see MismatchReasonPrinter::explain()). Null when it is not, and once a part failed without
+     * a reason, so that the reasons never explain only some of the mismatch.
+     *
+     * A comparator records reasons only into a result created for the two types it compares: one that hands its
+     * result to the comparison of other types (a callable's params, a template's bound, a conditional's branches)
+     * calls stopRecordingReasons() on it first. No comparator reads it to decide its outcome or a flag, so the
+     * comparison that explains a mismatch finds the same mismatch.
+     *
+     * @var ?list<MismatchReason>
+     */
+    public ?array $mismatch_reasons = null;
+
+    /**
+     * The input always has a key the sealed shape it was compared with does not declare, so it is no parent type
+     * of that shape. It is never taken from the comparison of a nested shape.
+     */
+    public bool $has_undeclared_key = false;
 
     /**
      * Lower bounds recorded for type variables encountered in container
@@ -91,9 +108,10 @@ final class TypeComparisonResult
      * Takes the result of a failed comparison of a part (a type param, a key, a value): each of these flags holds
      * only if it holds for every failed part.
      *
+     * @param ?MismatchReason $reason the part that failed, if the comparator names it and $mismatch_reasons is set
      * @psalm-external-mutation-free
      */
-    public function mergeFailedPart(self $part_comparison_result): void
+    public function mergeFailedPart(self $part_comparison_result, ?MismatchReason $reason = null): void
     {
         $this->type_coerced = $part_comparison_result->type_coerced === true
             && $this->type_coerced !== false;
@@ -105,5 +123,37 @@ final class TypeComparisonResult
             && $this->type_coerced_from_scalar !== false;
         $this->scalar_type_match_found = $part_comparison_result->scalar_type_match_found === true
             && $this->scalar_type_match_found !== false;
+
+        if ($reason === null) {
+            $this->mismatch_reasons = null;
+        } elseif ($this->mismatch_reasons !== null) {
+            $this->mismatch_reasons[] = $reason;
+        }
+    }
+
+    /**
+     * Takes a part that failed without a comparison of its own (a key the input lacks, a key the container lacks),
+     * if $mismatch_reasons is set
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addMismatchReason(MismatchKind $kind, int|string $name, Atomic $owner): void
+    {
+        if ($this->mismatch_reasons !== null) {
+            $this->mismatch_reasons[] = new MismatchReason($kind, $name, $owner);
+        }
+    }
+
+    /**
+     * Stops recording reasons in this result for good, and returns it, to hand to the comparison of other types than
+     * those it was created for: their reasons would not say why its own types do not fit
+     *
+     * @psalm-external-mutation-free
+     */
+    public function stopRecordingReasons(): self
+    {
+        $this->mismatch_reasons = null;
+
+        return $this;
     }
 }
