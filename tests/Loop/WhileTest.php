@@ -2936,6 +2936,38 @@ final class WhileTest extends TestCase
                         return $z;
                     }',
             ],
+            'whileAlwaysEnteredVarDefinedBeforeIsAssignedBeforeContinue' => [
+                'code' => '<?php
+                    $v = "s";
+                    $i = 0;
+                    while ($i < 3) {
+                        $v = $i;
+                        $i++;
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        echo $v;
+                    }',
+                'assertions' => [
+                    '$v===' => 'int<0, 2>',
+                ],
+            ],
+            'whilePossiblyNotEnteredVarDefinedBeforeIsAssignedBeforeContinue' => [
+                'code' => '<?php
+                    $v = "s";
+                    $i = rand(0, 3);
+                    while ($i < 3) {
+                        $v = 1;
+                        $i++;
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        echo $v;
+                    }',
+                'assertions' => [
+                    '$v===' => "'s'|1",
+                ],
+            ],
             'whileWhoseConditionHoldsOnEntryRunsAtLeastOnce' => [
                 'code' => '<?php
                     final class Link {

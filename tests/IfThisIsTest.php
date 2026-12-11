@@ -221,6 +221,7 @@ final class IfThisIsTest extends TestCase
                 'assertions' => [
                     '$numbers' => 'ArrayList<int>',
                 ],
+                'ignored_issues' => ['LessSpecificReturnType'],
             ],
             'ifThisIsResolveTemplateParams' => [
                 'code' => '<?php
@@ -291,6 +292,7 @@ final class IfThisIsTest extends TestCase
                 'assertions' => [
                     '$numbers' => 'ArrayList<int>',
                 ],
+                'ignored_issues' => ['LessSpecificReturnType'],
             ],
         ];
     }
