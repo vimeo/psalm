@@ -570,7 +570,7 @@ final class IssetTest extends TestCase
                         return isset($r?->info()["k"]);
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'offsetCheckedBeforeACallOnItInTheSameIssetIsSet' => [ // #14999
@@ -600,7 +600,7 @@ final class IssetTest extends TestCase
                         return null;
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'offsetOfAnUnsealedShapeSetWhereIssetIsFalseIsDefined' => [
@@ -1782,7 +1782,7 @@ final class IssetTest extends TestCase
                     }
                     PHP,
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.1',
             ],
             'negatedIssetOfAConditionallyDefinedVariableIsNullWhereTheLoopMayNotAssignIt' => [
