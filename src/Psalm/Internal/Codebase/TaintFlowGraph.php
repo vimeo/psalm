@@ -70,6 +70,7 @@ use function explode;
 use function get_object_vars;
 use function implode;
 use function in_array;
+use function is_array;
 use function ksort;
 use function min;
 use function pack;
@@ -1936,6 +1937,11 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->sinks = [];
         $this->sources = [];
 
+        // the first resolution leaves the edges to the second
+        if (!$this->keep_edges) {
+            $this->removeEdgesReachingNoSink($sinks, $sources);
+        }
+
         foreach ([TaintKind::HARDCODED_SECRET, ~TaintKind::HARDCODED_SECRET] as $followed_taints) {
             $followed_sources = $sources[$followed_taints];
             $sources[$followed_taints] = [];
@@ -1989,6 +1995,109 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->reportTimingComparisons();
 
         $progress->taskDone(0);
+    }
+
+    /**
+     * Removes the edges of the nodes from which no sink of either resolution is reachable, as each leaves them out
+     * (see TaintFlowResolution::prepareGraph()), found by the same search, over the edges and the links between the
+     * specialized and unspecialized nodes: kept for the second resolution, they would stay in memory for the whole
+     * of the first one.
+     *
+     * @param array<int, array<string, string|DataFlowNode>> $sinks
+     * @param array<int, array<string, string|DataFlowNode>> $sources
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function removeEdgesReachingNoSink(array $sinks, array $sources): void
+    {
+        // a single predecessor needs no array, and the links are found from the ids as the search goes: a graph of
+        // arrays of each node's predecessors and links would be as large as the edges this frees
+        /** @var array<string, string|list<string>> $reverse */
+        $reverse = [];
+        /** @var array<string, list<string>> $specialized_ids unspecialized id => the ids specializing it */
+        $specialized_ids = [];
+        /** @var array<string, string> $unspecialized_ids */
+        $unspecialized_ids = [];
+        /** @var array<string, list<string>> $reverse_links */
+        $reverse_links = [];
+
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            foreach ($destinations as $to_id => $_) {
+                if (!isset($reverse[$to_id])) {
+                    $reverse[$to_id] = $from_id;
+                } elseif (is_array($reverse[$to_id])) {
+                    $reverse[$to_id][] = $from_id;
+                } else {
+                    $reverse[$to_id] = [$reverse[$to_id], $from_id];
+                }
+            }
+        }
+
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            foreach ([$from_id, ...array_keys($destinations)] as $id) {
+                $pos = strpos($id, self::SPECIALIZATION_SEPARATOR);
+
+                if ($pos !== false && !isset($unspecialized_ids[$id])) {
+                    $unspecialized_ids[$id] = substr($id, 0, $pos);
+                    $specialized_ids[$unspecialized_ids[$id]][] = $id;
+                }
+            }
+        }
+
+        // as TaintFlowResolution::linkSpecializationByField(), for the specialized nodes whose ids weren't built with
+        // the separator
+        foreach ([$this->nodes, ...$sources] as $rows) {
+            foreach ($rows as $id => $row) {
+                $unspecialized_id = $this->table->getUnspecializedId($id, $row);
+
+                if ($unspecialized_id !== null) {
+                    $specialized_ids[$unspecialized_id][] = $id;
+                    $reverse_links[$id][] = $unspecialized_id;
+                }
+            }
+        }
+
+        $reached = [];
+        $queue = [];
+
+        foreach ($sinks as $followed_sinks) {
+            foreach ($followed_sinks as $id => $_) {
+                $reached[$id] = true;
+                $queue[] = $id;
+            }
+        }
+
+        while ($queue) {
+            $id = array_pop($queue);
+            $next_ids = [
+                ...(array) ($reverse[$id] ?? []),
+                ...$specialized_ids[$id] ?? [],
+                ...$reverse_links[$id] ?? [],
+            ];
+
+            if (isset($unspecialized_ids[$id])) {
+                $next_ids[] = $unspecialized_ids[$id];
+            }
+
+            foreach ($next_ids as $next_id) {
+                if (!isset($reached[$next_id])) {
+                    $reached[$next_id] = true;
+                    $queue[] = $next_id;
+                }
+            }
+        }
+
+        unset($reverse, $specialized_ids, $unspecialized_ids, $reverse_links);
+
+        // into a new array: removing entries doesn't make one smaller
+        $forward_edges = [];
+
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            if (isset($reached[$from_id])) {
+                $forward_edges[$from_id] = $destinations;
+            }
+        }
+
+        $this->forward_edges = $forward_edges;
     }
 
     /**
