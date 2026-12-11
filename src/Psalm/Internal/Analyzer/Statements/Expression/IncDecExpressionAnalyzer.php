@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
+use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\PostDec;
 use PhpParser\Node\Expr\PostInc;
 use PhpParser\Node\Expr\PreDec;
 use PhpParser\Node\Expr\PreInc;
+use PhpParser\Node\Expr\PropertyFetch;
+use PhpParser\Node\Expr\StaticPropertyFetch;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -26,7 +29,11 @@ use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
+use function array_filter;
+use function array_values;
 use function is_numeric;
+use function is_string;
+use function usort;
 
 /**
  * @internal
@@ -37,6 +44,43 @@ final class IncDecExpressionAnalyzer
      * @param PostInc|PostDec|PreInc|PreDec $stmt
      */
     public static function analyze(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        Context $context,
+    ): bool {
+        // PHP evaluates the keys and the object of the incremented item once, in source order
+        $operands = self::getOperands($stmt->var);
+
+        $was_inside_assignment = $context->inside_assignment;
+        $was_inside_general_use = $context->inside_general_use;
+        $context->inside_assignment = true;
+        $context->inside_general_use = true;
+
+        foreach ($operands as $operand) {
+            if (ExpressionAnalyzer::analyze($statements_analyzer, $operand, $context) === false) {
+                $context->inside_assignment = $was_inside_assignment;
+                $context->inside_general_use = $was_inside_general_use;
+
+                return false;
+            }
+        }
+
+        $context->inside_assignment = $was_inside_assignment;
+        $context->inside_general_use = $was_inside_general_use;
+
+        $statements_analyzer->node_data->markEvaluated($operands);
+
+        try {
+            return self::analyzeAfterTheOperands($statements_analyzer, $stmt, $context);
+        } finally {
+            $statements_analyzer->node_data->unmarkEvaluated($operands);
+        }
+    }
+
+    /**
+     * @param PostInc|PostDec|PreInc|PreDec $stmt
+     */
+    private static function analyzeAfterTheOperands(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
         Context $context,
@@ -90,8 +134,6 @@ final class IncDecExpressionAnalyzer
 
             $var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, null);
 
-            $codebase = $statements_analyzer->getCodebase();
-
             if ($var_id && isset($context->vars_in_scope[$var_id])) {
                 $context->vars_in_scope[$var_id] = $result_type;
                 if ($context->references_in_scope) {
@@ -102,6 +144,8 @@ final class IncDecExpressionAnalyzer
                         new CodeLocation($statements_analyzer, $stmt->var),
                     );
                 }
+
+                $codebase = $statements_analyzer->getCodebase();
 
                 if ($codebase->find_unused_variables && $stmt->var instanceof PhpParser\Node\Expr\Variable) {
                     $context->assigned_var_ids[$var_id] = (int) $stmt->var->getAttribute('startFilePos');
@@ -152,6 +196,45 @@ final class IncDecExpressionAnalyzer
         self::markPreIncrementUsed($statements_analyzer, $stmt, $context);
 
         return true;
+    }
+
+    /**
+     * The expressions an array item or a property is reached through, in source order.
+     * A variable among them is only read when the item is written.
+     *
+     * @return list<PhpParser\Node\Expr>
+     */
+    public static function getOperands(PhpParser\Node\Expr $var): array
+    {
+        $operands = [];
+
+        if ($var instanceof ArrayDimFetch) {
+            $operands = ArrayAssignmentAnalyzer::getOperands($var);
+        } elseif ($var instanceof PropertyFetch) {
+            $operands[] = $var->var;
+        } elseif ($var instanceof StaticPropertyFetch && $var->class instanceof PhpParser\Node\Expr) {
+            $operands[] = $var->class;
+        }
+
+        if (($var instanceof PropertyFetch || $var instanceof StaticPropertyFetch)
+            && $var->name instanceof PhpParser\Node\Expr
+        ) {
+            $operands[] = $var->name;
+        }
+
+        $operands = array_values(array_filter(
+            $operands,
+            static fn(PhpParser\Node\Expr $operand): bool => !$operand instanceof PhpParser\Node\Expr\Variable
+                || !is_string($operand->name),
+        ));
+
+        usort(
+            $operands,
+            static fn(PhpParser\Node\Expr $a, PhpParser\Node\Expr $b): int
+                => (int) $a->getAttribute('startFilePos') <=> (int) $b->getAttribute('startFilePos'),
+        );
+
+        return $operands;
     }
 
     /**

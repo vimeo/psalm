@@ -864,7 +864,7 @@ class Reconciler
                         if ($new_key !== $key
                             && str_contains($new_key, $key)
                             && (!isset($new_types[$new_key]) || str_contains($new_key, '[' . $key . ']'))
-                            && !self::narrowingKeepsProperty(
+                            && !self::narrowingKeepsDescendant(
                                 $codebase,
                                 $before_adjustment,
                                 $result_type,
@@ -1726,6 +1726,67 @@ class Reconciler
         }
 
         return true;
+    }
+
+    /**
+     * Whether what is known of `$descendant_id`, an offset or a property of `$var_id`, still holds after `$var_id` was
+     * narrowed from `$before` to `$after`
+     *
+     * @internal
+     */
+    public static function narrowingKeepsDescendant(
+        Codebase $codebase,
+        ?Union $before,
+        ?Union $after,
+        string $var_id,
+        string $descendant_id,
+    ): bool {
+        return self::narrowingKeepsOffsetOfMixed($before, $after, $var_id, $descendant_id)
+            || self::narrowingKeepsProperty($codebase, $before, $after, $var_id, $descendant_id);
+    }
+
+    /**
+     * Whether what is known of an offset of a mixed value still holds after the value was narrowed to something it can
+     * be fetched from (`isset($a['k'])`): the value is the same, and says no more of the offset than mixed did
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function narrowingKeepsOffsetOfMixed(
+        ?Union $before,
+        ?Union $after,
+        string $var_id,
+        string $offset_var_id,
+    ): bool {
+        if ($before === null
+            || $after === null
+            || !$before->hasMixed()
+            || !str_starts_with($offset_var_id, $var_id . '[')
+        ) {
+            return false;
+        }
+
+        // narrowed by another offset of it (`$a['k'] > 0`), the value may still be anything
+        if ($after->hasMixed() && !$after->isMixed()) {
+            return true;
+        }
+
+        if (!$before->isMixed()) {
+            return false;
+        }
+
+        foreach ($after->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TArray
+                && !$atomic_type instanceof TKeyedArray
+                && !$atomic_type instanceof TNamedObject
+            ) {
+                return false;
+            }
+        }
+
+        // null: an offset of an ArrayAccess, whose value isn't known either
+        $offset_type = self::getPathType($offset_var_id, [$var_id => $after]);
+
+        return $offset_type === null || $offset_type->isMixed();
     }
 
     /**
@@ -2892,11 +2953,11 @@ class Reconciler
             null,
         );
 
-        $declaring_class_storage = $codebase->classlike_storage_provider->get(
-            $declaring_property_class,
-        );
-
         if ($class_property_type) {
+            $declaring_class_storage = $codebase->classlike_storage_provider->get(
+                $declaring_property_class,
+            );
+
             return TypeExpander::expandUnion(
                 $codebase,
                 $class_property_type,
@@ -3748,9 +3809,6 @@ class Reconciler
                                 $result_type,
                             )
                             : $result_type;
-                        $offset_is_set = $offset_type === $result_type
-                            ? $key_is_set
-                            : !$offset_type->possibly_undefined && !$offset_type->isNever();
 
                         // a key the array always has cannot be left without a value: no array of that shape can be
                         $shape_is_impossible = $base_atomic_type instanceof TKeyedArray
@@ -3773,6 +3831,10 @@ class Reconciler
                         } elseif ($base_atomic_type instanceof TClassStringMap) {
                             // do nothing
                         } elseif (!$shape_is_impossible) {
+                            $offset_is_set = $offset_type === $result_type
+                                ? $key_is_set
+                                : !$offset_type->possibly_undefined && !$offset_type->isNever();
+
                             $base_atomic_type = self::setOffsetOfShape(
                                 $base_atomic_type,
                                 $array_key_offset,

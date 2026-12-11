@@ -538,14 +538,13 @@ final class ExpressionScanner
             }
         }
 
-        $mapping_function_ids = [];
-
         $callback_arg = $function_id === 'array_map'
             ? $args[0] ?? null
             : (in_array($function_id, ArgumentsAnalyzer::ARRAY_FILTERLIKE, true) ? $args[1] ?? null : null);
 
         if ($callback_arg !== null) {
             $node_arg_value = $callback_arg->value;
+            $mapping_function_ids = [];
 
             if ($node_arg_value instanceof PhpParser\Node\Scalar\String_
                 || $node_arg_value instanceof PhpParser\Node\Expr\Array_

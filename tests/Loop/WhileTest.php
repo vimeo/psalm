@@ -1969,9 +1969,9 @@ final class WhileTest extends TestCase
                         $c += -3;
                     }',
                 'assertions' => [
-                    '$a===' => 'int<0, max>',
-                    '$b===' => 'int<min, 1>',
-                    '$c===' => 'int<min, 1>',
+                    '$a===' => 'int<0, 1>|int<3, max>',
+                    '$b===' => 'int<0, 1>|int<min, -2>',
+                    '$c===' => 'int<0, 1>|int<min, -2>',
                 ],
             ],
             'variableAssignedInTheBodyOfALoopWhoseConditionHoldsForTheInitialLiteral' => [
