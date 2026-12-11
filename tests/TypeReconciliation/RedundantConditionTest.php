@@ -5032,6 +5032,18 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - A always contains A',
             ],
+            'instanceofOfANeverValueIsImpossible' => [
+                'code' => '<?php
+                    function f(?int $x): void {
+                        if (!is_array($x)) {
+                            return;
+                        }
+                        if ($x instanceof DateTimeImmutable) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29 - Type never'
+                    . ' for $x is never DateTimeImmutable',
+                'error_levels' => ['RedundantCondition'],
+            ],
             'arrayIsListOfANonEmptyArrayOfStringKeysIsImpossible' => [
                 'code' => '<?php
                     /** @return non-empty-array<string, string> */
