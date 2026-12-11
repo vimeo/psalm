@@ -5,16 +5,19 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Union;
 
 use function preg_match;
 use function strtolower;
 
+use const ENT_IGNORE;
 use const ENT_SUBSTITUTE;
 
 /**
@@ -83,13 +86,23 @@ final class HtmlSpecialCharsReturnTypeProvider implements FunctionReturnTypeProv
             }
         }
 
-        if ($string_type === null || !$string_type->isNonEmptyString(true)) {
+        if ($string_type === null
+            || !UnionTypeComparator::isContainedBy(
+                $statements_source->getCodebase(),
+                $string_type,
+                Type::getNonEmptyString(),
+            )
+        ) {
             return Type::getString();
         }
 
         // ASCII is valid in every encoding htmlspecialchars() supports
         $is_ascii = true;
         foreach ($string_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TNumericString) {
+                continue;
+            }
+
             if (!$atomic instanceof TLiteralString || preg_match('/[^\x00-\x7F]/', $atomic->value) !== 0) {
                 $is_ascii = false;
                 break;
@@ -112,11 +125,13 @@ final class HtmlSpecialCharsReturnTypeProvider implements FunctionReturnTypeProv
             return Type::getNonEmptyString();
         }
 
-        // without ENT_SUBSTITUTE, an invalid code unit sequence makes the result ''
+        // an invalid code unit sequence makes the result '' without ENT_SUBSTITUTE, and with ENT_IGNORE too
         if ($has_flags) {
             $substitutes = $flags_type !== null;
             foreach ($flags_type?->getAtomicTypes() ?? [] as $atomic) {
-                if (!$atomic instanceof TLiteralInt || ($atomic->value & ENT_SUBSTITUTE) === 0) {
+                if (!$atomic instanceof TLiteralInt
+                    || ($atomic->value & (ENT_SUBSTITUTE | ENT_IGNORE)) !== ENT_SUBSTITUTE
+                ) {
                     $substitutes = false;
                     break;
                 }
