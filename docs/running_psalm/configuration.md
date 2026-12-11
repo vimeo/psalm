@@ -751,6 +751,7 @@ Allows you to hard-code the number of threads Psalm will use during the scan pha
 ```
 This setting controls the maximum length of literal strings that will be transformed into a literal string type during Psalm analysis.
 Strings longer than this value (by default 1000 bytes) will be transformed in a generic `non-empty-string` type, instead.
+The type of `Foo::class` keeps the name of the class, whatever its length.
 
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
@@ -775,7 +776,26 @@ $d = getList();
 assert(count($d) < 500); // $d: list<int>
 ```
 
+`array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key.
+
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
+
+#### maxDisjointShapes
+```xml
+<psalm
+  maxDisjointShapes="8"
+>
+```
+This setting controls how many array shapes a union keeps apart, so that a check of one of their keys narrows it to the shapes it holds for:
+```php
+/** @param array{type: 'a', a: int}|array{type: 'b', b: string} $item */
+function f(array $item): void {
+    if ($item['type'] === 'a') {
+        echo $item['a']; // $item: array{type: 'a', a: int}
+    }
+}
+```
+A union with more shapes than this (8 by default) combines them into one shape, whose keys hold the types of all of them. A higher value lets bigger tagged unions narrow, at the cost of analysis time.
 
 #### longScanWarning
 ```xml
@@ -857,6 +877,18 @@ class PremiumCar extends StandardCar {
 
 Emits [UnusedBaselineEntry](issues/UnusedBaselineEntry.md) when a baseline entry
 is not being used to suppress an issue. Defaults to `true`.
+
+#### allowAddBaselineEntries
+```xml
+<psalm
+  allowAddBaselineEntries="false"
+>
+```
+With `false`, the baseline can only shrink, so new issues have to be fixed. Defaults to `true`.
+```
+vendor/bin/psalm --set-baseline     # error, the baseline stays as it is
+vendor/bin/psalm --update-baseline  # removes the fixed issues from the baseline
+```
 
 #### findUnusedIssueHandlerSuppression
 
