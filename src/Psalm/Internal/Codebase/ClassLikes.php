@@ -641,10 +641,6 @@ final class ClassLikes
      */
     public function interfaceExtends(string $interface_name, string $possible_parent): bool
     {
-        if (!$this->classlike_storage_provider->has($interface_name)) {
-            return false;
-        }
-
         return isset($this->getParentInterfaces($interface_name)[strtolower($possible_parent)]);
     }
 
