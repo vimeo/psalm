@@ -55,6 +55,10 @@ final class TypeVariableTracker
      */
     private array $position_orders = [];
 
+    public function __construct(private readonly Codebase $codebase)
+    {
+    }
+
     /**
      * Mints a fresh type variable name, registering its bound storage.
      *
@@ -110,6 +114,10 @@ final class TypeVariableTracker
                 $bound->suppressed_issues = $suppressed_issues;
                 $bound->recorded_order = $recorded_order;
                 $this->bounds[$name]->addLowerBound($bound);
+
+                foreach ($this->bounds[$name]->upper_bounds as $upper_bound) {
+                    $this->addBoundsBetween($bound->type, $upper_bound->type, $pos, $suppressed_issues);
+                }
             }
         }
 
@@ -119,7 +127,47 @@ final class TypeVariableTracker
                 $bound->suppressed_issues = $suppressed_issues;
                 $bound->recorded_order = $recorded_order;
                 $this->bounds[$name]->upper_bounds[] = $bound;
+
+                foreach ($this->bounds[$name]->lower_bounds as $lower_bound) {
+                    $this->addBoundsBetween($lower_bound->type, $bound->type, $pos, $suppressed_issues);
+                }
             }
+        }
+    }
+
+    /**
+     * A type variable stands between what flows into it and what it flows to, so what flows in has to be what it
+     * flows to. Where one side is concrete, the variables of the other are bound by it now rather than only once the
+     * bounds are reconciled, so that a read before then resolves them (a `new WeakMap()` stored in a `new WeakMap()`
+     * that a typed property holds).
+     *
+     * @param array<string> $suppressed_issues
+     */
+    private function addBoundsBetween(Union $lower, Union $upper, ?CodeLocation $pos, array $suppressed_issues): void
+    {
+        $upper_visitor = new ContainsTypeVariableVisitor();
+        $upper_visitor->traverseArray([$upper]);
+
+        if ($upper_visitor->matches()) {
+            return;
+        }
+
+        $lower_visitor = new ContainsTypeVariableVisitor();
+        $lower_visitor->traverseArray([$lower]);
+
+        if (!$lower_visitor->matches()) {
+            return;
+        }
+
+        $comparison_result = new TypeComparisonResult();
+
+        if (UnionTypeComparator::isContainedBy($this->codebase, $lower, $upper, false, false, $comparison_result)) {
+            $this->addBounds(
+                $comparison_result->type_variable_lower_bounds,
+                $comparison_result->type_variable_upper_bounds,
+                $pos,
+                $suppressed_issues,
+            );
         }
     }
 
