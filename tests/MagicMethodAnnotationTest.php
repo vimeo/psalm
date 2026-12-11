@@ -2941,6 +2941,38 @@ final class MagicMethodAnnotationTest extends TestCase
                     }',
                 'error_message' => 'ImplementedParamTypeMismatch',
             ],
+            'methodOverridingAParentPseudoMethodWithFewerParameters' => [
+                'code' => '<?php
+                    /**
+                     * @method static plus(int $days = 0, ?int $anchor_day = null)
+                     */
+                    class Date {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    final class MyDate extends Date {
+                        public function plus(int $days = 0): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25 - Method MyDate::plus has fewer parameters than parent method Date::plus',
+            ],
+            'methodOverridingAParentPseudoMethodWithANarrowerParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method static plus(int|float $days = 0)
+                     */
+                    class Date {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    final class MyDate extends Date {
+                        public function plus(int $days = 0): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:50 - Argument 1 of MyDate::plus has the more specific type \'int\', expecting \'float|int\' as defined by Date::plus',
+            ],
             'methodParamWithTheByReferenceMarkerIsPassedByReference' => [
                 'code' => '<?php
                     interface I1 {}
