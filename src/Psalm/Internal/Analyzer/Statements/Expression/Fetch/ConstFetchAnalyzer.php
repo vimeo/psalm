@@ -461,6 +461,15 @@ final class ConstFetchAnalyzer
     }
 
     /**
+     * Whether the constant is a native global one, of the PHP Psalm runs on or of another version
+     */
+    public static function isNative(Codebase $codebase, string $const_name): bool
+    {
+        return array_key_exists($const_name, $codebase->config->getPredefinedConstants())
+            || self::getIntroduction($const_name) !== null;
+    }
+
+    /**
      * The PHP version that introduced a native global constant, if it is dated
      */
     private static function getIntroduction(string $const_name): ?int
