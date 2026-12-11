@@ -508,11 +508,13 @@ final class IssueBuffer
      */
     private static function getMixedOriginMessage(CodeIssue&MixedIssue $e): string
     {
-        [$headline] = self::$headlines[$e] ?? [$e->message];
+        $message = $e->getMixedOriginMessage();
+        [$headline] = self::$headlines[$e] ?? [null];
 
-        return $headline
-            . substr($e->getMixedOriginMessage(), strlen($e->message))
-            . substr($e->message, strlen($headline));
+        // the place is moved only when it follows the message
+        return $headline === null || !str_starts_with($message, $e->message)
+            ? $message
+            : $headline . substr($message, strlen($e->message)) . substr($e->message, strlen($headline));
     }
 
     /**
