@@ -42,6 +42,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IterationPurity;
@@ -101,7 +102,6 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_combine;
 use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
@@ -125,6 +125,7 @@ use function reset;
 use function sort;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function strpos;
 use function strtolower;
 use function strval;
@@ -140,6 +141,8 @@ use const SORT_NUMERIC;
  */
 abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 {
+    use HasSuppressedIssues;
+
     private const MAGIC_METHODS_WITH_REQUIRED_PARAMS = [
         '__call',
         '__callstatic',
@@ -152,11 +155,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ];
 
     protected Codebase $codebase;
-
-    /**
-     * @var array<string>
-     */
-    protected array $suppressed_issues;
 
     protected bool $is_static = false;
 
@@ -652,7 +650,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $var,
                 $function_stmts,
             );
-            $virtual_while->setAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE, true);
+            $virtual_while->setAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE, $byref_uses);
 
             $statements_analyzer->analyze(
                 [$virtual_while],
@@ -667,6 +665,35 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this instanceof ClosureAnalyzer ? $this->captured_by_ref_types_at_return[$var_id] ?? [] : [],
                     $codebase,
                 );
+            }
+
+            // so do its offsets and properties: one that a call does not leave known where it ends is not known
+            if ($this instanceof ClosureAnalyzer) {
+                foreach ($context->vars_in_scope as $var_id => $_) {
+                    $root_var_id = substr($var_id, 0, strcspn($var_id, '[-'));
+
+                    if ($root_var_id === $var_id || !isset($byref_uses[$root_var_id])) {
+                        continue;
+                    }
+
+                    $type = isset($ref_context->vars_in_scope[$var_id])
+                        ? $this->getTypeWithTypesAtExits(
+                            Type::combineUnionTypes(
+                                $context->vars_in_scope[$var_id],
+                                $ref_context->vars_in_scope[$var_id],
+                                $codebase,
+                            ),
+                            $var_id,
+                            $codebase,
+                        )
+                        : null;
+
+                    if ($type !== null) {
+                        $context->vars_in_scope[$var_id] = $type;
+                    } else {
+                        $context->remove($var_id, false);
+                    }
+                }
             }
 
             // the body saw the literals of what it captured by reference widened, as the enclosing scope can change
@@ -721,7 +748,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if ($storage->signature_return_type && $storage->signature_return_type_location) {
+        if ($codebase->store_node_types
+            && $storage->signature_return_type
+            && $storage->signature_return_type_location
+        ) {
             [$start, $end] = $storage->signature_return_type_location->getSelectionBounds();
 
             $codebase->analyzer->addOffsetReference(
@@ -930,6 +960,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $isVoid = $storage->return_type
                     ? $storage->return_type->isVoid()
                     : false;
+            } elseif ($storage->has_yield) {
+                // a generator returns the generator, whatever its own return statements return
+                $isVoid = false;
             } else {
                 $yield_types = [];
                 $inferred_return_types = ReturnTypeCollector::getReturnTypes(
@@ -937,7 +970,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $type_provider,
                     $function_stmts,
                     $yield_types,
-                    true,
+                    collect_yields: false,
                 );
 
                 $inferred_return = $inferred_return_types
@@ -947,8 +980,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     )
                     : Type::getVoid();
 
-                // a generator returns the generator, whatever its own return statements return
-                $isVoid = !$storage->has_yield && $inferred_return->isVoid();
+                $isVoid = $inferred_return->isVoid();
             }
             if ($isVoid
                 && !$this->function instanceof Closure
@@ -1126,6 +1158,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $function_stmts,
                 $closure_yield_types,
                 true,
+                $storage->has_yield,
             );
 
             if (!$storage->return_type) {
@@ -1224,16 +1257,24 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     // what is known of an offset or property of a capture can change while the capture keeps its type
                     if (!array_diff_key($this->captured_by_ref_enclosing_types, $byref_vars)) {
                         foreach ($byref_vars as $var_id => $creation_type) {
-                            $byref_use_creation_types[substr($var_id, 1)] = $creation_type;
+                            $byref_use_creation_types[substr($var_id, 1)] = CallableTemplates::atOwnBounds(
+                                $codebase,
+                                $creation_type,
+                                $storage,
+                            );
                         }
                     }
 
                     foreach ($this->captured_by_ref_writes as $var_id => $_) {
                         if (isset($byref_vars[$var_id])) {
-                            $byref_use_types[substr($var_id, 1)] = self::combineByRefPathTypes(
-                                $context->has_returned ? null : $context->vars_in_scope[$var_id] ?? null,
-                                $this->captured_by_ref_types_at_return[$var_id] ?? [],
+                            $byref_use_types[substr($var_id, 1)] = CallableTemplates::atOwnBounds(
                                 $codebase,
+                                self::combineByRefPathTypes(
+                                    $context->has_returned ? null : $context->vars_in_scope[$var_id] ?? null,
+                                    $this->captured_by_ref_types_at_return[$var_id] ?? [],
+                                    $codebase,
+                                ),
+                                $storage,
                             );
                         }
                     }
@@ -1243,7 +1284,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $statements_analyzer->node_data->setType(
                     $this->function,
                     new Union([
-                        new TClosure(
+                        CallableTemplates::bind($this->codebase, new TClosure(
                             $closure_atomic->params,
                             $new_closure_return_type,
                             $closure_purity,
@@ -1254,7 +1295,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $closure_atomic->byref_use_scopes,
                             $byref_use_types,
                             $byref_use_creation_types,
-                        ),
+                        ), $storage),
                     ], ['reference_free' => true]),
                 );
             }
@@ -1665,6 +1706,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $method_id_lc,
                     $i,
                     $method_id_lc,
+                    $this->getFilePath(),
                 );
 
                 $method_name_lc = strtolower($storage->cased_name);
@@ -1678,6 +1720,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         strtolower((string) $parent_method_id),
                         $i,
                         $method_id_lc,
+                        $this->getFilePath(),
                     );
                 }
             }
@@ -2402,7 +2445,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && isset($own_params[$offset])
                 && !$own_params[$offset]->has_docblock_type;
 
-            if ($signature_type && $signature_type_location && $signature_type->hasObjectType()) {
+            if ($codebase->store_node_types
+                && $signature_type
+                && $signature_type_location
+                && $signature_type->hasObjectType()
+            ) {
                 $referenced_type = $signature_type;
                 if ($referenced_type->isNullable()) {
                     $referenced_type = $referenced_type->getBuilder();
@@ -2722,13 +2769,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                 $default_type = $statements_analyzer->node_data->getType($parser_param->default);
 
+                // the type inferred for a closure's parameter from the callable expected of it is what the call passes,
+                // which may be narrower than what the closure declares: its default value is checked against the latter
+                $default_param_type = $function_param->type_inferred && $function_param->signature_type
+                    ? $function_param->signature_type
+                    : $param_type;
+
                 if ($default_type
                     && !$default_type->hasMixed()
-                    && !($default_type->isNull() && self::hasTemplateWithoutBound($param_type))
+                    && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
                     && !UnionTypeComparator::isContainedBy(
                         $codebase,
                         $default_type,
-                        $param_type,
+                        $default_param_type,
                         false,
                         false,
                         null,
@@ -2739,7 +2792,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         new InvalidParamDefault(
                             'Default value type ' . $default_type->getId() . ' for argument ' . ($offset + 1)
                                 . ' of method ' . $cased_method_id
-                                . ' does not match the given type ' . $param_type->getId(),
+                                . ' does not match the given type ' . $default_param_type->getId(),
                             $function_param->type_location,
                         ),
                         $storage->suppressed_issues,
@@ -3370,24 +3423,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     public function getFunctionLikeStorage(?StatementsAnalyzer $statements_analyzer = null): FunctionLikeStorage
     {
-        $codebase = $this->codebase;
-
-        if ($this->function instanceof ClassMethod && $this instanceof MethodAnalyzer) {
-            $method_id = $this->getMethodId();
-            $codebase_methods = $codebase->methods;
-
-            try {
-                return $codebase_methods->getStorage($method_id);
-            } catch (UnexpectedValueException) {
-                $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
-
-                if ($declaring_method_id === null) {
-                    throw new UnexpectedValueException('Cannot get storage for function that doesn‘t exist');
-                }
-
-                // happens for fake constructors
-                return $codebase_methods->getStorage($declaring_method_id);
-            }
+        if ($this instanceof MethodAnalyzer) {
+            return $this->storage;
         }
 
         if ($this instanceof FunctionAnalyzer) {
@@ -3398,7 +3435,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             throw new UnexpectedValueException('This is weird');
         }
 
-        return $codebase->functions->getStorage($statements_analyzer, $function_id);
+        return $this->codebase->functions->getStorage($statements_analyzer, $function_id);
     }
 
     /** @return non-empty-string */
@@ -3528,45 +3565,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Get a list of suppressed issues
-     *
-     * @return array<string>
-     */
-    #[Override]
-    public function getSuppressedIssues(): array
-    {
-        return $this->suppressed_issues;
-    }
-
-    /**
-     * @param array<array-key, string> $new_issues
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function addSuppressedIssues(array $new_issues): void
-    {
-        if (isset($new_issues[0])) {
-            $new_issues = array_combine($new_issues, $new_issues);
-        }
-
-        $this->suppressed_issues = $new_issues + $this->suppressed_issues;
-    }
-
-    /**
-     * @param array<array-key, string> $new_issues
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function removeSuppressedIssues(array $new_issues): void
-    {
-        if (isset($new_issues[0])) {
-            $new_issues = array_combine($new_issues, $new_issues);
-        }
-
-        $this->suppressed_issues = array_diff_key($this->suppressed_issues, $new_issues);
-    }
-
-    /**
      * @psalm-external-mutation-free
      */
     public static function clearCache(): void
@@ -3611,7 +3609,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         FunctionLikeStorage $storage,
         bool $add_mutations,
     ): ?array {
-        $classlike_storage_provider = $codebase->classlike_storage_provider;
         $real_method_id = null;
         $method_id = null;
 
@@ -3628,6 +3625,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $real_method_id = $this->getMethodId();
 
             $method_id = $this->getMethodId($context->self);
+
+            $classlike_storage_provider = $codebase->classlike_storage_provider;
 
             $fq_class_name = (string)$context->self;
             $appearing_class_storage = $classlike_storage_provider->get($fq_class_name);
@@ -3940,14 +3939,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             $byref_uses = $storage instanceof FunctionStorage ? $storage->byref_uses : [];
 
-            $closure_type = new TClosure(
+            $closure_type = CallableTemplates::bind($this->codebase, new TClosure(
                 $closure_params,
                 $closure_return_type,
                 $storage->capabilities,
                 $byref_uses,
                 callable_id: $this->getClosureId(),
                 byref_use_scopes: ClosureAnalyzer::getByRefUseScopes($this->source, $byref_uses),
-            );
+            ), $storage);
             $this->closure_type = $closure_type;
 
             $type_provider->setType(

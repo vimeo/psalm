@@ -10,6 +10,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TNamedObject;
@@ -59,6 +60,8 @@ final class OverloadSelector
         Context $context,
         array $overloads,
         ?FunctionLikeStorage $real,
+        string|TNamedObject|null $static_class_type = null,
+        bool $static_class_is_final = false,
     ): ?FunctionLikeStorage {
         $arg_types = self::getArgTypes($statements_analyzer, $args, $context);
 
@@ -66,12 +69,28 @@ final class OverloadSelector
         // method, so it counts as accepted only when no overload accepts the arguments strictly
         foreach ([false, true] as $relax_static) {
             foreach ($overloads as $overload) {
-                if (self::overloadAcceptsArgs($codebase, $overload, $args, $arg_types, $relax_static)) {
+                if (self::overloadAcceptsArgs(
+                    $codebase,
+                    $overload,
+                    $args,
+                    $arg_types,
+                    $relax_static,
+                    $static_class_type,
+                    $static_class_is_final,
+                )) {
                     return $overload;
                 }
             }
 
-            if ($real !== null && self::overloadAcceptsArgs($codebase, $real, $args, $arg_types, $relax_static)) {
+            if ($real !== null && self::overloadAcceptsArgs(
+                $codebase,
+                $real,
+                $args,
+                $arg_types,
+                $relax_static,
+                $static_class_type,
+                $static_class_is_final,
+            )) {
                 return null;
             }
         }
@@ -123,7 +142,18 @@ final class OverloadSelector
         Union $arg_type,
         Union $param_type,
         bool $relax_static,
+        string|TNamedObject|null $static_class_type = null,
+        bool $static_class_is_final = false,
     ): bool {
+        if ($static_class_type !== null) {
+            $param_type = TypeExpander::expandStatic(
+                $codebase,
+                $param_type,
+                $static_class_type,
+                $static_class_is_final,
+            );
+        }
+
         $atomic_types = [];
 
         foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
@@ -155,6 +185,8 @@ final class OverloadSelector
         array $args,
         array $arg_types,
         bool $relax_static,
+        string|TNamedObject|null $static_class_type = null,
+        bool $static_class_is_final = false,
     ): bool {
         $params = $overload->params;
         $last_offset = count($params) - 1;
@@ -188,7 +220,14 @@ final class OverloadSelector
                     $param_type = $params[$last_offset]->type;
 
                     if ($param_type && $arg_types[$offset]
-                        && !self::isAccepted($codebase, $arg_types[$offset], $param_type, $relax_static)
+                        && !self::isAccepted(
+                            $codebase,
+                            $arg_types[$offset],
+                            $param_type,
+                            $relax_static,
+                            $static_class_type,
+                            $static_class_is_final,
+                        )
                     ) {
                         return false;
                     }
@@ -211,7 +250,14 @@ final class OverloadSelector
             $param_type = $params[$param_offset]->type;
 
             if ($param_type && $arg_types[$offset]
-                && !self::isAccepted($codebase, $arg_types[$offset], $param_type, $relax_static)
+                && !self::isAccepted(
+                    $codebase,
+                    $arg_types[$offset],
+                    $param_type,
+                    $relax_static,
+                    $static_class_type,
+                    $static_class_is_final,
+                )
             ) {
                 return false;
             }

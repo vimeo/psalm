@@ -84,6 +84,54 @@ final class CoreStubsTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testReflectionClassLookupsOfAnUnknownMemberThatReturnFalseDoNotThrow(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param ReflectionClass<object> $r */
+                function hasName(ReflectionClass $r): bool {
+                    return $r->hasProperty("name");
+                }
+
+                /** @param ReflectionClass<object> $r */
+                function getC(ReflectionClass $r): mixed {
+                    return $r->getConstant("NAME");
+                }
+
+                /** @param ReflectionClass<object> $r */
+                function getRC(ReflectionClass $r): ReflectionClassConstant|false {
+                    return $r->getReflectionConstant("NAME");
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testReflectionClassGetMethodOfAnUnknownMethodThrows(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            'MissingThrowsDocblock - somefile.php:4:32 - ReflectionException is thrown',
+        );
+
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param ReflectionClass<object> $r */
+                function getM(ReflectionClass $r): ReflectionMethod {
+                    return $r->getMethod("name");
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     /**
      * @psalm-pure
      */
@@ -94,6 +142,69 @@ final class CoreStubsTest extends TestCase
             'code' => '<?php
 
             new RecursiveArrayIterator([], RecursiveArrayIterator::CHILD_ARRAYS_ONLY);',
+        ];
+        yield 'RegexIterator and RecursiveRegexIterator accept INVERT_MATCH as a flag' => [
+            'code' => '<?php
+            $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/", RegexIterator::GET_MATCH, RegexIterator::INVERT_MATCH);
+            $regex->setFlags(RegexIterator::USE_KEY | RegexIterator::INVERT_MATCH);
+            $flags = $regex->getFlags();
+            new RecursiveRegexIterator(
+                new RecursiveArrayIterator(["a"]),
+                "/a/",
+                RecursiveRegexIterator::GET_MATCH,
+                RecursiveRegexIterator::INVERT_MATCH,
+            );',
+            'assertions' => [
+                '$flags===' => '0|1|2|3',
+            ],
+        ];
+        yield 'SplPriorityQueue::compare() compares priorities' => [
+            'code' => '<?php
+            /**
+             * @extends SplPriorityQueue<int, string>
+             * @psalm-capabilities read-props|write-this-props
+             */
+            final class MinQueue extends SplPriorityQueue {
+                /**
+                 * @param int $priority1
+                 * @param int $priority2
+                 * @psalm-pure
+                 */
+                public function compare($priority1, $priority2): int {
+                    return $priority2 <=> $priority1;
+                }
+            }
+
+            /** @param SplPriorityQueue<int, string> $queue */
+            function compareInQueue(SplPriorityQueue $queue): int {
+                return $queue->compare(1, 2);
+            }',
+        ];
+        yield 'MultipleIterator iterates over the keys and the values of its iterators' => [
+            'code' => '<?php
+            /** @return MultipleIterator<string, int> */
+            function multiple(): MultipleIterator {
+                $multiple = new MultipleIterator();
+                $multiple->attachIterator(new ArrayIterator(["a" => 1]));
+                return $multiple;
+            }
+
+            $keys = multiple()->key();
+            $values = multiple()->current();
+            $wrapped = new IteratorIterator(multiple());
+            $wrappedKeys = $wrapped->key();',
+            'assertions' => [
+                '$keys===' => 'array<array-key, null|string>',
+                '$values===' => 'array<array-key, int|null>',
+                '$wrappedKeys===' => 'array<array-key, null|string>|null',
+            ],
+        ];
+        yield 'RecursiveRegexIterator accepts each of its modes' => [
+            'code' => '<?php
+            $iterator = new RecursiveArrayIterator(["a"]);
+            new RecursiveRegexIterator($iterator, "/a/", RecursiveRegexIterator::MATCH);
+            new RecursiveRegexIterator($iterator, "/a/", RecursiveRegexIterator::GET_MATCH);
+            new RecursiveRegexIterator($iterator, "/a/", RecursiveRegexIterator::REPLACE);',
         ];
         yield 'proc_open() named arguments' => [
             'code' => '<?php
@@ -428,6 +539,51 @@ final class CoreStubsTest extends TestCase
                 '$e===' => 'non-empty-string',
             ],
         ];
+        yield 'strpos and stripos found with a needle that may be empty assert nothing of the haystack' => [
+            'code' => '<?php
+                function contains(string $haystack, string $needle): bool {
+                    if (strpos($haystack, $needle) !== false) {
+                        if ($haystack === "") {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                function containsCaseInsensitive(string $haystack, string $needle): bool {
+                    if (stripos($haystack, $needle) !== false) {
+                        if ($haystack === "") {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                function haystack(): string {
+                    return "";
+                }
+
+                /** @return non-empty-string */
+                function needle(): string {
+                    return "a";
+                }
+
+                $h = haystack();
+                $with_empty_needle = strpos($h, "") !== false ? $h : "-";
+                $with_non_empty_needle = strpos($h, needle()) !== false ? $h : "-";
+                $case_insensitive_with_empty_needle = stripos($h, "") !== false ? $h : "-";
+                $case_insensitive_with_non_empty_needle = stripos($h, needle()) !== false ? $h : "-";
+                $truthy_with_needle_that_may_be_empty = strpos($h, haystack()) ? $h : "-";
+            ',
+            'assertions' => [
+                '$with_empty_needle===' => 'string',
+                '$with_non_empty_needle===' => 'non-empty-string',
+                '$case_insensitive_with_empty_needle===' => 'string',
+                '$case_insensitive_with_non_empty_needle===' => 'non-empty-string',
+                '$truthy_with_needle_that_may_be_empty===' => 'string',
+            ],
+            'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+        ];
         yield 'long || chain of str_starts_with asserts non-empty-string' => [
             'code' => '<?php
                 /** @return non-empty-string */
@@ -661,6 +817,41 @@ final class CoreStubsTest extends TestCase
     #[Override]
     public static function providerInvalidCodeParse(): iterable
     {
+        yield 'MultipleIterator is no iterator of the keys and the values of its iterators' => [
+            'code' => '<?php
+            /** @param Iterator<string, int> $iterator */
+            function takesIterator(Iterator $iterator): void {}
+
+            /** @param MultipleIterator<string, int> $multiple */
+            function f(MultipleIterator $multiple): void {
+                takesIterator($multiple);
+            }',
+            'error_message' => 'InvalidArgument',
+        ];
+        yield 'RegexIterator rejects a flag it does not have' => [
+            'code' => '<?php
+            $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/");
+            $regex->setFlags(4);',
+            'error_message' => 'InvalidArgument',
+        ];
+        yield 'strpos with an int haystack is an invalid scalar argument' => [
+            'code' => '<?php
+                function f(int $haystack): int|false {
+                    return strpos($haystack, "a");
+                }',
+            'error_message' => 'InvalidScalarArgument',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'stripos with a string offset is an invalid scalar argument' => [
+            'code' => '<?php
+                function f(string $haystack, string $offset): int|false {
+                    return stripos($haystack, "a", $offset);
+                }',
+            'error_message' => 'InvalidScalarArgument',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
         yield 'json_decode invalid depth' => [
             'code' => '<?php
                 json_decode("true", depth: -1);

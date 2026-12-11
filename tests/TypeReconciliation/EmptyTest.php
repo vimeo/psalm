@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_column;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -17,6 +20,48 @@ final class EmptyTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerImpossibleComparisonWithEmptyArray')]
+    public function testAnImpossibleComparisonWithAnEmptyArrayIsReportedOnce(string $code, array $expected): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame($expected, array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'));
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerImpossibleComparisonWithEmptyArray(): iterable
+    {
+        yield 'a non-empty array or null' => [
+            '<?php
+                function f(): void {
+                    $x = rand(0, 1) ? [1] : null;
+                    if ($x === []) {}
+                }',
+            ['TypeDoesNotContainType'],
+        ];
+
+        yield 'a non-empty array or an object' => [
+            '<?php
+                final class Data {}
+
+                function f(): void {
+                    $x = rand(0, 1) ? [1] : new Data();
+                    if ($x === []) {}
+                }',
+            ['TypeDoesNotContainType'],
+        ];
+    }
 
     public function testArrayKeyExistsOfAMixedVariableLeavesItSetOutsideTheCondition(): void
     {
@@ -80,6 +125,57 @@ final class EmptyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'emptyOfAPossiblyUndefinedTemplateBoundedByANeverEmptyTypeIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param array{handler?: T} $options
+                     */
+                    function optionalOffset(array $options): void {
+                        if (empty($options["handler"])) {
+                            echo "no handler";
+                        }
+                    }
+
+                    /**
+                     * @template T of non-empty-list<int>
+                     * @param array{list?: T} $options
+                     */
+                    function optionalList(array $options): void {
+                        if (empty($options["list"])) {
+                            echo "no list";
+                        }
+                    }
+
+                    /** @template T of object */
+                    interface Loader {
+                        /**
+                         * @return T
+                         * @throws RuntimeException
+                         */
+                        public function load(int $id): object;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param Loader<T> $loader
+                     */
+                    function exists(Loader $loader, int $id): bool {
+                        try {
+                            $entity = $loader->load($id);
+                        } catch (RuntimeException) {
+                        }
+
+                        if (empty($entity)) {
+                            return false;
+                        }
+
+                        return true;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'whileLeftOnceAnOffsetOfAMixedVariableIsSetLeavesTheVariableSet' => [
                 'code' => '<?php
                     /** @return mixed */
@@ -1074,6 +1170,101 @@ final class EmptyTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment', 'UndefinedGlobalVariable'],
             ],
+            'comparisonWithAnEmptyArrayNarrowsToTheEmptyArray' => [
+                'code' => '<?php
+                    final class Data {}
+
+                    /** @return array<int, int>|Data */
+                    function arrayOrData(): array|Data {
+                        return [];
+                    }
+
+                    function anything(): mixed {
+                        return [];
+                    }
+
+                    $array_or_data = arrayOrData();
+                    $identical = $array_or_data === [] ? $array_or_data : null;
+
+                    $value = anything();
+                    $not_identical_else = $value !== [] ? null : $value;',
+                'assertions' => [
+                    '$identical===' => 'array<never, never>|null',
+                    '$not_identical_else===' => 'array<never, never>|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'identicalToEmptyArrayLeavesOnlyTheEmptyArray' => [
+                'code' => '<?php
+                    final class Data {}
+
+                    /** @return array<never, never> */
+                    function ofAnObject(array|Data $param): array {
+                        if ([] === $param) {
+                            return $param;
+                        }
+
+                        return [];
+                    }
+
+                    /**
+                     * @param list<int>|false $param
+                     * @return array<never, never>
+                     */
+                    function ofFalse(array|false $param): array {
+                        return $param === [] ? $param : [];
+                    }
+
+                    /** @return array<never, never> */
+                    function ofMixed(mixed $param): array {
+                        if ($param === []) {
+                            return $param;
+                        }
+
+                        return [];
+                    }
+
+                    /**
+                     * @param list<int>|null $param
+                     * @return array<never, never>
+                     */
+                    function ofNull(?array $param): array {
+                        return $param === [] ? $param : [];
+                    }
+
+                    /**
+                     * @param iterable<int, int> $param
+                     * @return array<never, never>
+                     */
+                    function ofIterable(iterable $param): array {
+                        return $param === [] ? $param : [];
+                    }
+
+                    /** @return array<never, never> */
+                    function elseOfNotIdentical(mixed $param): array {
+                        if ($param !== []) {
+                            return [];
+                        }
+
+                        return $param;
+                    }
+
+                    /**
+                     * @param ArrayObject<int, int>|array<int, int> $param
+                     * @return ArrayObject<int, int>|non-empty-array<int, int>
+                     */
+                    function notIdentical(ArrayObject|array $param): ArrayObject|array {
+                        if ($param !== []) {
+                            return $param;
+                        }
+
+                        return [1];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'notEmptyOffsetWithoutIdDefinesArrayInLoop' => [
                 'code' => '<?php
                     /** @var list<array{string, string, string}> $menu */
@@ -1353,6 +1544,19 @@ final class EmptyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'emptyOfADefinedTemplateBoundedByANeverEmptyTypeIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param array{handler: T} $options
+                     */
+                    function requiredOffset(array $options): void {
+                        if (empty($options["handler"])) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'nonEmptyOffsetInAWhileConditionLeavesAMixedVariableMixed' => [
                 'code' => '<?php
                     function g(mixed $x): bool {
@@ -1717,6 +1921,21 @@ final class EmptyTest extends TestCase
                     assert(isset($a["a"]));
                     if (empty($a["a"])) {}',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'notIdenticalToEmptyArrayKeepsTheOtherTypes' => [
+                'code' => '<?php
+                    final class Data {}
+
+                    function f(array|Data $param): Data {
+                        if ($param !== []) {
+                            return $param;
+                        }
+
+                        return new Data();
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'emptyOffsetWithoutIdKeepsArrayPossiblyUndefined' => [
                 'code' => '<?php
