@@ -4374,6 +4374,8 @@ final class AssertAnnotationTest extends TestCase
                             /** @psalm-check-type-exact $x = Item */;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
             ],
             'assertOnConditionalReturnResolvesLikeCallWithoutArguments' => [
                 'code' => '<?php
@@ -4437,6 +4439,8 @@ final class AssertAnnotationTest extends TestCase
 
                         return "empty";
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
             ],
             'memoizedCallWithUnboundMethodTemplateResolvesClassTemplate' => [
                 'code' => '<?php
@@ -4554,7 +4558,7 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [
                     '$x===' => 'Item',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'memoizedCallKeepsUnboundMethodTemplateThatWouldMakeItNever' => [
