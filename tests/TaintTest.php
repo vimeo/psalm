@@ -4761,6 +4761,18 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'dynamicPropertyIsNotTaintedByAnotherOne' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class X {}
+
+                    $x = new X();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $x->dynamic = $_GET["input"];
+                    $y = clone $x;
+                    /** @psalm-suppress UndefinedPropertyFetch */
+                    echo $y->other;',
+            ],
             'keyedStoreOfPhpredisHashSetFromAnArrayKeepsEachField' => [
                 'code' => '<?php
                     function write(Redis $redis): void {
@@ -13280,6 +13292,35 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintedDynamicPropertyOfAClonedObject' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class X {}
+
+                    $x = new X();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $x->dynamic = $_GET["input"];
+                    $y = clone $x;
+                    /** @psalm-suppress UndefinedPropertyFetch */
+                    echo $y->dynamic;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDynamicPropertyReadInAFunction' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class X {}
+
+                    function show(X $x): void {
+                        /** @psalm-suppress UndefinedPropertyFetch */
+                        echo $x->dynamic;
+                    }
+
+                    $x = new X();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $x->dynamic = $_GET["input"];
+                    show($x);',
+                'error_message' => 'TaintedHtml',
+            ],
             'anUnboundTemplateIsStillTaintedNoSql' => [
                 'code' => '<?php
                     /** @psalm-taint-sink nosql $filter */
