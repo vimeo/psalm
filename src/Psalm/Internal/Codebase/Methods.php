@@ -140,6 +140,18 @@ final class Methods
             }
         }
 
+        $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+        if ($declaring_method_id === null && $with_pseudo) {
+            $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name] ?? null;
+        }
+
+        if ($declaring_method_id !== null && $calling_method_id === strtolower((string) $declaring_method_id)) {
+            return true;
+        }
+
+        // the references below are edges of the code use graph
+        $record_edges = $codebase->code_use_graph->record_edges;
+
         $source_file_path = $source ? $source->getFilePath() : $source_file_path;
 
         $calling_class_name = $source ? $source->getFQCLN() : null;
@@ -149,17 +161,13 @@ final class Methods
         }
 
         $calling_context = null;
-        if ($calling_method_id !== null || $calling_class_name !== null) {
+        if ($record_edges && ($calling_method_id !== null || $calling_class_name !== null)) {
             $calling_context = new Context($calling_class_name);
             $calling_context->calling_method_id = $calling_method_id;
         }
 
-        $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
-        if ($declaring_method_id === null && $with_pseudo) {
-            $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name] ?? null;
-        }
         if ($declaring_method_id !== null) {
-            if ($calling_method_id === strtolower((string) $declaring_method_id)) {
+            if (!$record_edges) {
                 return true;
             }
 
@@ -274,6 +282,10 @@ final class Methods
                 || ($old_method_id && InternalCallMapHandler::inCallMap($old_method_id)))
         ) {
             return true;
+        }
+
+        if (!$record_edges) {
+            return false;
         }
 
         foreach ($class_storage->parent_classes + $class_storage->used_traits as $potential_future_declaring_fqcln) {
@@ -550,10 +562,10 @@ final class Methods
         $appearing_method_id = $this->getAppearingMethodId($method_id);
 
         if (!$appearing_method_id) {
-            $class_storage = $this->classlike_storage_provider->get($original_fq_class_name);
-
-            if ($class_storage->abstract && isset($class_storage->overridden_method_ids[$original_method_name])) {
-                $appearing_method_id = reset($class_storage->overridden_method_ids[$original_method_name]);
+            if ($original_class_storage->abstract
+                && isset($original_class_storage->overridden_method_ids[$original_method_name])
+            ) {
+                $appearing_method_id = reset($original_class_storage->overridden_method_ids[$original_method_name]);
                 assert($appearing_method_id !== false);
             } else {
                 return null;
@@ -689,7 +701,7 @@ final class Methods
             return $return_type_candidate;
         }
 
-        $class_storage = $this->classlike_storage_provider->get($appearing_fq_class_name);
+        $class_storage = $appearing_fq_class_storage;
 
         $storage = $this->getStorage($declaring_method_id);
 
