@@ -350,8 +350,8 @@ final class TypeCombiner
                 $codebase,
                 $combination,
                 $overwrite_empty_array,
+                $overwrite_array_values,
                 $allow_mixed_union,
-                $type,
                 $combination->array_type_params,
                 $from_docblock,
             );
@@ -3281,13 +3281,15 @@ final class TypeCombiner
         ?Codebase $codebase,
         TypeCombination $combination,
         bool $overwrite_empty_array,
+        bool $overwrite_array_values,
         bool $allow_mixed_union,
-        Atomic $type,
         array $generic_type_params,
         bool $from_docblock,
     ): Atomic {
         if ($combination->objectlike_entries) {
             $objectlike_generic_type = null;
+            // a write that leaves the values of the other keys as they are keeps an empty array among them
+            $overwrite_values = $overwrite_empty_array && $overwrite_array_values;
 
             $objectlike_keys = [];
             $class_string_keys = array_filter($combination->objectlike_class_string_keys);
@@ -3297,7 +3299,7 @@ final class TypeCombiner
                     $property_type,
                     $objectlike_generic_type,
                     $codebase,
-                    $overwrite_empty_array,
+                    $overwrite_values,
                     true,
                     self::LITERAL_LIMIT,
                     false,
@@ -3317,7 +3319,7 @@ final class TypeCombiner
                     $combination->objectlike_value_type,
                     $objectlike_generic_type,
                     $codebase,
-                    $overwrite_empty_array,
+                    $overwrite_values,
                     true,
                     self::LITERAL_LIMIT,
                     false,
