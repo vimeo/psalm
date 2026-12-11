@@ -967,13 +967,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $existing_var_type->removeType('string');
                 $existing_var_type->addType(Type::getAtomicStringFromLiteral(''));
                 $existing_var_type->addType(Type::getAtomicStringFromLiteral('0'));
-            } elseif ($string_atomic_type::class === TNonEmptyString::class) {
-                $existing_var_type->removeType('string');
-                $existing_var_type->addType(Type::getAtomicStringFromLiteral('0'));
-            } elseif ($string_atomic_type::class === TNonEmptyLowercaseString::class) {
-                $existing_var_type->removeType('string');
-                $existing_var_type->addType(Type::getAtomicStringFromLiteral('0'));
-            } elseif ($string_atomic_type::class === TNonEmptyNonspecificLiteralString::class) {
+            } elseif ($string_atomic_type::class === TNonEmptyString::class
+                || $string_atomic_type::class === TNonEmptyLowercaseString::class
+                || $string_atomic_type::class === TNonEmptyNonspecificLiteralString::class
+            ) {
                 $existing_var_type->removeType('string');
                 $existing_var_type->addType(Type::getAtomicStringFromLiteral('0'));
             }
@@ -1027,6 +1024,9 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             $existing_var_type->addType(new TEmptyNumeric());
         }
 
+        // a value that may be undefined is empty without being falsy, so a bound that is never falsy is no issue
+        $possibly_undefined = $existing_var_type->possibly_undefined || $existing_var_type->possibly_undefined_from_try;
+
         foreach ($existing_var_type->getAtomicTypes() as $type_key => $existing_var_atomic_type) {
             if ($existing_var_atomic_type instanceof TTemplateParam) {
                 if (!$existing_var_atomic_type->as->isMixed()) {
@@ -1040,7 +1040,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                         $code_location,
                         $suppressed_issues,
                         $template_did_fail,
-                        $recursive_check,
+                        $recursive_check || $possibly_undefined,
                     ));
 
                     if ($template_did_fail !== Reconciler::RECONCILIATION_EMPTY) {
