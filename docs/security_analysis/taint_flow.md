@@ -483,6 +483,25 @@ function show(Model $model): void {
   the loop.
 + For a class with [`@psalm-taint-specialize`](index.md#specializing-classes), properties
   are tracked per object.
++ `return->` in place of `$this->` sets the properties of the copy of the object that the method returns, as the
+  `with...()` methods of an immutable object do. The copy holds what the object holds, with those properties set:
+
+  ```php
+  /** @psalm-flow ($value) -> return->properties[$name] */
+  public function with(string $name, mixed $value): static {
+      $copy = clone $this;
+      $copy->properties[$name] = $value;
+      return $copy;
+  }
+  ```
+
+  After `$query = $query->with('city', $_GET['city'])->with('page', '1')`, only the `city` of `$query` is tainted.
+  The flows add to what the body of the method returns, they don't replace it. Only the body's write that a flow
+  describes, `$copy->properties[$name] = $value` here, gets no path of its own: its key isn't a literal in the body, so
+  the value would be set under any key, while each call sets it under the key it is given. That is the case when the
+  write is of the parameters the flow names, as given to the method, into a variable that holds `clone $this` and is
+  only written to and returned. Every other flow of the body is kept, so a flow that misses some of what the body does
+  hides none of it. A method sets either the properties of `$this` or those of the copy it returns.
 
 ### Properties held in an array property
 

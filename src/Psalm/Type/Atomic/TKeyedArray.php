@@ -7,8 +7,10 @@ namespace Psalm\Type\Atomic;
 use Closure;
 use Override;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -471,14 +473,7 @@ final class TKeyedArray extends Atomic
                 continue;
             }
 
-            $class_string_suffix = '';
-            if (isset($this->class_strings[$name])) {
-                $class_string_suffix = '::class';
-            }
-
-            $name = $this->escapeAndQuote($name);
-
-            $property_strings[$name] = $name . $class_string_suffix . ($type->possibly_undefined ? '?' : '')
+            $property_strings[] = $this->getKeyId($name) . ($type->possibly_undefined ? '?' : '')
                 . ': ' . $to_string($type);
         }
 
@@ -1071,13 +1066,7 @@ final class TKeyedArray extends Atomic
      */
     private static function isLiteralValue(Atomic $type): bool
     {
-        return ($type instanceof TLiteralString && !$type instanceof TLiteralClassString)
-            || $type instanceof TLiteralInt
-            || $type instanceof TLiteralFloat
-            || $type instanceof TTrue
-            || $type instanceof TFalse
-            || $type instanceof TNull
-            || $type instanceof TEnumCase;
+        return AtomicKind::isSingleValue($type) && !$type instanceof TLiteralClassString;
     }
 
     /**
@@ -1115,7 +1104,7 @@ final class TKeyedArray extends Atomic
             $kept_shapes[$shape->getId()] = $shape;
         }
 
-        if (!$kept_shapes || count($kept_shapes) > TypeCombiner::MAX_DISJOINT_SHAPES) {
+        if (!$kept_shapes || count($kept_shapes) > Config::getInstance()->max_disjoint_shapes) {
             return [null, null];
         }
 
@@ -1211,6 +1200,17 @@ final class TKeyedArray extends Atomic
     public function getAssertionString(): string
     {
         return $this->is_list ? 'list' : 'array';
+    }
+
+    /**
+     * A key as getId() prints it, before the `?` of an optional key: `id`, `'a b'`, `Foo::class`
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getKeyId(string|int $name): string
+    {
+        return $this->escapeAndQuote($name) . (isset($this->class_strings[$name]) ? '::class' : '');
     }
 
     /**
