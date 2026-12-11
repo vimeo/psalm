@@ -364,7 +364,7 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * @return array<string, array{int, int, bool}>
+     * @return array<string, array{positive-int, positive-int, bool}>
      * @psalm-pure
      */
     public static function providerTaintKeyLimits(): array
@@ -379,6 +379,9 @@ final class TaintTest extends TestCase
      * The values of 24 properties, each set under its own key from its own function, converge at the array an
      * object copied property by property is built from: past taintConvergenceKeys of them, they converge without
      * their keys and reach all the properties of the copy, a false positive that a higher value avoids.
+     *
+     * @param positive-int $widening_states
+     * @param positive-int $convergence_keys
      */
     #[DataProvider('providerTaintKeyLimits')]
     public function testTaintKeyLimitsKeepTheKeysOfACopiedObjectApart(
