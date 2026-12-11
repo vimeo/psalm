@@ -4366,7 +4366,27 @@ final class ArrayFunctionCallTest extends TestCase
                         array_splice($b, 0, 0, ["k" => 1]);
                         /** @psalm-check-type-exact $a = non-empty-list<string> */
                         /** @psalm-check-type-exact $c = list<string> */
-                        /** @psalm-check-type-exact $b = array<int<0, max>|string, int> */
+                        /** @psalm-check-type-exact $b = non-empty-array<int<0, max>|string, int> */
+                    }',
+            ],
+            'arraySpliceAndShiftKeepWhatTheyKnow' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /**
+                     * @param list<object> $objects
+                     * @param class-string-map<T of Foo, T> $map
+                     * @param array<int, string> $counted
+                     */
+                    function f(array $objects, array $map, array $counted): void {
+                        array_splice($objects, 0, 0, $map);
+                        $named = ["old" => 1];
+                        array_splice($named, 0, 1, ["new" => 2]);
+                        /** @psalm-check-type-exact $named = non-empty-array<\'old\'|int<0, max>, 1|2> */
+                        if (count($counted) === 3) {
+                            array_shift($counted);
+                            /** @psalm-check-type-exact $counted = list{string, string} */
+                        }
                     }',
             ],
             'arrayShiftAndUnshiftRenumberTheIntKeys' => [
@@ -6560,6 +6580,19 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'arrayShiftKeepsTheKeysATemplateMayMakeStrings' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @param array<int|K, int> $a
+                     * @return list<int>
+                     */
+                    function f(array $a): array {
+                        array_shift($a);
+                        return $a;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
             'uArrayKeyCallbackNotTakingTheKeysOfEveryArray' => [
                 'code' => '<?php
                     /**

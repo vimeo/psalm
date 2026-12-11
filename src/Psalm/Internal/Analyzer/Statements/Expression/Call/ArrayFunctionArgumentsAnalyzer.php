@@ -60,6 +60,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_fill;
 use function array_filter;
 use function array_map;
 use function array_merge;
@@ -72,6 +73,8 @@ use function explode;
 use function in_array;
 use function is_int;
 use function is_numeric;
+use function max;
+use function min;
 use function str_contains;
 use function strtolower;
 use function substr;
@@ -549,7 +552,13 @@ final class ArrayFunctionArgumentsAnalyzer
 
             if ($method_id === 'array_unshift') {
                 $by_ref_type = new Union(
-                    array_map(self::renumberIntKeys(...), $by_ref_type->getAtomicTypes()),
+                    array_map(
+                        static fn(Atomic $atomic): Atomic => self::renumberIntKeys(
+                            $atomic,
+                            $statements_analyzer->getCodebase()->config->max_shaped_array_size,
+                        ),
+                        $by_ref_type->getAtomicTypes(),
+                    ),
                     ['parent_nodes' => $by_ref_type->parent_nodes],
                 );
             }
@@ -626,8 +635,8 @@ final class ArrayFunctionArgumentsAnalyzer
                 } else {
                     $array_type = Type::getListAtomic($array_type->type_params[1]);
                 }
-            } elseif ($array_type instanceof TNonEmptyArray && !isset($args[3])) {
-                // removing elements can leave none
+            } elseif ($array_type instanceof TNonEmptyArray) {
+                // removing elements can leave none, only a non-empty replacement makes the result non-empty
                 $array_type = new TArray($array_type->type_params);
             }
         }
@@ -756,9 +765,6 @@ final class ArrayFunctionArgumentsAnalyzer
             && $replacement_arg_type
             && $replacement_arg_type->hasArray()
         ) {
-            /**
-             * @var TArray|TKeyedArray
-             */
             $replacement_array_type = $replacement_arg_type->getArray();
 
             if (($replacement_array_type_generic = ArrayType::infer($replacement_array_type))
@@ -782,15 +788,29 @@ final class ArrayFunctionArgumentsAnalyzer
             }
 
             // the replacement values are inserted with new int keys
-            if (!$replacement_array_type->isEmptyArray()) {
+            if ($replacement_array_type instanceof TArray && !$replacement_array_type->isEmptyArray()) {
                 $replacement_array_type = $replacement_array_type instanceof TNonEmptyArray
                     ? Type::getNonEmptyListAtomic($replacement_array_type->type_params[1])
                     : Type::getListAtomic($replacement_array_type->type_params[1]);
             }
 
             // the array now holds the replacement values too
-            $by_ref_type = TypeCombiner::combine([$array_type, $replacement_array_type])
-                ->addParentNodes($replacement_arg_type->parent_nodes);
+            $by_ref_type = TypeCombiner::combine([$array_type, $replacement_array_type]);
+
+            if (($replacement_array_type instanceof TKeyedArray && $replacement_array_type->isNonEmpty())
+                || $replacement_array_type instanceof TNonEmptyArray
+            ) {
+                $by_ref_type = new Union(array_map(
+                    static fn(Atomic $atomic): Atomic => $atomic instanceof TArray
+                        && !$atomic instanceof TNonEmptyArray
+                        && !$atomic->isEmptyArray()
+                            ? new TNonEmptyArray($atomic->type_params)
+                            : $atomic,
+                    $by_ref_type->getAtomicTypes(),
+                ));
+            }
+
+            $by_ref_type = $by_ref_type->addParentNodes($replacement_arg_type->parent_nodes);
 
             AssignmentAnalyzer::assignByRefParam(
                 $statements_analyzer,
@@ -961,7 +981,10 @@ final class ArrayFunctionArgumentsAnalyzer
 
                 if ($is_array_shift) {
                     foreach ($array_atomic_types as $offset => $array_atomic_type) {
-                        $array_atomic_types[$offset] = self::renumberIntKeys($array_atomic_type);
+                        $array_atomic_types[$offset] = self::renumberIntKeys(
+                            $array_atomic_type,
+                            $statements_analyzer->getCodebase()->config->max_shaped_array_size,
+                        );
                     }
                 }
                 // several atomics may be arrays, which a Union would index by the same key
@@ -974,22 +997,36 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
-     * array_shift() and array_unshift() renumber the int keys, so an array with only int keys becomes a list
+     * array_shift() and array_unshift() renumber the int keys, so an array with only int keys becomes a list of as
+     * many items
      *
      * @psalm-pure
      */
-    private static function renumberIntKeys(Atomic $type): Atomic
+    private static function renumberIntKeys(Atomic $type, int $max_shaped_array_size): Atomic
     {
-        if ($type instanceof TArray
-            && $type->type_params[0]->hasInt()
-            && !$type->type_params[0]->hasString()
-        ) {
-            return $type instanceof TNonEmptyArray
-                ? Type::getNonEmptyListAtomic($type->type_params[1])
-                : Type::getListAtomic($type->type_params[1]);
+        if (!$type instanceof TArray || !$type->type_params[0]->isInt(true)) {
+            return $type;
         }
 
-        return $type;
+        $value_type = $type->type_params[1];
+
+        if (!$type instanceof TNonEmptyArray) {
+            return Type::getListAtomic($value_type);
+        }
+
+        $known_count = $type->count ?? $type->min_count;
+        if ($known_count === null) {
+            return Type::getNonEmptyListAtomic($value_type);
+        }
+
+        $shape_count = min($known_count, max(1, $max_shaped_array_size));
+
+        return TKeyedArray::make(
+            array_fill(0, $shape_count, $value_type),
+            null,
+            $type->count === $shape_count ? null : [Type::getListKey(), $value_type],
+            true,
+        );
     }
 
     /**
