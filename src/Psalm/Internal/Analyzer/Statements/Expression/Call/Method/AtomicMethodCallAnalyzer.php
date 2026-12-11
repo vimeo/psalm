@@ -76,8 +76,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         Codebase $codebase,
         Context $context,
         TTemplateParam $template,
-        TGenericObject $bound,
-    ): TGenericObject {
+        TNamedObject $bound,
+    ): TNamedObject {
         $source = $statements_analyzer->getSource();
 
         if (!$source instanceof FunctionLikeAnalyzer) {
@@ -118,7 +118,19 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $type_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams($codebase, $use_atomic_type, $bound);
 
-        return $type_params === [] ? $bound : $bound->setTypeParams($type_params);
+        if ($type_params === []) {
+            return $bound;
+        }
+
+        return $bound instanceof TGenericObject
+            ? $bound->setTypeParams($type_params)
+            : new TGenericObject(
+                $bound->value,
+                $type_params,
+                is_static: $bound->is_static,
+                extra_types: $bound->extra_types,
+                from_docblock: $bound->from_docblock,
+            );
     }
 
     /**
@@ -171,7 +183,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $lhs_type_part->as->getAtomicTypes(),
             )[0];
 
-            if ($lhs_type_part instanceof TGenericObject) {
+            if ($lhs_type_part instanceof TNamedObject) {
                 $lhs_type_part = self::bindBoundOfTraitTemplateToUse(
                     $statements_analyzer,
                     $codebase,

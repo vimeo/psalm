@@ -63,6 +63,46 @@ final class TraitTemplateTest extends TestCase
                         public function reset(): void {}
                     }',
             ],
+            'traitMethodPassesThisToAMethodOfItsParamOfATraitTemplateBoundByAnIntersection' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface&Countable */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface&Countable $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface&Countable */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface&Countable $foo): void {
+                            $foo->accept($this);
+                        }
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<FooClass> */
+                        use BarTrait;
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @implements FooInterface<BarClass> */
+                    final class FooClass implements FooInterface, Countable {
+                        public function accept(BarInterface $bar): void {}
+
+                        public function count(): int {
+                            return 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'traitMethodPassesItsCallableOfTheTraitTemplateToATemplatedFunction' => [
                 'code' => '<?php
                     /**
@@ -1475,6 +1515,51 @@ final class TraitTemplateTest extends TestCase
                         public function reset(): void {}
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:42 - Argument 1 of FooInterface::accept expects BarClass, but OtherBar provided',
+            ],
+            'traitMethodPassesAnotherObjectToAMethodOfItsParamOfATraitTemplateBoundByAnIntersection' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface&Countable */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface&Countable $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface&Countable */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface&Countable $foo): void {
+                            $foo->accept(new OtherBar());
+                        }
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<FooClass> */
+                        use BarTrait;
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class OtherBar implements BarInterface {
+                        public function test(FooInterface&Countable $foo): void {}
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @implements FooInterface<BarClass> */
+                    final class FooClass implements FooInterface, Countable {
+                        public function accept(BarInterface $bar): void {}
+
+                        public function count(): int {
+                            return 0;
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:42 - Argument 1 of FooInterface::accept expects BarClass, but OtherBar provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'traitMethodCallsAMethodOnlyTheUseTypeOfItsTemplateHas' => [
                 'code' => '<?php
