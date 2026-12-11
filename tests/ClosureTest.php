@@ -2940,6 +2940,30 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'closureWithANestedTemplateOfTheEnclosingFunctionPassedToArrayMap' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<list<T>> $rows
+                     * @param T $fallback
+                     * @return list<T>
+                     */
+                    function firsts(array $rows, $fallback): array {
+                        $firsts = array_map(
+                            /** @param list<T> $row */
+                            function (array $row) use ($fallback) {
+                                return $row[0] ?? $fallback;
+                            },
+                            $rows,
+                        );
+                        /** @psalm-check-type-exact $firsts = list<T> */;
+
+                        return $firsts;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'FirstClassCallable:GenericMethodPassedToACallOfItself' => [
                 'code' => '<?php
                     /** @template T */
