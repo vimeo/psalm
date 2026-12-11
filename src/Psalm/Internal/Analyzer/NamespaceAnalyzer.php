@@ -13,7 +13,6 @@ use Psalm\Context;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Type;
 use Psalm\Type\Union;
-use ReflectionProperty;
 use UnexpectedValueException;
 
 use function assert;
@@ -206,7 +205,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
      * @return array<string, Union>
      * @psalm-external-mutation-free
      */
-    public static function getConstantsForNamespace(string $namespace_name, int $visibility): array
+    public static function getConstantsForNamespace(string $namespace_name): array
     {
         // @todo this does not allow for loading in namespace constants not already defined in the current sweep
         // namespace names are case-insensitive
@@ -216,11 +215,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
             self::$public_namespace_constants[$namespace_name] = [];
         }
 
-        if ($visibility === ReflectionProperty::IS_PUBLIC) {
-            return self::$public_namespace_constants[$namespace_name];
-        }
-
-        throw new InvalidArgumentException('Given $visibility not supported');
+        return self::$public_namespace_constants[$namespace_name];
     }
 
     /**
@@ -308,17 +303,17 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @return ($lowercase is true ? lowercase-string : string)
+     * @return lowercase-string
      * @psalm-pure
      */
-    public static function normalizeIdentifier(string $identifier, bool $lowercase = true): string
+    public static function normalizeIdentifier(string $identifier): string
     {
         if ($identifier === "") {
             return "";
         }
 
         $identifier = $identifier[0] === "\\" ? substr($identifier, 1) : $identifier;
-        return $lowercase ? strtolower($identifier) : $identifier;
+        return strtolower($identifier);
     }
 
     /**

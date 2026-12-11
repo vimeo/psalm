@@ -179,6 +179,10 @@ trait UnionTrait
             $properties['possibly_filled_by_include'] = true;
         }
 
+        if ($this->possibly_missing_offset) {
+            $properties['possibly_missing_offset'] = true;
+        }
+
         if (!$this->initialized) {
             $properties['initialized'] = false;
         }
