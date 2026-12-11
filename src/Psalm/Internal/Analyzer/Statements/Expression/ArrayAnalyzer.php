@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\HardcodedSecrets;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -573,7 +574,7 @@ final class ArrayAnalyzer
                     $removed_taints = 0;
                     if ($item_value_type->allSpecificLiterals() && !$item_value_type->isFromTypeVariable()) {
                         // literal values carry no taint, but are written in the code (see HardcodedSecrets)
-                        $removed_taints = TaintKind::ALL & ~TaintKind::HARDCODED_SECRET;
+                        $removed_taints = TaintKind::ALL & ~HardcodedSecrets::TAINTS;
                     } elseif ($taint_flow_graph) {
                         $event = new AddRemoveTaintsEvent($item, $context, $statements_analyzer, $codebase);
 

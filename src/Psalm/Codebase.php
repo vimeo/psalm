@@ -40,6 +40,7 @@ use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\Functions;
+use Psalm\Internal\Codebase\HardcodedSecrets;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\MixinLookup;
@@ -653,8 +654,8 @@ final class Codebase
     /**
      * Used to register a taint, or to fetch the ID of an already registered taint by its alias.
      *
-     * A complement, `~(kind|kind)` or `~kind`, is every taint but the kinds listed and `hardcoded_secret`, including
-     * the custom taints and those not registered yet.
+     * A complement, `~(kind|kind)` or `~kind`, is every taint but the kinds listed and those of the values written in
+     * the code (HardcodedSecrets::TAINTS), including the custom taints and those not registered yet.
      *
      * Returns null and emits an issue if a code location is passed and there are no more taint slots.
      *
@@ -872,7 +873,7 @@ final class Codebase
         // A value written in the code isn't a taint of what comes in or goes out: a source of any but some taints
         // doesn't make its values written in the code, a sink of them doesn't take keys, an escape of them doesn't
         // make a key written in the code anything else (see HardcodedSecrets)
-        return TaintKind::ALL & ~($excluded_taints | TaintShadows::of($excluded_taints) | TaintKind::HARDCODED_SECRET);
+        return TaintKind::ALL & ~($excluded_taints | TaintShadows::of($excluded_taints) | HardcodedSecrets::TAINTS);
     }
 
     private function reportTaintRegistrationError(string $err, ?CodeLocation $location): ?int

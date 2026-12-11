@@ -119,6 +119,34 @@ $key = hash_pbkdf2('sha256', $password, random_bytes(16), 600000); // no issue
 Use `password_hash()` without a salt for passwords, and a salt from `random_bytes()`, stored with the hash, for the
 others.
 
+## MACs computed with a plain hash
+
+A plain hash of data joined with a secret (`md5($secret . $data)`) is a MAC: whoever has the secret can sign any data.
+Joined with a value written in the code, the secret is that value. Psalm keeps a string of at least three letters or
+digits written in the code through what joins it with other values. Where a plain hash of it is compared with user
+input, Psalm reports the comparison, whether it is `===`, `strcmp()` or `hash_equals()`. The hashes are those of
+`md5()`, `sha1()`, `hash()` with a cryptographic algorithm, `openssl_digest()` and `sodium_crypto_generichash()`
+without a key. A checksum such as `crc32()` or `hash('crc32b', ...)` isn't one, nor are its comparisons a MAC check.
+
+```php
+<?php // --taint-analysis
+
+function sign(string $path): string {
+    return md5('my secret' . $path);
+}
+
+$path = (string) $_GET['path'];
+$signature = (string) $_GET['signature'];
+
+if (hash_equals(sign($path), $signature)) {} // TaintedHardcodedSecret
+if (hash_equals(hash_hmac('sha256', $path, (string) getenv('URL_KEY')), $signature)) {} // no issue
+```
+
+Use `hash_hmac()` with a key kept out of the code. Separators, formats (`'|'`, `'%s:%d'`) and parts of fewer than
+three letters or digits (`'id'`, `'v2'`) aren't keys, and aren't reported. Only a check of the hash itself for
+equality is a check of a MAC, not a prefix of a string holding it (`str_starts_with()`). A value stored in a property
+or a global variable isn't followed into the data of the hash.
+
 ## What isn't reported
 
 A value is written in the code only if all of it is. A string joined with a value that may not be, by a concatenation,

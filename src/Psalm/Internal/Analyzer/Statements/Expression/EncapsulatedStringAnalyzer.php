@@ -47,7 +47,8 @@ final class EncapsulatedStringAnalyzer
         PhpParser\Node\Scalar\InterpolatedString $stmt,
         Context $context,
     ): bool {
-        $parent_nodes = [];
+        // the literal parts that may be parts of secrets (see HardcodedSecrets)
+        $parent_nodes = HardcodedSecrets::addPartSources($statements_analyzer, $stmt);
 
         $non_empty = false;
         $has_never_part = false;
