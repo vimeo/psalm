@@ -35,6 +35,7 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -87,9 +88,6 @@ final class TemplateStandinTypeReplacer
         ?string $calling_class = null,
         ?string $calling_function = null,
         bool $replace = true,
-        bool $add_lower_bound = false,
-        ?string $bound_equality_classlike = null,
-        int $depth = 1,
     ): void {
         self::replace(
             $union_type,
@@ -101,9 +99,6 @@ final class TemplateStandinTypeReplacer
             $calling_class,
             $calling_function,
             $replace,
-            $add_lower_bound,
-            $bound_equality_classlike,
-            $depth,
         );
     }
     /**
@@ -473,26 +468,24 @@ final class TemplateStandinTypeReplacer
             return array_values($most_specific_type->getAtomicTypes());
         }
 
-        if ($atomic_type instanceof TTemplateParamClass
+        if ($replace
+            && $atomic_type instanceof TTemplateParamClass
             && isset($template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class])
         ) {
-            if ($replace) {
-                return self::handleTemplateParamClassStandin(
-                    $atomic_type,
-                    $input_type,
-                    $input_arg_offset,
-                    $calling_class,
-                    $calling_function,
-                    $template_result,
-                    $codebase,
-                    $statements_analyzer,
-                    true,
-                    $add_lower_bound,
-                    $bound_equality_classlike,
-                    $depth,
-                    $was_single,
-                );
-            }
+            return self::handleTemplateParamClassStandin(
+                $atomic_type,
+                $input_type,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $add_lower_bound,
+                $bound_equality_classlike,
+                $depth,
+                $was_single,
+            );
         }
 
         if ($atomic_type instanceof TTemplateIndexedAccess) {
@@ -1782,7 +1775,9 @@ final class TemplateStandinTypeReplacer
                     if ($extra_types) {
                         $t = $t->setIntersectionTypes([...$t->getIntersectionTypes(), ...$extra_types]);
                     }
-                } elseif ($t instanceof TObject && $extra_types) {
+                } elseif ($extra_types
+                    && ($t instanceof TObject || self::canOnlyBeIntersectedWithAnObject($t, $extra_types))
+                ) {
                     $t = reset($extra_types)->setIntersectionTypes(array_slice($extra_types, 1));
                 }
             }
@@ -1902,7 +1897,6 @@ final class TemplateStandinTypeReplacer
         TemplateResult $template_result,
         Codebase $codebase,
         ?StatementsAnalyzer $statements_analyzer,
-        bool $replace,
         bool $add_lower_bound,
         ?string $bound_equality_classlike,
         int $depth,
@@ -2003,7 +1997,7 @@ final class TemplateStandinTypeReplacer
                     $input_arg_offset,
                     $calling_class,
                     $calling_function,
-                    $replace,
+                    true,
                     $add_lower_bound,
                     $bound_equality_classlike,
                     $depth + 1,
@@ -2191,6 +2185,35 @@ final class TemplateStandinTypeReplacer
             self::getMostSpecificTypeFromBounds($lower_bounds, $codebase),
             $codebase,
         );
+    }
+
+    /**
+     * Whether the intersection of a type that is not an object with the given types leaves only them:
+     * `T&Countable` where `T` is `int` or `mixed` can only be a `Countable`
+     *
+     * @param array<Atomic> $extra_types
+     * @psalm-pure
+     */
+    public static function canOnlyBeIntersectedWithAnObject(Atomic $type, array $extra_types): bool
+    {
+        if ($type instanceof TNamedObject
+            || $type instanceof TObject
+            || $type instanceof TTemplateParam
+            || $type instanceof TIterable
+            || $type instanceof TObjectWithProperties
+            || $type instanceof TNever
+            || $type instanceof TTypeVariable
+        ) {
+            return false;
+        }
+
+        foreach ($extra_types as $extra_type) {
+            if (!$extra_type instanceof TNamedObject && !$extra_type instanceof TObjectWithProperties) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

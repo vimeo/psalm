@@ -34,8 +34,6 @@ use Psalm\Type;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_combine;
-use function array_diff_key;
 use function array_keys;
 use function count;
 use function str_starts_with;
@@ -48,6 +46,7 @@ use function strtolower;
 class FileAnalyzer extends SourceAnalyzer
 {
     use CanAlias;
+    use HasSuppressedIssues;
 
     private ?string $root_file_path = null;
 
@@ -62,11 +61,6 @@ class FileAnalyzer extends SourceAnalyzer
      * @var array<string, bool>
      */
     private array $parent_file_paths = [];
-
-    /**
-     * @var array<string>
-     */
-    private array $suppressed_issues = [];
 
     /**
      * @var array<string, array<lowercase-string, string>>
@@ -720,44 +714,6 @@ class FileAnalyzer extends SourceAnalyzer
     public function getRequireNesting(): int
     {
         return count($this->parent_file_paths);
-    }
-
-    /**
-     * @psalm-mutation-free
-     * @return array<string>
-     */
-    #[Override]
-    public function getSuppressedIssues(): array
-    {
-        return $this->suppressed_issues;
-    }
-
-    /**
-     * @param array<array-key, string> $new_issues
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function addSuppressedIssues(array $new_issues): void
-    {
-        if (isset($new_issues[0])) {
-            $new_issues = array_combine($new_issues, $new_issues);
-        }
-
-        $this->suppressed_issues = $new_issues + $this->suppressed_issues;
-    }
-
-    /**
-     * @param array<array-key, string> $new_issues
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function removeSuppressedIssues(array $new_issues): void
-    {
-        if (isset($new_issues[0])) {
-            $new_issues = array_combine($new_issues, $new_issues);
-        }
-
-        $this->suppressed_issues = array_diff_key($this->suppressed_issues, $new_issues);
     }
 
     /**
