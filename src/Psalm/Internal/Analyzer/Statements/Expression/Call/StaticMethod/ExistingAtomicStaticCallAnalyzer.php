@@ -901,6 +901,37 @@ final class ExistingAtomicStaticCallAnalyzer
                     }
                 }
             }
+
+            // the body of an ancestor collected for a subclass (a constructor it calls) has `$this` of the subclass:
+            // its params have the templates of the class as the subclass binds them, so the parent call has them too
+            $this_type = $context->vars_in_scope['$this'] ?? null;
+            $this_object = $this_type !== null && $this_type->isSingleAtomic() ? $this_type->getSingleAtomic() : null;
+
+            if ($context->collect_initializations
+                && $this_object instanceof TNamedObject
+                && strtolower($this_object->value) !== strtolower($context->self)
+                && $codebase->classlike_storage_provider->has($this_object->value)
+            ) {
+                $this_generic_params = ClassTemplateParamCollector::collect(
+                    $codebase,
+                    $self_class_storage,
+                    $codebase->classlike_storage_provider->get($this_object->value),
+                    null,
+                    $this_object,
+                    true,
+                );
+
+                if ($this_generic_params !== null && $this_generic_params !== []) {
+                    $this_template_result = new TemplateResult([], $this_generic_params);
+
+                    foreach ($found_generic_params as $template_name => $types_by_class) {
+                        foreach ($types_by_class as $defining_class => $type) {
+                            $found_generic_params[$template_name][$defining_class]
+                                = TemplateInferredTypeReplacer::replace($type, $this_template_result, $codebase);
+                        }
+                    }
+                }
+            }
         }
 
         return $found_generic_params;

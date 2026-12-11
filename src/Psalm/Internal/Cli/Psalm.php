@@ -239,10 +239,7 @@ final class Psalm
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo self::getHelpText();
@@ -339,6 +336,15 @@ final class Psalm
         if (isset($options['set-baseline'])) {
             if (is_array($options['set-baseline'])) {
                 fwrite(STDERR, 'Only one baseline file can be created at a time' . PHP_EOL);
+                exit(1);
+            }
+
+            if (!$config->allow_add_baseline_entries) {
+                fwrite(
+                    STDERR,
+                    'Cannot create the baseline: the config sets allowAddBaselineEntries="false". Fix the issues'
+                        . ' instead; --update-baseline removes the fixed ones from the baseline' . PHP_EOL,
+                );
                 exit(1);
             }
         }

@@ -16,6 +16,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Internal\Type\StringRefinement;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -1276,23 +1277,7 @@ abstract class Type
             return $template_of;
         }
 
-        $narrowed_template = new Union([$template->replaceAs(new Union([new TArray(
-            $template_of instanceof TTemplateKeyOf ? [$narrowed_type, $value_type] : [$key_type, $narrowed_type],
-        )]))]);
-
-        return $template_of instanceof TTemplateKeyOf
-            ? new TTemplateKeyOf(
-                $template_of->param_name,
-                $template_of->defining_class,
-                $narrowed_template,
-                $template_of->from_docblock,
-            )
-            : new TTemplateValueOf(
-                $template_of->param_name,
-                $template_of->defining_class,
-                $narrowed_template,
-                $template_of->from_docblock,
-            );
+        return TemplateKeyOrValueOf::narrow($template_of, $template, $narrowed_type, $key_type, $value_type);
     }
 
     /**

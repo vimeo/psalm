@@ -88,9 +88,6 @@ final class TemplateStandinTypeReplacer
         ?string $calling_class = null,
         ?string $calling_function = null,
         bool $replace = true,
-        bool $add_lower_bound = false,
-        ?string $bound_equality_classlike = null,
-        int $depth = 1,
     ): void {
         self::replace(
             $union_type,
@@ -102,9 +99,6 @@ final class TemplateStandinTypeReplacer
             $calling_class,
             $calling_function,
             $replace,
-            $add_lower_bound,
-            $bound_equality_classlike,
-            $depth,
         );
     }
     /**
@@ -474,26 +468,24 @@ final class TemplateStandinTypeReplacer
             return array_values($most_specific_type->getAtomicTypes());
         }
 
-        if ($atomic_type instanceof TTemplateParamClass
+        if ($replace
+            && $atomic_type instanceof TTemplateParamClass
             && isset($template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class])
         ) {
-            if ($replace) {
-                return self::handleTemplateParamClassStandin(
-                    $atomic_type,
-                    $input_type,
-                    $input_arg_offset,
-                    $calling_class,
-                    $calling_function,
-                    $template_result,
-                    $codebase,
-                    $statements_analyzer,
-                    true,
-                    $add_lower_bound,
-                    $bound_equality_classlike,
-                    $depth,
-                    $was_single,
-                );
-            }
+            return self::handleTemplateParamClassStandin(
+                $atomic_type,
+                $input_type,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $add_lower_bound,
+                $bound_equality_classlike,
+                $depth,
+                $was_single,
+            );
         }
 
         if ($atomic_type instanceof TTemplateIndexedAccess) {
@@ -1905,7 +1897,6 @@ final class TemplateStandinTypeReplacer
         TemplateResult $template_result,
         Codebase $codebase,
         ?StatementsAnalyzer $statements_analyzer,
-        bool $replace,
         bool $add_lower_bound,
         ?string $bound_equality_classlike,
         int $depth,
@@ -2006,7 +1997,7 @@ final class TemplateStandinTypeReplacer
                     $input_arg_offset,
                     $calling_class,
                     $calling_function,
-                    $replace,
+                    true,
                     $add_lower_bound,
                     $bound_equality_classlike,
                     $depth + 1,

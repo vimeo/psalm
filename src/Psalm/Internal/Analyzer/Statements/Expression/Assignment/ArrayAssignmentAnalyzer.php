@@ -123,7 +123,6 @@ final class ArrayAssignmentAnalyzer
             $assign_value,
             $assignment_value_type,
             $context,
-            true,
             by_reference: $by_reference,
         );
 
@@ -135,7 +134,6 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * @param bool $is_assignment whether $assign_value is the value assigned, not an operand of it
      * @param bool $assigns_root_property false when a reference to the item is only taken: a property holding the
      *     array then only has its type updated, it isn't assigned
      * @param bool $by_reference whether the item is passed by reference (or a reference to it is taken)
@@ -147,7 +145,6 @@ final class ArrayAssignmentAnalyzer
         ?PhpParser\Node\Expr $assign_value,
         Union $assignment_type,
         Context $context,
-        bool $is_assignment = false,
         bool $assigns_root_property = true,
         bool $by_reference = false,
     ): ?bool {
@@ -220,7 +217,6 @@ final class ArrayAssignmentAnalyzer
             $current_type,
             $current_dim,
             $offset_already_existed,
-            $is_assignment ? $context : null,
             $by_reference,
         );
 
@@ -2235,7 +2231,6 @@ final class ArrayAssignmentAnalyzer
         Union &$current_type,
         ?PhpParser\Node\Expr &$current_dim,
         bool &$offset_already_existed,
-        ?Context $assignment_context,
         bool $by_reference,
     ): void {
         $var_id_additions = [];
@@ -2374,7 +2369,7 @@ final class ArrayAssignmentAnalyzer
                         $assignment_type,
                         $offset_type,
                         $assign_value,
-                        $assignment_context,
+                        $context,
                     );
                 }
             }
@@ -2912,7 +2907,7 @@ final class ArrayAssignmentAnalyzer
         Union $assignment_type,
         TLiteralInt|TLiteralString|null $offset_type,
         ?PhpParser\Node\Expr $assign_value,
-        ?Context $assignment_context,
+        Context $assignment_context,
     ): void {
         self::taintArrayAssignment(
             $statements_analyzer,
