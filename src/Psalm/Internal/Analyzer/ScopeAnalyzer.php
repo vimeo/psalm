@@ -305,6 +305,10 @@ final class ScopeAnalyzer
                     $skip_impossible_else,
                 );
 
+                // what leaves an enclosing loop before this one, such as an earlier break of the loop whose body
+                // this is, still does after it: only this loop's own LEAVE_LOOP stays inside it
+                $enclosing_actions = $control_actions;
+
                 $control_actions = array_filter(
                     [...$control_actions, ...$loop_actions],
                     static fn(string $action): bool => $action !== self::ACTION_NONE,
@@ -371,10 +375,14 @@ final class ScopeAnalyzer
                     }
                 }
 
-                $control_actions = array_filter(
-                    $control_actions,
-                    static fn(string $action): bool => $action !== self::ACTION_LEAVE_LOOP,
-                );
+                $control_actions = [
+                    ...$enclosing_actions,
+                    ...array_filter(
+                        $loop_actions,
+                        static fn(string $action): bool => $action !== self::ACTION_NONE
+                            && $action !== self::ACTION_LEAVE_LOOP,
+                    ),
+                ];
             }
 
             if ($stmt instanceof PhpParser\Node\Stmt\TryCatch) {
@@ -391,10 +399,9 @@ final class ScopeAnalyzer
                     static fn(string $action): bool => $action === self::ACTION_NONE,
                 );
 
-                $all_catch_actions = [];
-
                 if ($stmt->catches) {
                     $all_leave = $try_leaves;
+                    $all_catch_actions = [];
 
                     foreach ($stmt->catches as $catch) {
                         $catch_actions = self::getControlActions(

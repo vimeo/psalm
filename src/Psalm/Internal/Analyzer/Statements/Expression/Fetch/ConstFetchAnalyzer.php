@@ -30,8 +30,8 @@ use Psalm\Issue\UndefinedConstant;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Union;
-use ReflectionProperty;
 
 use function array_change_key_case;
 use function array_key_exists;
@@ -116,17 +116,19 @@ final class ConstFetchAnalyzer
                     $is_fully_qualified,
                 );
 
-                $codebase->analyzer->addNodeReference(
-                    $statements_analyzer->getFilePath(),
-                    $stmt,
-                    $const_type
-                        ? $fq_const_name
-                        : '*'
-                            . ($is_fully_qualified
-                                ? '\\'
-                                : $statements_analyzer->getNamespace() . '-')
-                            . $const_name,
-                );
+                if ($codebase->store_node_types) {
+                    $codebase->analyzer->addNodeReference(
+                        $statements_analyzer->getFilePath(),
+                        $stmt,
+                        $const_type
+                            ? $fq_const_name
+                            : '*'
+                                . ($is_fully_qualified
+                                    ? '\\'
+                                    : $statements_analyzer->getNamespace() . '-')
+                                . $const_name,
+                    );
+                }
 
                 // an unqualified name falls back to the global constant
                 $global_const_name = $is_unqualified ? $const_name : $fq_const_name;
@@ -596,8 +598,15 @@ final class ConstFetchAnalyzer
                 case 'PHP_FLOAT_DIG':
                     return Type::getInt();
 
+                // 32 or 64 bit
                 case 'PHP_INT_MIN':
-                    return Type::getIntRange(null, -1);
+                    return Type::getIntRange(null, -2_147_483_648);
+
+                case 'PHP_INT_MAX':
+                    return Type::getIntRange(2_147_483_647, null);
+
+                case 'PHP_INT_SIZE':
+                    return new Union([new TLiteralInt(4), new TLiteralInt(8)]);
 
                 case 'PHP_DEBUG':
                 case 'PHP_ZTS':
@@ -605,8 +614,6 @@ final class ConstFetchAnalyzer
                         ? Type::getBool()
                         : Type::getIntRange(0, 1);
 
-                case 'PHP_INT_MAX':
-                case 'PHP_INT_SIZE':
                 case 'PHP_MAXPATHLEN':
                 case 'PHP_VERSION_ID':
                     return Type::getIntRange(1, null);
@@ -742,10 +749,7 @@ final class ConstFetchAnalyzer
             $const_name_parts = explode('\\', $fq_const_name);
             $short_const_name = array_pop($const_name_parts);
             $namespace_name = implode('\\', $const_name_parts);
-            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace(
-                $namespace_name,
-                ReflectionProperty::IS_PUBLIC,
-            );
+            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace($namespace_name);
 
             if (isset($namespace_constants[$short_const_name])) {
                 return $namespace_constants[$short_const_name];
