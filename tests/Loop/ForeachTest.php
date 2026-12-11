@@ -1188,6 +1188,57 @@ final class ForeachTest extends TestCase
                         return $counts;
                     }',
             ],
+            'foreachListExtendedByArrayMergeIsWidened' => [
+                'code' => '<?php
+                    /** @param list<float> $xs */
+                    function f(array $xs): int {
+                        $l = [1, 2];
+                        foreach ($xs as $_) {
+                            $l = array_merge($l, [3, 4]);
+                        }
+                        /** @psalm-check-type-exact $l = list{1, 2, ...<3|4>} */;
+                        if (count($l) > 8) {
+                            return $l[8];
+                        }
+                        return 0;
+                    }',
+            ],
+            'foreachEmptyListExtendedByArrayMergeIsWidened' => [
+                'code' => '<?php
+                    /** @param list<float> $xs */
+                    function f(array $xs): int {
+                        $l = [];
+                        foreach ($xs as $_) {
+                            $l = array_merge($l, [3, 4]);
+                        }
+                        /** @psalm-check-type-exact $l = list<3|4> */;
+                        return count($l);
+                    }',
+            ],
+            'foreachListPrependedByArrayMergeIsWidened' => [
+                'code' => '<?php
+                    /** @param list<float> $xs */
+                    function f(array $xs): int {
+                        $l = [1];
+                        foreach ($xs as $_) {
+                            $l = array_merge([0], $l);
+                        }
+                        /** @psalm-check-type-exact $l = list{0: 0|1, 1?: 0|1, ...<0|1>} */;
+                        return count($l);
+                    }',
+            ],
+            'foreachListReplacedByALongerOneIsNotWidened' => [
+                'code' => '<?php
+                    /** @param list<float> $xs */
+                    function f(array $xs): int {
+                        $l = [1];
+                        foreach ($xs as $_) {
+                            $l = [1, 2, 3];
+                        }
+                        /** @psalm-check-type-exact $l = list{1, 2, 3}|list{1} */;
+                        return count($l);
+                    }',
+            ],
             'foreachCounterIncrementedFromACoalesceIsNotAUnionOfLiterals' => [
                 'code' => '<?php
                     /** @param list<string> $words */
