@@ -441,6 +441,43 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The graph frees its edges once the resolution holds its own copy, unless --dump-taint-graph is to print them
+     */
+    #[DataProvider('providerGraphKeepsItsEdgesOnlyForTheDump')]
+    public function testGraphKeepsItsEdgesOnlyForTheDump(bool $keep_edges, bool $edges_left): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(string $s): string { return $s; }
+                echo f((string) $_GET["x"]);',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $graph = $this->project_analyzer->getCodebase()->taint_flow_graph;
+        $this->assertNotNull($graph);
+        $graph->keep_edges = $keep_edges;
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame($edges_left, $graph->summarizeEdges() !== []);
+    }
+
+    /**
+     * @return iterable<string, array{bool, bool}>
+     * @psalm-pure
+     */
+    public static function providerGraphKeepsItsEdgesOnlyForTheDump(): iterable
+    {
+        yield 'freed' => [false, false];
+        yield 'kept for the dump' => [true, true];
+    }
+
+    /**
      * A flow skips the nodes it only passes through (see TaintFlowResolution::contractPassThroughNodes()): the traces
      * still show them, and what they decide still holds
      *
@@ -4297,7 +4334,7 @@ final class TaintTest extends TestCase
                 $data = (string) $_GET["d"];
                 $iv = random_bytes(16);
                 openssl_encrypt($data, "aes-256-cbc", "0123456789abcdef0123456789abcdef", 0, $iv); // TaintedHardcodedSecret
-                openssl_decrypt($data, "aes-256-cbc", (string) getenv("KEY"), 0, "0123456789abcdef"); // TaintedHardcodedSecret
+                openssl_decrypt($data, "aes-256-cbc", "0123456789abcdef0123456789abcdef", 0, $iv); // TaintedHardcodedSecret
                 hash_hmac("sha256", $data, "key"); // TaintedHardcodedSecret
                 hash_pbkdf2("sha256", "password", random_bytes(16), 100000); // TaintedHardcodedSecret
                 sodium_crypto_secretbox($data, "012345678901234567890123", sodium_crypto_secretbox_keygen()); // TaintedHardcodedSecret
@@ -4490,6 +4527,95 @@ final class TaintTest extends TestCase
                 sodium_crypto_pwhash(32, $password, random_bytes(SODIUM_CRYPTO_PWHASH_SALTBYTES), 2, 67108864);
                 password_hash($password, PASSWORD_BCRYPT, ["cost" => 12]);
                 password_hash($password, PASSWORD_DEFAULT);',
+            // a value written in the code under one key of an array or a property of an object copied whole doesn't
+            // reach what is fetched under another
+            'wholeCopies' => '
+                final class Account {
+                    /** @var array<string, string> */
+                    private array $properties = [];
+                    public function __construct(string $status, string $key) {
+                        $this->properties = ["status" => $status, "key" => $key];
+                    }
+                    /** @return array<string, string> */
+                    public function getProperties(): array {
+                        return $this->properties;
+                    }
+                    /** @param array<string, string> $properties */
+                    public function setProperties(array $properties): void {
+                        $this->properties = $properties;
+                    }
+                    public function getKey(): string {
+                        return $this->properties["key"];
+                    }
+                }
+                final class Settings {
+                    public function __construct(public string $mode, public string $key) {}
+                    /** @return array{mode: string, key: string} */
+                    public function toArray(): array {
+                        return ["mode" => $this->mode, "key" => $this->key];
+                    }
+                }
+                final class Vault {
+                    /** @var array<string, string> */
+                    private array $values = [];
+                    /** @param array<string, string> $values */
+                    public function setValues(array $values): void {
+                        $this->values = $values;
+                    }
+                    public function getKey(): string {
+                        return $this->values["key"];
+                    }
+                }
+                /** @param array<string, string> $values */
+                function keyOf(array $values): string {
+                    return $values["key"];
+                }
+                /**
+                 * @param array<string, string> $values
+                 * @return array<string, string>
+                 */
+                function copied(array $values): array {
+                    $copy = [];
+                    foreach ($values as $name => $value) {
+                        $copy[$name] = $value;
+                    }
+                    return $copy;
+                }
+                $account = new Account("unconfirmed", (string) getenv("KEY"));
+                $copy = new Account("", "");
+                $copy->setProperties($account->getProperties());
+                hash_hmac("sha256", "data", $copy->getKey());
+                $settings = new Settings("strict", (string) getenv("KEY"));
+                hash_hmac("sha256", "data", keyOf($settings->toArray()));
+                hash_hmac("sha256", "data", keyOf(["mode" => "strict", "key" => (string) getenv("KEY")]));
+                hash_hmac("sha256", "data", keyOf(["mode" => "strict", "key" => "0123456789abcdef"])); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", keyOf(copied(["mode" => "strict", "key" => "0123456789abcdef"]))); // TaintedHardcodedSecret
+                $vault = new Vault();
+                $vault->setValues(["status" => "unconfirmed", "key" => "0123456789abcdef"]);
+                hash_hmac("sha256", "data", $vault->getKey()); // TaintedHardcodedSecret',
+            // the IV or nonce of a decryption comes with the message: one written in the code is reported where the
+            // message is encrypted
+            'decryptionNonces' => '
+                function decrypt(string $message): string|false {
+                    $nonce = substr($message, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+                    $box = substr($message, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+                    return sodium_crypto_secretbox_open($box, $nonce, (string) getenv("KEY"));
+                }
+                $key = (string) getenv("KEY");
+                $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+                $row = ["status" => "unconfirmed", "password" => (string) getenv("STORED_PASSWORD")];
+                foreach ($row as $name => $value) {
+                    if ($name === "password") {
+                        decrypt($value);
+                    }
+                }
+                openssl_decrypt((string) $_GET["d"], "aes-128-cbc", $key, 0, "0123456789abcdef");
+                sodium_crypto_aead_xchacha20poly1305_ietf_decrypt((string) $_GET["d"], "", "012345678901234567890123", $key);
+                sodium_crypto_box_open((string) $_GET["d"], "012345678901234567890123", $key);
+                sodium_crypto_secretbox("data", "012345678901234567890123", $key); // TaintedHardcodedSecret
+                openssl_encrypt("data", "aes-128-cbc", $key, 0, "0123456789abcdef"); // TaintedHardcodedSecret
+                sodium_crypto_secretbox_open((string) $_GET["d"], $nonce, "01234567890123456789012345678901"); // TaintedHardcodedSecret
+                sodium_crypto_aead_xchacha20poly1305_ietf_decrypt((string) $_GET["d"], "", $nonce, "01234567890123456789012345678901"); // TaintedHardcodedSecret',
             // the key of hash_init() matters only with HASH_HMAC, but means nothing otherwise
             'hashInitKeys' => '
                 function hmacContext(string $key): HashContext {
@@ -5850,6 +5976,39 @@ final class TaintTest extends TestCase
                     function fetch(string $url): void {}
 
                     fetch(substr("https://example.com/" . input(), 20));',
+            ],
+            'nestedWriteThroughAnArrayAccessNarrowedByIssetDoesNotStoreWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<mixed, mixed> */
+                    final class Req implements ArrayAccess {
+                        public function offsetExists(mixed $o): bool { return true; }
+                        public function offsetGet(mixed $o): mixed { return $_GET["x"]; }
+                        public function offsetSet(mixed $o, mixed $v): void {}
+                        public function offsetUnset(mixed $o): void {}
+                    }
+
+                    final class Hooks {
+                        private array $hooks = [];
+
+                        public function register(string $hook, callable $callback): void {
+                            if (!isset($this->hooks[$hook]["k"])) {
+                                $this->hooks[$hook]["k"] = [];
+                            }
+
+                            $this->hooks[$hook]["k"][] = $callback;
+                        }
+
+                        public function run(string $hook): void {
+                            foreach ($this->hooks[$hook]["k"] as $cb) {
+                                /** @var callable $cb */
+                                call_user_func($cb);
+                            }
+                        }
+                    }
+
+                    function f(Req $r): mixed {
+                        return $r["a"];
+                    }',
             ],
             'methodNamedByInputNarrowedToALiteral' => [
                 'code' => '<?php
@@ -12916,6 +13075,36 @@ final class TaintTest extends TestCase
                         echo (string) $model->toArray()["body"];
                     }',
             ],
+            'propertyBagElementsSetUnderOneOfSomeNamesAreOnlyReadUnderThem' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function getByName(string $name): mixed;
+                    }
+
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title", "subtitle"] as $name) {
+                            $model->set($name, (string) $_GET["x"]);
+                        }
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->get("body");
+                        echo (string) $model->getByName("body");
+                    }',
+            ],
             'propertyBagNeverHoldsTheDeclaredProperties' => [
                 'code' => '<?php
                     /** @psalm-taint-property-bag $properties */
@@ -13964,6 +14153,56 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'nestedItemOfAnArrayAccessPassedByReferenceKeepsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<mixed, mixed> */
+                    final class Req implements ArrayAccess {
+                        public function offsetExists(mixed $o): bool { return true; }
+                        public function offsetGet(mixed $o): mixed { return $_GET["x"]; }
+                        public function offsetSet(mixed $o, mixed $v): void {}
+                        public function offsetUnset(mixed $o): void {}
+                    }
+
+                    /** @psalm-impure */
+                    function show(mixed &$s): void {
+                        echo (string) $s;
+                    }
+
+                    function f(Req $r): void {
+                        show($r["a"]["b"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'compoundAssignmentToAnArrayAccessItemPassesTheValueToOffsetSet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<mixed, string> */
+                    final class Out implements ArrayAccess {
+                        public function offsetExists(mixed $o): bool { return true; }
+                        public function offsetGet(mixed $o): string { return ""; }
+                        public function offsetSet(mixed $o, mixed $v): void { echo (string) $v; }
+                        public function offsetUnset(mixed $o): void {}
+                    }
+
+                    function f(Out $o): void {
+                        $o["a"] .= (string) $_GET["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'nestedWriteThroughAnArrayOrArrayAccessNarrowedByIssetKeepsTheValueWritten' => [
+                'code' => '<?php
+                    function g(array|ArrayAccess $hooks, string $hook): void {
+                        if (!isset($hooks[$hook]["k"])) {
+                            $hooks[$hook]["k"] = [];
+                        }
+
+                        $hooks[$hook]["k"][] = (string) $_GET["x"];
+
+                        /** @var list<string> $written */
+                        $written = $hooks[$hook]["k"];
+                        echo implode("", $written);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheStringConversionOfANullableObjectWhoseToStringReturnsItsTaints' => [
                 'code' => '<?php // --taint-analysis
                     final class Name {
@@ -23533,6 +23772,108 @@ final class TaintTest extends TestCase
 
                     function show(Model $model): void {
                         echo (string) $model->get("title");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetUnderOneOfSomeNamesIsReadUnderThatName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function getByName(string $name): mixed;
+
+                        public function show(): void {
+                            echo (string) json_encode($this->properties);
+                        }
+                    }
+
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title", "subtitle"] as $name) {
+                            $model->set($name, (string) $_GET["x"]);
+                        }
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->get("subtitle");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetUnderOneOfSomeNamesIsReadByAnyName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function getByName(string $name): mixed;
+
+                        public function show(): void {
+                            echo (string) json_encode($this->properties);
+                        }
+                    }
+
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title", "subtitle"] as $name) {
+                            $model->set($name, (string) $_GET["x"]);
+                        }
+                    }
+
+                    function show(Model $model, string $name): void {
+                        echo (string) $model->getByName($name);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetByAFlowIsInTheArrayTheClassReads' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function getByName(string $name): mixed;
+
+                        public function show(): void {
+                            echo (string) json_encode($this->properties);
+                        }
+                    }
+
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title", "subtitle"] as $name) {
+                            $model->set($name, (string) $_GET["x"]);
+                        }
+                    }
+
+                    function show(Model $model): void {
+                        $model->show();
                     }',
                 'error_message' => 'TaintedHtml',
             ],

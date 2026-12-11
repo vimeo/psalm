@@ -17,6 +17,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\DuplicateArrayKey;
 use Psalm\Issue\InvalidArrayOffset;
@@ -37,11 +38,13 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
@@ -208,6 +211,77 @@ final class ArrayAnalyzer
             $item_value_type = null;
         }
 
+        if ($item_key_type) {
+            $has_bad_types = false;
+            $good_types = [];
+
+            foreach ($item_key_type->getAtomicTypes() as $atomic_key_type) {
+                if ($atomic_key_type instanceof TMixed) {
+                    IssueBuffer::maybeAdd(
+                        new MixedArrayOffset(
+                            'Cannot create mixed offset – expecting array-key',
+                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+
+                    $has_bad_types = true;
+                    $good_types[] = new TArrayKey;
+
+                    continue;
+                }
+
+                if ($atomic_key_type instanceof TTypeVariable) {
+                    // a type variable is a key, constrained from above to array-key
+                    $statements_analyzer->type_variable_tracker->addBounds(
+                        [],
+                        [[$atomic_key_type->name, new TemplateBound(Type::getArrayKey())]],
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    );
+
+                    $good_types[] = $atomic_key_type;
+
+                    continue;
+                }
+
+                if (!$atomic_key_type instanceof TString
+                    && !$atomic_key_type instanceof TInt
+                    && !$atomic_key_type instanceof TArrayKey
+                    && !$atomic_key_type instanceof TTemplateParam
+                    && !$atomic_key_type instanceof TTemplateKeyOf
+                    && !(
+                        $atomic_key_type instanceof TObjectWithProperties
+                        && isset($atomic_key_type->methods['__tostring'])
+                    )
+                ) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidArrayOffset(
+                            'Cannot create offset of type ' . $item_key_type->getId() . ', expecting array-key',
+                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+
+                    $has_bad_types = true;
+
+                    if ($atomic_key_type instanceof TNull) {
+                        $good_types[] = Type::getAtomicStringFromLiteral('');
+                    } else {
+                        array_push($good_types, ...ArrayFetchAnalyzer::getOffsetCastTypes($atomic_key_type));
+                    }
+
+                    continue;
+                }
+
+                $good_types[] = $atomic_key_type;
+            }
+
+            // the keys PHP makes of the invalid ones
+            if ($has_bad_types && $good_types) {
+                $item_key_type = TypeCombiner::combine($good_types, $codebase);
+            }
+        }
+
         // if this array looks like an object-like array, let's return that instead
         if (count($array_creation_info->property_types) !== 0) {
             $atomic_type = TKeyedArray::make(
@@ -234,60 +308,6 @@ final class ArrayAnalyzer
             }
 
             return $array_type;
-        }
-
-        if ($item_key_type) {
-            $bad_types = [];
-            $good_types = [];
-
-            foreach ($item_key_type->getAtomicTypes() as $atomic_key_type) {
-                if ($atomic_key_type instanceof TMixed) {
-                    IssueBuffer::maybeAdd(
-                        new MixedArrayOffset(
-                            'Cannot create mixed offset – expecting array-key',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-
-                    $bad_types[] = $atomic_key_type;
-
-                    $good_types[] = new TArrayKey;
-
-
-                    continue;
-                }
-
-                if (!$atomic_key_type instanceof TString
-                    && !$atomic_key_type instanceof TInt
-                    && !$atomic_key_type instanceof TArrayKey
-                    && !$atomic_key_type instanceof TTemplateParam
-                    && !$atomic_key_type instanceof TTemplateKeyOf
-                    && !(
-                        $atomic_key_type instanceof TObjectWithProperties
-                        && isset($atomic_key_type->methods['__tostring'])
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidArrayOffset(
-                            'Cannot create offset of type ' . $item_key_type->getId() . ', expecting array-key',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-
-                    $bad_types[] = $atomic_key_type;
-
-                    array_push($good_types, ...ArrayFetchAnalyzer::getOffsetCastTypes($atomic_key_type));
-                }
-            }
-
-            if ($bad_types && $good_types) {
-                $item_key_type = $item_key_type->getBuilder()->substitute(
-                    TypeCombiner::combine($bad_types, $codebase),
-                    TypeCombiner::combine($good_types, $codebase),
-                )->freeze();
-            }
         }
 
         $array_args = [
