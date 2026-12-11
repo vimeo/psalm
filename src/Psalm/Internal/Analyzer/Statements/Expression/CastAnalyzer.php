@@ -184,7 +184,7 @@ final class CastAnalyzer
                 }
             }
 
-            $type = $maybe_type !== null && $maybe_type->isNever() ? Type::getNever() : new Union([new TBool()]);
+            $type = self::cantExist($maybe_type) ? Type::getNever() : new Union([new TBool()]);
 
             if ($statements_analyzer->data_flow_graph) {
                 $type = self::stripCastTaints(
@@ -244,7 +244,7 @@ final class CastAnalyzer
                     self::handleRedundantCast($stmt_expr_type, $statements_analyzer, $stmt);
                 }
 
-                $type = $stmt_expr_type->isNever() ? Type::getNever() : self::getObjectCastType($stmt_expr_type);
+                $type = self::cantExist($stmt_expr_type) ? Type::getNever() : self::getObjectCastType($stmt_expr_type);
             }
 
             if ($statements_analyzer->data_flow_graph) {
@@ -310,6 +310,17 @@ final class CastAnalyzer
         return false;
     }
 
+    /**
+     * Whether the value can't exist, which a cast of it can't either: not a `never` from a type variable, which stands
+     * for any value a function the object was passed to may have added (see Atomic::$from_type_variable)
+     *
+     * @psalm-pure
+     */
+    private static function cantExist(?Union $type): bool
+    {
+        return $type !== null && $type->isNever() && !$type->isFromTypeVariable();
+    }
+
     private static function analyzeArrayCast(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Cast\Array_ $stmt,
@@ -362,7 +373,7 @@ final class CastAnalyzer
             }
         }
 
-        if ($stmt_expr_type !== null && $stmt_expr_type->isNever()) {
+        if (self::cantExist($stmt_expr_type)) {
             $type = Type::getNever();
         } elseif ($permissible_atomic_types && $all_permissible) {
             $type = TypeCombiner::combine($permissible_atomic_types);
@@ -463,8 +474,7 @@ final class CastAnalyzer
         // its construction site; that shape is what is being cast
         $stmt_type = TypeVariableResolver::resolveTopLevel($stmt_type, $codebase);
 
-        // a value that can't exist casts to none either
-        if ($stmt_type->isNever()) {
+        if (self::cantExist($stmt_type)) {
             return Type::getNever()->setParentNodes($stmt_type->parent_nodes);
         }
 
@@ -766,7 +776,7 @@ final class CastAnalyzer
 
         $stmt_type = self::resolveOperandType($stmt_type, $codebase);
 
-        if ($stmt_type->isNever()) {
+        if (self::cantExist($stmt_type)) {
             return Type::getNever()->setParentNodes($stmt_type->parent_nodes);
         }
 
