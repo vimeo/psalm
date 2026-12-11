@@ -3681,52 +3681,6 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
-            'classTemplateInStaticPropertyIsWhatTheChildExtendsItWith' => [
-                'code' => '<?php
-                    /** @template T */
-                    abstract class Registry
-                    {
-                        /** @var T|null */
-                        public static $last = null;
-
-                        /** @param T $item */
-                        public static function add($item): void
-                        {
-                            static::$last = $item;
-                            self::$last = $item;
-                        }
-                    }
-
-                    /** @extends Registry<int> */
-                    final class IntRegistry extends Registry
-                    {
-                        public static function last(): int
-                        {
-                            return self::$last ?? 0;
-                        }
-                    }
-
-                    /** @template T */
-                    trait Holds
-                    {
-                        /** @var T|null */
-                        public static $held = null;
-                    }
-
-                    final class HoldsInt
-                    {
-                        /** @use Holds<int> */
-                        use Holds;
-                    }
-
-                    $a = IntRegistry::$last;
-                    IntRegistry::$last = 1;
-                    $b = HoldsInt::$held;',
-                'assertions' => [
-                    '$a===' => 'int|null',
-                    '$b===' => 'int|null',
-                ],
-            ],
             'templateStaticWithParam' => [
                 'code' => '<?php
                     /**
@@ -8712,35 +8666,15 @@ final class ClassTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:40 - Argument 1 of Box::take expects T:Box as mixed, but 5 provided',
             ],
-            'classTemplateInStaticPropertyRejectsWhatTheChildDoesNotBindItTo' => [
+            'classTemplateInTheTypeOfAStaticPropertyIsNotAllowed' => [
                 'code' => '<?php
                     /** @template T */
                     abstract class Registry
                     {
                         /** @var T|null */
                         public static $last = null;
-                    }
-
-                    /** @extends Registry<int> */
-                    final class IntRegistry extends Registry {}
-
-                    IntRegistry::$last = "a";',
-                'error_message' => "InvalidPropertyAssignmentValue - src" . DIRECTORY_SEPARATOR . "somefile.php:12:42 - IntRegistry::\$last with declared type 'int|null' cannot be assigned type",
-            ],
-            'classTemplateInStaticPropertyIsNotAnyValueInsideTheClass' => [
-                'code' => '<?php
-                    /** @template T */
-                    abstract class Registry
-                    {
-                        /** @var T|null */
-                        public static $last = null;
-
-                        public static function fill(): void
-                        {
-                            self::$last = 5;
-                        }
                     }',
-                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_message' => 'UndefinedDocblockClass',
             ],
             'newGenericBecomesPropertyTypeInvalidArg' => [
                 'code' => '<?php

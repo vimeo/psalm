@@ -217,17 +217,14 @@ $users->save(1, new User()); // no issue
 $users->save(2, new DateTime()); // InvalidArgument
 ```
 
-### Static methods and properties
+### Static methods
 
-A class template can be used in the docblock of a static method or a static property. A call on a class that extends or implements the templated one takes what it binds the template to. A call naming the templated class itself infers the template from the arguments:
+A class template can be used in the docblock of a static method. A call on a class that extends or implements the templated one takes what it binds the template to. A call naming the templated class itself infers the template from the arguments:
 
 ```php
 <?php
 /** @template T */
 abstract class Registry {
-    /** @var T|null */
-    public static $last = null;
-
     /**
      * @param list<T> $items
      * @return list<T>
@@ -243,13 +240,11 @@ final class IntRegistry extends Registry {}
 
 IntRegistry::sorted([2, 1]); // no issue
 IntRegistry::sorted(['a']); // InvalidArgument
-IntRegistry::$last = 1; // no issue
-IntRegistry::$last = 'a'; // InvalidPropertyAssignmentValue
 
 $sorted = Registry::sorted(['b', 'a']); // list<'a'|'b'>
 ```
 
-A static property is shared by the classes that don't redeclare it, so Psalm trusts the binding of the class it is accessed on.
+A static property can't have a class template in its type (`UndefinedDocblockClass`): it is shared by every class extending the templated one, so no single binding holds for it.
 
 ## Template constraints
 

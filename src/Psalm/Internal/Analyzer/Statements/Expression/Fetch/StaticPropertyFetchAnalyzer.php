@@ -11,14 +11,11 @@ use Psalm\Context;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
-use Psalm\Internal\Type\TemplateInferredTypeReplacer;
-use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Issue\InvalidStringClass;
@@ -29,7 +26,6 @@ use Psalm\Node\Expr\VirtualStaticPropertyFetch;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Storage\Capabilities;
-use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClassString;
@@ -433,18 +429,12 @@ final class StaticPropertyFetchAnalyzer
                     ) ?? $class_storage
                     : $class_storage;
 
-                $context->vars_in_scope[$var_id] = self::localizePropertyType(
+                $context->vars_in_scope[$var_id] = TypeExpander::expandUnion(
                     $codebase,
-                    TypeExpander::expandUnion(
-                        $codebase,
-                        $property->type,
-                        $self_class_storage->name,
-                        $self_class_storage->name,
-                        $self_class_storage->parent_class,
-                    ),
-                    $class_storage,
-                    $fq_class_name,
-                    $context,
+                    $property->type,
+                    $self_class_storage->name,
+                    $self_class_storage->name,
+                    $self_class_storage->parent_class,
                 );
             } else {
                 $context->vars_in_scope[$var_id] = Type::getMixed();
@@ -479,47 +469,6 @@ final class StaticPropertyFetchAnalyzer
         }
 
         return true;
-    }
-
-    /**
-     * The type of a static property with the templates of the class declaring it bound to what the class it is
-     * fetched on extends them with. Inside that class they stay the templates
-     */
-    public static function localizePropertyType(
-        Codebase $codebase,
-        Union $property_type,
-        ClassLikeStorage $declaring_class_storage,
-        string $fq_class_name,
-        Context $context,
-    ): Union {
-        if ($declaring_class_storage->template_types === null || !$property_type->hasTemplate()) {
-            return $property_type;
-        }
-
-        $class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
-
-        if ($class_storage === null) {
-            return $property_type;
-        }
-
-        $class_template_params = ClassTemplateParamCollector::collect(
-            $codebase,
-            $declaring_class_storage,
-            $class_storage,
-            null,
-            null,
-            $context->self !== null && strtolower($class_storage->name) === strtolower($context->self),
-        );
-
-        if ($class_template_params === null) {
-            return $property_type;
-        }
-
-        return TemplateInferredTypeReplacer::replace(
-            $property_type,
-            new TemplateResult([], $class_template_params),
-            $codebase,
-        );
     }
 
     /**
