@@ -514,6 +514,252 @@ final class KeyOfTemplateTest extends TestCase
                         return $k . "x";
                     }',
             ],
+            'returnTemplateBoundedByKeyOfTemplateInferredFromArgument' => [
+                'code' => '<?php
+                    interface I {
+                        /**
+                         * @template TKey of key-of<TArr>
+                         * @template TArr of array<string, int>
+                         * @param TArr $arr
+                         * @return TKey
+                         */
+                        public function direct(array $arr);
+
+                        /**
+                         * @template TKey of key-of<TArr>
+                         * @template TArr of TInput
+                         * @template TInput of array<string, int>
+                         * @param TArr $arr
+                         * @return TKey
+                         */
+                        public function chained(array $arr);
+
+                        /**
+                         * @template TKey of key-of<TMid>
+                         * @template TMid of TArr
+                         * @template TArr of array<string, int>
+                         * @param TArr $arr
+                         * @return TKey
+                         */
+                        public function throughUninferred(array $arr);
+
+                        /**
+                         * @template TKey of key-of<TArr>
+                         * @template TArr of array<string, int>
+                         * @param TArr $arr
+                         * @return TKey
+                         */
+                        public static function fromStatic(array $arr);
+                    }
+
+                    /**
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of array<string, int>
+                     * @param TArr $arr
+                     * @return TKey
+                     */
+                    function keyOfArg(array $arr) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @param array<string, int> $generic
+                     * @return array{string, string, string, string, string, string, string}
+                     */
+                    function t(I $i, array $generic): array {
+                        $direct = $i->direct(["a" => 1]);
+                        /** @psalm-check-type-exact $direct = \'a\' */
+                        $chained = $i->chained(["a" => 1]);
+                        /** @psalm-check-type-exact $chained = \'a\' */
+                        $through_uninferred = $i->throughUninferred(["a" => 1]);
+                        /** @psalm-check-type-exact $through_uninferred = \'a\' */
+                        $static = $i::fromStatic(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $static = \'a\'|\'b\' */
+                        $function = keyOfArg(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $function = \'a\'|\'b\' */
+                        $named = keyOfArg(arr: ["a" => 1]);
+                        /** @psalm-check-type-exact $named = \'a\' */
+                        $of_generic = keyOfArg($generic);
+                        /** @psalm-check-type-exact $of_generic = string */
+
+                        return [$direct, $chained, $through_uninferred, $static, $function, $named, $of_generic];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTemplateBoundedByKeyOfClassTemplateOfReceiver' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     */
+                    abstract class Base {
+                        /**
+                         * @template TKey of key-of<TArr>
+                         * @return TKey
+                         */
+                        public function key() {
+                            throw new Exception();
+                        }
+
+                        /**
+                         * @return key-of<TArr>
+                         */
+                        public function ownKey() {
+                            return $this->key();
+                        }
+                    }
+
+                    /**
+                     * @extends Base<array{e: 1}>
+                     */
+                    final class Child extends Base {}
+
+                    /**
+                     * @param Base<array{x: 1, y: 2}> $base
+                     * @return array{string, string}
+                     */
+                    function t(Base $base, Child $child): array {
+                        $of_receiver = $base->key();
+                        /** @psalm-check-type-exact $of_receiver = \'x\'|\'y\' */
+                        $of_extended = $child->key();
+                        /** @psalm-check-type-exact $of_extended = \'e\' */
+
+                        return [$of_receiver, $of_extended];
+                    }',
+            ],
+            'returnTemplateBoundedByIndexedAccessOfTemplateBoundToItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TKey of key-of<TArr>
+                     * @template TVal of TArr[TKey]
+                     * @param TArr $arr
+                     * @return TVal
+                     */
+                    function offsetVal(array $arr) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template TVal of TArr[TKey]
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of array<string, int>
+                     * @param TArr $arr
+                     * @return list<TVal>
+                     */
+                    function offsetValsDeclaredInReverse(array $arr): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TKey of key-of<TArr>
+                     * @template TVal of TArr[TKey]
+                     * @template TOut of list<TVal>
+                     * @param TArr $arr
+                     * @return TOut
+                     */
+                    function boundUsingTheIndexedAccess(array $arr) {
+                        throw new Exception();
+                    }
+
+                    final class C {
+                        /**
+                         * @template TArr of array<string, int>
+                         * @template TKey of key-of<TArr>
+                         * @template TVal of TArr[TKey]
+                         * @param TArr $arr
+                         * @return TVal
+                         */
+                        public function offsetVal(array $arr) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function useInt(int $_i): void {}
+
+                    function t(C $c): void {
+                        $value = offsetVal(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $value = 1|2 */
+                        useInt($value);
+                        $values = offsetValsDeclaredInReverse(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $values = list<1|2> */
+                        $nested = boundUsingTheIndexedAccess(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $nested = list<1|2> */
+                        $of_method = $c->offsetVal(["a" => 1]);
+                        /** @psalm-check-type-exact $of_method = 1 */
+                        useInt($of_method);
+                    }',
+            ],
+            'returnTemplateBoundedByIndexedAccessOfArrayThatIsNotAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<array-key, int>
+                     * @template TKey of key-of<TArr>
+                     * @template TVal of TArr[TKey]
+                     * @param TArr $arr
+                     * @return list<TVal>
+                     */
+                    function offsetVals(array $arr): array {
+                        return [];
+                    }
+
+                    /**
+                     * @param array<string, int> $generic
+                     */
+                    function t(array $generic): void {
+                        $of_generic = offsetVals($generic);
+                        /** @psalm-check-type-exact $of_generic = list<int> */
+                        $of_list = offsetVals([10, 20]);
+                        /** @psalm-check-type-exact $of_list = list<10|20> */
+                        $of_empty = offsetVals([]);
+                        /** @psalm-check-type-exact $of_empty = array<never, never> */
+                    }',
+            ],
+            'returnTemplateBoundedByKeyOfTemplateTheCallDoesNotInferStaysNever' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of array<string, int>
+                     * @return list<TKey>
+                     */
+                    function noParam(): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of array<string, int>
+                     * @param TArr $arr
+                     * @return list<TKey>
+                     */
+                    function optionalParam(array $arr = []): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template TA of array-key
+                     * @template TB
+                     * @template TC of array<TA, TB>
+                     * @param TA $a
+                     * @return list<TC>
+                     */
+                    function partlyInferred($a): array {
+                        return [];
+                    }
+
+                    $no_param = noParam();
+                    $omitted = optionalParam();
+                    $of_empty = optionalParam([]);
+                    $partly_inferred = partlyInferred("a");',
+                'assertions' => [
+                    '$no_param===' => 'array<never, never>',
+                    '$omitted===' => 'array<never, never>',
+                    '$of_empty===' => 'array<never, never>',
+                    '$partly_inferred===' => 'array<never, never>',
+                ],
+            ],
             'keyOfClassTemplateInArithmetic' => [
                 'code' => '<?php
                     /**
