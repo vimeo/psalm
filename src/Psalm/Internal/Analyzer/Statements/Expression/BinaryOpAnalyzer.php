@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\NonComparisonOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\PipeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
@@ -658,8 +659,10 @@ final class BinaryOpAnalyzer
             }
 
             foreach ($objects as $object) {
+                $method_id = new MethodIdentifier($object->value, '__tostring');
+
                 try {
-                    $storage = $codebase->methods->getStorage(new MethodIdentifier($object->value, '__tostring'));
+                    $storage = $codebase->methods->getStorage($method_id);
                 } catch (UnexpectedValueException) {
                     continue;
                 }
@@ -671,7 +674,14 @@ final class BinaryOpAnalyzer
                 );
 
                 $statements_analyzer->signalMutation(
-                    $storage->capabilities,
+                    CallPurityResolver::getImplicitCallCapabilities(
+                        $statements_analyzer,
+                        $codebase,
+                        $storage,
+                        $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
+                        $object,
+                        $object_expr,
+                    ),
                     $context,
                     'possibly-mutating method ' . $object->value . '::__toString',
                     ImpureMethodCall::class,

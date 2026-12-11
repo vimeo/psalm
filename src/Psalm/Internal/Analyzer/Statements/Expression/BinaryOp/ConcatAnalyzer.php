@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -858,7 +859,14 @@ final class ConcatAnalyzer
                             $statements_analyzer,
                         );
                         $statements_analyzer->signalMutation(
-                            $storage->capabilities,
+                            CallPurityResolver::getImplicitCallCapabilities(
+                                $statements_analyzer,
+                                $codebase,
+                                $storage,
+                                $codebase->methods->getDeclaringMethodId($to_string_method_id) ?? $to_string_method_id,
+                                $atomic_type,
+                                $operand,
+                            ),
                             $context,
                             'possibly-mutating method '
                                         . $atomic_type->value . '::__toString',
