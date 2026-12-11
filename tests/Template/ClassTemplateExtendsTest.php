@@ -7678,12 +7678,16 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'newThroughAnInheritedConstructorKeepsTheClassStringBound' => [
+            'newThroughAnInheritedConstructorKeepsTheClassStringBoundOfARenamedTemplate' => [
                 'code' => '<?php
                     /** @template T of object */
                     class Ref {
                         /** @param class-string<T> $class */
                         public function __construct(public string $class) {}
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {}
+                        /** @param T $o */
+                        public function put(object $o): void {}
                     }
 
                     /**
@@ -7692,14 +7696,12 @@ final class ClassTemplateExtendsTest extends TestCase
                      */
                     final class ChildRef extends Ref {}
 
-                    final class Sub {}
-                    final class Other {}
+                    class Foo {}
+                    final class Sub extends Foo {}
 
-                    /** @param Ref<Other> $ref */
-                    function takesOther(Ref $ref): void {}
-
-                    takesOther(new ChildRef(Sub::class));',
-                'error_message' => 'IncompatibleTypeParameters',
+                    $r = new ChildRef(Sub::class);
+                    $r->put(new Foo());',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Type Foo should be a subtype of Sub',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
