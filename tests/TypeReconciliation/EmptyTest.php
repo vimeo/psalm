@@ -197,6 +197,36 @@ final class EmptyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nonEmptyNestedOffsetOfGenericArraysIsAKeyOfBoth' => [
+                'code' => '<?php
+                    /** @var array<string, array<string, int>> $a */
+                    $a = [];
+
+                    $checked = !empty($a["x"]["y"]) ? $a : null;',
+                'assertions' => [
+                    '$checked===' => 'array{x: array{y: int, ...<string, int>}, ...<string, array<string, int>>}|null',
+                ],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'truthyOffsetOfAListKeepsTheList' => [
+                'code' => '<?php
+                    /** @var list<int> $l */
+                    $l = [];
+
+                    /** @var array<string, int> $a */
+                    $a = [];
+
+                    /** @var string $k */
+                    $k = "";
+
+                    $checked_list = $l[0] ? $l : null;
+                    $checked_variable_offset = $a[$k] ? $a : null;',
+                'assertions' => [
+                    '$checked_list===' => 'list<int>|null',
+                    '$checked_variable_offset===' => 'array<string, int>|null',
+                ],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'PossiblyUndefinedArrayOffset', 'PossiblyUndefinedIntArrayOffset'],
+            ],
             'whileLeftOnceAnOffsetOfAMixedVariableIsSetLeavesTheVariableSet' => [
                 'code' => '<?php
                     /** @return mixed */
