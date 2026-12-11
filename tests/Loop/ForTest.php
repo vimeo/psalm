@@ -767,6 +767,34 @@ final class ForTest extends TestCase
                     '$z===' => '1|2',
                 ],
             ],
+            'forAlwaysEnteredVarDefinedBeforeIsAssignedBeforeContinue' => [
+                'code' => '<?php
+                    $v = "s";
+                    for ($i = 0; $i < 3; $i++) {
+                        $v = $i;
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        echo $v;
+                    }',
+                'assertions' => [
+                    '$v===' => 'int<0, 2>',
+                ],
+            ],
+            'forPossiblyNotEnteredVarDefinedBeforeIsAssignedBeforeContinue' => [
+                'code' => '<?php
+                    $v = "s";
+                    for ($i = rand(0, 3); $i < 3; $i++) {
+                        $v = 1;
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        echo $v;
+                    }',
+                'assertions' => [
+                    '$v===' => "'s'|1",
+                ],
+            ],
             'countClauseOnMixedPropertyAppendedToInNestedLoop' => [
                 'code' => '<?php
                     final class Features {

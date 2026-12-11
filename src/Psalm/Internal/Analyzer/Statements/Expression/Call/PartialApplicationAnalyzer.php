@@ -718,7 +718,6 @@ final class PartialApplicationAnalyzer
                     null,
                     $type,
                     $context,
-                    true,
                     false,
                     true,
                 );
