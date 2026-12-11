@@ -303,6 +303,40 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'offsetOfAPropertyAWhileWaitsForIsSetAfterTheLoop' => [
+                'code' => '<?php
+                    final class Holder {
+                        /** @var array{in: array{k?: int}} */
+                        public array $nested = ["in" => []];
+
+                        /** @var array{k?: int} */
+                        public array $flat = [];
+
+                        /** @return array{in: array{k: int}} */
+                        public function nested(): array {
+                            while (!isset($this->nested["in"]["k"])) {
+                                if (rand(0, 1)) {
+                                    $this->nested["in"]["k"] = 1;
+                                }
+                            }
+
+                            return $this->nested;
+                        }
+
+                        public function flat(): int {
+                            while (!isset($this->flat["k"])) {
+                                if (rand(0, 1)) {
+                                    $this->flat["k"] = 1;
+                                }
+                            }
+
+                            return $this->flat["k"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'breakOfAnInfiniteLoopBeforeANestedLoopLeavesIt' => [
                 'code' => '<?php
                     /** @return list<int> */
