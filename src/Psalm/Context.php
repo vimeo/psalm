@@ -579,6 +579,17 @@ final class Context
      */
     public array $list_key_bound_lists = [];
 
+    /**
+     * By the item written under a key that isn't a literal (`$a[$k]`), the type its array had before the first write
+     * under that key, and the id of the type the last write gave the array: while the item is known and the array
+     * keeps that type, a write under the key changes the same item, and the other items are those of the array before
+     * the first write
+     *
+     * @internal
+     * @var array<string, array{Union, string}>
+     */
+    public array $arrays_before_item_writes = [];
+
     private static int $clause_removal_count = 0;
 
     /**

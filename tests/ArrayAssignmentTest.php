@@ -4900,6 +4900,51 @@ final class ArrayAssignmentTest extends TestCase
                     '$e===' => 'non-empty-array<string, list<int>>',
                 ],
             ],
+            'nestedWritesUnderAComputedKeyKeepTheWrittenKeysOptionalInTheOtherItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, array{x: int}|array{}> */
+                    function getItems(): array {
+                        return [];
+                    }
+                    /** @return array<string, array{x?: int}> */
+                    function getShapes(): array {
+                        return [];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+
+                    $a = getItems();
+                    $a[$k]["a"] = 1;
+                    $a[$k]["b"] = 2;
+
+                    $b = getShapes();
+                    $b[$k]["a"] = 1;
+                    $b[$k]["b"] = 2;
+                PHP,
+                'assertions' => [
+                    '$a===' => 'non-empty-array<string, array{a?: 1, b?: 2, x?: int}>',
+                    '$b===' => 'non-empty-array<string, array{a?: 1, b?: 2, x?: int}>',
+                ],
+            ],
+            'nestedWritesUnderAComputedKeyOfAnArrayBuiltFromEmptyDefineTheWrittenKeys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @var string $id
+                     * @var string $name
+                     * @var string $email
+                     * @var int $age
+                     */
+                    $rows = [];
+                    $rows[$id]["name"] = $name;
+                    $rows[$id]["email"] = $email;
+                    $rows[$id]["age"] = $age;
+                PHP,
+                'assertions' => [
+                    '$rows===' => 'non-empty-array<string, array{age: int, email: string, name: string}>',
+                ],
+            ],
             'offsetWriteKeepsAnEmptyCheckOnAnotherKey' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5223,6 +5268,35 @@ final class ArrayAssignmentTest extends TestCase
                         }
 
                         foreach ($t["a"] as $_) {
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'nestedWriteUnderAComputedKeyDoesNotDefineTheWrittenKeyInTheOtherItems' => [
+                'code' => '<?php
+                    /** @param array<string, array{x: int}|array{}> $ary */
+                    function f(array $ary, string $k): void {
+                        $ary[$k]["a"] = 1;
+                        $ary[$k]["b"] = 2;
+                        if (isset($ary["other"])) {
+                            echo $ary["other"]["a"];
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'nestedWriteUnderAComputedKeyInALoopDoesNotDefineTheWrittenKeyInTheOtherItems' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array{x: int}|array{}> $ary
+                     * @param list<string> $keys
+                     */
+                    function f(array $ary, array $keys): void {
+                        foreach ($keys as $k) {
+                            $ary[$k]["a"] = 1;
+                            $ary[$k]["b"] = 2;
+                            if (isset($ary["other"])) {
+                                echo $ary["other"]["a"];
+                            }
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
