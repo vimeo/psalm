@@ -64,7 +64,8 @@ use function substr;
  * object and of the classes extending it, which the object may be one of. Such a name may also be one of none of
  * them: a write of it, and one of a name known exactly that is none of them, also goes into a node of the class and
  * of the classes and interfaces it extends, which every read through these flows reads. That node holds them under
- * their names, as an array does.
+ * their names, as an array does, each under its own when the name is one of several known exactly. The property an
+ * annotation names (`$this->data`) is the one the class declares, if it declares one, and never goes into that node.
  *
  * The property bag of a class (see PropertyBagTaints) holds the properties its objects don't declare: the flows into
  * and out of it and its elements (`$this->properties[$key]`) are also those of these properties, those of `@property`
@@ -662,7 +663,7 @@ final class ReceiverPropertyTaints
                     $call_location,
                 );
             } else {
-                self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+                self::addWrite($codebase, $graph, $class_storage, $names, $write_node, $call_location);
             }
         }
 
@@ -753,7 +754,7 @@ final class ReceiverPropertyTaints
                 $graph->addPath($array_node, $write_node, '=');
             }
 
-            self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+            self::addWrite($codebase, $graph, $class_storage, $names, $write_node, $call_location, is_named: true);
             self::addKeyedBagWrite($codebase, $graph, $class_storage, $write_node, $index, $call_location);
 
             return false;
@@ -792,7 +793,7 @@ final class ReceiverPropertyTaints
                 $call_location,
             );
         } else {
-            self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+            self::addWrite($codebase, $graph, $class_storage, $names, $write_node, $call_location, is_named: true);
         }
 
         if ($is_bag) {
@@ -869,7 +870,7 @@ final class ReceiverPropertyTaints
             : self::getNames($statements_analyzer, $write['element'], $args_by_param);
 
         if (!$class_storage->specialize_instance) {
-            self::addWrite($codebase, $graph, $class_storage, $bag_names, $element_node, true);
+            self::addWrite($codebase, $graph, $class_storage, $bag_names, $element_node, $call_location, true);
         } elseif ($instance_node !== null) {
             self::addPaths(
                 $graph,
@@ -1182,7 +1183,7 @@ final class ReceiverPropertyTaints
                 $location,
             );
         } else {
-            self::addWrite($codebase, $graph, $class_storage, [[true, $name]], $write_node);
+            self::addWrite($codebase, $graph, $class_storage, [[true, $name]], $write_node, $location);
         }
     }
 
@@ -1375,6 +1376,8 @@ final class ReceiverPropertyTaints
     /**
      * @param list<array{bool, string}> $names
      * @param bool $of_bag whether what is set are elements of the property bag
+     * @param bool $is_named whether the names are that of the property a flow names (`($value) -> $this->data`): in
+     *                       the method, that is the property the class declares if it declares one
      * @psalm-capabilities read-props|write-props
      */
     private static function addWrite(
@@ -1383,7 +1386,9 @@ final class ReceiverPropertyTaints
         ClassLikeStorage $class_storage,
         array $names,
         DataFlowNode $write_node,
+        CodeLocation $location,
         bool $of_bag = false,
+        bool $is_named = false,
     ): void {
         $ancestors = self::getAncestors($codebase, $class_storage);
 
@@ -1406,6 +1411,11 @@ final class ReceiverPropertyTaints
         $known_names = null;
         foreach ($names as $name) {
             if ($name[0]) {
+                // the property a flow names isn't set by name: it is never an element of the property bag
+                if ($is_named && self::isDeclared($class_storage, $ancestors, $name[1])) {
+                    continue;
+                }
+
                 $known_names ??= self::getKnownPropertyNames($codebase, $class_storage);
                 if (isset($known_names[$name[1]])
                     && !self::isHeldBesidesBag($codebase, $class_storage, $ancestors, $name[1])
@@ -1417,12 +1427,55 @@ final class ReceiverPropertyTaints
             $other_names[] = $name;
         }
 
-        if ($other_names !== []) {
-            $path_type = self::getOtherPropertiesPathType('assignment', $other_names);
-            foreach (self::getOtherPropertiesNodes($graph, [$class_storage]) as $other_properties_node) {
-                $graph->addPath($write_node, $other_properties_node, $path_type);
+        if ($other_names === []) {
+            return;
+        }
+
+        // names known exactly each go under their own key, which only a read of that name gets
+        $path_types = [self::getOtherPropertiesPathType('assignment', $other_names)];
+        if (count($other_names) > 1 && self::areExact($other_names)) {
+            $path_types = array_map(
+                static fn(array $name): string => self::getOtherPropertiesPathType('assignment', [$name]),
+                $other_names,
+            );
+        }
+
+        foreach (self::getOtherPropertiesNodes($graph, [$class_storage]) as $other_properties_node) {
+            self::addPaths($graph, $write_node, $other_properties_node, $path_types, $location);
+        }
+    }
+
+    /**
+     * @param non-empty-list<array{bool, string}> $names
+     * @psalm-pure
+     */
+    private static function areExact(array $names): bool
+    {
+        foreach ($names as [$is_exact]) {
+            if (!$is_exact) {
+                return false;
             }
         }
+
+        return true;
+    }
+
+    /**
+     * Whether the class, or a class it extends, declares the instance property, private ones included: the method of
+     * the flow may be one of a parent class
+     *
+     * @param list<ClassLikeStorage> $ancestors
+     * @psalm-mutation-free
+     */
+    private static function isDeclared(ClassLikeStorage $class_storage, array $ancestors, string $prop_name): bool
+    {
+        foreach ([$class_storage, ...$ancestors] as $storage) {
+            if (isset($storage->properties[$prop_name]) && !$storage->properties[$prop_name]->is_static) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1925,7 +1978,7 @@ final class ReceiverPropertyTaints
         );
 
         if ($copied_array_nodes === null) {
-            self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+            self::addWrite($codebase, $graph, $class_storage, $names, $write_node, $location);
 
             return;
         }
