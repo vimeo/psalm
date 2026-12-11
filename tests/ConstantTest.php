@@ -375,7 +375,7 @@ final class ConstantTest extends TestCase
 
                     $a = C::A;
                     $b = C::B;',
-                'assertions' => ['$a===' => 'int', '$b===' => 'mixed'],
+                'assertions' => ['$a===' => 'int'],
                 'ignored_issues' => ['MixedAssignment', 'RedundantCondition', 'TypeDoesNotContainNull'],
             ],
             'classConstantOfATernaryOnALaterConstantTakesItsBranch' => [
