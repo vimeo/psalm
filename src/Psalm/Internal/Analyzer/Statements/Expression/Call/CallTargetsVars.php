@@ -43,6 +43,9 @@ final class CallTargetsVars
     /** @var list<array<string, ReferenceConstraint>> */
     private array $targets_byref_constraints = [];
 
+    /** @var array<string, ReferenceConstraint>|null */
+    private ?array $first_target_byref_constraints = null;
+
     /**
      * @param array<string, Union> $call_vars
      * @param array<string, ReferenceConstraint> $call_byref_constraints
@@ -91,8 +94,12 @@ final class CallTargetsVars
             $this->targets_vars[] = $context->vars_in_scope;
         }
 
+        if ($returns) {
+            $this->targets_byref_constraints[] = $context->byref_constraints;
+        }
+
         $this->first_target_vars ??= $context->vars_in_scope;
-        $this->targets_byref_constraints[] = $context->byref_constraints;
+        $this->first_target_byref_constraints ??= $context->byref_constraints;
     }
 
     public function endCall(Context $context, Codebase $codebase): void
@@ -107,6 +114,8 @@ final class CallTargetsVars
 
         if ($this->targets_byref_constraints) {
             $context->byref_constraints = self::combineByRefConstraints($this->targets_byref_constraints, $codebase);
+        } elseif ($this->first_target_byref_constraints !== null) {
+            $context->byref_constraints = $this->first_target_byref_constraints;
         }
     }
 
