@@ -793,6 +793,41 @@ final class ForTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingPropertyType', 'MixedArgument', 'MixedArrayAssignment'],
             ],
+            'propertyNarrowedInALoopWithoutACallWritingItKeepsWhatWasKnownOfIt' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var list<int>|null */
+                        public ?array $items = null;
+
+                        public ?string $s = null;
+
+                        public function nestedForeach(): void {
+                            if ($this->items === null || $this->s === null) {
+                                return;
+                            }
+                            for ($i = 0; $i < 3; $i++) {
+                                if ($this->s === "") {
+                                    continue;
+                                }
+                                foreach ($this->items as $it) {
+                                    echo $it;
+                                }
+                                echo strlen($this->s);
+                                echo count($this->items);
+                            }
+                        }
+
+                        public function passedToACallable(callable $c): void {
+                            if ($this->s === null) {
+                                return;
+                            }
+                            while (rand(0, 1)) {
+                                $c($this->s);
+                                echo strlen($this->s);
+                            }
+                        }
+                    }',
+            ],
             'forAlwaysEnteredVarDefinedBeforeIsAssignedBeforeContinue' => [
                 'code' => '<?php
                     $v = "s";
