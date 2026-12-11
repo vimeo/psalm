@@ -70,6 +70,7 @@ final class ClassTemplateTest extends TestCase
                     /**
                      * @template TValue
                      * @method void label(string $label = TValue::NONE)
+                     * @psalm-suppress ReservedWord
                      */
                     interface Box {}
 
@@ -5002,6 +5003,8 @@ final class ClassTemplateTest extends TestCase
                         }
                     }
                 ',
+                'assertions' => [],
+                'ignored_issues' => ['ReservedWord'],
             ],
             'templateOfAnInterfaceAndATraitNamedLikeAClassCanBeSuppressed' => [
                 'code' => '<?php
