@@ -345,9 +345,10 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
         }
 
-        // a member of the union (or a name) that has no such property gives null to isset(), whatever the others give
-        if ($missing_in_isset
-            && (!$stmt_var_type->isSingleAtomic() || count($prop_names) > 1)
+        // a member of the union (or a name) that has no such property gives null to isset(), whatever the others give,
+        // and so does an object that may not be set
+        if ((($missing_in_isset && (!$stmt_var_type->isSingleAtomic() || count($prop_names) > 1))
+                || ($context->inside_isset && $stmt_var_type->possibly_undefined))
             && $stmt_type
             && !$stmt_type->isNullable()
             && !$stmt_type->hasMixed()

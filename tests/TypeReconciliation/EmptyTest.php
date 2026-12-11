@@ -320,6 +320,63 @@ final class EmptyTest extends TestCase
                         }
                     }',
             ],
+            'emptyOnAnOffsetOfAVariableThatMayBeUnset' => [
+                'code' => '<?php
+                    /** @param array{x: array{b: stdClass}} $v */
+                    function nested(array $v): void {
+                        if (rand(0, 1)) {
+                            $a = $v;
+                        }
+                        if (empty($a["x"]["b"])) {
+                            echo "a may be unset";
+                        }
+                    }
+
+                    /** @param list{stdClass} $v */
+                    function listItem(array $v): void {
+                        if (rand(0, 1)) {
+                            $a = $v;
+                        }
+                        if (empty($a[0])) {
+                            echo "a may be unset";
+                        }
+                    }',
+            ],
+            'propertyOfAnObjectThatMayBeUnsetMayBeMissing' => [
+                'code' => '<?php
+                    final class C {
+                        public stdClass $p;
+
+                        public function __construct() {
+                            $this->p = new stdClass();
+                        }
+                    }
+
+                    function emptyProperty(): void {
+                        if (rand(0, 1)) {
+                            $o = new C();
+                        }
+                        if (empty($o->p)) {
+                            echo "o may be unset";
+                        }
+                    }
+
+                    function issetProperty(): void {
+                        if (rand(0, 1)) {
+                            $o = new C();
+                        }
+                        if (isset($o->p)) {
+                            echo "o is set";
+                        }
+                    }
+
+                    function coalesceProperty(): ?stdClass {
+                        if (rand(0, 1)) {
+                            $o = new C();
+                        }
+                        return $o->p ?? null;
+                    }',
+            ],
             'emptyOnKeyOfAShapeUnderAnOptionalKey' => [
                 'code' => '<?php
                     /** @param array{x?: array{b: stdClass}} $a */
@@ -1872,6 +1929,43 @@ final class EmptyTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'emptyOnKeyOfAShapeInAVariableSetOnEveryPath' => [
+                'code' => '<?php
+                    /** @param array{x: array{b: stdClass}} $v */
+                    function f(array $v): void {
+                        if (rand(0, 1)) {
+                            $a = $v;
+                        } else {
+                            $a = $v;
+                        }
+                        if (empty($a["x"]["b"])) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'emptyOnPropertyOfAnObjectSetOnEveryPath' => [
+                'code' => '<?php
+                    final class C {
+                        public stdClass $p;
+
+                        public function __construct() {
+                            $this->p = new stdClass();
+                        }
+                    }
+
+                    function f(): void {
+                        if (rand(0, 1)) {
+                            $o = new C();
+                        } else {
+                            $o = new C();
+                        }
+                        if (empty($o->p)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'emptyOnKeyOfAShapeUnderALiteralKeyVariableTheShapeAlwaysHas' => [
                 'code' => '<?php
