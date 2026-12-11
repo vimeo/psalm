@@ -135,6 +135,39 @@ final class UnusedVariableTest extends TestCase
                         return $c();
                     }',
             ],
+            'assignmentAfterAClosureReadingTheVariableByReferenceByItsNameIsUsed' => [
+                'code' => '<?php
+                    function viaCompact(): array {
+                        $n = 0;
+                        $c = function () use (&$n): array {
+                            $n = 1;
+                            return compact("n");
+                        };
+                        $n = 5;
+                        return $c();
+                    }
+
+                    function viaVariableVariable(string $name): int {
+                        $n = 0;
+                        $c = function () use (&$n, $name): int {
+                            $n = 1;
+                            /** @var int */
+                            return $$name;
+                        };
+                        $n = 5;
+                        return $c();
+                    }
+
+                    function viaDefinedVars(): array {
+                        $n = 0;
+                        $c = function () use (&$n): array {
+                            $n = 1;
+                            return get_defined_vars();
+                        };
+                        $n = 5;
+                        return $c();
+                    }',
+            ],
             'operandsOfAXorOfNonBoolsAreUsed' => [
                 'code' => '<?php
                     function exactlyOne(?string $email, ?string $phone): bool {
@@ -3937,6 +3970,20 @@ final class UnusedVariableTest extends TestCase
                         $n = 3;
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'assignmentAfterAClosureReadingAnotherVariableByItsNameIsUnused' => [
+                'code' => '<?php
+                    function f(): array {
+                        $n = 0;
+                        $m = 2;
+                        $c = function () use (&$n, $m): array {
+                            $n = 1;
+                            return compact("m");
+                        };
+                        $n = 5;
+                        return $c();
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
             ],
             'assignmentBeforeABreakInTheElseNeverReadIsUnused' => [
                 'code' => '<?php

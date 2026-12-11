@@ -991,11 +991,52 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * Whether the closure may read the variable: it uses it other than as the target of an assignment
+     * Whether the closure may read the variable: it uses it other than as the target of an assignment, or may read it
+     * by its name
      */
     private static function mayReadVariable(PhpParser\Node\Expr\Closure $stmt, string $name): bool
     {
         $node_finder = new PhpParser\NodeFinder();
+
+        $reads_by_name = $node_finder->findFirst(
+            $stmt->stmts,
+            static function (PhpParser\Node $node) use ($name): bool {
+                if ($node instanceof PhpParser\Node\Expr\Variable) {
+                    return !is_string($node->name);
+                }
+
+                if ($node instanceof PhpParser\Node\Expr\Eval_ || $node instanceof PhpParser\Node\Expr\Include_) {
+                    return true;
+                }
+
+                if (!$node instanceof PhpParser\Node\Expr\FuncCall || !$node->name instanceof PhpParser\Node\Name) {
+                    return false;
+                }
+
+                $function_name = strtolower($node->name->getLast());
+
+                if ($function_name === 'get_defined_vars') {
+                    return true;
+                }
+
+                if ($function_name !== 'compact') {
+                    return false;
+                }
+
+                foreach ($node->getArgs() as $arg) {
+                    if (!$arg->value instanceof PhpParser\Node\Scalar\String_ || $arg->value->value === $name) {
+                        return true;
+                    }
+                }
+
+                return false;
+            },
+        );
+
+        if ($reads_by_name !== null) {
+            return true;
+        }
+
         $assigned = [];
 
         foreach ($node_finder->findInstanceOf($stmt->stmts, PhpParser\Node\Expr\Assign::class) as $assign) {
