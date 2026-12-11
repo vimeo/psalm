@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use InvalidArgumentException;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -99,8 +100,6 @@ use const ARRAY_FILTER_USE_BOTH;
  */
 final class TypeCombiner
 {
-    public const MAX_DISJOINT_SHAPES = 8;
-
     /**
      * Any greater number of int ranges and literals with gaps between them is merged across the smallest gaps
      */
@@ -404,7 +403,11 @@ final class TypeCombiner
             if ($combination->strings) {
                 foreach ($combination->strings as $k => $string) {
                     if ($string instanceof TLiteralClassString) {
-                        $combination->class_string_types[$string->value] = new TNamedObject($string->value);
+                        $combination->class_string_types = self::addPlainClassStringBound(
+                            $combination->class_string_types,
+                            $combination->class_string_kinds,
+                            new TNamedObject($string->value),
+                        )[0];
                         unset($combination->class_string_kinds[$string->value]);
                         unset($combination->strings[$k]);
                     }
@@ -1922,7 +1925,7 @@ final class TypeCombiner
         $result_keys = [];
         foreach ($object_type->getAtomicTypes() as $object_atomic_type) {
             if ($object_atomic_type instanceof TNamedObject) {
-                $kind_key = $object_atomic_type->value;
+                $kind_key = self::getClassStringBoundKey($object_atomic_type);
             } elseif ($object_atomic_type instanceof TObject) {
                 $kind_key = 'object';
             } else {
@@ -1968,6 +1971,58 @@ final class TypeCombiner
         return $class_strings;
     }
 
+    /**
+     * The key of a class-string bound in TypeCombination::$class_string_types and $class_string_kinds: the class, or
+     * the whole intersection
+     *
+     * @psalm-pure
+     */
+    private static function getClassStringBoundKey(TNamedObject $bound): string
+    {
+        return $bound->extra_types === [] ? $bound->value : $bound->getKey();
+    }
+
+    /**
+     * A plain class-string of a class is wider than the class-strings of its intersections, which keep their kind
+     * only if the plain one has it too
+     *
+     * @param array<string, TNamedObject|TObject> $class_string_types
+     * @param array<string, array{bool, bool}> $class_string_kinds
+     * @return array{non-empty-array<string, TNamedObject|TObject>, array<string, array{bool, bool}>}
+     * @psalm-pure
+     */
+    private static function addPlainClassStringBound(
+        array $class_string_types,
+        array $class_string_kinds,
+        TNamedObject $bound,
+    ): array {
+        foreach ($class_string_types as $key => $existing) {
+            if ($key === $bound->value
+                || !$existing instanceof TNamedObject
+                || $existing->value !== $bound->value
+            ) {
+                continue;
+            }
+
+            $kind = $class_string_kinds[$key] ?? [false, false];
+            unset($class_string_types[$key], $class_string_kinds[$key]);
+
+            if (isset($class_string_kinds[$bound->value])) {
+                $plain_kind = $class_string_kinds[$bound->value];
+
+                if (($plain_kind[0] && $kind[0]) || ($plain_kind[1] && $kind[1])) {
+                    $class_string_kinds[$bound->value] = [$plain_kind[0] && $kind[0], $plain_kind[1] && $kind[1]];
+                } else {
+                    unset($class_string_kinds[$bound->value]);
+                }
+            }
+        }
+
+        $class_string_types[$bound->value] = $bound;
+
+        return [$class_string_types, $class_string_kinds];
+    }
+
     private static function scrapeStringProperties(
         string $type_key,
         Atomic $type,
@@ -2008,7 +2063,12 @@ final class TypeCombiner
         if ($type instanceof TTemplateParamClass) {
             $combination->value_types[$type_key] = $type;
         } elseif ($type instanceof TClassString) {
-            $kind_key = $type->as_type ? $type->as : 'object';
+            $kind_key = $type->as_type ? self::getClassStringBoundKey($type->as_type) : 'object';
+
+            // a plain class-string of the first class is wider than its intersections, which it absorbs
+            if ($type->as_type && isset($combination->class_string_types[$type->as_type->value])) {
+                $kind_key = $type->as_type->value;
+            }
 
             // only non-plain kinds are recorded; an absent key is a plain class-string
             if (!$type->is_interface && !$type->is_enum) {
@@ -2032,21 +2092,18 @@ final class TypeCombiner
 
             if (!$type->as_type) {
                 $combination->class_string_types['object'] = new TObject();
-            } else {
-                if (isset($combination->class_string_types[$type->as])
-                    && $combination->class_string_types[$type->as] instanceof TNamedObject
-                ) {
-                    if ($combination->class_string_types[$type->as]->extra_types === []) {
-                        // do nothing, existing type is wider or the same
-                    } elseif ($type->as_type->extra_types === []) {
-                        $combination->class_string_types[$type->as] = $type->as_type;
-                    } else {
-                        // todo: figure out what to do with class-string<A&B>|class-string<A&C>
-                        $combination->class_string_types[$type->as] = $type->as_type;
-                    }
-                } else {
-                    $combination->class_string_types[$type->as] = $type->as_type;
+            } elseif ($kind_key === $type->as_type->value) {
+                if (!isset($combination->class_string_types[$kind_key])) {
+                    [$combination->class_string_types, $combination->class_string_kinds]
+                        = self::addPlainClassStringBound(
+                            $combination->class_string_types ?? [],
+                            $combination->class_string_kinds,
+                            $type->as_type,
+                        );
                 }
+            } else {
+                // intersections that differ in their other types are kept apart
+                $combination->class_string_types[$kind_key] = $type->as_type;
             }
         } elseif ($type instanceof TLiteralString) {
             $string_type = $combination->value_types['string'] ?? null;
@@ -2120,7 +2177,12 @@ final class TypeCombiner
                     if ($mutual) {
                         $first_class = array_keys($mutual)[0];
 
-                        $combination->class_string_types[$first_class] = new TNamedObject($first_class);
+                        [$combination->class_string_types, $combination->class_string_kinds]
+                            = self::addPlainClassStringBound(
+                                $combination->class_string_types ?? [],
+                                $combination->class_string_kinds,
+                                new TNamedObject($first_class),
+                            );
                         unset($combination->class_string_kinds[$first_class]);
                     } else {
                         $combination->class_string_types['object'] = new TObject();
@@ -2788,7 +2850,7 @@ final class TypeCombiner
 
         $shapes[] = $shape;
 
-        if (count($shapes) > self::MAX_DISJOINT_SHAPES) {
+        if (count($shapes) > Config::getInstance()->max_disjoint_shapes) {
             Perf\Collector::cap('shapes.disjoint');
 
             return null;
@@ -3052,11 +3114,39 @@ final class TypeCombiner
             && $combination->array_type_params[0]->allStringLiterals()
             && $combination->array_always_filled
         ) {
-            foreach ($combination->array_type_params[0]->getAtomicTypes() as $atomic_key_type) {
-                if ($atomic_key_type instanceof TLiteralString) {
-                    $combination->objectlike_entries[$atomic_key_type->value]
-                        = $combination->array_type_params[1];
+            $array_value_type = $combination->array_type_params[1];
+
+            $literal_keys = [];
+            foreach ($combination->array_type_params[0]->getLiteralStrings() as $literal_key_type) {
+                $key = $literal_key_type->value;
+                $literal_keys[$key] = true;
+                // a key is a class-string only when each array has it as one
+                $combination->objectlike_class_string_keys[$key]
+                    = ($combination->objectlike_class_string_keys[$key] ?? true)
+                        && $literal_key_type instanceof TLiteralClassString;
+            }
+
+            // the array holds a key of its own for sure only when it has a single one
+            $array_may_lack_each_key = count($literal_keys) > 1;
+
+            // the array holds no key outside its key type: the other keys of the shapes may be missing
+            foreach ($combination->objectlike_entries as $key => $objectlike_entry) {
+                if (!isset($literal_keys[$key])) {
+                    $combination->objectlike_entries[$key] = $objectlike_entry->setPossiblyUndefined(true);
                 }
+            }
+
+            foreach ($literal_keys as $key => $_) {
+                $objectlike_entry = $combination->objectlike_entries[$key] ?? null;
+                // a shape that lists no such key may still hold it in its fallback
+                if ($objectlike_entry === null && $combination->fallbackKeyContains($key)) {
+                    $objectlike_entry = $combination->objectlike_value_type->setPossiblyUndefined(true);
+                }
+
+                $combination->objectlike_entries[$key] = $objectlike_entry !== null
+                    ? Type::combineUnionTypes($objectlike_entry, $array_value_type)
+                        ->setPossiblyUndefined($objectlike_entry->possibly_undefined || $array_may_lack_each_key)
+                    : $array_value_type->setPossiblyUndefined(true);
             }
 
             $combination->array_type_params = [];
