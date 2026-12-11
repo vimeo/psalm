@@ -323,7 +323,7 @@ final class AssignmentAnalyzer
     /**
      * @psalm-capabilities read-props
      */
-    private static function isGlobals(Expr $expr): bool
+    public static function isGlobals(Expr $expr): bool
     {
         return $expr instanceof PhpParser\Node\Expr\Variable
             && ($expr->name === 'GLOBALS'

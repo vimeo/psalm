@@ -396,6 +396,7 @@ final class SuperGlobalsTest extends TestCase
                     $GLOBALS = [];
                     $r = &$GLOBALS;
                     $GLOBALS[] = 1;
+                    sort($GLOBALS);
                 }
             ',
             'assertions' => [],
@@ -416,6 +417,7 @@ final class SuperGlobalsTest extends TestCase
                     foreach ($GLOBALS as $name => $_) {
                         echo $name;
                     }
+                    extract($GLOBALS);
                 }
             ',
             'assertions' => [],
@@ -518,6 +520,17 @@ final class SuperGlobalsTest extends TestCase
                 }
             ',
             'error_message' => 'ParseError - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - Cannot acquire reference to $GLOBALS',
+            'error_levels' => [],
+            'php_version' => '8.1',
+        ];
+
+        yield 'passingGlobalsByReferenceThrows' => [
+            'code' => '<?php
+                function sorted_globals(): void {
+                    ksort($GLOBALS);
+                }
+            ',
+            'error_message' => 'InvalidPassByReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27 - Parameter 1 of ksort is passed by reference, which $GLOBALS can\'t be since PHP 8.1',
             'error_levels' => [],
             'php_version' => '8.1',
         ];
