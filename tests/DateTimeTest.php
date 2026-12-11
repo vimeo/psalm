@@ -256,6 +256,37 @@ final class DateTimeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'formatOfANumericFormatBeforePhp8IsTakenAsAStringLikeItsDeclaredType' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    takesString((new DateTime())->format("U"));
+                    ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'formatsTheAnalysedPhpVersionDoesNotPrintAsNumbersAreStrings' => [
+                'code' => '<?php
+                    // PHP < 8.2 prints `x` as it is
+                    $year = (new DateTimeImmutable())->format("x");
+                    ',
+                'assertions' => [
+                    '$year===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'formatWithATrailingSpaceBeforePhp8IsAString' => [
+                'code' => '<?php
+                    $timestamp = (new DateTimeImmutable())->format("U ");
+                    ',
+                'assertions' => [
+                    '$timestamp===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'formatThatIsNotNumericForEveryDateIsAString' => [
                 'code' => '<?php
                     function makeFormat(): string {

@@ -17,6 +17,8 @@ use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Union;
 
 use function is_numeric;
+use function preg_replace;
+use function rtrim;
 
 /**
  * @internal
@@ -46,11 +48,18 @@ final class DateTimeFormatReturnTypeProvider implements MethodReturnTypeProvider
         }
 
         $self_class = $event->getFqClasslikeName();
+        $codebase = $source->getCodebase();
 
-        return self::getFormattedType(
+        $formatted_type = self::getFormattedType(
             $source->node_data->getType($call_args[0]->value),
-            $source->getCodebase()->getMethodReturnType($event->getFqClasslikeName() . '::format', $self_class),
+            $codebase->getMethodReturnType($event->getFqClasslikeName() . '::format', $self_class),
+            $codebase->analysis_php_version_id,
         );
+
+        // as the declared type of an internal method, which Psalm doesn't report the false of
+        return $formatted_type !== null && $formatted_type->isFalsable()
+            ? $formatted_type->setProperties(['ignore_falsable_issues' => true])
+            : $formatted_type;
     }
 
     /**
@@ -58,10 +67,32 @@ final class DateTimeFormatReturnTypeProvider implements MethodReturnTypeProvider
      * the number of digits of a year, a timestamp or an offset change with them. It is false where the declared
      * type is (formatting may fail before PHP 8).
      */
-    public static function getFormattedType(?Union $format_type, ?Union $declared_type): ?Union
-    {
+    public static function getFormattedType(
+        ?Union $format_type,
+        ?Union $declared_type,
+        int $analysis_php_version_id,
+    ): ?Union {
         if ($format_type === null) {
             return null;
+        }
+
+        $formats = [];
+
+        foreach ($format_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TLiteralString) {
+                return null;
+            }
+
+            // PHP < 8.2 has no `x` and `X` formats and prints them as they are
+            $format = $analysis_php_version_id < 8_02_00
+                ? preg_replace('/(?<!\\\\)((?:\\\\\\\\)*)([xX])/', '$1\\\\$2', $atomic_type->value)
+                : $atomic_type->value;
+
+            if ($format === null) {
+                return null;
+            }
+
+            $formats[] = $format;
         }
 
         $dates = [
@@ -70,13 +101,14 @@ final class DateTimeFormatReturnTypeProvider implements MethodReturnTypeProvider
             (new DateTimeImmutable('now', new DateTimeZone('+14:00')))->setDate(10_000, 11, 22)->setTime(13, 14, 15),
         ];
 
-        foreach ($format_type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TLiteralString) {
-                return null;
-            }
-
+        foreach ($formats as $format) {
             foreach ($dates as $date) {
-                if (!is_numeric($date->format($atomic_type->value))) {
+                $formatted = $date->format($format);
+
+                // PHP < 8 allows no trailing whitespace in a numeric string
+                if (!is_numeric($formatted)
+                    || ($analysis_php_version_id < 8_00_00 && rtrim($formatted) !== $formatted)
+                ) {
                     return null;
                 }
             }
