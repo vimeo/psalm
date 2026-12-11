@@ -11,8 +11,10 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\ImplicitFloatToIntCast;
 use Psalm\Issue\InvalidOperand;
 use Psalm\Issue\PossiblyInvalidOperand;
@@ -28,15 +30,12 @@ use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
-use Psalm\Type\Atomic\TNumeric;
-use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
-use function array_shift;
 use function array_values;
 
 /**
@@ -63,11 +62,16 @@ final class BitwiseNotAnalyzer
             $has_valid_operand = false;
 
             $type_parts = array_values($stmt_expr_type->getAtomicTypes());
-            while ($type_part = array_shift($type_parts)) {
+            for ($i = 0; isset($type_parts[$i]); $i++) {
+                $type_part = $type_parts[$i];
                 if ($type_part instanceof TTemplateParam && !$type_part->as->isMixed()) {
-                    $type_parts = [...$type_parts, ...array_values($type_part->as->getAtomicTypes())];
-                } elseif ($type_part instanceof TNumeric) {
-                    $type_parts = [...$type_parts, new TInt(), new TNumericString()];
+                    foreach ($type_part->as->getAtomicTypes() as $bound_part) {
+                        $type_parts[] = $bound_part;
+                    }
+                } elseif ($kind_parts = AtomicParts::getKindParts($type_part)) {
+                    foreach ($kind_parts as $kind_part) {
+                        $type_parts[] = $kind_part;
+                    }
                 } elseif ($type_part instanceof TInt || $type_part instanceof TString) {
                     if ($type_part instanceof TLiteralInt) {
                         $type_part = new TLiteralInt(~$type_part->value);
@@ -146,7 +150,11 @@ final class BitwiseNotAnalyzer
 
                 $statements_analyzer->node_data->setType($stmt, Type::getMixed());
             } else {
-                $statements_analyzer->node_data->setType($stmt, new Union($acceptable_types));
+                // a TString and a TNonEmptyString share a key, so they are combined rather than put in a Union
+                $statements_analyzer->node_data->setType(
+                    $stmt,
+                    TypeCombiner::combine($acceptable_types, $statements_analyzer->getCodebase()),
+                );
             }
         }
 

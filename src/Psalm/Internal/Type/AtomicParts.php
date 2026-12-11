@@ -91,6 +91,19 @@ final class AtomicParts
                 ];
         }
 
+        return self::getKindParts($type);
+    }
+
+    /**
+     * The parts of a type that stands for several kinds: numeric, array-key and the scalars
+     *
+     * @return non-empty-list<Atomic>|null
+     * @psalm-pure
+     */
+    public static function getKindParts(Atomic $type): ?array
+    {
+        $from_docblock = $type->from_docblock;
+
         return match ($type::class) {
             TNumeric::class => [
                 new TInt($from_docblock),

@@ -2574,6 +2574,27 @@ final class BinaryOperationTest extends TestCase
                         /** @psalm-check-type-exact $b = int|non-empty-string */
                     }',
             ],
+            'bitwiseNotOfSeveralKindsCombinesTheirResults' => [
+                'code' => '<?php
+                    /**
+                     * @template T of non-empty-string
+                     * @template K of array-key
+                     * @param numeric|string $n
+                     * @param array-key $k
+                     * @param T|string $t
+                     * @param K $key
+                     */
+                    function f($n, $k, $t, $key): void {
+                        $a = ~$n;
+                        $b = ~$k;
+                        $c = ~$t;
+                        $d = ~$key;
+                        /** @psalm-check-type-exact $a = int|string */
+                        /** @psalm-check-type-exact $b = int|string */
+                        /** @psalm-check-type-exact $c = string */
+                        /** @psalm-check-type-exact $d = int|string */
+                    }',
+            ],
             'decrementedStrings' => [
                 'code' => '<?php
                     $empty = "";
@@ -3929,6 +3950,15 @@ final class BinaryOperationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'bitwiseNotOfAScalarMayBeOfABool' => [
+                'code' => '<?php
+                    /** @param scalar $s */
+                    function f($s): void {
+                        echo ~$s;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:30 - Cannot negate a non-numeric non-string type bool',
+            ],
             'moduloOfAPossibleOverflowIsAnInt' => [
                 'code' => '<?php
                     /** @return positive-int */
