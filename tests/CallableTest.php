@@ -6254,6 +6254,14 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'argumentOfAnExplicitInvokeOnASignaturelessCallableObjectIsAnalyzed' => [
+                'code' => '<?php
+                    /** @param callable-object $o */
+                    function viaInvoke(object $o): void {
+                        $o->__invoke(undefined_in_explicit_form());
+                    }',
+                'error_message' => 'UndefinedFunction',
+            ],
             'invokableObjectOfAnotherSignatureGivenForAnIntersectionWithACallable' => [
                 'code' => '<?php
                     final class CountedString implements Countable {
