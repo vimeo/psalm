@@ -165,6 +165,23 @@ namespace FFI {
         public function offsetUnset($offset)
         {
         }
+
+        /**
+         * The value of a scalar C type (`cdata`), or a field of a struct or a union
+         *
+         * @return string|int|float|bool|\FFI\CData|null
+         */
+        public function __get(string $key)
+        {
+        }
+
+        /**
+         * @param mixed $value
+         * @return void
+         */
+        public function __set(string $key, $value)
+        {
+        }
     }
 
     /**

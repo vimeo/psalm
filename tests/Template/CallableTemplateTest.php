@@ -1331,12 +1331,18 @@ final class CallableTemplateTest extends TestCase
                     function f(callable $f): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - The template of a callable type has no variance, covariant is not allowed',
             ],
+            'invariantKeywordOnACallableTemplate' => [
+                'code' => '<?php
+                    /** @param callable<invariant T>(T): T $f */
+                    function f(callable $f): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - The template of a callable type has no variance, invariant is not allowed',
+            ],
             'templatesOfANonCallableType' => [
                 'code' => '<?php
                     final class Foo {}
                     /** @param Foo<T>(T): T $f */
                     function f($f): void {}',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Foo<...>(...) is not a type: only callable and Closure types declare templates before their parameters',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Foo<...>(...) is not a type: only callable, callable-object and Closure types declare templates before their parameters',
             ],
             'templateDeclaredTwice' => [
                 'code' => '<?php

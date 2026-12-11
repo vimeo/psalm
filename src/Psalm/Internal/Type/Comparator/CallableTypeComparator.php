@@ -69,6 +69,9 @@ final class CallableTypeComparator
         Atomic $container_type_part,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
+        // the params and the return type are compared into this result, which is not one created for them
+        $atomic_comparison_result = $atomic_comparison_result?->stopRecordingReasons();
+
         if ($container_type_part instanceof TClosure) {
             if ($input_type_part->isCallableType()
                 && !$input_type_part instanceof TCallable // it has stricter checks below
@@ -83,6 +86,21 @@ final class CallableTypeComparator
         if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
             // a callable object of known signature is checked like that signature
             $input_type_part = $input_type_part->callable;
+        } elseif ($input_type_part instanceof TCallableObject) {
+            // its __invoke() is unknown, so it may be impure
+            if (!UnionTypeComparator::isContainedBy(
+                $codebase,
+                (new TCallable())->purity,
+                $container_type_part->purity,
+            )) {
+                if ($atomic_comparison_result) {
+                    $atomic_comparison_result->type_coerced = true;
+                }
+
+                return false;
+            }
+
+            return true;
         } elseif ($input_type_part->isCallableType()
             && !$input_type_part instanceof TCallable // it has stricter checks below
             && !$input_type_part instanceof TClosure // it has stricter checks below
@@ -183,7 +201,7 @@ final class CallableTypeComparator
             }
         }
 
-        if ($input_variadic_param_idx && isset($input_type_part->params[$input_variadic_param_idx])) {
+        if ($input_variadic_param_idx !== null && isset($input_type_part->params[$input_variadic_param_idx])) {
             $input_param = $input_type_part->params[$input_variadic_param_idx];
 
             foreach (array_slice($container_type_part->params ?? [], $input_variadic_param_idx) as $container_param) {
@@ -833,6 +851,11 @@ final class CallableTypeComparator
 
         if ($input_type_part instanceof TCallable || $input_type_part instanceof TClosure) {
             return $input_type_part;
+        }
+
+        // `object&callable(int): string`
+        if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
+            return $input_type_part->callable;
         }
 
         if ($input_type_part instanceof TLiteralString && $input_type_part->value) {

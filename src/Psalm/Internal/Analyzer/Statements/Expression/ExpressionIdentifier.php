@@ -5,6 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
+use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\AssignOp;
+use PhpParser\Node\Expr\AssignRef;
+use PhpParser\Node\Expr\PostDec;
+use PhpParser\Node\Expr\PostInc;
+use PhpParser\Node\Expr\PreDec;
+use PhpParser\Node\Expr\PreInc;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\FileSource;
@@ -18,12 +25,14 @@ use Psalm\Type\Union;
 
 use function addcslashes;
 use function count;
+use function get_class;
 use function implode;
 use function in_array;
 use function is_string;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
+use function str_contains;
 use function stripslashes;
 use function strtolower;
 use function substr;
@@ -229,6 +238,10 @@ final class ExpressionIdentifier
         ?string $this_class_name,
         ?FileSource $source = null,
     ): ?string {
+        if ($stmt instanceof PhpParser\Node\Expr\Variable && is_string($stmt->name)) {
+            return '$' . $stmt->name;
+        }
+
         // the value of `$a ??= $b`, `$a += $b`, `++$a` and `--$a` is the value `$a` has afterwards
         if ($stmt instanceof PhpParser\Node\Expr\Assign
             || $stmt instanceof PhpParser\Node\Expr\AssignRef
@@ -242,9 +255,9 @@ final class ExpressionIdentifier
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             $root_var_id = self::getExtendedVarId($stmt->var, $this_class_name, $source);
 
-            $offset = null;
-
             if ($root_var_id) {
+                $offset = null;
+
                 if ($stmt->dim instanceof PhpParser\Node\Scalar\String_
                     || $stmt->dim instanceof PhpParser\Node\Scalar\Int_
                 ) {
@@ -290,7 +303,14 @@ final class ExpressionIdentifier
                             : (int) $stmt_dim_type->getSingleStringLiteral()->value;
                     } elseif ($stmt_dim_type->isSingleIntLiteral()) {
                         $offset = $stmt_dim_type->getSingleIntLiteral()->value;
+                    } else {
+                        $offset = self::getArithmeticOffsetKey($stmt->dim);
                     }
+                } elseif ($stmt->dim instanceof PhpParser\Node\Expr\BinaryOp
+                    || $stmt->dim instanceof PhpParser\Node\Expr\UnaryMinus
+                    || $stmt->dim instanceof PhpParser\Node\Expr\UnaryPlus
+                ) {
+                    $offset = self::getArithmeticOffsetKey($stmt->dim);
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $stmt->dim->name instanceof PhpParser\Node\Identifier
                 ) {
@@ -392,6 +412,23 @@ final class ExpressionIdentifier
     }
 
     /**
+     * Whether $node writes what its `var` holds (an assignment, by reference included, or an increment or decrement)
+     *
+     * @psalm-assert-if-true Assign|AssignOp|AssignRef|PreInc|PreDec|PostInc|PostDec $node
+     * @psalm-pure
+     */
+    public static function isVarWrite(PhpParser\Node $node): bool
+    {
+        return $node instanceof Assign
+            || $node instanceof AssignOp
+            || $node instanceof AssignRef
+            || $node instanceof PreInc
+            || $node instanceof PreDec
+            || $node instanceof PostInc
+            || $node instanceof PostDec;
+    }
+
+    /**
      * Whether a key of the types of a context is an id made by {@see self::getFunctionCallId()}
      *
      * @psalm-pure
@@ -410,7 +447,74 @@ final class ExpressionIdentifier
      */
     public static function dependsOnVar(string $key, string $var_id): bool
     {
-        return preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)]/', $key) === 1;
+        // the characters that can directly follow a variable inside a key: the brackets
+        // and operators of property/offset access, and the arithmetic operators of an
+        // expression offset (`$arr[($i+1)]`, see getArithmeticOffsetKey())
+        return str_contains($key, $var_id)
+            && preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
+    }
+
+    /**
+     * A canonical key for an arithmetic offset expression, parenthesizing every operation
+     * so distinct expressions can never share a key: `$i + 1` becomes `($i+1)` and
+     * `($i + 1) * 2` becomes `(($i+1)*2)`. Null when the expression is not arithmetic over
+     * variables and integer literals: keys of impure or non-arithmetic expressions cannot
+     * be tracked soundly, so they keep no id, as before. Float literals are untracked
+     * because their lossy string representation can make distinct offsets share a key.
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getArithmeticOffsetKey(PhpParser\Node\Expr $expr): ?string
+    {
+        if ($expr instanceof PhpParser\Node\Scalar\Int_) {
+            return (string) $expr->value;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name)) {
+            return '$' . $expr->name;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\UnaryMinus
+            || $expr instanceof PhpParser\Node\Expr\UnaryPlus
+        ) {
+            $inner = self::getArithmeticOffsetKey($expr->expr);
+
+            if ($inner === null) {
+                return null;
+            }
+
+            $sign = $expr instanceof PhpParser\Node\Expr\UnaryMinus ? '-' : '+';
+
+            return '(' . $sign . $inner . ')';
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Plus
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Minus
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Mul
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Div
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Mod
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Pow
+        ) {
+            $left = self::getArithmeticOffsetKey($expr->left);
+            $right = self::getArithmeticOffsetKey($expr->right);
+
+            if ($left === null || $right === null) {
+                return null;
+            }
+
+            $operators = [
+                PhpParser\Node\Expr\BinaryOp\Plus::class => '+',
+                PhpParser\Node\Expr\BinaryOp\Minus::class => '-',
+                PhpParser\Node\Expr\BinaryOp\Mul::class => '*',
+                PhpParser\Node\Expr\BinaryOp\Div::class => '/',
+                PhpParser\Node\Expr\BinaryOp\Mod::class => '%',
+                PhpParser\Node\Expr\BinaryOp\Pow::class => '**',
+            ];
+
+            return '(' . $left . $operators[get_class($expr)] . $right . ')';
+        }
+
+        return null;
     }
 
     /**
