@@ -231,6 +231,12 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $shared_state = [];
 
     /**
+     * Whether the graph is dumped once its flows are resolved (`--dump-taint-graph`): it keeps the edges of the
+     * sources it would drop after their resolution (see connectSinksAndSources())
+     */
+    public bool $is_dumped = false;
+
+    /**
      * The ids of the nodes of variables assigned a string the analysis knows the start of => that start, for the names
      * of the keyed stores (see TaintStore). Only used while analysing the function-like they are in, so never merged by
      * addGraph().
@@ -1892,7 +1898,7 @@ final class TaintFlowGraph extends DataFlowGraph
         // calls. Their sources are many, mostly with array keys of their own, and in the bodies of calls writing them
         // to properties: their resolution is coarse, which only lets them on through more fetches and to more calls
         // (see TaintFlowResolution::__construct()). One resolution is gone when the next starts, and the second
-        // doesn't keep the paths of the sources only the first takes.
+        // doesn't keep the paths of the sources only the first takes, unless the graph is dumped.
         $sources = [TaintKind::HARDCODED_SECRET => [], ~TaintKind::HARDCODED_SECRET => []];
         $sinks = $sources;
         $hardcoded_only = [];
@@ -1960,8 +1966,10 @@ final class TaintFlowGraph extends DataFlowGraph
 
             unset($followed_sources);
 
-            foreach ($hardcoded_only as $id => $_) {
-                unset($this->forward_edges[$id]);
+            if (!$this->is_dumped) {
+                foreach ($hardcoded_only as $id => $_) {
+                    unset($this->forward_edges[$id]);
+                }
             }
 
             $hardcoded_only = [];

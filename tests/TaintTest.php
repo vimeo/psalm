@@ -502,7 +502,7 @@ final class TaintTest extends TestCase
         yield 'secretReturnedByAHelper' => [
             '<?php
                 function sign(string $value): string {
-                    return hash_hmac("sha256", $value, "key");
+                    return hash_hmac("sha256", $value, (string) getenv("SIGNING_KEY"));
                 }
                 function check(string $value, string $signature): bool {
                     $expected = sign($value);
@@ -514,7 +514,7 @@ final class TaintTest extends TestCase
         yield 'secretInAnArrayReturnedThroughAClosure' => [
             '<?php
                 function sign(string $value): string {
-                    return hash_hmac("sha256", $value, "key");
+                    return hash_hmac("sha256", $value, (string) getenv("SIGNING_KEY"));
                 }
                 /** @return list<array{href: string}> */
                 function links(string $url): array {
