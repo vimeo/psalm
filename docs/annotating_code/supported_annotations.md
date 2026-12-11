@@ -129,6 +129,71 @@ $child->d(); // null: the class's own `@method` comes first
 A mixin's `@method`s are only used through a `__call()`, and its `@property`s through a `__get()`: those of the class,
 or of the mixin when the class is an interface.
 
+A call of a mixin's method goes through `__call()`, or `__callStatic()` for a static call, so it returns what that magic
+method returns. Psalm types the method on the mixin, so `static` and `$this` in its signature are the mixin, for
+instance and static calls alike. If the magic method is declared to return `static` or `$this`, alone or in a union
+such as `$this|mixed`, the class hands back itself: a returned `static` or `$this` is then the class, with its own type
+arguments. A returned `static` is also the class when the class is an interface, as the object implementing it may hand
+back itself.
+
+```php
+/**
+ * @template TKey of array-key
+ * @template TValue
+ */
+class Collection
+{
+    /** @return static<array-key, TValue> */
+    public function keyBy(string $key): static { return $this; }
+}
+
+/**
+ * @template TKey of array-key
+ * @template TValue
+ * @mixin Collection<TKey, TValue>
+ */
+class Paginator
+{
+    public function __call(string $name, array $args): mixed
+    {
+        return (new Collection())->$name(...$args);
+    }
+
+    public static function __callStatic(string $name, array $args): mixed
+    {
+        return (new Collection())->$name(...$args);
+    }
+}
+
+/**
+ * @template TValue
+ * @mixin Collection<int, TValue>
+ */
+class FluentPaginator
+{
+    /** @return $this|mixed */
+    public function __call(string $name, array $args): mixed
+    {
+        (new Collection())->$name(...$args);
+
+        return $this;
+    }
+}
+
+/**
+ * @param Paginator<int, string> $paginator
+ * @param FluentPaginator<string> $fluent
+ */
+function f(Paginator $paginator, FluentPaginator $fluent): void {
+    $paginator->keyBy('id'); // Collection<array-key, string>
+    Paginator::keyBy('id'); // Collection<array-key, mixed>
+    $fluent->keyBy('id'); // FluentPaginator<string>
+}
+```
+
+The `@psalm-this-out` and the assertions about `$this` of a mixin's method describe the object the call reaches, so
+they never change the type of the variable holding the class.
+
 
 ## Psalm-specific tags
 
