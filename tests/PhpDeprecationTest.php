@@ -36,6 +36,19 @@ final class PhpDeprecationTest extends TestCase
                     $list = ["b", "a"];
                     sort($list, SORT_LOCALE_STRING);',
             ],
+            'namespacedConstantNamedLikeADeprecatedUserOneIsNotDeprecated' => [
+                'code' => '<?php
+                    namespace {
+                        /** @deprecated */
+                        const OLD_LIMIT = 5;
+                    }
+
+                    namespace App {
+                        const OLD_LIMIT = 10;
+
+                        echo OLD_LIMIT;
+                    }',
+            ],
             'arrayObjectSortingIsNotDeprecated' => [
                 'code' => '<?php
                     $o = new ArrayObject(["b" => 2, "a" => 1]);
@@ -659,6 +672,15 @@ final class PhpDeprecationTest extends TestCase
             'constantDeprecatedInPhp84' => [
                 'code' => '<?php
                     error_reporting(E_ALL & ~E_STRICT);',
+                'error_message' => 'The constant E_STRICT is deprecated since PHP 8.4',
+            ],
+            'nativeConstantNamedInANamespaceWithoutItsOwnIsDeprecated' => [
+                'code' => '<?php
+                    namespace App;
+
+                    const SORT_LOCALE_STRING = 5;
+
+                    echo E_STRICT;',
                 'error_message' => 'The constant E_STRICT is deprecated since PHP 8.4',
             ],
             'classConstantDeprecatedInPhp85' => [
