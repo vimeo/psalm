@@ -20,7 +20,7 @@ Measuring costs some CPU itself, from 0 to about 10 %; the upper end is reached 
 
 ## The profile
 
-Times are integer microseconds (`_us`), sizes integer bytes (`_bytes`).
+Times are integer microseconds (`_us`), sizes integer bytes (`_bytes`). Every `start_us` counts from `env.start_unix_ns`, the time the run started in nanoseconds since the Unix epoch.
 
 |Key|Content|
 |---|---|
@@ -63,7 +63,7 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`concat.nesting`|a concatenation is nested more than 100 deep: it is a `string`|
 |`literal_string.length`|a literal string reaches `maxStringLength`|
 |`shaped_array.size`, `match.chain`|an array or a `match` has more items than `maxShapedArraySize`|
-|`shapes.disjoint`|a union has more than 8 array shapes that are kept apart|
+|`shapes.disjoint`|a union has more array shapes than `maxDisjointShapes` (8 by default) to keep apart|
 |`int_ranges.disjoint`|a union has more than 8 int ranges and literals with gaps between them: the smallest gaps are closed|
 |`int_mask.literal_pairs`, `int_mask.literal_bits`|a bitwise operation has more than 256 pairs of literals, or a mask more than 9 bits|
 |`array_assignment.key_values`, `property_names.literals`|an assignment has more than 8 possible keys, or a fetch more than 8 property names|
