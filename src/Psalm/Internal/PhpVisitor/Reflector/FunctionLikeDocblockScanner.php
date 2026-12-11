@@ -592,11 +592,23 @@ final class FunctionLikeDocblockScanner
         }
 
         $has_this = $storage instanceof MethodStorage && !$storage->is_static;
+        $write_targets = [];
         foreach ($docblock_info->flows as $flow) {
             $invalid_flow = self::getInvalidFlow($flow, $param_names, $has_this);
             if ($invalid_flow !== null) {
                 $invalid_annotations[] = $invalid_flow;
+                continue;
             }
+
+            $parsed_flow = TaintFlowAnnotation::parse($flow);
+            if (!is_string($parsed_flow) && $parsed_flow->kind === TaintFlowAnnotation::PROPERTY_WRITE) {
+                $write_targets[$parsed_flow->into_return ? 'return' : 'this'] = true;
+            }
+        }
+
+        // the writes of a method set either the object or the copy of it the method returns
+        if (count($write_targets) > 1) {
+            $invalid_annotations[] = '@psalm-flow sets properties of both $this and the copy of it returned';
         }
 
         foreach ($invalid_annotations as $invalid_annotation) {
@@ -1461,6 +1473,15 @@ final class FunctionLikeDocblockScanner
                 if ($docblock_return_type === '$this' && !$fake_method && !$storage->is_static) {
                     $storage->returns_this = true;
                 }
+
+                // a docblock declaring the result replaces the one of an earlier declaration, as in a stub
+                $storage->this_member_return_type = $docblock_return_type !== '$this'
+                    && !$fake_method
+                    && !$storage->is_static
+                    && str_contains($docblock_return_type, '$this')
+                    && TypeParser::hasThisUnionMember(array_values($fixed_type_tokens))
+                        ? $docblock_return_type
+                        : null;
             }
 
             if ($storage->signature_return_type) {

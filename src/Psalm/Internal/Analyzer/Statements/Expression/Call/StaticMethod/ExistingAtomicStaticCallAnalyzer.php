@@ -35,6 +35,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\IndexedAccessOffsetExpander;
 use Psalm\Issue\AbstractMethodCall;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
@@ -143,6 +144,19 @@ final class ExistingAtomicStaticCallAnalyzer
             $template_result->template_types += $method_template_types;
         }
 
+        // a static call naming a class does not forward the late static binding: `static` is that class
+        $static_is_called_class = $stmt->class instanceof PhpParser\Node\Name
+            && !in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+            && self::getMethodStorage($codebase, $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)
+                ?->is_static;
+
+        // the arguments, the hints of closure params and the conditionals of the return type are read with `static` of
+        // the call only when it is that class: forwarding calls and template classes keep `static` as declared
+        if ($static_is_called_class) {
+            $template_result->static_class_type = $method_id->fq_class_name;
+            $template_result->static_class_is_final = true;
+        }
+
         $method_storage = $codebase->methods->getUserMethodStorage($method_id);
 
         $overload = null;
@@ -155,20 +169,11 @@ final class ExistingAtomicStaticCallAnalyzer
                 $context,
                 $method_storage->overloads,
                 $method_storage,
+                $template_result->static_class_type ?? $method_id->fq_class_name,
+                $template_result->static_class_type !== null
+                    ? $template_result->static_class_is_final
+                    : $codebase->classlike_storage_provider->get($method_id->fq_class_name)->final,
             );
-        }
-
-        // a static call naming a class does not forward the late static binding: `static` is that class
-        $static_is_called_class = $stmt->class instanceof PhpParser\Node\Name
-            && !in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
-            && self::getMethodStorage($codebase, $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)
-                ?->is_static;
-
-        // the arguments, the hints of closure params and the conditionals of the return type are read with `static` of
-        // the call only when it is that class: forwarding calls and template classes keep `static` as declared
-        if ($static_is_called_class) {
-            $template_result->static_class_type = $method_id->fq_class_name;
-            $template_result->static_class_is_final = true;
         }
 
         $args_checked = CallAnalyzer::checkMethodArgs(
@@ -730,6 +735,20 @@ final class ExistingAtomicStaticCallAnalyzer
                 $return_type_candidate,
             );
 
+            // the constants in the offsets of `T[...]` are read in the class the call is for, and `parent::` in the
+            // parent of the class the signature is in
+            if ($template_result->lower_bounds) {
+                (new IndexedAccessOffsetExpander(
+                    $codebase,
+                    $self_fq_class_name,
+                    $static_type,
+                    $self_fq_class_name !== null
+                        ? $codebase->classlike_storage_provider->get($self_fq_class_name)->parent_class
+                        : $class_storage->parent_class,
+                    $final,
+                ))->traverse($return_type_candidate);
+            }
+
             $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
                 $return_type_candidate,
                 $template_result,
@@ -878,6 +897,37 @@ final class ExistingAtomicStaticCallAnalyzer
                             $found_generic_params[$type_key][$template_fq_class_name]
                                 = $extended_type;
                             break;
+                        }
+                    }
+                }
+            }
+
+            // the body of an ancestor collected for a subclass (a constructor it calls) has `$this` of the subclass:
+            // its params have the templates of the class as the subclass binds them, so the parent call has them too
+            $this_type = $context->vars_in_scope['$this'] ?? null;
+            $this_object = $this_type !== null && $this_type->isSingleAtomic() ? $this_type->getSingleAtomic() : null;
+
+            if ($context->collect_initializations
+                && $this_object instanceof TNamedObject
+                && strtolower($this_object->value) !== strtolower($context->self)
+                && $codebase->classlike_storage_provider->has($this_object->value)
+            ) {
+                $this_generic_params = ClassTemplateParamCollector::collect(
+                    $codebase,
+                    $self_class_storage,
+                    $codebase->classlike_storage_provider->get($this_object->value),
+                    null,
+                    $this_object,
+                    true,
+                );
+
+                if ($this_generic_params !== null && $this_generic_params !== []) {
+                    $this_template_result = new TemplateResult([], $this_generic_params);
+
+                    foreach ($found_generic_params as $template_name => $types_by_class) {
+                        foreach ($types_by_class as $defining_class => $type) {
+                            $found_generic_params[$template_name][$defining_class]
+                                = TemplateInferredTypeReplacer::replace($type, $this_template_result, $codebase);
                         }
                     }
                 }

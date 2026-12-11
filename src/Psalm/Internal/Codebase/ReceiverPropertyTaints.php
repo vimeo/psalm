@@ -4,12 +4,27 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use PhpParser\Node;
 use PhpParser\Node\Arg;
+use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\ArrayDimFetch;
+use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\AssignOp;
+use PhpParser\Node\Expr\Clone_;
+use PhpParser\Node\Expr\Eval_;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\Include_;
+use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Identifier;
+use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\Return_;
+use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -17,6 +32,8 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -24,6 +41,7 @@ use function array_keys;
 use function array_map;
 use function array_pop;
 use function count;
+use function in_array;
 use function is_int;
 use function is_string;
 use function str_starts_with;
@@ -76,6 +94,10 @@ final class ReceiverPropertyTaints
      */
     public static function addFlow(MethodStorage $storage, TaintFlowAnnotation $flow): void
     {
+        if ($flow->into_return) {
+            $storage->taint_property_writes_into_return = true;
+        }
+
         if ($flow->property !== null) {
             self::addNamedPropertyFlow($storage, $flow, $flow->property);
 
@@ -263,6 +285,24 @@ final class ReceiverPropertyTaints
                 self::addRead($codebase, $graph, $class_storage, [[true, $read['property']]], $fetch_node);
             }
 
+            // the element under a key the type of the property gives a type to has a value of that type, whichever
+            // way what it holds was set
+            $removed_taints = self::getReadElementTaintsToRemove(
+                $statements_analyzer,
+                $class_storage,
+                $read,
+                $args_by_param,
+            );
+            if ($removed_taints !== 0) {
+                $element_node = DataFlowNode::getForAssignment(
+                    '$this->' . $read['property'] . ' element read ' . $index,
+                    $call_location,
+                );
+                $graph->addNode($element_node);
+                $graph->addPath($read_node, $element_node, '=', 0, $removed_taints | TaintShadows::of($removed_taints));
+                $read_node = $element_node;
+            }
+
             $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
         }
 
@@ -313,6 +353,31 @@ final class ReceiverPropertyTaints
             $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
         }
 
+        if ($storage->taint_property_writes_into_return) {
+            // the copy of the object the method returns: what the object holds, with the properties the call sets
+            $copy_node = DataFlowNode::getForAssignment('returned copy with properties', $call_location);
+            $graph->addNode($copy_node);
+
+            foreach ($receiver_parent_nodes as $parent_node) {
+                $graph->addPath($parent_node, $copy_node, '=');
+            }
+
+            self::taintWrites(
+                $statements_analyzer,
+                $graph,
+                $storage,
+                $class_storage,
+                $args,
+                $args_by_param,
+                null,
+                $copy_node,
+                $context,
+                $call_location,
+            );
+
+            return $return_type->addParentNodes([$copy_node->id => $copy_node]);
+        }
+
         self::taintWrites(
             $statements_analyzer,
             $graph,
@@ -327,6 +392,160 @@ final class ReceiverPropertyTaints
         );
 
         return $return_type;
+    }
+
+    /**
+     * Whether $assignment, `$copy->data[$key] = $value` in the body of a method, is the write its `return->` flow
+     * `($value) -> return->data[$key]` declares (see taintCall()): of the parameters the flow names, as given, into a
+     * copy of `$this` that only the method's return gives out. Each call sets the value of the copy under the key it
+     * is given then, so the write needs no path of its own, which would set it under any key. Every other write of the
+     * body keeps its paths.
+     *
+     * @param Union $value_type the type of $value
+     */
+    public static function isDeclaredCopyElementWrite(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayDimFetch $assignment,
+        Expr $value,
+        Union $value_type,
+    ): bool {
+        $source = $statements_analyzer->getSource();
+        $copy = $assignment->var instanceof PropertyFetch ? $assignment->var->var : null;
+
+        if (!$source instanceof MethodAnalyzer
+            || !$copy instanceof Variable
+            || !is_string($copy->name)
+            || $copy->name === 'this'
+            || !$assignment->var instanceof PropertyFetch
+            || !$assignment->var->name instanceof Identifier
+            || !$assignment->dim instanceof Variable
+            || !is_string($assignment->dim->name)
+            || !$value instanceof Variable
+            || !is_string($value->name)
+        ) {
+            return false;
+        }
+
+        $storage = $source->getFunctionLikeStorage($statements_analyzer);
+        $key_type = $statements_analyzer->node_data->getType($assignment->dim);
+
+        if (!$storage->taint_property_writes_into_return
+            || $key_type === null
+            || !self::isParameterAsGiven($storage, $assignment->dim->name, $key_type)
+            || !self::isParameterAsGiven($storage, $value->name, $value_type)
+        ) {
+            return false;
+        }
+
+        $key_offset = TaintStore::getParamOffset($storage, $assignment->dim->name);
+        $value_offset = TaintStore::getParamOffset($storage, $value->name);
+        $property = $assignment->var->name->name;
+
+        foreach ($storage->taint_named_property_writes as $write) {
+            if ($write['property'] === $property
+                && $write['element'] === $key_offset
+                && $write['path_type'] === 'arg'
+                && in_array($value_offset, $write['params'], true)
+            ) {
+                return self::isReturnedCopyOfThis($source->getFunctionLikeNode()->getStmts() ?? [], $copy->name);
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the variable $name holds what parameter $name was given: $type has only the node of the parameter
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isParameterAsGiven(FunctionLikeStorage $storage, string $name, Union $type): bool
+    {
+        $offset = TaintStore::getParamOffset($storage, $name);
+        $location = $offset === null ? null : $storage->params[$offset]->location;
+
+        return $location !== null
+            && array_keys($type->parent_nodes) === [DataFlowNode::getForAssignment('$' . $name, $location)->id];
+    }
+
+    /**
+     * Whether the statements $stmts assign `clone $this` to the variable $name once, and use it otherwise only to set
+     * its properties, or elements of them, and to return it: nothing else gets the copy, or replaces it
+     *
+     * @param array<Node> $stmts
+     */
+    private static function isReturnedCopyOfThis(array $stmts, string $name): bool
+    {
+        $finder = new NodeFinder();
+
+        // what may read or replace a variable without naming it
+        $hidden_access = $finder->findFirst(
+            $stmts,
+            static fn(Node $node): bool => ($node instanceof Variable && !is_string($node->name))
+                || $node instanceof Eval_
+                || $node instanceof Include_
+                || ($node instanceof FuncCall
+                    && $node->name instanceof Name
+                    && in_array(
+                        $node->name->toLowerString(),
+                        ['compact', 'extract', 'get_defined_vars', 'parse_str'],
+                        true,
+                    )),
+        );
+
+        if ($hidden_access !== null) {
+            return false;
+        }
+
+        $uses = 0;
+        $assignments = 0;
+        $writes = 0;
+        $returns = 0;
+
+        foreach ($finder->findInstanceOf($stmts, Node::class) as $node) {
+            if ($node instanceof Variable && $node->name === $name) {
+                $uses++;
+            } elseif ($node instanceof Assign
+                && $node->var instanceof Variable
+                && $node->var->name === $name
+            ) {
+                if (!$node->expr instanceof Clone_
+                    || !$node->expr->expr instanceof Variable
+                    || $node->expr->expr->name !== 'this'
+                ) {
+                    return false;
+                }
+
+                $assignments++;
+            } elseif (($node instanceof Assign || $node instanceof AssignOp)
+                && self::isPropertyOf($node->var, $name)
+            ) {
+                $writes++;
+            } elseif ($node instanceof Return_
+                && $node->expr instanceof Variable
+                && $node->expr->name === $name
+            ) {
+                $returns++;
+            }
+        }
+
+        return $assignments === 1 && $returns > 0 && $uses === $assignments + $writes + $returns;
+    }
+
+    /**
+     * Whether $target is a property of the variable $name, or an element of one
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isPropertyOf(Expr $target, string $name): bool
+    {
+        while ($target instanceof ArrayDimFetch) {
+            $target = $target->var;
+        }
+
+        return $target instanceof PropertyFetch
+            && $target->var instanceof Variable
+            && $target->var->name === $name;
     }
 
     /**
@@ -821,12 +1040,83 @@ final class ReceiverPropertyTaints
     }
 
     /**
+     * The taints of user input the element the read of a property by its name and the key of the element, $read, gets
+     * can't hold, given the type of the property: what the types of the elements under each key it may be can't
+     *
+     * @param array{property: string, element: int|'*'|null, path_type: string} $read
+     * @param array<int, list<Arg>>|null $args_by_param null when which arguments the parameters get is not known
+     */
+    private static function getReadElementTaintsToRemove(
+        StatementsAnalyzer $statements_analyzer,
+        ClassLikeStorage $class_storage,
+        array $read,
+        ?array $args_by_param,
+    ): int {
+        if (!is_int($read['element'])) {
+            return 0;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $input_taints = $codebase->getInputTaints();
+        $removed_taints = $input_taints;
+        foreach (self::getNames($statements_analyzer, $read['element'], $args_by_param) as [$is_exact, $key]) {
+            $removed_taints &= $is_exact
+                ? self::getElementTaintsToRemove($codebase, $class_storage, $read['property'], $key, $input_taints)
+                : 0;
+        }
+
+        return $removed_taints;
+    }
+
+    /**
+     * The taints of user input the element under $key of the array property $property of the objects of the class
+     * can't hold, given the type the class, or a class it extends, declares the property of (`array{id: int, ...}`):
+     * those the type of that element in each array type it may be can't
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getElementTaintsToRemove(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $property,
+        string $key,
+        int $input_taints,
+    ): int {
+        $property_storage = null;
+        foreach ([$class_storage->name, ...$class_storage->parent_classes] as $class) {
+            if ($codebase->classlike_storage_provider->has($class)) {
+                $property_storage = $codebase->classlike_storage_provider->get($class)->properties[$property] ?? null;
+                if ($property_storage !== null) {
+                    break;
+                }
+            }
+        }
+
+        if ($property_storage?->type === null) {
+            return 0;
+        }
+
+        $removed_taints = $input_taints;
+        foreach ($property_storage->type->getAtomicTypes() as $atomic) {
+            $element_type = match (true) {
+                $atomic instanceof TKeyedArray => $atomic->properties[$key] ?? $atomic->fallback_params[1] ?? null,
+                $atomic instanceof TArray => $atomic->type_params[1],
+                default => null,
+            };
+
+            $removed_taints &= $element_type?->getTaintsToRemove($input_taints) ?? 0;
+        }
+
+        return $removed_taints;
+    }
+
+    /**
      * Whether an object of the class holds the property as a declared one, not in its property bag: one it declares,
      * unless it has a `@property` tag for its accesses from outside the class, where it isn't visible
      *
      * @psalm-capabilities read-props
      */
-    private static function isHeldOutsideBag(
+    public static function isHeldOutsideBag(
         Codebase $codebase,
         ClassLikeStorage $class_storage,
         string $prop_name,
