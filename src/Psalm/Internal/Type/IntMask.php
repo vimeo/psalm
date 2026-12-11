@@ -19,7 +19,9 @@ use Psalm\Type\Union;
 
 use function array_values;
 use function count;
+use function min;
 
+use const PHP_INT_MIN;
 use const PHP_INT_SIZE;
 
 /**
@@ -224,7 +226,18 @@ final class IntMask
 
         Perf\Collector::cap('int_mask.literal_bits');
 
-        return [$bits < 0 ? new TInt($from_docblock) : new TIntRange(0, $bits, $from_docblock)];
+        // an OR only sets bits: with a negative value it is negative and at least that value
+        $min = 0;
+        $non_negative_bits = 0;
+        foreach ($values as $value) {
+            if ($value < 0) {
+                $min = min($min, $value);
+            } else {
+                $non_negative_bits |= $value;
+            }
+        }
+
+        return [new TIntRange($min === PHP_INT_MIN ? null : $min, $non_negative_bits, $from_docblock)];
     }
 
     /**

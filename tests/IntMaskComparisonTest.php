@@ -308,13 +308,16 @@ final class IntMaskComparisonTest extends TestCase
                     $constants = maskOfConstants();
                     $combined = $of | maskOf();
                     /** @var int-mask<-1, 2, 4, 8, 16, 32, 64, 128, 256, 512> $negative */
-                    $negative = 0;',
+                    $negative = 0;
+                    /** @var int-mask<-6, -3, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512> $several_negative */
+                    $several_negative = 0;',
                 'assertions' => [
                     '$literals===' => 'int<0, 4095>',
                     '$of===' => 'int<0, 2047>',
                     '$constants===' => 'int<0, 1023>',
                     '$combined===' => 'int<0, 2047>',
-                    '$negative===' => 'int',
+                    '$negative===' => 'int<-1, 1022>',
+                    '$several_negative===' => 'int<-6, 1023>',
                 ],
             ],
             'intMaskOfValuesSharingBitsListsTheirSets' => [
