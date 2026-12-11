@@ -447,8 +447,8 @@ final class MatchTest extends TestCase
                     };
                     PHP,
                 'assertions' => [
-                    '$a' => 'Stringable|null|string',
-                    '$b' => 'Stringable|int|string',
+                    '$a' => 'Stringable[impure]|null|string',
+                    '$b' => 'Stringable[impure]|int|string',
                     '$c' => 'int|string',
                 ],
                 'ignored_issues' => [],

@@ -788,7 +788,7 @@ final class ReturnTypeTest extends TestCase
                     }
 
                     $s = (new B())->render();',
-                'assertions' => ['$s===' => 'Stringable'],
+                'assertions' => ['$s===' => 'Stringable[impure]'],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],

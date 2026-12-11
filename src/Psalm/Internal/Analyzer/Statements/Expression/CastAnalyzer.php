@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -818,6 +819,14 @@ final class CastAnalyzer
 
                             if ($declaring_method_id !== null) {
                                 $to_string_storage = $codebase->methods->getStorage($declaring_method_id);
+                                $to_string_capabilities = CallPurityResolver::getImplicitCallCapabilities(
+                                    $statements_analyzer,
+                                    $codebase,
+                                    $to_string_storage,
+                                    $declaring_method_id,
+                                    $intersection_type,
+                                    $stmt,
+                                );
                                 $var_id = ExpressionIdentifier::getExtendedVarId(
                                     $stmt,
                                     $statements_analyzer->getFQCLN(),
@@ -825,12 +834,12 @@ final class CastAnalyzer
                                 );
 
                                 $statements_analyzer->signalMutation(
-                                    $to_string_storage->capabilities & ~Capabilities::READ_PROPS,
+                                    $to_string_capabilities & ~Capabilities::READ_PROPS,
                                     $context,
                                     'possibly-mutating method ' . $intersection_type->value . '::__toString',
                                     ImpureMethodCall::class,
                                     $stmt,
-                                    $to_string_storage->capabilities,
+                                    $to_string_capabilities,
                                     false,
                                     $var_id === '$this' ? $to_string_storage : null,
                                 );

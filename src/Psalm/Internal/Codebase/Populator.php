@@ -783,6 +783,30 @@ final class Populator
             );
         }
 
+        // a classlike declaring __toString() implements Stringable without naming it: it gets the templates of
+        // Stringable as if it did, unless it already has them through a parent
+        if (!isset($storage->template_extended_params['Stringable'])) {
+            if (isset($storage->class_implements['stringable'])
+                && !isset($storage->direct_class_interfaces['stringable'])
+            ) {
+                $this->populateDataFromImplementedInterface(
+                    $storage,
+                    $storage_provider,
+                    $dependent_classlikes,
+                    'stringable',
+                );
+            } elseif (isset($storage->parent_interfaces['stringable'])
+                && !isset($storage->direct_interface_parents['stringable'])
+            ) {
+                $this->populateInterfaceDataFromParentInterface(
+                    $storage,
+                    $storage_provider,
+                    $dependent_classlikes,
+                    'stringable',
+                );
+            }
+        }
+
         if ($storage->location) {
             $file_path = $storage->location->file_path;
 
