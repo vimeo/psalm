@@ -679,7 +679,11 @@ function abs($num) {}
  *         ? non-empty-list<float>
  *         : (
  *              T is string
- *              ? non-empty-list<string>
+ *              ? (
+ *                   T is numeric-string
+ *                   ? non-empty-list<int|float|string>
+ *                   : (TStep is int ? non-empty-list<string> : non-empty-list<int|float|string>)
+ *              )
  *              : (
  *                   T is int|float
  *                   ? non-empty-list<int|float>
@@ -764,20 +768,18 @@ function substr_replace($string, $replace, $offset, $length = null) {}
 
 /**
  * @psalm-pure
- * @param string $haystack
- * @param string $needle
- * @param int $offset
- * @psalm-assert-if-true =non-empty-string $haystack
+ * @template T as string
+ * @param T $needle
+ * @psalm-assert-if-true =(T is '' ? string : non-empty-string) $haystack
  * @psalm-return positive-int|0|false
  */
 function strpos(string $haystack, string $needle, int $offset = 0) {}
 
 /**
  * @psalm-pure
- * @param string $haystack
- * @param string $needle
- * @param int $offset
- * @psalm-assert-if-true =non-empty-string $haystack
+ * @template T as string
+ * @param T $needle
+ * @psalm-assert-if-true =(T is '' ? string : non-empty-string) $haystack
  * @psalm-return positive-int|0|false
  */
 function stripos(string $haystack, string $needle, int $offset = 0) {}
@@ -1873,6 +1875,8 @@ function unpack(string $format, string $string, int $offset = 0) {}
 function base64_decode(string $string, bool $strict = false) {}
 
 /**
+ * Letters, digits, `+`, `/` and `=`: no `.` or `%` can make a `..` segment of a URL path either
+ *
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
@@ -1880,6 +1884,7 @@ function base64_decode(string $string, bool $strict = false) {}
  * @psalm-taint-escape has_quotes
  * @psalm-taint-escape html_attribute
  * @psalm-taint-escape url_scheme
+ * @psalm-taint-escape url_path
  * @template T as string
  * @param T $string
  * @return (T is non-empty-string ? non-empty-string : string)
