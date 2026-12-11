@@ -102,7 +102,6 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_combine;
 use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
@@ -126,6 +125,7 @@ use function reset;
 use function sort;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function strpos;
 use function strtolower;
 use function strval;
@@ -141,6 +141,8 @@ use const SORT_NUMERIC;
  */
 abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 {
+    use HasSuppressedIssues;
+
     private const MAGIC_METHODS_WITH_REQUIRED_PARAMS = [
         '__call',
         '__callstatic',
@@ -153,11 +155,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ];
 
     protected Codebase $codebase;
-
-    /**
-     * @var array<string>
-     */
-    protected array $suppressed_issues;
 
     protected bool $is_static = false;
 
@@ -668,6 +665,35 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this instanceof ClosureAnalyzer ? $this->captured_by_ref_types_at_return[$var_id] ?? [] : [],
                     $codebase,
                 );
+            }
+
+            // so do its offsets and properties: one that a call does not leave known where it ends is not known
+            if ($this instanceof ClosureAnalyzer) {
+                foreach ($context->vars_in_scope as $var_id => $_) {
+                    $root_var_id = substr($var_id, 0, strcspn($var_id, '[-'));
+
+                    if ($root_var_id === $var_id || !isset($byref_uses[$root_var_id])) {
+                        continue;
+                    }
+
+                    $type = isset($ref_context->vars_in_scope[$var_id])
+                        ? $this->getTypeWithTypesAtExits(
+                            Type::combineUnionTypes(
+                                $context->vars_in_scope[$var_id],
+                                $ref_context->vars_in_scope[$var_id],
+                                $codebase,
+                            ),
+                            $var_id,
+                            $codebase,
+                        )
+                        : null;
+
+                    if ($type !== null) {
+                        $context->vars_in_scope[$var_id] = $type;
+                    } else {
+                        $context->remove($var_id, false);
+                    }
+                }
             }
 
             // the body saw the literals of what it captured by reference widened, as the enclosing scope can change
@@ -3536,45 +3562,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     public function getCodebase(): Codebase
     {
         return $this->codebase;
-    }
-
-    /**
-     * Get a list of suppressed issues
-     *
-     * @return array<string>
-     */
-    #[Override]
-    public function getSuppressedIssues(): array
-    {
-        return $this->suppressed_issues;
-    }
-
-    /**
-     * @param array<array-key, string> $new_issues
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function addSuppressedIssues(array $new_issues): void
-    {
-        if (isset($new_issues[0])) {
-            $new_issues = array_combine($new_issues, $new_issues);
-        }
-
-        $this->suppressed_issues = $new_issues + $this->suppressed_issues;
-    }
-
-    /**
-     * @param array<array-key, string> $new_issues
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function removeSuppressedIssues(array $new_issues): void
-    {
-        if (isset($new_issues[0])) {
-            $new_issues = array_combine($new_issues, $new_issues);
-        }
-
-        $this->suppressed_issues = array_diff_key($this->suppressed_issues, $new_issues);
     }
 
     /**
