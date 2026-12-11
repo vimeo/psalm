@@ -25,6 +25,8 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
@@ -66,7 +68,6 @@ use function array_diff;
 use function array_filter;
 use function array_values;
 use function count;
-use function implode;
 use function in_array;
 use function str_starts_with;
 use function strtolower;
@@ -224,6 +225,16 @@ final class ReturnTypeAnalyzer
             )
         ) {
             $return_type = $function_like_storage->signature_return_type;
+        }
+
+        // a value the docblock accepts as mixed still has to be what PHP enforces
+        if ($return_type
+            && $return_type->hasUnconstrainedMixed()
+            && $function_like_storage
+            && $function_like_storage->signature_return_type
+        ) {
+            $return_type = $function_like_storage->signature_return_type;
+            $localized_return_type = null;
         }
 
         if (!$function->getStmts() &&
@@ -569,6 +580,9 @@ final class ReturnTypeAnalyzer
             $parent_class = $classlike_storage->parent_class;
         }
 
+        $final = ($function_like_storage instanceof MethodStorage && $function_like_storage->final)
+            || ($classlike_storage && $classlike_storage->final);
+
         // passing it through fleshOutTypes eradicates errant $ vars
         $declared_return_type = TypeExpander::expandUnion(
             $codebase,
@@ -578,9 +592,27 @@ final class ReturnTypeAnalyzer
             $parent_class,
             true,
             true,
-            ($function_like_storage instanceof MethodStorage && $function_like_storage->final)
-                || ($classlike_storage && $classlike_storage->final),
+            $final,
         );
+
+        // a conditional return type with a mixed branch
+        if ($declared_return_type->hasUnconstrainedMixed()
+            && $function_like_storage
+            && $function_like_storage->signature_return_type
+            && !$function_like_storage->signature_return_type->hasUnconstrainedMixed()
+        ) {
+            $declared_return_type = TypeExpander::expandUnion(
+                $codebase,
+                $function_like_storage->signature_return_type,
+                $self_fq_class_name,
+                $static_fq_class_name,
+                $parent_class,
+                true,
+                true,
+                $final,
+            );
+            $localized_return_type = null;
+        }
 
         // a template of the trait in the declared type would turn the nullable check off
         $nullable_declared_return_type = $localized_return_type === null
@@ -593,8 +625,7 @@ final class ReturnTypeAnalyzer
                 $parent_class,
                 true,
                 true,
-                ($function_like_storage instanceof MethodStorage && $function_like_storage->final)
-                    || ($classlike_storage && $classlike_storage->final),
+                $final,
             );
 
         if ((!$inferred_return_type_parts
@@ -777,27 +808,26 @@ final class ReturnTypeAnalyzer
             if (!$type_match_found) {
                 // is the declared return type more specific than the inferred one?
                 if ($union_comparison_results->type_coerced) {
-                    if ($union_comparison_results->type_coerced_from_mixed) {
-                        if (!$union_comparison_results->type_coerced_from_as_mixed) {
-                            if (IssueBuffer::accepts(
-                                new MixedReturnTypeCoercion(
-                                    'The declared return type \'' . $declared_return_type->getId() . '\' for '
-                                        . $cased_method_id . ' is more specific than the inferred return type '
-                                        . '\'' . $inferred_return_type->getId() . '\'',
-                                    $return_type_location,
-                                ),
-                                $suppressed_issues,
-                            )) {
-                                return false;
-                            }
-                        }
-                    } else {
+                    if (!$union_comparison_results->type_coerced_from_mixed
+                        || !$union_comparison_results->type_coerced_from_as_mixed
+                    ) {
+                        $before = 'The declared return type \'' . $declared_return_type->getId() . '\' for '
+                            . $cased_method_id . ' is more specific than the inferred return type \'';
+                        $explanation = MismatchReasonPrinter::explain(
+                            $codebase,
+                            $inferred_return_type,
+                            $declared_return_type,
+                        );
+                        $message = $before . $inferred_return_type->getId() . '\'' . $explanation->lines;
+
                         if (IssueBuffer::accepts(
-                            new MoreSpecificReturnType(
-                                'The declared return type \'' . $declared_return_type->getId() . '\' for '
-                                    . $cased_method_id . ' is more specific than the inferred return type '
-                                    . '\'' . $inferred_return_type->getId() . '\'',
-                                $return_type_location,
+                            TypeMismatchReporter::explained(
+                                $union_comparison_results->type_coerced_from_mixed
+                                    ? new MixedReturnTypeCoercion($message, $return_type_location)
+                                    : new MoreSpecificReturnType($message, $return_type_location),
+                                $explanation,
+                                $before,
+                                '\'',
                             ),
                             $suppressed_issues,
                         )) {
@@ -828,20 +858,23 @@ final class ReturnTypeAnalyzer
                         return null;
                     }
 
+                    $before = 'The declared return type \'' . $declared_return_type->getId()
+                        . '\' for ' . $cased_method_id . ' is incorrect, got \'';
+                    $explanation = MismatchReasonPrinter::explain(
+                        $codebase,
+                        $inferred_return_type,
+                        $declared_return_type,
+                    );
+
                     if (IssueBuffer::accepts(
-                        new InvalidReturnType(
-                            'The declared return type \''
-                                . $declared_return_type->getId()
-                                . '\' for ' . $cased_method_id
-                                . ' is incorrect, got \''
-                                . $inferred_return_type->getId()
-                                . '\''
-                                . ($union_comparison_results->missing_shape_fields
-                                    ? ' which is different due to additional array shape fields ('
-                                        . implode(', ', $union_comparison_results->missing_shape_fields)
-                                        . ')'
-                                    : ''),
-                            $return_type_location,
+                        TypeMismatchReporter::explained(
+                            new InvalidReturnType(
+                                $before . $inferred_return_type->getId() . '\'' . $explanation->lines,
+                                $return_type_location,
+                            ),
+                            $explanation,
+                            $before,
+                            '\'',
                         ),
                         $suppressed_issues,
                         true,

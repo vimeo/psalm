@@ -497,7 +497,7 @@ final class TypeTokenizer
      * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
      * @psalm-pure
      */
-    private static function isShapeKey(array $type_tokens, int $i): bool
+    public static function isShapeKey(array $type_tokens, int $i): bool
     {
         return isset($type_tokens[$i + 1])
             && $i > 0

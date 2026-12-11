@@ -7,8 +7,11 @@ namespace Psalm\Tests;
 use Override;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_column;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -1381,6 +1384,130 @@ final class FunctionCallTest extends TestCase
                     '$knownMinAndNotANumberMax===' => 'false|int',
                     '$bigMinAndKnownMax===' => 'false|int',
                     '$knownRange===' => '5',
+                ],
+            ],
+            'filterVarOnALiteralUsesTheFlagsOfTheCall' => [
+                'code' => '<?php
+                    $hex = filter_var("0x1A", FILTER_VALIDATE_INT, FILTER_FLAG_ALLOW_HEX);
+                    $octal = filter_var("0755", FILTER_VALIDATE_INT, ["flags" => FILTER_FLAG_ALLOW_OCTAL]);
+                    $hexWithOctalFlag = filter_var("0x1A", FILTER_VALIDATE_INT, FILTER_FLAG_ALLOW_OCTAL);
+                    $notOctal = filter_var(
+                        "0799",
+                        FILTER_VALIDATE_INT,
+                        FILTER_FLAG_ALLOW_OCTAL | FILTER_NULL_ON_FAILURE,
+                    );
+                    $hexOutOfRange = filter_var(
+                        "0x1A",
+                        FILTER_VALIDATE_INT,
+                        ["flags" => FILTER_FLAG_ALLOW_HEX, "options" => ["min_range" => 0, "max_range" => 10]],
+                    );
+                    $hexInArray = filter_var("0x1A", FILTER_VALIDATE_INT, FILTER_FLAG_ALLOW_HEX | FILTER_FORCE_ARRAY);
+                    $thousand = filter_var("1,000.5", FILTER_VALIDATE_FLOAT, FILTER_FLAG_ALLOW_THOUSAND);
+                    $fraction = filter_var("12.50 EUR", FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+                    $fractionOfFloat = filter_var(1.5, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+                    $scientific = filter_var("1e3x", FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_SCIENTIFIC);
+                    $thousandKept = filter_var("1,000.5", FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_THOUSAND);
+                    $hexWithoutFlag = filter_var("0x1A", FILTER_VALIDATE_INT);
+                    $thousandWithoutFlag = filter_var("1,000.5", FILTER_VALIDATE_FLOAT);
+                    $fractionWithoutFlag = filter_var("12.50 EUR", FILTER_SANITIZE_NUMBER_FLOAT);',
+                'assertions' => [
+                    '$hex===' => '26',
+                    '$octal===' => '493',
+                    '$hexWithOctalFlag===' => 'false',
+                    '$notOctal===' => 'null',
+                    '$hexOutOfRange===' => 'false',
+                    '$hexInArray===' => 'list{26}',
+                    '$thousand===' => 'float(1000.5)',
+                    '$fraction===' => "'12.50'",
+                    '$fractionOfFloat===' => "'1.5'",
+                    '$scientific===' => "'1e3'",
+                    '$thousandKept===' => "'1,0005'",
+                    '$hexWithoutFlag===' => 'false',
+                    '$thousandWithoutFlag===' => 'false',
+                    '$fractionWithoutFlag===' => "'1250'",
+                ],
+            ],
+            'filterVarFloatUsesTheDecimalOption' => [
+                'code' => '<?php
+                    $separator = rand(0, 1) ? "." : ",";
+                    $float = (float) rand();
+                    /** @var list<"1,5"|"2,5"> $list */
+                    $list = [];
+                    /** @var array<string, "1,5"> $map */
+                    $map = [];
+                    /** @var list{"1,5", ...<"2,5">} $unsealedList */
+                    $unsealedList = ["1,5"];
+                    $maybeMin = ["decimal" => ","];
+                    if (rand(0, 1)) {
+                        $maybeMin["min_range"] = 1;
+                    }
+
+                    $comma = filter_var("1,5", FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $dot = filter_var("1.5", FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $thousand = filter_var(
+                        "1.000,5",
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_FLAG_ALLOW_THOUSAND, "options" => ["decimal" => ","]],
+                    );
+                    $belowMin = filter_var(
+                        "1,5",
+                        FILTER_VALIDATE_FLOAT,
+                        ["options" => ["decimal" => ",", "min_range" => 2]],
+                    );
+                    $unknown = filter_var("1,5", FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => $separator]]);
+                    $floatLiteral = filter_var(1.5, FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $wholeFloatLiteral = filter_var(2.0, FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $floatLiteralUnknown = filter_var(
+                        1.5,
+                        FILTER_VALIDATE_FLOAT,
+                        ["options" => ["decimal" => $separator]],
+                    );
+                    $anyFloat = filter_var($float, FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $anyFloatWithDot = filter_var($float, FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => "."]]);
+                    $shape = filter_var(
+                        ["a" => "1,5"],
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_REQUIRE_ARRAY, "options" => ["decimal" => ","]],
+                    );
+                    $filteredList = filter_var(
+                        $list,
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_REQUIRE_ARRAY, "options" => ["decimal" => ","]],
+                    );
+                    $filteredMap = filter_var(
+                        $map,
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_REQUIRE_ARRAY, "options" => ["decimal" => ","]],
+                    );
+                    $filteredUnsealedList = filter_var(
+                        $unsealedList,
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_REQUIRE_ARRAY, "options" => ["decimal" => ","]],
+                    );
+                    $unknownRange = filter_var("1,5", FILTER_VALIDATE_FLOAT, ["options" => $maybeMin]);
+                    $fromInput = filter_input(
+                        INPUT_SERVER,
+                        "REQUEST_TIME_FLOAT",
+                        FILTER_VALIDATE_FLOAT,
+                        ["options" => ["decimal" => ","]],
+                    );',
+                'assertions' => [
+                    '$comma===' => 'float(1.5)',
+                    '$dot===' => 'false',
+                    '$thousand===' => 'float(1000.5)',
+                    '$belowMin===' => 'false',
+                    '$unknown===' => 'false|float',
+                    '$floatLiteral===' => 'false',
+                    '$wholeFloatLiteral===' => 'float(2)',
+                    '$floatLiteralUnknown===' => 'false|float',
+                    '$anyFloat===' => 'false|float',
+                    '$anyFloatWithDot===' => 'float',
+                    '$shape===' => 'array{a: float(1.5)}|false',
+                    '$filteredList===' => 'false|list<float(1.5)|float(2.5)>',
+                    '$filteredMap===' => 'array<string, float(1.5)>|false',
+                    '$filteredUnsealedList===' => 'false|list{float(1.5), ...<float(2.5)>}',
+                    '$unknownRange===' => 'false|float',
+                    '$fromInput===' => 'false|float|null',
                 ],
             ],
 
@@ -3192,6 +3319,25 @@ final class FunctionCallTest extends TestCase
                     foreach (range("a", "z") as $x) {
                         foo($x);
                     }',
+            ],
+            'rangeWithNumericOrNonNumericStrings' => [
+                'code' => '<?php
+                    function months(string $from, string $to): void {
+                        foreach (range($from, $to) as $m) {
+                            if (is_int($m)) {
+                                echo "int";
+                            }
+                        }
+                    }
+
+                    $letters = range("a", "z");
+                    $numbers = range("1", "12");
+                    $lettersWithFloatStep = range("a", "c", 1.5);',
+                'assertions' => [
+                    '$letters===' => 'non-empty-list<string>',
+                    '$numbers===' => 'non-empty-list<float|int|string>',
+                    '$lettersWithFloatStep===' => 'non-empty-list<float|int|string>',
+                ],
             ],
             'rangeWithFloatStep' => [
                 'code' => '<?php
@@ -8449,15 +8595,6 @@ final class FunctionCallTest extends TestCase
                 ',
                 'error_message' => 'ImplicitToStringCast',
             ],
-            'additionalFieldsOfANestedShapeInAnExtraEntry' => [
-                'code' => '<?php
-                    /** @param array{id: int, ...<string, array{name: string}>} $a */
-                    function takesShape(array $a): void {}
-
-                    takesShape(["id" => 1, "child" => ["name" => 1, "age" => 2]]);
-                ',
-                'error_message' => 'with additional array shape fields (age) was provided',
-            ],
             'parentTypeOfAnEntryDoesNotHideAnInvalidEntry' => [
                 'code' => '<?php
                     class P {}
@@ -8935,6 +9072,34 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidArrayOffset',
             ],
         ];
+    }
+
+    public function testAdditionalFieldsOfANestedShapeInAnExtraEntryAreNamedByTheirPath(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array{id: int, ...<string, array{name: string}>} $a */
+                function takesShape(array $a): void {}
+
+                takesShape(["id" => 1, "child" => ["name" => 1, "age" => 2]]);',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'Argument 1 of takesShape expects array{id: int, ...<string, array{name: string}>},'
+                    . ' but array{child: array{age: 2, name: 1}, id: 1} provided'
+                    . "\n  offset ['child']['name'] expects string, 1 provided"
+                    . "\n  extra key ['child']['age']",
+            ],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
     }
 
     public function testTriggerErrorDefault(): void
