@@ -76,6 +76,7 @@ use Psalm\Plugin\EventHandler\Event\BeforeStatementAnalysisEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use Throwable;
 use UnexpectedValueException;
@@ -276,12 +277,38 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->data_flow_graph = $this->taint_flow_graph = $this->codebase->taint_flow_graph;
         }
         if ($this->codebase->find_unused_variables) {
-            $this->data_flow_graph = $this->variable_use_graph = new VariableUseGraph($this->taint_flow_graph);
+            $this->data_flow_graph = $this->variable_use_graph = (
+                $source instanceof FileAnalyzer || $source instanceof NamespaceAnalyzer
+                    ? $this->file_analyzer->includer_variable_use_graph
+                    : null
+            ) ?? new VariableUseGraph($this->taint_flow_graph);
         }
         if ($this->taint_flow_graph && $this->variable_use_graph) {
             $this->data_flow_graph = new CombinedFlowGraph($this->variable_use_graph, $this->taint_flow_graph);
         } elseif ($this->taint_flow_graph) {
             $this->discarded_flow_graph = new VariableUseGraph($this->taint_flow_graph);
+        }
+    }
+
+    /**
+     * Code reading every variable of the scope (an include Psalm doesn't analyze, `get_defined_vars()`) uses them all
+     */
+    public function markVariablesInScopeUsed(Context $context): void
+    {
+        if ($this->data_flow_graph === null) {
+            return;
+        }
+
+        foreach ($context->vars_in_scope as $type) {
+            foreach ($type->parent_nodes as $parent_node) {
+                $this->data_flow_graph->addPath(
+                    $parent_node,
+                    DataFlowNode::getForVariableUse(),
+                    'variable-use',
+                    0,
+                    TaintKind::ALL,
+                );
+            }
         }
     }
 
