@@ -304,6 +304,112 @@ final class EmptyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'emptyOnKeyOfAShapeUnderAnOffsetThatMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array<string, array{b: stdClass}> $a */
+                    function genericParent(array $a): void {
+                        if (empty($a["x"]["b"])) {
+                            echo "no x.b";
+                        }
+                    }
+
+                    /** @param array{a: int, ...<string, array{b: stdClass}>} $a */
+                    function unsealedParent(array $a): void {
+                        if (empty($a["x"]["b"])) {
+                            echo "no x.b";
+                        }
+                    }',
+            ],
+            'emptyOnKeyOfAShapeUnderAnOptionalKey' => [
+                'code' => '<?php
+                    /** @param array{x?: array{b: stdClass}} $a */
+                    function optionalParent(array $a): void {
+                        if (empty($a["x"]["b"])) {
+                            echo "no x.b";
+                        }
+                    }
+
+                    /** @param array{x: array{b?: array{c: stdClass}}} $a */
+                    function optionalMiddle(array $a): void {
+                        if (empty($a["x"]["b"]["c"])) {
+                            echo "no x.b.c";
+                        }
+                    }',
+            ],
+            'emptyOnDeeperKeyUnderAnOffsetThatMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array<string, array{b: array{c: stdClass}}> $a */
+                    function missingFirst(array $a): void {
+                        if (empty($a["x"]["b"]["c"])) {
+                            echo "no x.b.c";
+                        }
+                    }
+
+                    /** @param array{x: array<string, array{c: stdClass}>} $a */
+                    function missingMiddle(array $a): void {
+                        if (empty($a["x"]["y"]["c"])) {
+                            echo "no x.y.c";
+                        }
+                    }',
+            ],
+            'emptyOnKeyAnUnsealedShapeDoesNotListUnderAKeyTheShapeAlwaysHas' => [
+                'code' => '<?php
+                    /** @param array{x: array{known: int, ...<string, stdClass>}} $a */
+                    function f(array $a): void {
+                        if (empty($a["x"]["b"])) {
+                            echo "no x.b";
+                        }
+                    }',
+            ],
+            'emptyOnKeyOfAShapeUnderAnOffsetOfAPropertyThatMayBeMissing' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, array{b: stdClass}> */
+                        public array $a = [];
+
+                        /** @var array<string, array{b: stdClass}> */
+                        public static array $s = [];
+
+                        public function f(): void {
+                            if (empty($this->a["x"]["b"])) {
+                                echo "no x.b";
+                            }
+
+                            if (empty(self::$s["x"]["b"])) {
+                                echo "no x.b";
+                            }
+                        }
+                    }',
+            ],
+            'emptyOnTwoKeysOfAShapeUnderAnOffsetThatMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array<string, array{b: stdClass, c: stdClass}> $a */
+                    function inOneCondition(array $a): void {
+                        if (empty($a["x"]["b"]) && empty($a["x"]["c"])) {
+                            echo "no x";
+                        }
+                    }
+
+                    /** @param array<string, array{b: stdClass, c: stdClass}> $a */
+                    function nested(array $a): void {
+                        if (empty($a["x"]["b"])) {
+                            if (empty($a["x"]["c"])) {
+                                echo "no x";
+                            }
+                        }
+                    }',
+            ],
+            'emptyOnKeyOfAShapeUnderAnOffsetThatMayBeMissingNarrowsTheArray' => [
+                'code' => '<?php
+                    /** @param array<string, array{b: stdClass}> $a */
+                    function f(array $a): stdClass {
+                        if (empty($a["x"]["b"])) {
+                            return new stdClass;
+                        }
+
+                        return $a["x"]["b"];
+                    }',
+            ],
             'emptyOnRequiredShapeKey' => [
                 'code' => '<?php
                     /** @param array{foo: string} $arg */
@@ -1744,6 +1850,39 @@ final class EmptyTest extends TestCase
                         echo "empty";
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'emptyOnKeyOfAShapeUnderAnOffsetThatIsSet' => [
+                'code' => '<?php
+                    /** @param array<string, array{b: stdClass}> $a */
+                    function f(array $a): void {
+                        if (isset($a["x"])) {
+                            if (empty($a["x"]["b"])) {
+                                echo "no x.b";
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'emptyOnKeyOfAShapeUnderAKeyTheShapeAlwaysHas' => [
+                'code' => '<?php
+                    /** @param array{x: array{b: array{c: stdClass}}} $a */
+                    function f(array $a): void {
+                        if (empty($a["x"]["b"]["c"])) {
+                            echo "no x.b.c";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'emptyOnKeyOfAShapeUnderALiteralKeyVariableTheShapeAlwaysHas' => [
+                'code' => '<?php
+                    /** @param array{x: array{b: stdClass}, y: array{b: stdClass}} $a */
+                    function f(array $a): void {
+                        $k = rand(0, 1) ? "x" : "y";
+                        if (empty($a[$k]["b"])) {
+                            echo "no b";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'preventImpossibleEmpty' => [
                 'code' => '<?php
