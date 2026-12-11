@@ -1859,7 +1859,6 @@ final class FilterUtils
     ): Union {
         if ($statements_analyzer->data_flow_graph) {
             $function_return_sink = DataFlowNode::getForCallableReturn(
-                'builtin',
                 $function_id,
                 $code_location,
             );
