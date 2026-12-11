@@ -1559,15 +1559,33 @@ final class CallableTypeComparator
         ?string $self_class,
         bool $has_this,
     ): bool {
+        // the class a class-string names may extend the one it is bound to, and implement an abstract method of it
+        $class_may_be_extended = false;
+        $names_static = false;
+
         if ($input instanceof TKeyedArray) {
-            // an object calls the method on itself, and `static::class` may be a class extending the scope
-            if (!isset($input->properties[0])
-                || !$input->properties[0]->isSingleStringLiteral()
+            $class_type = isset($input->properties[0]) && $input->properties[0]->isSingleAtomic()
+                ? $input->properties[0]->getSingleAtomic()
+                : null;
+
+            // an object calls the method on itself
+            if ($class_type instanceof TLiteralString) {
+                $method_id = self::getCallableMethodIdFromTKeyedArray($input, $codebase);
+            } elseif ($class_type instanceof TClassString
+                && $class_type->as_type !== null
+                && count($input->properties) === 2
+                && isset($input->properties[1])
+                && $input->properties[1]->isSingleStringLiteral()
             ) {
+                $method_id = new MethodIdentifier(
+                    $class_type->as_type->value,
+                    strtolower($input->properties[1]->getSingleStringLiteral()->value),
+                );
+                $class_may_be_extended = true;
+                $names_static = $class_type->as_type->is_static;
+            } else {
                 return false;
             }
-
-            $method_id = self::getCallableMethodIdFromTKeyedArray($input, $codebase);
         } elseif ($input instanceof TLiteralString
             && ($separator = strpos($input->value, '::')) !== false
             && $separator > 0
@@ -1598,8 +1616,13 @@ final class CallableTypeComparator
             return false;
         }
 
-        return $method_storage->abstract
+        return ($method_storage->abstract && !$class_may_be_extended)
             || !$has_this
+            // `static` of an abstract class is a class extending it, which PHP doesn't call from the abstract one
+            || ($names_static
+                && $self_class !== null
+                && strtolower($self_class) === strtolower($method_id->fq_class_name)
+                && $codebase->classlike_storage_provider->get($self_class)->abstract)
             || $self_class === null
             || (strtolower($self_class) !== strtolower($method_id->fq_class_name)
                 && !$codebase->classExtendsOrImplements($self_class, $method_id->fq_class_name));

@@ -196,10 +196,6 @@ final class CallableTest extends TestCase
                             return (fn(): callable => [Base::class, "run"])();
                         }
 
-                        public function ofStatic(): callable {
-                            return [static::class, "run"];
-                        }
-
                         public static function staticMethod(): callable {
                             return [Base::class, "make"];
                         }
@@ -231,6 +227,18 @@ final class CallableTest extends TestCase
 
                         public function ofItself(): callable {
                             return [Child::class, "run"];
+                        }
+
+                        public function ofStatic(): callable {
+                            return [static::class, "run"];
+                        }
+                    }
+
+                    class MaybeExtended {
+                        public function run(): void {}
+
+                        public function ofStatic(): callable {
+                            return [static::class, "run"];
                         }
                     }',
                 'assertions' => [],
@@ -6362,6 +6370,40 @@ final class CallableTest extends TestCase
                         public static function handler(): callable {
                             return [self::class, "send"];
                         }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'nonStaticMethodPairOfStaticReturnedAsCallableFromAStaticMethod' => [
+                'code' => '<?php
+                    class Mailer {
+                        public function send(): void {}
+
+                        public static function handler(): callable {
+                            return [static::class, "send"];
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'nonStaticMethodPairOfStaticReturnedAsCallableFromAnAbstractClass' => [
+                'code' => '<?php
+                    abstract class Job {
+                        public function run(): void {}
+
+                        public function handler(): callable {
+                            return [static::class, "run"];
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'nonStaticMethodPairOfAClassStringReturnedAsCallableFromAFunction' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+                    }
+
+                    /** @param class-string<Mailer> $class */
+                    function handler(string $class): callable {
+                        return [$class, "send"];
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
