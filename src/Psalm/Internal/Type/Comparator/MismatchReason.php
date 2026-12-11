@@ -18,8 +18,8 @@ use Psalm\Type\Union;
 final class MismatchReason
 {
     /**
-     * @param int|string $name the key of an entry, the template of a type param, the name of a parameter or its
-     *                         position from 1
+     * @param int|string $name the key of an entry, the template of a type param, or the position from 1 of a
+     *                         parameter of a callable
      * @param Atomic $owner the type that has the part: for an entry, the shape that requires it or types it
      *                      differently, or the input shape for a key the container does not allow; for a parameter
      *                      the input callable requires, the container callable, which passes only its own
@@ -86,42 +86,6 @@ final class MismatchReason
         }
 
         return true;
-    }
-
-    /**
-     * The reasons cut down to the keys of array shapes: an entry with other parts within it is named with its types in
-     * full. Null if a reason is not about a key.
-     *
-     * @param list<self> $reasons
-     * @return ($reasons is non-empty-list ? ?non-empty-list<self> : ?list<self>)
-     * @psalm-pure
-     */
-    public static function keysOnly(array $reasons): ?array
-    {
-        $keys_only = [];
-
-        foreach ($reasons as $reason) {
-            if ($reason->part !== MismatchPart::Offset) {
-                return null;
-            }
-
-            $because = $reason->because === null ? null : self::keysOnly($reason->because);
-
-            $keys_only[] = $because === $reason->because
-                ? $reason
-                : new self(
-                    $reason->kind,
-                    $reason->name,
-                    $reason->owner,
-                    $reason->expected,
-                    $reason->provided,
-                    $because,
-                    $reason->among_others,
-                    $reason->part,
-                );
-        }
-
-        return $keys_only;
     }
 
     /**

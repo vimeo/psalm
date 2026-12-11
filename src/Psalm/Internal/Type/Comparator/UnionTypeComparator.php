@@ -513,11 +513,13 @@ final class UnionTypeComparator
                 $mismatch_reasons = self::getReasonsOfFailedParts($failed_parts);
 
                 // a type param, the keys or the values of an array or a part of a callable would read as those of
-                // each type of the input, also of those that fit, or as the reason of the one the input is meant for
+                // each type of the input, also of those that fit, or as the reason of the one the input is meant for:
+                // the part that holds the union then names its types in full
                 $union_comparison_result->mismatch_reasons = $mismatch_reasons !== null
+                    && !MismatchReason::nameKeysOnly($mismatch_reasons)
                     && (self::countArms($input_atomic_types) > 1
                         || self::countArms($container_type->getAtomicTypes()) > 1)
-                    ? MismatchReason::keysOnly($mismatch_reasons)
+                    ? null
                     : $mismatch_reasons;
             }
         }

@@ -23,7 +23,7 @@ enum MismatchPart
     /** A type param of a generic object, named by the template of the container's class */
     case TemplateParam;
 
-    /** A parameter of a callable, named by its name, or by its position when it has none */
+    /** A parameter of a callable, identified by its position from 1 */
     case CallableParam;
 
     /** The return type of a callable */

@@ -342,9 +342,7 @@ final class ArgTest extends TestCase
                     . ' but class-string<Box<string>> provided',
                 'PossiblyInvalidArgument 215:37 Argument 1 of takesShapeOrMap expects ArrayObject<string,'
                     . ' Box<int>>|array{a: Box<int>}, but possibly different type ArrayObject<string,'
-                    . ' Box<int>>|array{a: Box<string>} provided'
-                    // where the value has several types, an entry is named with its types in full
-                    . "\n  offset 'a' expects Box<int>, Box<string> provided",
+                    . ' Box<int>>|array{a: Box<string>} provided',
                 'ArgumentTypeCoercion 216:41 Argument 1 of takesIterableOrList expects iterable<string,'
                     . ' int>|list<string>, but parent type array{0: string, 2?: string} provided',
                 'InvalidArgument 217:35 Argument 1 of takesNonEmpty expects non-empty-array<string, int>, but'
@@ -611,6 +609,18 @@ final class ArgTest extends TestCase
                 /** @param array{box: Box<int>} $x */
                 function shapeOfBox(array $x): void {}
 
+                /** @param list{Box<int>} $x */
+                function boxTuple(array $x): void {}
+
+                /** @param array{0: callable(int): void} $x */
+                function callableTuple(array $x): void {}
+
+                /** @param list{array<string, int>} $x */
+                function mapTuple(array $x): void {}
+
+                /** @param array{outer: array{a: Box<int>}|ArrayObject<string, Box<int>>} $x */
+                function shapeOrMapInShape(array $x): void {}
+
                 /** @param array<string, int> $x */
                 function map(array $x): void {}
 
@@ -708,6 +718,7 @@ final class ArgTest extends TestCase
                  * @param Sink<int> $si
                  * @param Box<array{a: string, b: string, c: string, d: string, e: string, f: string, g: string}> $bs
                  * @param Box<string> $sb
+                 * @param array{a: Box<string>}|ArrayObject<string, Box<int>> $shape_or_map
                  * @param array<int, string> $m
                  * @param array{tags: list<int>, a: int} $t
                  * @param array<int, string> $i
@@ -727,6 +738,7 @@ final class ArgTest extends TestCase
                     Sink $si,
                     Box $bs,
                     Box $sb,
+                    array|ArrayObject $shape_or_map,
                     array $m,
                     array $t,
                     array $i,
@@ -748,6 +760,10 @@ final class ArgTest extends TestCase
                     sinkOfPositive($si);
                     boxOfShape($bs);
                     shapeOfBox(["box" => $sb]);
+                    boxTuple([$sb]);
+                    callableTuple([function (string $s): void {}]);
+                    mapTuple([$m]);
+                    shapeOrMapInShape(["outer" => $shape_or_map]);
                     map($m);
                     tagged($t);
                     iter($i);
@@ -819,6 +835,20 @@ final class ArgTest extends TestCase
                     . ' array{a: string, b: string, c: string, d: string, e: string, f: string, g: string} provided',
                 'Argument 1 of shapeOfBox expects array{box: Box<int>}, but array{box: Box<string>} provided'
                     . "\n  @template T of offset 'box' expects int, string provided",
+                // the path of a part at an int offset
+                'Argument 1 of boxTuple expects list{Box<int>}, but list{Box<string>} provided'
+                    . "\n  @template T of offset 0 expects int, string provided",
+                'Argument 1 of callableTuple expects array{0: callable[impure](int):void},'
+                    . ' but list{Closure[pure](string):void} provided'
+                    . "\n  parameter 1 of the callable at offset 0 must accept int, takes string",
+                'Argument 1 of mapTuple expects list{array<string, int>}, but list{array<int, string>} provided'
+                    . "\n  keys of offset 0 expect string, int provided"
+                    . "\n  offset [0][*] expects int, string provided",
+                // the ArrayObject the value may be has a Box<int> at 'a': the entry that holds the union is named
+                'Argument 1 of shapeOrMapInShape expects array{outer: ArrayObject<string, Box<int>>|array{a: Box<int>}},'
+                    . ' but array{outer: ArrayObject<string, Box<int>>|array{a: Box<string>}} provided'
+                    . "\n  offset 'outer' expects ArrayObject<string, Box<int>>|array{a: Box<int>},"
+                    . ' ArrayObject<string, Box<int>>|array{a: Box<string>} provided',
                 'Argument 1 of map expects array<string, int>, but array<int, string> provided'
                     . "\n  keys expect string, int provided"
                     . "\n  values expect int, string provided",
