@@ -1021,13 +1021,17 @@ final class AtomicStaticCallAnalyzer
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         );
 
-        if (MethodVisibilityAnalyzer::analyze(
-            $method_id,
-            $context,
-            $statements_analyzer->getSource(),
-            new CodeLocation($statements_analyzer, $stmt),
-            $statements_analyzer->getSuppressedIssues(),
-        ) === false) {
+        // the implicit call of the parent constructor only collects the properties it initialises: whether the class
+        // can be constructed is checked where it is
+        if ($stmt->getAttribute(ClassAnalyzer::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE) !== true
+            && MethodVisibilityAnalyzer::analyze(
+                $method_id,
+                $context,
+                $statements_analyzer->getSource(),
+                new CodeLocation($statements_analyzer, $stmt),
+                $statements_analyzer->getSuppressedIssues(),
+            ) === false
+        ) {
             return false;
         }
 
@@ -1218,7 +1222,7 @@ final class AtomicStaticCallAnalyzer
             return false;
         }
 
-        if (ArgumentsAnalyzer::checkArgumentsMatch(
+        ArgumentsAnalyzer::checkArgumentsMatch(
             $statements_analyzer,
             $args,
             $method_id,
@@ -1228,9 +1232,7 @@ final class AtomicStaticCallAnalyzer
             $template_result,
             new CodeLocation($statements_analyzer, $stmt),
             $context,
-        ) === false) {
-            return false;
-        }
+        );
 
         ClassTemplateParamCollector::markStarBindings(
             $template_result,
@@ -1575,10 +1577,15 @@ final class AtomicStaticCallAnalyzer
             $statements_analyzer->node_data->setIfFalseAssertions($stmt, $if_false_assertions);
         }
 
-        if ($fake_method_call_type) {
-            $statements_analyzer->node_data->setType($stmt, $fake_method_call_type);
-        } elseif ($always_set_node_type) {
-            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+        // the call on another class of a union of class-strings (`class-string<A>|class-string<B>`) has typed the
+        // call already: this class's call is one more of the types it may have
+        $forwarded_type = $fake_method_call_type ?? ($always_set_node_type ? Type::getMixed() : null);
+
+        if ($forwarded_type) {
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                Type::combineUnionTypes($statements_analyzer->node_data->getType($stmt), $forwarded_type),
+            );
         }
 
         return true;

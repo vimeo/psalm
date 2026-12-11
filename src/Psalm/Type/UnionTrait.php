@@ -15,6 +15,7 @@ use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsFromTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\ContainsLiteralVisitor;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeScanner;
@@ -74,7 +75,6 @@ use function count;
 use function explode;
 use function implode;
 use function ksort;
-use function reset;
 use function sort;
 use function str_contains;
 use function strpos;
@@ -96,16 +96,19 @@ trait UnionTrait
      */
     public function __construct(array $types, array $properties = [])
     {
-        foreach ($properties as $key => $value) {
-            $this->{$key} = $value;
+        // Without properties, the type maps, cached ids and $checked already hold their defaults.
+        if ($properties !== []) {
+            foreach ($properties as $key => $value) {
+                $this->{$key} = $value;
+            }
+            $this->literal_int_types = [];
+            $this->literal_string_types = [];
+            $this->literal_float_types = [];
+            $this->typed_class_strings = [];
+            $this->checked = false;
+            $this->id = null;
+            $this->exact_id = null;
         }
-        $this->literal_int_types = [];
-        $this->literal_string_types = [];
-        $this->literal_float_types = [];
-        $this->typed_class_strings = [];
-        $this->checked = false;
-        $this->id = null;
-        $this->exact_id = null;
 
         $keyed_types = [];
 
@@ -175,6 +178,10 @@ trait UnionTrait
 
         if ($this->possibly_filled_by_include) {
             $properties['possibly_filled_by_include'] = true;
+        }
+
+        if ($this->possibly_missing_offset) {
+            $properties['possibly_missing_offset'] = true;
         }
 
         if (!$this->initialized) {
@@ -354,12 +361,20 @@ trait UnionTrait
             $id = implode('|', $types);
         }
 
+        // a type variable is printed through the bounds it has so far, and later uses add to them
         if ($exact) {
-            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
-            $this->exact_id = $id;
+            if (!str_contains($id, '`_')) {
+                /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+                $this->exact_id = $id;
+            }
         } else {
-            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
-            $this->id = $id;
+            $type_variable_visitor = new ContainsTypeVariableVisitor();
+            $type_variable_visitor->traverseArray($this->types);
+
+            if (!$type_variable_visitor->matches()) {
+                /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+                $this->id = $id;
+            }
         }
 
         return $id;
@@ -1242,7 +1257,7 @@ trait UnionTrait
     public function isGenerator(): bool
     {
         return count($this->types) === 1
-            && (($single_type = reset($this->types)) instanceof TNamedObject)
+            && (($single_type = $this->types[array_key_first($this->types)]) instanceof TNamedObject)
             && ($single_type->value === 'Generator');
     }
 
@@ -1439,7 +1454,7 @@ trait UnionTrait
             throw new InvalidArgumentException('Not a string literal');
         }
 
-        return reset($this->literal_string_types);
+        return $this->literal_string_types[array_key_first($this->literal_string_types)];
     }
 
     /**
@@ -1558,20 +1573,24 @@ trait UnionTrait
 
     /**
      * @psalm-mutation-free
-     * @psalm-suppress InvalidFalsableReturnType
      */
     public function getSingleLiteral(): TLiteralInt|TLiteralString|TLiteralFloat
     {
-        if (!$this->isSingleLiteral()) {
-            throw new InvalidArgumentException("Not a single literal");
+        if ($this->isSingleLiteral()) {
+            if ($this->literal_int_types) {
+                return $this->literal_int_types[array_key_first($this->literal_int_types)];
+            }
+
+            if ($this->literal_string_types) {
+                return $this->literal_string_types[array_key_first($this->literal_string_types)];
+            }
+
+            if ($this->literal_float_types) {
+                return $this->literal_float_types[array_key_first($this->literal_float_types)];
+            }
         }
 
-        return ($literal = reset($this->literal_int_types)) !== false
-            ? $literal
-            : (($literal = reset($this->literal_string_types)) !== false
-                ? $literal
-                : reset($this->literal_float_types))
-        ;
+        throw new InvalidArgumentException("Not a single literal");
     }
 
     /**
@@ -1610,7 +1629,7 @@ trait UnionTrait
             throw new InvalidArgumentException('Not an int literal');
         }
 
-        return reset($this->literal_int_types);
+        return $this->literal_int_types[array_key_first($this->literal_int_types)];
     }
 
     /**
@@ -1897,7 +1916,7 @@ trait UnionTrait
             throw new InvalidArgumentException('Not a float literal');
         }
 
-        return reset($this->literal_float_types);
+        return $this->literal_float_types[array_key_first($this->literal_float_types)];
     }
 
     /**
@@ -1913,7 +1932,7 @@ trait UnionTrait
      */
     public function getSingleAtomic(): Atomic
     {
-        return reset($this->types);
+        return $this->types[array_key_first($this->types)];
     }
 
     /**
@@ -1998,6 +2017,11 @@ trait UnionTrait
     {
         if ($atomic->isFromTypeVariable()) {
             return 0;
+        }
+
+        // the value of a template is always within its bound
+        if ($atomic instanceof TTemplateParam) {
+            return $atomic->as->getTaintsToRemove($input_taints);
         }
 
         // a value the code wrote, or null, cannot hold what the client sends

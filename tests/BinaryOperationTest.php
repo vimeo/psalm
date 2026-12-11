@@ -908,7 +908,7 @@ final class BinaryOperationTest extends TestCase
                     $overflow = $max + $a;',
                 'assertions' => [
                     '$plusRange===' => 'int<2, max>',
-                    '$minusRange===' => 'int<-3, max>',
+                    '$minusRange===' => '-3|-1|int<1, max>',
                     '$overflow===' => '2|4|float(9.223372036854776E+18)',
                 ],
             ],
@@ -935,7 +935,7 @@ final class BinaryOperationTest extends TestCase
 
                     $difference = $a - $b;',
                 'assertions' => [
-                    '$difference===' => 'int<-5870, max>',
+                    '$difference===' => '-5870|-5840|-5810|-5780|-5750|-5720|int<-5690, -5000>|int<0, max>',
                 ],
             ],
             'concatOfAMixedAndAUnionOfStringLiterals' => [
@@ -1731,6 +1731,55 @@ final class BinaryOperationTest extends TestCase
                             clear(static::$value);
 
                             return Base::$value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'parentStaticPropertyTheClassRedeclaresIsTheOneOfTheClassItExtends' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    final class Child extends Base
+                    {
+                        public static ?int $count = null;
+
+                        public static function get(): int
+                        {
+                            parent::$count = 5;
+
+                            return Base::$count;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'parentStaticPropertyTheClassDoesNotRedeclareIsTheSelfOne' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    final class Child extends Base
+                    {
+                        public static function viaSelf(): int
+                        {
+                            self::$count = 5;
+
+                            return parent::$count;
+                        }
+
+                        public static function viaParent(): int
+                        {
+                            parent::$count = 5;
+
+                            return self::$count;
                         }
                     }',
                 'assertions' => [],
@@ -3099,7 +3148,7 @@ final class BinaryOperationTest extends TestCase
                         $i -= -2;
                     }',
                 'assertions' => [
-                    '$i' => 'int<0, max>',
+                    '$i===' => '0|int<2, max>',
                 ],
             ],
             'plusAssignOfAStableLiteralVariableInALoopStillWidens' => [
@@ -3110,7 +3159,7 @@ final class BinaryOperationTest extends TestCase
                         $x += $s;
                     }',
                 'assertions' => [
-                    '$x' => 'int<0, max>',
+                    '$x===' => '0|int<2, max>',
                 ],
             ],
             'minusAssignOfAStableLiteralVariableInALoopStillWidens' => [
@@ -3121,7 +3170,7 @@ final class BinaryOperationTest extends TestCase
                         $x -= $s;
                     }',
                 'assertions' => [
-                    '$x' => 'int<min, 0>',
+                    '$x===' => '0|int<min, -2>',
                 ],
             ],
             'plusAssignOfAZeroOrOneInALoopKeepsTheLowerBound' => [
@@ -4133,6 +4182,101 @@ final class BinaryOperationTest extends TestCase
                             static::$value = null;
 
                             return Base::$value;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'parentStaticPropertyTheClassRedeclaresIsNotTheSelfOne' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    final class Child extends Base
+                    {
+                        public static ?int $count = null;
+
+                        public function get(): int
+                        {
+                            self::$count = 5;
+
+                            return parent::$count;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'parentStaticPropertyOfATraitBothClassesUseIsNotTheSelfOne' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    class Base
+                    {
+                        use T;
+                    }
+
+                    final class Child extends Base
+                    {
+                        use T;
+
+                        public static function get(): int
+                        {
+                            self::$count = 5;
+
+                            return parent::$count;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'parentStaticPropertyInheritedFromAGrandparentIsNotTheSelfOne' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    class Middle extends Base {}
+
+                    final class Child extends Middle
+                    {
+                        public static ?int $count = null;
+
+                        public static function get(): int
+                        {
+                            self::$count = 5;
+
+                            return parent::$count;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'selfStaticPropertyTheClassRedeclaresIsNotTheParentOne' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    final class Child extends Base
+                    {
+                        public static ?int $count = null;
+
+                        public function get(): int
+                        {
+                            parent::$count = 5;
+
+                            return self::$count;
                         }
                     }',
                 'error_message' => 'NullableReturnStatement',

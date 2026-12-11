@@ -8,6 +8,7 @@ use Override;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -67,8 +68,17 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
                 }
 
                 if ($call_arg_atomic_type instanceof TIterable) {
-                    $key_type = $call_arg_atomic_type->type_params[0];
-                    $value_type = $call_arg_atomic_type->type_params[1];
+                    $key_type = Type::combineUnionTypes($key_type, $call_arg_atomic_type->type_params[0]);
+                    $value_type = Type::combineUnionTypes($value_type, $call_arg_atomic_type->type_params[1]);
+                    continue;
+                }
+
+                // an array is taken as it is since PHP 8.2, and throws before
+                if ($codebase->analysis_php_version_id >= 8_02_00
+                    && ($array_type = ArrayType::infer($call_arg_atomic_type))
+                ) {
+                    $key_type = Type::combineUnionTypes($key_type, $array_type->key);
+                    $value_type = Type::combineUnionTypes($value_type, $array_type->value);
                     continue;
                 }
 
@@ -80,20 +90,31 @@ final class IteratorToArrayReturnTypeProvider implements FunctionReturnTypeProvi
                     )
                 ) {
                     $has_valid_iterator = true;
+                    // resolved on its own: handleIterable() only falls back to the Traversable type parameters when
+                    // nothing was collected yet
+                    $part_key_type = null;
+                    $part_value_type = null;
                     ForeachAnalyzer::handleIterable(
                         $statements_source,
                         $call_arg_atomic_type,
                         $call_args[0]->value,
                         $codebase,
                         $context,
-                        $key_type,
-                        $value_type,
+                        $part_key_type,
+                        $part_value_type,
                         $has_valid_iterator,
                     );
+                    $key_type = Type::combineUnionTypes($key_type, $part_key_type ?? Type::getMixed());
+                    $value_type = Type::combineUnionTypes($value_type, $part_value_type ?? Type::getMixed());
                 }
             }
 
             if ($value_type) {
+                // a docblock `mixed` from an untyped iterator doesn't absorb the values it is combined with
+                if ($value_type->hasMixed()) {
+                    $value_type = Type::getMixed();
+                }
+
                 $second_arg_type = isset($call_args[1])
                     ? $statements_source->node_data->getType($call_args[1]->value)
                     : null;

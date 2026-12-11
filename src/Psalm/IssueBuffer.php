@@ -131,6 +131,14 @@ final class IssueBuffer
     private static ?WeakMap $recorded_fixable_issues = null;
 
     /**
+     * The headline of each issue whose message explains a type mismatch, and its outline: kept out of CodeIssue, whose
+     * subclasses are the plugins'
+     *
+     * @var ?WeakMap<CodeIssue, array{string, ?string}>
+     */
+    private static ?WeakMap $headlines = null;
+
+    /**
      * The issues raised while collecting them, before the config or a suppression filters them, keyed by
      * getIssueLocationKey()
      *
@@ -268,6 +276,12 @@ final class IssueBuffer
         // Taint issues are only computed when running taint analysis, so outside
         // of it their suppressions can never be observed as used - don't report them.
         if (!$taint_analysis && str_starts_with($issue_type, 'Tainted')) {
+            return;
+        }
+
+        // Suppressing TaintedInput stops taint tracking in the code it covers, so no issue is raised there for it to
+        // be observed as used. Unless it can't stop it, because some taint issue is unsuppressible.
+        if ($issue_type === 'TaintedInput' && Config::getInstance()->isSuppressible($issue_type)) {
             return;
         }
 
@@ -488,12 +502,25 @@ final class IssueBuffer
     }
 
     /**
+     * Sets the message of the issue without the lines that follow it to explain a type mismatch, and that headline
+     * with the entries of the value's array shape left out, when those lines name each one that fails
+     *
+     * @internal
+     */
+    public static function setHeadline(CodeIssue $issue, string $headline, ?string $headline_outline): void
+    {
+        self::$headlines ??= new WeakMap();
+        self::$headlines[$issue] = [$headline, $headline_outline];
+    }
+
+    /**
      * @param IssueData::SEVERITY_* $severity
      */
     private static function toIssueData(CodeIssue $e, string $severity, bool $is_fixable): IssueData
     {
         $issue_data = $e->toIssueData($severity);
         $issue_data->is_fixable = $is_fixable;
+        [$issue_data->headline, $issue_data->headline_outline] = self::$headlines[$e] ?? [null, null];
 
         return $issue_data;
     }
@@ -746,11 +773,17 @@ final class IssueBuffer
 
     /**
      * @param array<string, array<int, int>> $unused_suppressions
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function addUnusedSuppressions(array $unused_suppressions): void
     {
-        self::$unused_suppressions += $unused_suppressions;
+        foreach ($unused_suppressions as $file => $offsets) {
+            if (!isset(self::$unused_suppressions[$file])) {
+                self::$unused_suppressions[$file] = $offsets;
+            } else {
+                self::$unused_suppressions[$file] += $offsets;
+            }
+        }
     }
 
     /**
