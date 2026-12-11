@@ -22,17 +22,18 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Codebase\PropertyBagTaints;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\Comparator\ArrayTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
-use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
 use Psalm\Internal\TypeVisitor\DisjointShapeCollapser;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InvalidArrayAssignment;
@@ -123,7 +124,6 @@ final class ArrayAssignmentAnalyzer
             $assign_value,
             $assignment_value_type,
             $context,
-            true,
             by_reference: $by_reference,
         );
 
@@ -135,7 +135,6 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * @param bool $is_assignment whether $assign_value is the value assigned, not an operand of it
      * @param bool $assigns_root_property false when a reference to the item is only taken: a property holding the
      *     array then only has its type updated, it isn't assigned
      * @param bool $by_reference whether the item is passed by reference (or a reference to it is taken)
@@ -147,7 +146,6 @@ final class ArrayAssignmentAnalyzer
         ?PhpParser\Node\Expr $assign_value,
         Union $assignment_type,
         Context $context,
-        bool $is_assignment = false,
         bool $assigns_root_property = true,
         bool $by_reference = false,
     ): ?bool {
@@ -162,16 +160,6 @@ final class ArrayAssignmentAnalyzer
 
         $child_stmts[] = $root_array_expr;
         $root_array_expr = $root_array_expr->var;
-
-        // reading a variable that is possibly undefined reports it and leaves its type defined
-        $root_id_before = ExpressionIdentifier::getVarId(
-            $root_array_expr,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-        $root_was_possibly_undefined = $root_id_before !== null
-            && ($context->vars_in_scope[$root_id_before]->possibly_undefined ?? false)
-            && !$context->vars_in_scope[$root_id_before]->possibly_undefined_from_try;
 
         ExpressionAnalyzer::analyze(
             $statements_analyzer,
@@ -207,6 +195,8 @@ final class ArrayAssignmentAnalyzer
 
         $root_is_from_type_variable = $root_type->isFromTypeVariable();
 
+        self::forgetWritesUnderAnUnknownItem($statements_analyzer, $context, $child_stmts);
+
         self::analyzeNestedArrayAssignment(
             $statements_analyzer,
             $codebase,
@@ -220,7 +210,6 @@ final class ArrayAssignmentAnalyzer
             $current_type,
             $current_dim,
             $offset_already_existed,
-            $is_assignment ? $context : null,
             $by_reference,
         );
 
@@ -247,21 +236,20 @@ final class ArrayAssignmentAnalyzer
                 $root_type,
                 $current_type,
                 $key_values,
-                $root_was_possibly_undefined,
             );
         } elseif (!$root_is_string) {
-            $new_child_type = self::updateArrayAssignmentChildType(
+            $new_child_type = self::writeUnderAComputedKey(
                 $statements_analyzer,
                 $codebase,
                 $current_dim,
                 $context,
                 $current_type,
                 $root_type,
+                $child_stmts,
                 $offset_already_existed,
                 $parent_var_id,
                 $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch,
             );
-            $new_child_type = self::withoutDisjointShapesOfAWrite($new_child_type, $root_type, $current_type);
         } else {
             $new_child_type = $root_type;
         }
@@ -587,6 +575,105 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     */
+    private static function forgetWritesUnderAnUnknownItem(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $child_stmts,
+    ): void {
+        foreach ($child_stmts as $child_stmt) {
+            $item_var_id = ExpressionIdentifier::getExtendedVarId(
+                $child_stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($item_var_id !== null
+                && (!isset($context->vars_in_scope[$item_var_id])
+                    || $context->vars_in_scope[$item_var_id]->possibly_undefined)
+            ) {
+                unset($context->arrays_before_item_writes[$item_var_id]);
+            }
+        }
+    }
+
+    /**
+     * A write under the key of an item already written changes that item, and leaves the other items as they were
+     * before the first write: they are not overwritten again
+     *
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     */
+    private static function writeUnderAComputedKey(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        ?PhpParser\Node\Expr $current_dim,
+        Context $context,
+        Union $current_type,
+        Union $root_type,
+        array $child_stmts,
+        bool $offset_already_existed,
+        ?string $parent_var_id,
+        bool $is_nested_write,
+    ): Union {
+        $item_var_id = ExpressionIdentifier::getExtendedVarId(
+            $child_stmts[count($child_stmts) - 1],
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $root_type);
+        $array_type = $array_before_item_writes ?? $root_type;
+
+        $new_child_type = self::updateArrayAssignmentChildType(
+            $statements_analyzer,
+            $codebase,
+            $current_dim,
+            $context,
+            $current_type,
+            $array_type,
+            $offset_already_existed,
+            $parent_var_id,
+            $array_before_item_writes === null && $is_nested_write,
+        );
+        $new_child_type = self::withoutDisjointShapesOfAWrite($new_child_type, $array_type, $current_type);
+
+        self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_type, $new_child_type);
+
+        return $new_child_type;
+    }
+
+    /**
+     * The array before the first write under the key of an item, while the item was written under it since and the
+     * array has the type the last write gave it, with what was written since
+     *
+     * @psalm-mutation-free
+     */
+    private static function getArrayBeforeItemWrites(Context $context, ?string $item_var_id, Union $array_type): ?Union
+    {
+        if ($item_var_id === null || !isset($context->arrays_before_item_writes[$item_var_id])) {
+            return null;
+        }
+
+        [$array_before_item_writes, $array_type_id] = $context->arrays_before_item_writes[$item_var_id];
+
+        return $array_type_id === $array_type->getId()
+            ? $array_before_item_writes->addParentNodes($array_type->parent_nodes)
+            : null;
+    }
+
+    private static function rememberArrayBeforeItemWrites(
+        Context $context,
+        ?string $item_var_id,
+        Union $array_before_item_writes,
+        Union $array_type,
+    ): void {
+        if ($item_var_id !== null) {
+            $context->arrays_before_item_writes[$item_var_id] = [$array_before_item_writes, $array_type->getId()];
+        }
+    }
+
+    /**
      * @param array{Union, array<string, ?Union>} $kept_types
      */
     private static function restoreKeptTypes(Context $context, array $kept_types, Union $new_root_type): Union
@@ -671,14 +758,9 @@ final class ArrayAssignmentAnalyzer
             }
 
             $array_type = $context->vars_in_scope[$array_id];
-            $holds_mixed = $item_type->hasMixed();
 
             foreach ($array_type->getAtomicTypes() as $atomic_type) {
-                if ($atomic_type instanceof TKeyedArray) {
-                    $holds_mixed = $holds_mixed || $atomic_type->getGenericValueType()->hasMixed();
-                } elseif ($atomic_type instanceof TArray) {
-                    $holds_mixed = $holds_mixed || $atomic_type->type_params[1]->hasMixed();
-                } else {
+                if (!$atomic_type instanceof TKeyedArray && !$atomic_type instanceof TArray) {
                     return;
                 }
             }
@@ -712,6 +794,16 @@ final class ArrayAssignmentAnalyzer
                 }
 
                 // as for an assignment, an item under any of the keys that may be anything is mixed
+                $holds_mixed = $item_type->hasMixed();
+
+                foreach ($array_type->getAtomicTypes() as $atomic_type) {
+                    if ($atomic_type instanceof TKeyedArray) {
+                        $holds_mixed = $holds_mixed || $atomic_type->getGenericValueType()->hasMixed();
+                    } elseif ($atomic_type instanceof TArray) {
+                        $holds_mixed = $holds_mixed || $atomic_type->type_params[1]->hasMixed();
+                    }
+                }
+
                 $array_type = Type::combineUnionTypes(
                     $array_type,
                     new Union([new TNonEmptyArray([$key_type, $holds_mixed ? Type::getMixed() : $item_type])]),
@@ -1090,15 +1182,12 @@ final class ArrayAssignmentAnalyzer
 
     /**
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
-     * @param bool $created_if_undefined whether the array is a variable that may not be defined, which the write
-     *     then creates holding only the assigned offset
      */
     private static function updateTypeWithKeyValues(
         Codebase $codebase,
         Union $child_stmt_type,
         Union $current_type,
         array $key_values,
-        bool $created_if_undefined = false,
     ): Union {
         foreach ($key_values as $key_value) {
             // the key written may be another one, and so may be what is there
@@ -1108,12 +1197,18 @@ final class ArrayAssignmentAnalyzer
             }
         }
 
+        // keys such as 0 and "0" are one array key: a write under it is certain
+        $distinct_keys = [];
+        foreach ($key_values as $key_value) {
+            $distinct_keys[$key_value->value] = true;
+        }
+        $has_several_keys = count($distinct_keys) > 1;
+
         $has_matching_objectlike_property = false;
         $has_matching_string = false;
 
         $changed = false;
-        // an array that is not defined becomes an array holding only the assigned offset, like a null one
-        $had_null = $created_if_undefined && $child_stmt_type->hasArray();
+        $had_null = false;
         $types = [];
         foreach ($child_stmt_type->getAtomicTypes() as $type) {
             $old_type = $type;
@@ -1138,10 +1233,22 @@ final class ArrayAssignmentAnalyzer
                 foreach ($type->disjoint_shapes as $shape) {
                     $properties = $shape->properties;
                     foreach ($key_values as $key_value) {
-                        $properties[$key_value->value] = isset($properties[$key_value->value])
-                            || count($key_values) === 1
-                                ? $current_type
-                                : $current_type->setPossiblyUndefined(true);
+                        if ($has_several_keys
+                            && isset($properties[$key_value->value])
+                            && !$properties[$key_value->value]->possibly_undefined
+                        ) {
+                            // another of the keys may be the one written: the item there may stay
+                            $properties[$key_value->value] = Type::combineUnionTypes(
+                                $properties[$key_value->value],
+                                $current_type,
+                                $codebase,
+                            );
+                        } else {
+                            $properties[$key_value->value] = isset($properties[$key_value->value])
+                                || count($key_values) === 1
+                                    ? $current_type
+                                    : $current_type->setPossiblyUndefined(true);
+                        }
                     }
                     $written_shapes[] = $shape->setProperties($properties);
                 }
@@ -1157,7 +1264,11 @@ final class ArrayAssignmentAnalyzer
                     if (isset($properties[$key_value->value])) {
                         $has_matching_objectlike_property = true;
 
-                        $properties[$key_value->value] = $current_type;
+                        // with several keys, another one may be the one written: an item that is there may stay
+                        $properties[$key_value->value] = $has_several_keys
+                            && !$properties[$key_value->value]->possibly_undefined
+                                ? Type::combineUnionTypes($properties[$key_value->value], $current_type, $codebase)
+                                : $current_type;
                     }
                 }
 
@@ -1620,7 +1731,7 @@ final class ArrayAssignmentAnalyzer
                 ? 0
                 : $child_stmt_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
 
-            $value_graph = $graph;
+            $value_graph = self::getGraphOfValue($statements_analyzer, $graph, $expr, $assign_value, $child_stmt_type);
 
             $taint_graph = $graph instanceof CombinedFlowGraph ? $graph->taint_flow_graph : $graph;
 
@@ -1673,61 +1784,116 @@ final class ArrayAssignmentAnalyzer
                 return;
             }
 
-            foreach ($stmt_type->parent_nodes as $parent_node) {
-                foreach ($child_stmt_type->parent_nodes as $child_parent_node) {
-                    if (count($key_values) > 1) {
-                        self::taintAssignmentUnderKeys(
-                            $value_graph,
+            self::addValuePaths(
+                $statements_analyzer,
+                $expr,
+                $value_graph,
+                $taint_graph,
+                $stmt_type->parent_nodes,
+                $child_stmt_type->parent_nodes,
+                $key_values,
+                $foreach_marker,
+                $removed_taints,
+            );
+        }
+    }
+
+    /**
+     * Adds the paths of the value assigned to $expr, of the nodes $value_nodes, to the array it is assigned to, of
+     * the nodes $array_nodes, under $key_values if known, or under the key of the element of the iteration of
+     * $foreach_marker
+     *
+     * @param array<string, DataFlowNode> $array_nodes
+     * @param array<string, DataFlowNode> $value_nodes
+     * @param list<TLiteralInt|TLiteralString> $key_values
+     */
+    private static function addValuePaths(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $expr,
+        TaintFlowGraph|CombinedFlowGraph|VariableUseGraph $value_graph,
+        TaintFlowGraph|VariableUseGraph $taint_graph,
+        array $array_nodes,
+        array $value_nodes,
+        array $key_values,
+        ?string $foreach_marker,
+        int $removed_taints,
+    ): void {
+        foreach ($array_nodes as $parent_node) {
+            foreach ($value_nodes as $child_parent_node) {
+                if (count($key_values) > 1) {
+                    self::taintAssignmentUnderKeys(
+                        $value_graph,
+                        $child_parent_node,
+                        $parent_node,
+                        $key_values,
+                        new CodeLocation($statements_analyzer->getSource(), $expr->var),
+                        $removed_taints,
+                    );
+                } elseif ($key_values) {
+                    $value_graph->addPath(
+                        $child_parent_node,
+                        $parent_node,
+                        'arrayvalue-assignment-\'' . $key_values[0]->value . '\'',
+                        0,
+                        $removed_taints,
+                    );
+                } else {
+                    $key_path_suffix = ArrayFetchAnalyzer::getKeyPrefixPathSuffix($statements_analyzer, $expr->dim);
+
+                    if ($foreach_marker !== null
+                        && $key_path_suffix === null
+                        && $taint_graph instanceof TaintFlowGraph
+                    ) {
+                        // under the key of the element of the iteration (see getForeachMarker())
+                        $taint_graph->addPath(
                             $child_parent_node,
                             $parent_node,
-                            $key_values,
-                            $var_location,
-                            $removed_taints,
-                        );
-                    } elseif ($key_values) {
-                        $value_graph->addPath(
-                            $child_parent_node,
-                            $parent_node,
-                            'arrayvalue-assignment-\'' . $key_values[0]->value . '\'',
+                            'arrayvalue-assignment@' . $foreach_marker,
                             0,
                             $removed_taints,
                         );
-                    } else {
-                        $key_path_suffix = ArrayFetchAnalyzer::getKeyPrefixPathSuffix($statements_analyzer, $expr->dim);
 
-                        if ($foreach_marker !== null
-                            && $key_path_suffix === null
-                            && $taint_graph instanceof TaintFlowGraph
-                        ) {
-                            // under the key of the element of the iteration (see getForeachMarker())
-                            $taint_graph->addPath(
+                        if ($value_graph instanceof CombinedFlowGraph) {
+                            $value_graph->variable_use_graph->addPath(
                                 $child_parent_node,
                                 $parent_node,
-                                'arrayvalue-assignment@' . $foreach_marker,
-                                0,
-                                $removed_taints,
-                            );
-
-                            if ($value_graph instanceof CombinedFlowGraph) {
-                                $value_graph->variable_use_graph->addPath(
-                                    $child_parent_node,
-                                    $parent_node,
-                                    'arrayvalue-assignment',
-                                );
-                            }
-                        } else {
-                            $value_graph->addPath(
-                                $child_parent_node,
-                                $parent_node,
-                                'arrayvalue-assignment' . ($key_path_suffix ?? ''),
-                                0,
-                                $removed_taints,
+                                'arrayvalue-assignment',
                             );
                         }
+                    } else {
+                        $value_graph->addPath(
+                            $child_parent_node,
+                            $parent_node,
+                            'arrayvalue-assignment' . ($key_path_suffix ?? ''),
+                            0,
+                            $removed_taints,
+                        );
                     }
                 }
             }
         }
+    }
+
+    /**
+     * The graph to add the paths of $value, of type $value_type, assigned to $expr to: not the taint flow graph for a
+     * write a `return->` flow of the method declares, which each call sets under the key it is given (see
+     * ReceiverPropertyTaints::isDeclaredCopyElementWrite()). The value is used all the same.
+     */
+    private static function getGraphOfValue(
+        StatementsAnalyzer $statements_analyzer,
+        CombinedFlowGraph|TaintFlowGraph|VariableUseGraph $graph,
+        PhpParser\Node\Expr\ArrayDimFetch $expr,
+        ?PhpParser\Node\Expr $value,
+        Union $value_type,
+    ): CombinedFlowGraph|TaintFlowGraph|VariableUseGraph|null {
+        if ($value === null
+            || $graph instanceof VariableUseGraph
+            || !ReceiverPropertyTaints::isDeclaredCopyElementWrite($statements_analyzer, $expr, $value, $value_type)
+        ) {
+            return $graph;
+        }
+
+        return $graph instanceof CombinedFlowGraph ? $graph->variable_use_graph : null;
     }
 
     /**
@@ -1799,24 +1965,15 @@ final class ArrayAssignmentAnalyzer
         Union $array_type,
         Union $written_type,
     ): Union {
-        if (self::containsDisjointShapes($array_type) || self::containsDisjointShapes($written_type)) {
+        if (ArrayTypeComparator::containsDisjointShapes($array_type)
+            || ArrayTypeComparator::containsDisjointShapes($written_type)
+        ) {
             return $combined_type;
         }
 
         (new DisjointShapeCollapser())->traverse($combined_type);
 
         return $combined_type;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function containsDisjointShapes(Union $type): bool
-    {
-        $visitor = new ContainsDisjointShapesVisitor();
-        $visitor->traverseArray($type->getAtomicTypes());
-
-        return $visitor->matches();
     }
 
     /**
@@ -1909,7 +2066,11 @@ final class ArrayAssignmentAnalyzer
                             && $key_type_as_type->param_name === $root_atomic_type->param_name
                             && $key_type_as_type->defining_class === $root_atomic_type->defining_class
                             && $value_atomic_type->array_param_name === $root_atomic_type->param_name
-                            && $value_atomic_type->offset_param_name === $key_type_type->param_name
+                            && $value_atomic_type->offset->isSingleAtomic()
+                            && ($offset_atomic_type = $value_atomic_type->offset->getSingleAtomic())
+                                instanceof TTemplateParam
+                            && $offset_atomic_type->param_name === $key_type_type->param_name
+                            && $offset_atomic_type->defining_class === $key_type_type->defining_class
                             && $value_atomic_type->defining_class === $root_atomic_type->defining_class
                         ) {
                             $templated_assignment = true;
@@ -1998,7 +2159,6 @@ final class ArrayAssignmentAnalyzer
 
             if (isset($atomic_root_types['array'])) {
                 $atomic_root_type_array = $atomic_root_types['array'];
-
 
                 if ($array_atomic_type_class_string) {
                     $array_atomic_type = new TNonEmptyArray([
@@ -2141,7 +2301,6 @@ final class ArrayAssignmentAnalyzer
             if (isset($atomic_root_types['array'])) {
                 $atomic_root_type_array = $atomic_root_types['array'];
 
-
                 if ($atomic_root_type_array instanceof TNonEmptyArray
                     && $atomic_root_type_array->count !== null
                 ) {
@@ -2214,7 +2373,6 @@ final class ArrayAssignmentAnalyzer
         Union &$current_type,
         ?PhpParser\Node\Expr &$current_dim,
         bool &$offset_already_existed,
-        ?Context $assignment_context,
         bool $by_reference,
     ): void {
         $var_id_additions = [];
@@ -2353,7 +2511,7 @@ final class ArrayAssignmentAnalyzer
                         $assignment_type,
                         $offset_type,
                         $assign_value,
-                        $assignment_context,
+                        $context,
                     );
                 }
             }
@@ -2492,11 +2650,17 @@ final class ArrayAssignmentAnalyzer
                     ]);
                 }
 
+                $item_var_id = $root_var_id !== null && $current_dim
+                    ? $root_var_id . implode('', $var_id_additions)
+                    : null;
+                $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $child_stmt_type);
+                $array_type = $array_before_item_writes ?? $child_stmt_type;
+
                 $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
                 $child_shape = $current_dim && !$written_key_type
                     ? null
                     : self::writeUnknownKeyOfTheRootShape(
-                        $child_stmt_type,
+                        $array_type,
                         $written_key_type
                             ? ($written_key_type->hasMixed()
                                 ? Type::getArrayKey()
@@ -2509,18 +2673,20 @@ final class ArrayAssignmentAnalyzer
                     );
 
                 $new_child_type = $child_shape
-                    ? $child_stmt_type->setTypes([$child_shape])
+                    ? $array_type->setTypes([$child_shape])
                     // the deepest array holds the written value, as the root of a write that is not nested does
                     : self::withoutDisjointShapesOfAWrite(
                         Type::combineArrayWithWrite(
-                            $child_stmt_type,
+                            $array_type,
                             $array_assignment_type,
                             $codebase,
-                            $previous_child_stmt !== null,
+                            $array_before_item_writes === null && $previous_child_stmt !== null,
                         ),
-                        $child_stmt_type,
+                        $array_type,
                         $array_assignment_type,
                     );
+
+                self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_type, $new_child_type);
             }
             if ($new_child_type->hasNull() || $new_child_type->possibly_undefined) {
                 $new_child_type = $new_child_type->getBuilder();
@@ -2623,7 +2789,7 @@ final class ArrayAssignmentAnalyzer
      * Forgets what is known about the offsets of an array that the write may overwrite. A known offset at some
      * depth may be overwritten when, at every depth down to it, its key and the written one may be the same: they
      * are equal, or their types may hold the same key. What is under the written offset is overwritten with it. An
-     * appended offset is a new one, so no known offset is under it.
+     * appended offset is a new one, so no known offset is under it, but a known offset it may be appended to grows.
      *
      * @param list<array{string, Union}|null> $written_offsets each written key with the keys it may write to (see
      *     getArrayKeysOfOffsetType()), with the offsets of a string it may write to when what it is written to may
@@ -2636,8 +2802,9 @@ final class ArrayAssignmentAnalyzer
         array $written_offsets,
     ): void {
         $key_types = [];
+        $vars_in_scope = $context->vars_in_scope;
 
-        foreach ($context->vars_in_scope as $var_id => $_) {
+        foreach ($vars_in_scope as $var_id => $_) {
             if (!str_starts_with($var_id, $root_var_id . '[')) {
                 continue;
             }
@@ -2648,7 +2815,31 @@ final class ArrayAssignmentAnalyzer
 
             foreach ($written_offsets as $written_offset) {
                 if ($written_offset === null) {
-                    continue 2;
+                    $key = self::getKeyAt($var_id, $position);
+
+                    if ($key !== null) {
+                        $offset_type = $vars_in_scope[substr($var_id, 0, $position + strlen($key))] ?? null;
+                        $key_types[$key] ??= self::getArrayKeysOfOffsetType(
+                            self::getTypeOfOffset($context, substr($key, 1, -1)),
+                        );
+
+                        // the appended int key may be an offset that !isset() left possibly undefined: its null is
+                        // not a value
+                        if ($offset_type?->isNull() === true
+                            && $offset_type->possibly_undefined
+                            && $key_types[$key]->hasInt()
+                        ) {
+                            $is_written_path = false;
+
+                            break;
+                        }
+                    }
+
+                    if ($is_written_path || $position < strlen($var_id)) {
+                        continue 2;
+                    }
+
+                    break;
                 }
 
                 [$written_key, $written_key_type] = $written_offset;
@@ -2887,7 +3078,7 @@ final class ArrayAssignmentAnalyzer
         Union $assignment_type,
         TLiteralInt|TLiteralString|null $offset_type,
         ?PhpParser\Node\Expr $assign_value,
-        ?Context $assignment_context,
+        Context $assignment_context,
     ): void {
         self::taintArrayAssignment(
             $statements_analyzer,
@@ -2984,6 +3175,20 @@ final class ArrayAssignmentAnalyzer
             $var_id_addition = '[' . $offset_type->value . ']';
 
             return [$offset_type, $var_id_addition, true];
+        }
+
+        if (($child_stmt->dim instanceof PhpParser\Node\Expr\BinaryOp
+                || $child_stmt->dim instanceof PhpParser\Node\Expr\UnaryMinus
+                || $child_stmt->dim instanceof PhpParser\Node\Expr\UnaryPlus)
+            && ($arithmetic_key = ExpressionIdentifier::getArithmeticOffsetKey($child_stmt->dim)) !== null
+        ) {
+            if ($child_stmt_dim_type->isSingleIntLiteral()) {
+                $offset_type = $child_stmt_dim_type->getSingleIntLiteral();
+
+                return [$offset_type, '[' . $offset_type->value . ']', true];
+            }
+
+            return [null, '[' . $arithmetic_key . ']', true];
         }
 
         if ($child_stmt->dim instanceof PhpParser\Node\Expr\Variable
