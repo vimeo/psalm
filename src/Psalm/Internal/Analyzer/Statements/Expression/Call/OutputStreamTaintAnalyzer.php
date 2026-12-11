@@ -231,13 +231,9 @@ final class OutputStreamTaintAnalyzer
         int $offset,
         string $name,
     ): ?Union {
-        foreach ($args as $arg_offset => $arg) {
-            if ($arg->name !== null ? $arg->name->name === $name : $arg_offset === $offset) {
-                return $statements_analyzer->node_data->getType($arg->value);
-            }
-        }
+        $arg = ArgumentsAnalyzer::getArgByPositionOrName($args, $offset, $name, stop_at_unpack: false);
 
-        return null;
+        return $arg ? $statements_analyzer->node_data->getType($arg->value) : null;
     }
 
     private static function addSink(

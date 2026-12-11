@@ -7,6 +7,7 @@ namespace Psalm\Internal\Type;
 use AssertionError;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Codebase\ClassConstantByWildcardResolver;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -734,7 +735,7 @@ final class SimpleAssertionReconciler extends Reconciler
     private static function getShapesWithAnItem(TKeyedArray $shape): Atomic
     {
         // more shapes than are kept apart combine back into this one
-        if (count($shape->properties) > TypeCombiner::MAX_DISJOINT_SHAPES) {
+        if (count($shape->properties) > Config::getInstance()->max_disjoint_shapes) {
             Perf\Collector::cap('shapes.disjoint');
 
             return $shape->setNonEmpty();
@@ -807,7 +808,7 @@ final class SimpleAssertionReconciler extends Reconciler
             $key_sets = $new_key_sets;
 
             // more shapes than are kept apart combine back into one
-            if (count($key_sets) > TypeCombiner::MAX_DISJOINT_SHAPES) {
+            if (count($key_sets) > Config::getInstance()->max_disjoint_shapes) {
                 Perf\Collector::cap('shapes.disjoint');
 
                 return [$required_properties ? $shape : $shape->setNonEmpty()];

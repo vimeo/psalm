@@ -795,10 +795,6 @@ final class ExpressionAnalyzer
             )
         ) {
             foreach ($new_issues as $offset => $issue_type) {
-                if ($issue_type === 'InaccessibleMethod') {
-                    continue;
-                }
-
                 IssueBuffer::addUnusedSuppression(
                     $statements_analyzer->getFilePath(),
                     $offset,
@@ -814,7 +810,7 @@ final class ExpressionAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     public static function isMock(string $fq_class_name): bool
     {
