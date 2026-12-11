@@ -700,10 +700,17 @@ final class ArgumentsAnalyzer
             $param = self::getParamOfArg($function_params, $last_param, $arg, $offset);
             $bound_templates[$offset] = $param && $param->type ? self::getTemplateKeys($param->type) : [];
 
+            // building a closure that captures by reference defines the variable (`use (&$n)`), which a later argument
+            // may read: it keeps its place
             if ($param && $param->type
                 && ($arg->value instanceof PhpParser\Node\Expr\Closure
                     || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction)
                 && !$arg->value->getDocComment()
+                && !($arg->value instanceof PhpParser\Node\Expr\Closure
+                    && array_any(
+                        $arg->value->uses,
+                        static fn(PhpParser\Node\ClosureUse $use): bool => $use->byRef,
+                    ))
             ) {
                 foreach ($param->type->getAtomicTypes() as $atomic) {
                     if ($atomic instanceof TCallable || $atomic instanceof TClosure) {
@@ -822,6 +829,10 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * Whether analysing the argument may change what a closure written before it sees: an assignment, a by-reference
+     * argument, or a closure of its own, which keeps the written order too (`map(fn($x) => ...,
+     * array_map(fn($y) => ..., $l))` types `$x` as before)
+     *
      * @param array<int, FunctionLikeParameter> $function_params
      */
     private static function mayChangeTheScope(

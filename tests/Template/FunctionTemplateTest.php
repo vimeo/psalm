@@ -198,6 +198,28 @@ final class FunctionTemplateTest extends TestCase
                     '$result===' => "list<'a'>",
                 ],
             ],
+            'closureCapturingByReferenceBeforeTheArgumentBindingItsParamKeepsItsPlace' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param callable(T): U $c
+                     * @param list<T> $a
+                     * @return list<U>
+                     */
+                    function map(callable $c, array $a): array {
+                        return array_map($c, $a);
+                    }
+
+                    /** @return list<int> */
+                    function ints(?int $n): array {
+                        return $n === null ? [] : [$n];
+                    }
+
+                    $r = map(function ($i) use (&$n) { $n = 1; return $i; }, ints($n));',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType', 'MissingClosureReturnType', 'MixedArgument'],
+            ],
             'concatenatingATemplateBoundByStringable' => [
                 'code' => '<?php
                     /**
