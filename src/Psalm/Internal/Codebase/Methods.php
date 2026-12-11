@@ -1148,6 +1148,38 @@ final class Methods
     }
 
     /**
+     * The name $method_id calls its method by, cased as its class declares it, or as the trait alias naming it does
+     *
+     * @psalm-mutation-free
+     */
+    public function getCasedMethodName(MethodIdentifier $method_id): string
+    {
+        $declaring_method_id = $this->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id !== null) {
+            $cased_name = (string) $this->getStorage($declaring_method_id)->cased_name;
+
+            if (strtolower($cased_name) === $method_id->method_name) {
+                return $cased_name;
+            }
+        }
+
+        $appearing_method_id = $this->getAppearingMethodId($method_id);
+
+        if ($appearing_method_id !== null) {
+            $appearing_class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+
+            foreach ($appearing_class_storage->trait_alias_map_cased as $alias => $_) {
+                if (strtolower($alias) === $method_id->method_name) {
+                    return $alias;
+                }
+            }
+        }
+
+        return $method_id->method_name;
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function getCasedMethodId(MethodIdentifier $original_method_id): string

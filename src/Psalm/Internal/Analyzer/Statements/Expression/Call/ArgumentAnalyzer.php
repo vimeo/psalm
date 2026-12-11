@@ -2732,7 +2732,6 @@ final class ArgumentAnalyzer
                     $statements_analyzer,
                     $taint_flow_graph,
                     $method_id,
-                    $cased_method_id,
                     $function_storage,
                     $function_param,
                     $argument_offset,
@@ -3178,7 +3177,6 @@ final class ArgumentAnalyzer
         StatementsAnalyzer $statements_analyzer,
         TaintFlowGraph $taint_flow_graph,
         MethodIdentifier $method_id,
-        string $cased_method_id,
         ?FunctionLikeStorage $function_storage,
         FunctionLikeParameter $function_param,
         int $argument_offset,
@@ -3252,7 +3250,6 @@ final class ArgumentAnalyzer
                 $statements_analyzer,
                 $taint_flow_graph,
                 $method_id,
-                $cased_method_id,
                 $function_param,
                 $offset,
                 $specialize_taint,
@@ -3281,7 +3278,6 @@ final class ArgumentAnalyzer
         StatementsAnalyzer $statements_analyzer,
         TaintFlowGraph $taint_flow_graph,
         MethodIdentifier $method_id,
-        string $cased_method_id,
         FunctionLikeParameter $function_param,
         int $param_offset,
         bool $specialize_taint,
@@ -3291,6 +3287,9 @@ final class ArgumentAnalyzer
     ): array {
         $codebase = $statements_analyzer->getCodebase();
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+        // the overrides of the method of the class the call names, by the name it calls it by: a method of a trait
+        // has another name in the classes aliasing it
+        $cased_method_id = $class_storage->name . '::' . $codebase->methods->getCasedMethodName($method_id);
 
         $dispatch_node = DataFlowNode::getForDispatch(
             $cased_method_id,
