@@ -32,6 +32,8 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -281,6 +283,24 @@ final class ReceiverPropertyTaints
                 }
             } else {
                 self::addRead($codebase, $graph, $class_storage, [[true, $read['property']]], $fetch_node);
+            }
+
+            // the element under a key the type of the property gives a type to has a value of that type, whichever
+            // way what it holds was set
+            $removed_taints = self::getReadElementTaintsToRemove(
+                $statements_analyzer,
+                $class_storage,
+                $read,
+                $args_by_param,
+            );
+            if ($removed_taints !== 0) {
+                $element_node = DataFlowNode::getForAssignment(
+                    '$this->' . $read['property'] . ' element read ' . $index,
+                    $call_location,
+                );
+                $graph->addNode($element_node);
+                $graph->addPath($read_node, $element_node, '=', 0, $removed_taints | TaintShadows::of($removed_taints));
+                $read_node = $element_node;
             }
 
             $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
@@ -1020,12 +1040,83 @@ final class ReceiverPropertyTaints
     }
 
     /**
+     * The taints of user input the element the read of a property by its name and the key of the element, $read, gets
+     * can't hold, given the type of the property: what the types of the elements under each key it may be can't
+     *
+     * @param array{property: string, element: int|'*'|null, path_type: string} $read
+     * @param array<int, list<Arg>>|null $args_by_param null when which arguments the parameters get is not known
+     */
+    private static function getReadElementTaintsToRemove(
+        StatementsAnalyzer $statements_analyzer,
+        ClassLikeStorage $class_storage,
+        array $read,
+        ?array $args_by_param,
+    ): int {
+        if (!is_int($read['element'])) {
+            return 0;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $input_taints = $codebase->getInputTaints();
+        $removed_taints = $input_taints;
+        foreach (self::getNames($statements_analyzer, $read['element'], $args_by_param) as [$is_exact, $key]) {
+            $removed_taints &= $is_exact
+                ? self::getElementTaintsToRemove($codebase, $class_storage, $read['property'], $key, $input_taints)
+                : 0;
+        }
+
+        return $removed_taints;
+    }
+
+    /**
+     * The taints of user input the element under $key of the array property $property of the objects of the class
+     * can't hold, given the type the class, or a class it extends, declares the property of (`array{id: int, ...}`):
+     * those the type of that element in each array type it may be can't
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getElementTaintsToRemove(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $property,
+        string $key,
+        int $input_taints,
+    ): int {
+        $property_storage = null;
+        foreach ([$class_storage->name, ...$class_storage->parent_classes] as $class) {
+            if ($codebase->classlike_storage_provider->has($class)) {
+                $property_storage = $codebase->classlike_storage_provider->get($class)->properties[$property] ?? null;
+                if ($property_storage !== null) {
+                    break;
+                }
+            }
+        }
+
+        if ($property_storage?->type === null) {
+            return 0;
+        }
+
+        $removed_taints = $input_taints;
+        foreach ($property_storage->type->getAtomicTypes() as $atomic) {
+            $element_type = match (true) {
+                $atomic instanceof TKeyedArray => $atomic->properties[$key] ?? $atomic->fallback_params[1] ?? null,
+                $atomic instanceof TArray => $atomic->type_params[1],
+                default => null,
+            };
+
+            $removed_taints &= $element_type?->getTaintsToRemove($input_taints) ?? 0;
+        }
+
+        return $removed_taints;
+    }
+
+    /**
      * Whether an object of the class holds the property as a declared one, not in its property bag: one it declares,
      * unless it has a `@property` tag for its accesses from outside the class, where it isn't visible
      *
      * @psalm-capabilities read-props
      */
-    private static function isHeldOutsideBag(
+    public static function isHeldOutsideBag(
         Codebase $codebase,
         ClassLikeStorage $class_storage,
         string $prop_name,
