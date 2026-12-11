@@ -30,6 +30,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
+use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -950,6 +951,8 @@ class Reconciler
             if ((!$did_type_exist && $has_inverted_isset && count($key_parts) === 1 && $key[0] === '$')
                 // an offset the array may not have is read from the array, which reports it
                 || $offset_possibly_unset
+                // an item derived from its array for an assertion on a nested offset may not be in the array either
+                || ($is_surely_not_set && $before_adjustment?->possibly_missing_offset === true)
                 // an offset the array doesn't have is not set, as after a negated isset()
                 || ($is_surely_absent && $result_type->isNever())
             ) {
@@ -2334,12 +2337,20 @@ class Reconciler
                                 return null;
                             }
 
-                            $new_base_type_candidate = $existing_key_type_part->getValueTypeOfUnknownKey(true);
+                            // the offset is possibly undefined only if an assertion is about it: as the array of a
+                            // nested offset, it is what a read of it gives, like the offset of a generic array
+                            $new_base_type_candidate = $existing_key_type_part->getValueTypeOfUnknownKey(
+                                isset($new_assertions[$new_base_key]),
+                            );
                         } else {
                             $array_properties = $existing_key_type_part->properties;
                             $new_base_type_candidate = null;
                             $part_has_offset = true;
                             $reads_fallback = false;
+                            // a read of the first offset of a list<T> doesn't report it possibly undefined either
+                            $reads_first_list_offset_as_fallback = !isset($new_assertions[$new_base_key])
+                                && !$codebase->config->ensure_array_int_offsets_exist
+                                && AtomicTypeComparator::isLegacyTListLike($existing_key_type_part);
 
                             foreach ($lookup_keys as $lookup_key) {
                                 $key_parts_key = $lookup_key;
@@ -2351,7 +2362,9 @@ class Reconciler
                                     && isset($array_properties[$key_parts_key])
                                     && !$array_properties[$key_parts_key]->possibly_undefined;
 
-                                if (isset($array_properties[$key_parts_key])) {
+                                if (isset($array_properties[$key_parts_key])
+                                    && !($reads_first_list_offset_as_fallback && $key_parts_key === '0')
+                                ) {
                                     $value_type = $array_properties[$key_parts_key];
                                 } elseif ($existing_key_type_part->fallback_params === null) {
                                     // a sealed shape has nothing under a key it doesn't list
@@ -2375,7 +2388,7 @@ class Reconciler
                                     // the shape may have none of the keys, and empty() is true for a key it
                                     // doesn't list, as for an offset of a generic array
                                     'possibly_undefined' => $new_base_type_candidate->possibly_undefined
-                                        || count($lookup_keys) > 1
+                                        || (count($lookup_keys) > 1 && isset($new_assertions[$new_base_key]))
                                         || $has_empty,
                                 ]);
                             }
@@ -2432,6 +2445,17 @@ class Reconciler
                             $offset_is_set = $offset_is_set
                                 && self::hasOffsetThatIsAlwaysSet($types_before_reconciling[$base_key], $root_key);
                         }
+                    }
+
+                    // derived for an assertion on a nested offset, it is what a read of the item gives: isset() being
+                    // false still leaves the item possibly undefined
+                    if (!$offset_is_set
+                        && !isset($new_assertions[$new_base_key])
+                        && isset($existing_keys[$new_base_key])
+                    ) {
+                        $existing_keys[$new_base_key] = $existing_keys[$new_base_key]->setProperties([
+                            'possibly_missing_offset' => true,
+                        ]);
                     }
 
                     $all_offsets_are_set = $all_offsets_are_set && $offset_is_set;

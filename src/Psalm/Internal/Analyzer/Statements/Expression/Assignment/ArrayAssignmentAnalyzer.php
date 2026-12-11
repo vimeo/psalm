@@ -2817,8 +2817,9 @@ final class ArrayAssignmentAnalyzer
         array $written_offsets,
     ): void {
         $key_types = [];
+        $vars_in_scope = $context->vars_in_scope;
 
-        foreach ($context->vars_in_scope as $var_id => $_) {
+        foreach ($vars_in_scope as $var_id => $_) {
             if (!str_starts_with($var_id, $root_var_id . '[')) {
                 continue;
             }
@@ -2829,6 +2830,26 @@ final class ArrayAssignmentAnalyzer
 
             foreach ($written_offsets as $written_offset) {
                 if ($written_offset === null) {
+                    $key = self::getKeyAt($var_id, $position);
+
+                    if ($key !== null) {
+                        $offset_type = $vars_in_scope[substr($var_id, 0, $position + strlen($key))] ?? null;
+                        $key_types[$key] ??= self::getArrayKeysOfOffsetType(
+                            self::getTypeOfOffset($context, substr($key, 1, -1)),
+                        );
+
+                        // the appended int key may be an offset that !isset() left possibly undefined: its null is
+                        // not a value
+                        if ($offset_type?->isNull() === true
+                            && $offset_type->possibly_undefined
+                            && $key_types[$key]->hasInt()
+                        ) {
+                            $is_written_path = false;
+
+                            break;
+                        }
+                    }
+
                     if ($is_written_path || $position < strlen($var_id)) {
                         continue 2;
                     }
