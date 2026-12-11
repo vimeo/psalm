@@ -1223,6 +1223,7 @@ final class TypeVariableTest extends TestCase
                             $by_inner = self::$memo[$outer] ??= new WeakMap();
 
                             $entry = $by_inner[$inner] ?? null;
+                            /** @psalm-check-type-exact $entry = array{expansions: array<string, int>}|false|null */;
 
                             if ($entry === null) {
                                 $entry = ["expansions" => []];
@@ -1235,6 +1236,7 @@ final class TypeVariableTest extends TestCase
 
                             $entry["expansions"]["k"] = 1;
                             $by_inner[$inner] = $entry;
+                            /** @psalm-check-type-exact $entry = array{expansions: array{k: 1, ...<string, int>}} */;
 
                             return $entry["expansions"]["k"];
                         }
@@ -1252,8 +1254,10 @@ final class TypeVariableTest extends TestCase
                         $map = new WeakMap();
                         $maps = new ArrayObject([$map]);
                         takesMaps($maps);
+                        $value = $map[$key] ?? 0;
+                        /** @psalm-check-type-exact $value = int */;
 
-                        return ($map[$key] ?? 0) + 1;
+                        return $value + 1;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
