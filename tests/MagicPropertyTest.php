@@ -2940,6 +2940,22 @@ final class MagicPropertyTest extends TestCase
                     }',
                 'error_message' => 'MixedPropertyTypeCoercion',
             ],
+            'magicSetterCalledWithAShapeThatDoesNotFitNamesItsKeys' => [
+                'code' => '<?php
+                    /** @property-write array{id: int, name: string} $shape */
+                    final class Magic {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    function f(Magic $magic): void {
+                        $magic->__set("shape", ["id" => "bad"]);
+                    }',
+                'error_message' => 'cannot be assigned type \'array{id: \'bad\'}\'' . "\n"
+                    . '  key \'name\' is missing' . "\n"
+                    . '  offset \'id\' expects int, \'bad\' provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'magicInterfacePropertyWrongProperty' => [
                 'code' => '<?php
                     /**
