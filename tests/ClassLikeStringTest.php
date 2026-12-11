@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
@@ -523,12 +524,269 @@ final class ClassLikeStringTest extends TestCase
     }
 
     /**
+     * @param array<string, string> $expected_types
+     */
+    #[DataProvider('providerClassNameBeyondMaxStringLength')]
+    public function testClassNameBeyondMaxStringLength(string $code, array $expected_types): void
+    {
+        $this->testConfig->max_string_length = 20;
+
+        $this->addFile('somefile.php', $code);
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+
+        $actual_types = [];
+        foreach ($expected_types as $var_id => $_) {
+            $actual_types[$var_id] = $context->vars_in_scope[$var_id]->getId();
+        }
+
+        $this->assertSame($expected_types, $actual_types);
+    }
+
+    /**
+     * @return iterable<string, array{code: string, expected_types: array<string, string>}>
+     * @psalm-pure
+     */
+    public static function providerClassNameBeyondMaxStringLength(): iterable
+    {
+        return [
+            'shapeKeyComparedWithGenericArray' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    /** @param array{VeryLongClassNameForTesting::class: int} $x */
+                    function takes($x): int {
+                        return count($x);
+                    }
+
+                    $a = takes([VeryLongClassNameForTesting::class => 1]);',
+                'expected_types' => [
+                    '$a' => 'int',
+                ],
+            ],
+            'classConstFetch' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    $a = VeryLongClassNameForTesting::class;
+                    $b = new $a;
+                    $c = $a . "Suffix";',
+                'expected_types' => [
+                    '$a' => 'App\VeryLongClassNameForTesting::class',
+                    '$b' => 'App\VeryLongClassNameForTesting',
+                    '$c' => 'non-empty-literal-string',
+                ],
+            ],
+            'docblockType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    /** @return VeryLongClassNameForTesting::class */
+                    function name(): string {
+                        return VeryLongClassNameForTesting::class;
+                    }
+
+                    $a = name();',
+                'expected_types' => [
+                    '$a' => 'App\VeryLongClassNameForTesting::class',
+                ],
+            ],
+            'keysOfShape' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    /** @return array{VeryLongClassNameForTesting::class: int} */
+                    function shape(): array {
+                        return [VeryLongClassNameForTesting::class => 1];
+                    }
+
+                    $a = array_keys(shape());
+                    $b = array_flip(shape());
+                    $c = array_key_first(shape());
+                    foreach (shape() as $d => $_) {}',
+                'expected_types' => [
+                    '$a' => 'non-empty-list<App\VeryLongClassNameForTesting::class>',
+                    '$b' => 'non-empty-array<int, App\VeryLongClassNameForTesting::class>',
+                    '$c' => 'App\VeryLongClassNameForTesting::class',
+                    '$d' => 'App\VeryLongClassNameForTesting::class',
+                ],
+            ],
+            'shapeCombinedWithGenericArray' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    /** @return array{VeryLongClassNameForTesting::class: int} */
+                    function shape(): array {
+                        return [VeryLongClassNameForTesting::class => 1];
+                    }
+
+                    /** @return array<string, int> */
+                    function generic(): array {
+                        return [];
+                    }
+
+                    $a = rand(0, 1) ? shape() : generic();',
+                'expected_types' => [
+                    '$a' => 'array<string, int>',
+                ],
+            ],
+            'classConstantArrayKey' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {
+                        public const MAP = [self::class => 1];
+                    }
+
+                    $a = VeryLongClassNameForTesting::MAP;',
+                'expected_types' => [
+                    '$a' => "array{'App\\\\VeryLongClassNameForTesting'::class: 1}",
+                ],
+            ],
+            'longLiteralStringIsStillWidened' => [
+                'code' => '<?php
+                    $a = "a string that is not the name of a class";',
+                'expected_types' => [
+                    '$a' => 'non-falsy-string',
+                ],
+            ],
+        ];
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classStringsOfIntersectionsSharingTheirFirstClassAreKeptApart' => [
+                'code' => '<?php
+                    class A {}
+                    interface I {}
+                    interface J {}
+
+                    /** @return class-string<A&I>|class-string<A&J> */
+                    function both(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<A&I> */
+                    function i(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<A&J> */
+                    function j(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<A> */
+                    function a(): string {
+                        throw new RuntimeException();
+                    }
+
+                    $c = both();
+                    $d = rand(0, 1) ? i() : j();
+                    $e = rand(0, 1) ? $d : a();
+                    $g = rand(0, 1) ? a() : $d;
+                    $h = rand(0, 1) ? $d : A::class;',
+                'assertions' => [
+                    '$c===' => 'class-string<A&I>|class-string<A&J>',
+                    '$d===' => 'class-string<A&I>|class-string<A&J>',
+                    '$e===' => 'class-string<A>',
+                    '$g===' => 'class-string<A>',
+                    '$h===' => 'class-string<A>',
+                ],
+            ],
+            'plainClassStringAbsorbsTheIntersectionsOfItsClassAndTheirKind' => [
+                'code' => '<?php
+                    interface I {}
+                    interface J {}
+                    /** @template T */
+                    class A {}
+
+                    /** @return enum-string<I> */
+                    function enumOfI(): string { throw new RuntimeException(); }
+                    /** @return class-string<I&J> */
+                    function classOfIAndJ(): string { throw new RuntimeException(); }
+                    /** @return enum-string<I&J> */
+                    function enumOfIAndJ(): string { throw new RuntimeException(); }
+                    /** @return class-string<A<int>&I> */
+                    function classOfAAndI(): string { throw new RuntimeException(); }
+                    /** @return class-string<A<int>&J> */
+                    function classOfAAndJ(): string { throw new RuntimeException(); }
+                    /** @return class-string<A> */
+                    function classOfA(): string { throw new RuntimeException(); }
+
+                    $plain_after = rand(0, 1) ? classOfIAndJ() : enumOfI();
+                    $plain_before = rand(0, 1) ? enumOfI() : classOfIAndJ();
+                    $enum_after = rand(0, 1) ? enumOfIAndJ() : enumOfI();
+                    $enum_before = rand(0, 1) ? enumOfI() : enumOfIAndJ();
+                    $generic_after = rand(0, 1) ? classOfAAndI() : (rand(0, 1) ? classOfAAndJ() : classOfA());
+                    $generic_before = rand(0, 1) ? classOfA() : (rand(0, 1) ? classOfAAndJ() : classOfAAndI());
+                    $literal = rand(0, 1) ? classOfAAndI() : (rand(0, 1) ? classOfAAndJ() : A::class);',
+                'assertions' => [
+                    '$plain_after===' => 'class-string<I>',
+                    '$plain_before===' => 'class-string<I>',
+                    '$enum_after===' => 'enum-string<I>',
+                    '$enum_before===' => 'enum-string<I>',
+                    '$generic_after===' => 'class-string<A>',
+                    '$generic_before===' => 'class-string<A>',
+                    '$literal===' => 'class-string<A>',
+                ],
+            ],
+            'enumStringsOfIntersectionsSharingTheirFirstClassKeepTheirKind' => [
+                'code' => '<?php
+                    interface I {}
+                    interface J {}
+                    enum E: string implements I, J {
+                        case A = "a";
+                    }
+
+                    /** @return enum-string<E&I> */
+                    function i(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return enum-string<E&J> */
+                    function j(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<E&J> */
+                    function cj(): string {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return class-string<E> */
+                    function ce(): string {
+                        throw new RuntimeException();
+                    }
+
+                    $d = rand(0, 1) ? i() : j();
+                    $g = rand(0, 1) ? i() : cj();
+                    $h = rand(0, 1) ? i() : ce();',
+                'assertions' => [
+                    '$d===' => 'enum-string<E&I>|enum-string<E&J>',
+                    '$g===' => 'class-string<E&J>|enum-string<E&I>',
+                    '$h===' => 'class-string<E>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'getClassCombinedWithOtherStringsIsNonFalsy' => [
                 'code' => '<?php
                     interface Shape {}

@@ -125,6 +125,57 @@ final class EmptyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'emptyOfAPossiblyUndefinedTemplateBoundedByANeverEmptyTypeIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param array{handler?: T} $options
+                     */
+                    function optionalOffset(array $options): void {
+                        if (empty($options["handler"])) {
+                            echo "no handler";
+                        }
+                    }
+
+                    /**
+                     * @template T of non-empty-list<int>
+                     * @param array{list?: T} $options
+                     */
+                    function optionalList(array $options): void {
+                        if (empty($options["list"])) {
+                            echo "no list";
+                        }
+                    }
+
+                    /** @template T of object */
+                    interface Loader {
+                        /**
+                         * @return T
+                         * @throws RuntimeException
+                         */
+                        public function load(int $id): object;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param Loader<T> $loader
+                     */
+                    function exists(Loader $loader, int $id): bool {
+                        try {
+                            $entity = $loader->load($id);
+                        } catch (RuntimeException) {
+                        }
+
+                        if (empty($entity)) {
+                            return false;
+                        }
+
+                        return true;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'whileLeftOnceAnOffsetOfAMixedVariableIsSetLeavesTheVariableSet' => [
                 'code' => '<?php
                     /** @return mixed */
@@ -1493,6 +1544,19 @@ final class EmptyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'emptyOfADefinedTemplateBoundedByANeverEmptyTypeIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param array{handler: T} $options
+                     */
+                    function requiredOffset(array $options): void {
+                        if (empty($options["handler"])) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'nonEmptyOffsetInAWhileConditionLeavesAMixedVariableMixed' => [
                 'code' => '<?php
                     function g(mixed $x): bool {
