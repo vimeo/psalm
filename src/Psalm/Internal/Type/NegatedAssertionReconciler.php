@@ -14,6 +14,7 @@ use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\DoesNotHaveArrayValue;
 use Psalm\Storage\Assertion\FailsCtype;
 use Psalm\Storage\Assertion\IsClassNotEqual;
+use Psalm\Storage\Assertion\IsNotAClass;
 use Psalm\Storage\Assertion\IsNotCountable;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
@@ -95,6 +96,11 @@ final class NegatedAssertionReconciler extends Reconciler
                 $inside_loop,
                 $failed_reconciliation,
             );
+        }
+
+        // `class-string<T>` names any class of T: a value of T, or the name of one, may still not be of that class
+        if ($assertion instanceof IsNotAClass && $assertion->type instanceof TTemplateParamClass) {
+            return $existing_var_type;
         }
 
         $original_var_type = $existing_var_type;
