@@ -124,6 +124,7 @@ final class MissingMethodCallHandler
      *     storage: ClassLikeStorage,
      *     declared: TNamedObject|TTemplateParam,
      *     returned: TNamedObject,
+     *     through: list<string>,
      * }|null $mixin the mixin, bound for the receiver, whose `@method` the call goes to
      * @param bool $return_type_provider_asked whether the return type provider of the class was asked already, for
      *     $provided_return_type

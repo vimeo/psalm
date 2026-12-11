@@ -430,6 +430,25 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                             $mixin_magic_method_id = $static_call['magic']
                                 ?? new MethodIdentifier($fq_class_name, '__call');
 
+                            // the call depends on what the magic methods it goes through are declared to return, or
+                            // on there being none
+                            $magic_method_ids = [$mixin_magic_method_id];
+
+                            foreach ($mixin['through'] as $through_class) {
+                                $magic_method_ids[] = new MethodIdentifier($through_class, '__call');
+                            }
+
+                            foreach ($magic_method_ids as $magic_method_id) {
+                                $codebase->methodExists(
+                                    $magic_method_id,
+                                    $context->calling_method_id,
+                                    null,
+                                    !$context->collect_initializations ? $statements_analyzer : null,
+                                    $statements_analyzer->getFilePath(),
+                                    false,
+                                );
+                            }
+
                             // the method runs on the mixin, and the call hands back the object it returns, or an
                             // object the call went through
                             if (MixinLookup::handsBackItself($codebase, $mixin_magic_method_id)) {
@@ -973,6 +992,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
      *         storage: ClassLikeStorage,
      *         declared: TNamedObject|TTemplateParam,
      *         returned: TNamedObject,
+     *         through: list<string>,
      *     }|null,
      *     bool,
      * }
@@ -1009,6 +1029,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
          *         storage: ClassLikeStorage,
          *         declared: TNamedObject|TTemplateParam,
          *         returned: TNamedObject,
+         *         through: list<string>,
          *     },
          *     magic: MethodIdentifier,
          *     receiver: TNamedObject|TTemplateParam|null,

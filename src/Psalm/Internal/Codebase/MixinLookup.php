@@ -75,10 +75,12 @@ final class MixinLookup
      *     storage: ClassLikeStorage,
      *     declared: TNamedObject|TTemplateParam,
      *     returned: TNamedObject,
+     *     through: list<string>,
      * }|null the mixin with the member, bound for the receiver, its storage, the mixin, as declared, of the class
-     *     or of its traits or parent classes the member was reached through, and the object a call of the member
+     *     or of its traits or parent classes the member was reached through, the object a call of the member
      *     hands back when the class forwards it: that mixin, or the mixin it was reached through that hands back
-     *     itself (see handsBackItself())
+     *     itself (see handsBackItself()), and the mixins between, outermost first, whose `__call()` decides that
+     *     object
      */
     public static function findMember(
         Codebase $codebase,
@@ -183,6 +185,7 @@ final class MixinLookup
      *     storage: ClassLikeStorage,
      *     declared: TNamedObject|TTemplateParam,
      *     returned: TNamedObject,
+     *     through: list<string>,
      * }|null
      */
     private static function find(
@@ -264,6 +267,7 @@ final class MixinLookup
                             'storage' => $mixin_storage,
                             'declared' => $mixin,
                             'returned' => $bound_mixin,
+                            'through' => [],
                         ];
                     }
 
@@ -282,6 +286,8 @@ final class MixinLookup
                         if (self::handsBackItself($codebase, new MethodIdentifier($mixin_storage->name, '__call'))) {
                             $found['returned'] = $bound_mixin;
                         }
+
+                        $found['through'] = [$mixin_storage->name, ...$found['through']];
 
                         return ['declared' => $mixin] + $found;
                     }

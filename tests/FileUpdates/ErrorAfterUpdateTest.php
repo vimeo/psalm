@@ -236,6 +236,200 @@ final class ErrorAfterUpdateTest extends TestCase
                 ],
                 'error_message' => 'UndefinedMagicMethod',
             ],
+            'invalidateCallerOfAMixinMethodWhenTheClassStartsHandingBackItself' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            final class A {
+                                /** @return $this */
+                                public function foo() : static {
+                                    return $this;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            /** @mixin A */
+                            final class B {
+                                /**
+                                 * @psalm-api
+                                 * @param list<mixed> $args
+                                 * @return mixed
+                                 */
+                                public function __call(string $name, array $args) {
+                                    return (new A)->$name(...$args);
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'C.php' => '<?php
+                            namespace Foo;
+
+                            function takesA(A $a) : void { echo $a::class; }
+
+                            final class C {
+                                public function bar() : void {
+                                    takesA((new B)->foo());
+                                }
+                            }
+
+                            (new C())->bar();',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            final class A {
+                                /** @return $this */
+                                public function foo() : static {
+                                    return $this;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            /** @mixin A */
+                            final class B {
+                                /**
+                                 * @psalm-api
+                                 * @param list<mixed> $args
+                                 * @return $this|mixed
+                                 */
+                                public function __call(string $name, array $args) {
+                                    (new A)->$name(...$args);
+
+                                    return $this;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'C.php' => '<?php
+                            namespace Foo;
+
+                            function takesA(A $a) : void { echo $a::class; }
+
+                            final class C {
+                                public function bar() : void {
+                                    takesA((new B)->foo());
+                                }
+                            }
+
+                            (new C())->bar();',
+                    ],
+                ],
+                'error_message' => 'InvalidArgument',
+            ],
+            'invalidateCallerOfAMethodOfANestedMixinWhenTheMixinBetweenStartsHandingBackItself' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            final class A {
+                                /** @return $this */
+                                public function foo() : static {
+                                    return $this;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            /** @mixin A */
+                            final class B {
+                                /**
+                                 * @psalm-api
+                                 * @param list<mixed> $args
+                                 * @return mixed
+                                 */
+                                public function __call(string $name, array $args) {
+                                    return (new A)->$name(...$args);
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'C.php' => '<?php
+                            namespace Foo;
+
+                            /** @mixin B */
+                            final class C {
+                                /**
+                                 * @psalm-api
+                                 * @param list<mixed> $args
+                                 * @return mixed
+                                 */
+                                public function __call(string $name, array $args) {
+                                    return (new B)->$name(...$args);
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'D.php' => '<?php
+                            namespace Foo;
+
+                            function takesA(A $a) : void { echo $a::class; }
+
+                            final class D {
+                                public function bar() : void {
+                                    takesA((new C)->foo());
+                                }
+                            }
+
+                            (new D())->bar();',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            final class A {
+                                /** @return $this */
+                                public function foo() : static {
+                                    return $this;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            /** @mixin A */
+                            final class B {
+                                /**
+                                 * @psalm-api
+                                 * @param list<mixed> $args
+                                 * @return $this|mixed
+                                 */
+                                public function __call(string $name, array $args) {
+                                    (new A)->$name(...$args);
+
+                                    return $this;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'C.php' => '<?php
+                            namespace Foo;
+
+                            /** @mixin B */
+                            final class C {
+                                /**
+                                 * @psalm-api
+                                 * @param list<mixed> $args
+                                 * @return mixed
+                                 */
+                                public function __call(string $name, array $args) {
+                                    return (new B)->$name(...$args);
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'D.php' => '<?php
+                            namespace Foo;
+
+                            function takesA(A $a) : void { echo $a::class; }
+
+                            final class D {
+                                public function bar() : void {
+                                    takesA((new C)->foo());
+                                }
+                            }
+
+                            (new D())->bar();',
+                    ],
+                ],
+                'error_message' => 'InvalidArgument',
+            ],
             'invalidateAfterPropertyTypeChange' => [
                 'file_stages' => [
                     [
