@@ -162,46 +162,24 @@ final class UnionTypeComparator
 
 
             if ($input_type_part instanceof TIterable) {
-                $iterable_comparison_result = $union_comparison_result ? new TypeComparisonResult() : null;
-                $iterable_contained = self::isIterablePartContainedBy(
+                $iterable_part_result = self::compareIterablePart(
                     $codebase,
                     $input_type_part,
                     $container_type,
                     $compare_iterable_directly,
                     $ignore_null,
                     $ignore_false,
-                    $iterable_comparison_result,
+                    $union_comparison_result,
                     $allow_interface_equality,
                     $allow_float_int_equality,
+                    $failed_parts,
                 );
 
-                if ($union_comparison_result && $iterable_comparison_result) {
-                    $union_comparison_result->addTypeVariableBounds($iterable_comparison_result);
+                if ($iterable_part_result === false) {
+                    return false;
                 }
 
-                if ($iterable_contained === false) {
-                    if (!$iterable_comparison_result) {
-                        return false;
-                    }
-
-                    $failed_parts[] = [
-                        'coerced' => $iterable_comparison_result->type_coerced === true,
-                        'to_string_cast' => false,
-                        'coerced_from_mixed' => $iterable_comparison_result->type_coerced_from_mixed === true,
-                        'coerced_from_scalar' => false,
-                        'coerced_from_as_mixed' => $iterable_comparison_result->type_coerced_from_as_mixed === true,
-                        'scalar_match' => false,
-                        'reasons' => null,
-                    ];
-
-                    continue;
-                }
-
-                if ($iterable_contained) {
-                    if ($union_comparison_result && $iterable_comparison_result?->to_string_cast) {
-                        $union_comparison_result->to_string_cast = true;
-                    }
-
+                if ($iterable_part_result) {
                     continue;
                 }
             }
@@ -519,61 +497,7 @@ final class UnionTypeComparator
         }
 
         if ($failed_parts && $union_comparison_result) {
-            $all_coerced = true;
-            $any_to_string_cast = false;
-            $all_coerced_from_mixed = true;
-            $all_coerced_from_as_mixed = true;
-            $all_coerced_from_scalar = true;
-            $any_scalar_match = false;
-            $all_scalar_match = true;
-            // the reasons every failed part gives: those of one part would read as those of the whole input
-            $mismatch_reasons = null;
-            $first_failed_part = true;
-
-            foreach ($failed_parts as $failed_part) {
-                $all_coerced = $all_coerced && $failed_part['coerced'];
-                $any_to_string_cast = $any_to_string_cast || $failed_part['to_string_cast'];
-                $all_coerced_from_mixed = $all_coerced_from_mixed && $failed_part['coerced_from_mixed'];
-                $all_coerced_from_as_mixed = $all_coerced_from_as_mixed && $failed_part['coerced_from_as_mixed'];
-                $all_coerced_from_scalar = $all_coerced_from_scalar && $failed_part['coerced_from_scalar'];
-                $any_scalar_match = $any_scalar_match || $failed_part['scalar_match'];
-
-                // a part that only fails because it is mixed says nothing about the scalar match of the others
-                $all_scalar_match = $all_scalar_match
-                    && ($failed_part['scalar_match'] || $failed_part['coerced_from_mixed']);
-
-                if ($failed_part['reasons'] === null || $failed_part['reasons'] === []) {
-                    $mismatch_reasons = null;
-                } elseif ($first_failed_part) {
-                    $mismatch_reasons = $failed_part['reasons'];
-                } elseif ($mismatch_reasons !== null) {
-                    $mismatch_reasons = MismatchReason::getCommon($mismatch_reasons, $failed_part['reasons']);
-                }
-
-                $first_failed_part = false;
-            }
-
-            if ($all_coerced) {
-                $union_comparison_result->type_coerced = true;
-            } elseif ($any_to_string_cast) {
-                $union_comparison_result->type_coerced = false;
-            }
-
-            if ($all_coerced_from_mixed) {
-                $union_comparison_result->type_coerced_from_mixed = true;
-
-                if ($all_coerced_from_as_mixed) {
-                    $union_comparison_result->type_coerced_from_as_mixed = true;
-                }
-            }
-
-            $union_comparison_result->type_coerced_from_scalar = $all_coerced_from_scalar;
-
-            if (!$any_scalar_match || !$all_scalar_match) {
-                $union_comparison_result->scalar_type_match_found = false;
-            }
-
-            $union_comparison_result->mismatch_reasons = $mismatch_reasons;
+            self::recordFailedParts($union_comparison_result, $failed_parts);
         }
 
         if ($failed_parts) {
@@ -581,6 +505,78 @@ final class UnionTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * What the input parts no container part accepts make of the comparison of the whole input
+     *
+     * @param non-empty-list<array{
+     *     coerced: bool,
+     *     to_string_cast: bool,
+     *     coerced_from_mixed: bool,
+     *     coerced_from_scalar: bool,
+     *     coerced_from_as_mixed: bool,
+     *     scalar_match: bool,
+     *     reasons: ?list<MismatchReason>,
+     * }> $failed_parts
+     */
+    private static function recordFailedParts(TypeComparisonResult $union_comparison_result, array $failed_parts): void
+    {
+        $all_coerced = true;
+        $any_to_string_cast = false;
+        $all_coerced_from_mixed = true;
+        $all_coerced_from_as_mixed = true;
+        $all_coerced_from_scalar = true;
+        $any_scalar_match = false;
+        $all_scalar_match = true;
+        // the reasons every failed part gives: those of one part would read as those of the whole input
+        $mismatch_reasons = null;
+        $first_failed_part = true;
+
+        foreach ($failed_parts as $failed_part) {
+            $all_coerced = $all_coerced && $failed_part['coerced'];
+            $any_to_string_cast = $any_to_string_cast || $failed_part['to_string_cast'];
+            $all_coerced_from_mixed = $all_coerced_from_mixed && $failed_part['coerced_from_mixed'];
+            $all_coerced_from_as_mixed = $all_coerced_from_as_mixed && $failed_part['coerced_from_as_mixed'];
+            $all_coerced_from_scalar = $all_coerced_from_scalar && $failed_part['coerced_from_scalar'];
+            $any_scalar_match = $any_scalar_match || $failed_part['scalar_match'];
+
+            // a part that only fails because it is mixed says nothing about the scalar match of the others
+            $all_scalar_match = $all_scalar_match
+                && ($failed_part['scalar_match'] || $failed_part['coerced_from_mixed']);
+
+            if ($failed_part['reasons'] === null || $failed_part['reasons'] === []) {
+                $mismatch_reasons = null;
+            } elseif ($first_failed_part) {
+                $mismatch_reasons = $failed_part['reasons'];
+            } elseif ($mismatch_reasons !== null) {
+                $mismatch_reasons = MismatchReason::getCommon($mismatch_reasons, $failed_part['reasons']);
+            }
+
+            $first_failed_part = false;
+        }
+
+        if ($all_coerced) {
+            $union_comparison_result->type_coerced = true;
+        } elseif ($any_to_string_cast) {
+            $union_comparison_result->type_coerced = false;
+        }
+
+        if ($all_coerced_from_mixed) {
+            $union_comparison_result->type_coerced_from_mixed = true;
+
+            if ($all_coerced_from_as_mixed) {
+                $union_comparison_result->type_coerced_from_as_mixed = true;
+            }
+        }
+
+        $union_comparison_result->type_coerced_from_scalar = $all_coerced_from_scalar;
+
+        if (!$any_scalar_match || !$all_scalar_match) {
+            $union_comparison_result->scalar_type_match_found = false;
+        }
+
+        $union_comparison_result->mismatch_reasons = $mismatch_reasons;
     }
 
     /**
@@ -768,6 +764,75 @@ final class UnionTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * Compares an iterable part of the input: true when the container holds it or the part that failed is added to
+     * $failed_parts for the result to examine, false when it doesn't fit, and null when that is decided as for any
+     * other part
+     *
+     * @param list<array{
+     *     coerced: bool,
+     *     to_string_cast: bool,
+     *     coerced_from_mixed: bool,
+     *     coerced_from_scalar: bool,
+     *     coerced_from_as_mixed: bool,
+     *     scalar_match: bool,
+     *     reasons: ?list<MismatchReason>,
+     * }> $failed_parts
+     */
+    private static function compareIterablePart(
+        Codebase $codebase,
+        TIterable $input_type_part,
+        Union $container_type,
+        bool $compare_iterable_directly,
+        bool $ignore_null,
+        bool $ignore_false,
+        ?TypeComparisonResult $union_comparison_result,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+        array &$failed_parts,
+    ): ?bool {
+        $iterable_comparison_result = $union_comparison_result ? new TypeComparisonResult() : null;
+        $iterable_contained = self::isIterablePartContainedBy(
+            $codebase,
+            $input_type_part,
+            $container_type,
+            $compare_iterable_directly,
+            $ignore_null,
+            $ignore_false,
+            $iterable_comparison_result,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        );
+
+        if ($union_comparison_result && $iterable_comparison_result) {
+            $union_comparison_result->addTypeVariableBounds($iterable_comparison_result);
+        }
+
+        if ($iterable_contained === false) {
+            if (!$iterable_comparison_result) {
+                return false;
+            }
+
+            $failed_parts[] = [
+                'coerced' => $iterable_comparison_result->type_coerced === true,
+                'to_string_cast' => false,
+                'coerced_from_mixed' => $iterable_comparison_result->type_coerced_from_mixed === true,
+                'coerced_from_scalar' => false,
+                'coerced_from_as_mixed' => $iterable_comparison_result->type_coerced_from_as_mixed === true,
+                'scalar_match' => false,
+                'reasons' => null,
+            ];
+
+            return true;
+        }
+
+        if ($iterable_contained && $union_comparison_result && $iterable_comparison_result?->to_string_cast) {
+            $union_comparison_result->to_string_cast = true;
+        }
+
+        return $iterable_contained;
     }
 
     /**
