@@ -1393,6 +1393,65 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testStaticCallThroughANonGenericMixinOfAClassWithAMethodExistenceProviderReachesTheMixin(): void
+    {
+        require_once __DIR__ . '/Plugin/SealedStaticMethodPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\SealedStaticMethodPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        // the provider confirms the method on the class, but the static call goes to the real method of the mixin
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                final class Mx
+                {
+                    public function hello(int $i): int
+                    {
+                        return $i;
+                    }
+                }
+
+                /** @mixin Mx */
+                final class NoMagic
+                {
+                    /** @param list<mixed> $args */
+                    public static function __callStatic(string $name, array $args): mixed
+                    {
+                        return (new Mx())->$name(...$args);
+                    }
+                }
+
+                function f(): void
+                {
+                    $result = NoMagic::hello(1);
+                    /** @psalm-check-type-exact $result = int */
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testFunctionProviderHooks(): void
     {
         require_once __DIR__ . '/Plugin/FunctionPlugin.php';
