@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DecodingCalls;
+use Psalm\Internal\Codebase\HardcodedSecrets;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
@@ -65,6 +66,13 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
 
             $path_type = DecodingCalls::getTranslationPathType($types['from'] ?? null, $types['to'] ?? null) ?? 'arg';
 
+            // the characters or strings it replaces and puts in their place are joined with the string
+            $arg_types = [];
+            foreach ($call_args as $i => $arg) {
+                $arg_types[$i] = $arg->unpack ? null : $statements_source->node_data->getType($arg->value);
+            }
+            $joined_removed_taints = HardcodedSecrets::removedFromJoinedArgs($arg_types);
+
             foreach ($call_args as $i => $_) {
                 $function_param_sink = DataFlowNode::getForCallableArg(
                     'builtin',
@@ -81,7 +89,7 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
                     $function_return_sink,
                     $path_type,
                     0,
-                    0,
+                    $joined_removed_taints[$i] ?? 0,
                     0,
                     TaintShadows::ALL,
                 );

@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\HardcodedSecrets;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintShadows;
@@ -32,6 +33,7 @@ use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function count;
 use function substr;
 
@@ -45,7 +47,12 @@ final class EncapsulatedStringAnalyzer
         PhpParser\Node\Scalar\InterpolatedString $stmt,
         Context $context,
     ): bool {
-        $parent_nodes = [];
+        // the literal parts that may be parts of secrets (see HardcodedSecrets)
+        $parent_nodes = HardcodedSecrets::addPartSources(
+            $statements_analyzer,
+            $stmt,
+            HardcodedSecrets::isFollowedLiteral($stmt),
+        );
 
         $non_empty = false;
         $has_never_part = false;
@@ -75,6 +82,12 @@ final class EncapsulatedStringAnalyzer
 
         // those that don't depend on a part that may be something else than its type says
         $known_prefixes = null;
+
+        // a value written in the code interpolated with others that may not be isn't written in the code: the other
+        // parts' types aren't known yet when a part's flow is added, so only one interpolated alone keeps it
+        $joined_removed_taints = count(array_filter($stmt->parts, static fn($part): bool => $part instanceof Expr)) > 1
+            ? HardcodedSecrets::removedFromJoined([null])
+            : 0;
 
         foreach ($stmt->parts as $part) {
             if ($part instanceof Expr) {
@@ -180,7 +193,9 @@ final class EncapsulatedStringAnalyzer
                                 $new_parent_node,
                                 'concat',
                                 $added_taints,
-                                $removed_taints,
+                                $removed_taints
+                                    | $joined_removed_taints
+                                    | HardcodedSecrets::removedAfter($known_prefixes ?? $literal_prefixes),
                                 $position_removed_taints,
                                 $restored_taints,
                             );

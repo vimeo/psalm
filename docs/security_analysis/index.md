@@ -903,9 +903,11 @@ issue:
 | `user_secret` | [TaintedUserSecret](../running_psalm/issues/TaintedUserSecret.md) | Leaking a user-supplied secret |
 | `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret, or comparing it with `===` or `strcmp()` ([TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md)) |
 | `secret_key` | [TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md) | Comparing a token, a signature or a hash of a secret with `===` or `strcmp()` |
+| `hardcoded_secret` | [TaintedHardcodedSecret](../running_psalm/issues/TaintedHardcodedSecret.md) | A string written in the code used as a key, a private key or its passphrase, an IV, a nonce or a salt (`openssl_encrypt()`, `openssl_sign()`, `sodium_crypto_secretbox()`, `hash_hmac()`, `crypt()`, ...) |
 
-`user_secret`, `system_secret` and `secret_key` aren't user input. All other kinds are, and built-in sources carry all
-of them. In annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep`
+`user_secret`, `system_secret`, `secret_key` and `hardcoded_secret` aren't user input. All other kinds are, and built-in
+sources carry all of them. Every string literal, and every constant holding one, is a source of `hardcoded_secret`. In
+annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep`
 matches all of them except `sleep`.
 
 Custom taint kinds are just names. A source and a sink naming the same new kind connect without any setup, and the
