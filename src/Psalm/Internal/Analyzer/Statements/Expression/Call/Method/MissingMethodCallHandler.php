@@ -790,7 +790,7 @@ final class MissingMethodCallHandler
                 return;
             }
 
-            if (ArgumentsAnalyzer::checkArgumentsMatch(
+            ArgumentsAnalyzer::checkArgumentsMatch(
                 $statements_analyzer,
                 $stmt->getArgs(),
                 null,
@@ -800,9 +800,7 @@ final class MissingMethodCallHandler
                 $template_result,
                 new CodeLocation($statements_analyzer, $stmt->name),
                 $context,
-            ) === false) {
-                return;
-            }
+            );
 
             if ($pseudo_method_storage->return_type) {
                 $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
