@@ -8,11 +8,16 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Union;
 use RuntimeException;
 use Throwable;
+
+use function array_filter;
+use function array_map;
+use function array_values;
 
 final class ThrowsAnnotationTest extends TestCase
 {
@@ -730,6 +735,165 @@ final class ThrowsAnnotationTest extends TestCase
         $context = new Context();
 
         $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testTemplateAsThrows(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function foo(Exception $e): void {
+                    throw $e;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testCallThrowsWhatItBindsTheThrownTemplateTo(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrow(Exception $e): void {
+                    throw $e;
+                }
+
+                function undeclared(): void {
+                    rethrow(new InvalidArgumentException());
+                }
+
+                /** @throws LogicException */
+                function declared(): void {
+                    rethrow(new InvalidArgumentException());
+                }
+
+                function caught(): void {
+                    try {
+                        rethrow(new InvalidArgumentException());
+                    } catch (LogicException $_) {}
+                }
+
+                /** @param list<Exception> $es */
+                function unknown(array $es): void {
+                    rethrow($es[0]);
+                }
+
+                /**
+                 * @template E2 of RuntimeException
+                 * @param E2 $e
+                 * @throws E2
+                 */
+                function forward(RuntimeException $e): void {
+                    rethrow($e);
+                }
+
+                /**
+                 * @template E3 of RuntimeException
+                 * @param E3 $e
+                 */
+                function undeclaredThrowOfATemplate(RuntimeException $e): void {
+                    throw $e;
+                }
+
+                /**
+                 * @template T of Exception
+                 */
+                final class Thrower {
+                    /** @param T $e */
+                    public function __construct(private Exception $e) {}
+
+                    /** @throws T */
+                    public function throwIt(): void {
+                        throw $this->e;
+                    }
+
+                    /**
+                     * @template E4 of Exception
+                     * @param E4 $e
+                     * @throws E4
+                     */
+                    public static function throwStatic(Exception $e): void {
+                        throw $e;
+                    }
+                }
+
+                /** @throws LogicException */
+                function throwers(): void {
+                    (new Thrower(new InvalidArgumentException()))->throwIt();
+                    Thrower::throwStatic(new DomainException());
+                }
+
+                /**
+                 * @template E5 of Exception
+                 * @param E5 $e
+                 * @throws E5|LogicException
+                 */
+                function withAClass(Exception $e): void {
+                    throw $e;
+                }
+
+                /** @throws InvalidArgumentException */
+                function partlyDeclared(): void {
+                    withAClass(new InvalidArgumentException());
+                }
+
+                /**
+                 * @template E6 of Exception
+                 */
+                final class ThrowingConstructor {
+                    /**
+                     * @param E6 $e
+                     * @throws E6
+                     */
+                    public function __construct(Exception $e) {
+                        throw $e;
+                    }
+                }
+
+                function constructed(): void {
+                    new ThrowingConstructor(new InvalidArgumentException());
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ': ' . $issue->message,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile('somefile.php'),
+                static fn(IssueData $issue): bool => $issue->type !== 'MissingOverrideAttribute',
+            )),
+        );
+
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 12: InvalidArgumentException' . $not_caught,
+                'MissingThrowsDocblock 28: Exception' . $not_caught,
+                'MissingThrowsDocblock 45: RuntimeException' . $not_caught,
+                'MissingThrowsDocblock 87: LogicException' . $not_caught,
+                'MissingThrowsDocblock 104: InvalidArgumentException' . $not_caught,
+            ],
+            $issues,
+        );
     }
 
     public function testDocumentedThrowUnionWithSpacesAroundPipe(): void
