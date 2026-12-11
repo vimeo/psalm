@@ -329,6 +329,7 @@ final class TemplateStandinTypeReplacer
                 'possibly_undefined' => $union_type->possibly_undefined,
                 'had_template' => $had_template,
                 'parent_nodes' => $union_type->parent_nodes,
+                'explicit_never' => $union_type->explicit_never,
             ]);
         }
 

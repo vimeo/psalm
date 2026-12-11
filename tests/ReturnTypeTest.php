@@ -3220,6 +3220,25 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
             ],
+            'inheritedNeverBesideATemplateAloneRequiresAWayNotToReturn' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T|never */
+                        abstract public function get();
+                    }
+
+                    /** @template-extends Base<int> */
+                    final class Child extends Base
+                    {
+                        public function get()
+                        {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
+            ],
             'selfDocblockForStaticSignatureOfAFinalMethodOfAnExtensibleClass' => [
                 'code' => '<?php
                     class Impl {
