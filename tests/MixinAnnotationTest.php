@@ -1890,6 +1890,46 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticCallOfAClassThatHandsBackItselfIsTheNarrowedThis' => [
+                'code' => '<?php
+                    final class Mx
+                    {
+                        /** @return $this */
+                        public function fluent(): static
+                        {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @mixin Mx
+                     * @psalm-consistent-constructor
+                     */
+                    class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): static
+                        {
+                            (new Mx())->$name(...$args);
+
+                            return new static();
+                        }
+
+                        public function child(): ?Child
+                        {
+                            if ($this instanceof Child) {
+                                return static::fluent();
+                            }
+
+                            return null;
+                        }
+                    }
+
+                    class Child extends Host {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallInAnObjectContextGoesThroughTheCallOfThis' => [
                 'code' => '<?php
                     class Mx
@@ -1964,7 +2004,7 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'staticCallOnAClassStringInAnObjectContextGoesThroughCallStatic' => [
+            'staticCallOnAClassStringInAnObjectContextGoesThroughEitherMagicMethod' => [
                 'code' => '<?php
                     class Mx
                     {
@@ -1995,12 +2035,17 @@ final class MixinAnnotationTest extends TestCase
                             return (new Mx())->$name(...$args);
                         }
 
-                        // `$class` may name a subclass `$this` is no object of, whose __callStatic() PHP then calls
+                        // PHP calls the __call() of `$this` for `Host::class`, the __callStatic() of a subclass `$this` is
+                        // no object of
                         /** @param class-string<Host> $class */
                         public function viaClassString(string $class): void
                         {
                             $by_class_string = $class::fluent();
-                            /** @psalm-check-type-exact $by_class_string = Mx */
+                            /** @psalm-check-type-exact $by_class_string = Host&static|Mx */
+
+                            $literal = Host::class;
+                            $by_literal = $literal::fluent();
+                            /** @psalm-check-type-exact $by_literal = Host&static */
                         }
                     }',
                 'assertions' => [],
