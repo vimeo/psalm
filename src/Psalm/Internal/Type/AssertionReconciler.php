@@ -17,7 +17,6 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\TypeDoesNotContainNull;
@@ -802,27 +801,7 @@ final class AssertionReconciler extends Reconciler
             return $narrowed_atomics;
         }
 
-        $narrowed_template = new Union([$template->replaceAs(new Union([new TArray(
-            $template_of instanceof TTemplateKeyOf
-                ? [$narrowed_bound, $value_type]
-                : [$key_type, $narrowed_bound],
-        )]))]);
-
-        return [
-            $template_of instanceof TTemplateKeyOf
-                ? new TTemplateKeyOf(
-                    $template_of->param_name,
-                    $template_of->defining_class,
-                    $narrowed_template,
-                    $template_of->from_docblock,
-                )
-                : new TTemplateValueOf(
-                    $template_of->param_name,
-                    $template_of->defining_class,
-                    $narrowed_template,
-                    $template_of->from_docblock,
-                ),
-        ];
+        return [TemplateKeyOrValueOf::narrow($template_of, $template, $narrowed_bound, $key_type, $value_type)];
     }
 
     /**
