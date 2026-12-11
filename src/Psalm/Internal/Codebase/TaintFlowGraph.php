@@ -170,6 +170,11 @@ final class TaintFlowGraph extends DataFlowGraph
     private NodeTable $table;
 
     /**
+     * Whether the graph keeps its edges once resolved, for --dump-taint-graph to print them
+     */
+    public bool $keep_edges = false;
+
+    /**
      * Unspecialized ID => (Specialization key => Specialized ID)
      *
      * @var array<string, array<string, string>>
@@ -1869,6 +1874,12 @@ final class TaintFlowGraph extends DataFlowGraph
             $project_analyzer,
             $codebase,
         );
+
+        // the resolution changes its own copy of the edges: kept here too, both would stay in memory for the whole
+        // resolution
+        if (!$this->keep_edges) {
+            $this->forward_edges = [];
+        }
 
         $this->sinks = [];
         $this->sources = [];
