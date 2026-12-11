@@ -468,6 +468,29 @@ final class MagicMethodAnnotationTest extends TestCase
                 'assertions' => ['$r===' => 'int|null'],
                 'ignored_issues' => ['MethodSignatureMismatch'],
             ],
+            'callTakesTheParamsOfTheMethodAfterThoseOfAShorterMethodTag' => [
+                'code' => '<?php
+                    interface Meta {}
+                    interface OrmMeta extends Meta {}
+
+                    interface Manager {
+                        /** @param class-string $className */
+                        public function get(string $className, int $depth = 0): Meta;
+                    }
+
+                    /**
+                     * @method OrmMeta get(string $className)
+                     */
+                    interface OrmManager extends Manager {}
+
+                    function f(OrmManager $m): void {
+                        $m->get("hello", 1);
+                        $m->get(className: "hello", depth: 2);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MethodSignatureMismatch'],
+                'php_version' => '8.0',
+            ],
             'callTakesTheParamsOfAMethodTagThatWidensAParentMethod' => [
                 'code' => '<?php
                     interface ClassMetadata {}
@@ -2902,6 +2925,27 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callChecksAnArgumentAfterTheParamsOfAShorterMethodTagAgainstTheMethod' => [
+                'code' => '<?php
+                    interface Meta {}
+                    interface OrmMeta extends Meta {}
+
+                    interface Manager {
+                        /** @param class-string $className */
+                        public function get(string $className, int $depth = 0): Meta;
+                    }
+
+                    /**
+                     * @method OrmMeta get(string $className)
+                     */
+                    interface OrmManager extends Manager {}
+
+                    function f(OrmManager $m): void {
+                        $m->get("hello", "deep");
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:42',
+                'error_levels' => ['MethodSignatureMismatch'],
+            ],
             'callKeepsTheParamTypeOfAMethodWhoseMethodTagLeavesItUntyped' => [
                 'code' => '<?php
                     class Base {
