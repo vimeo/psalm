@@ -2459,8 +2459,6 @@ final class AssertionReconciler extends Reconciler
 
     /**
      * The params of the first type filtered by those of the second, or null when one of them can't match
-     *
-     * @psalm-capabilities read-props
      */
     private static function filterTypeParamsWithAnother(
         Codebase $codebase,
@@ -2674,18 +2672,19 @@ final class AssertionReconciler extends Reconciler
                 || $resolved_type_1_atomic instanceof TIterable)
             && count($type_2_atomic->type_params) === count($resolved_type_1_atomic->type_params)
         ) {
-            $type_1_atomic = self::filterTypeParamsWithAnother(
+            $filtered_atomic = self::filterTypeParamsWithAnother(
                 $codebase,
                 $type_2_atomic,
                 $resolved_type_1_atomic,
                 $any_scalar_type_match_found,
             );
 
-            if ($type_1_atomic === null) {
+            if ($filtered_atomic === null) {
                 return null;
             }
 
-            $matching_atomic_type = $type_1_atomic;
+            $type_1_atomic = $filtered_atomic;
+            $matching_atomic_type = $filtered_atomic;
             $atomic_comparison_results->type_coerced = true;
         }
 
