@@ -219,10 +219,8 @@ final class AtomicPropertyFetchAnalyzer
                 $interface_exists,
                 $fq_class_name,
                 $override_property_visibility,
-                // isset() and ?? only test whether the property is there, and the class an interface without __get()
-                // is intersected with is what answers
-                !$context->inside_isset
-                    && (!$intersected_with_class || $codebase->methodExists($lhs_type_part->value . '::__get')),
+                $context->inside_isset,
+                $intersected_with_class,
             );
 
             if (!$class_exists && !$interface_exists) {
@@ -405,7 +403,17 @@ final class AtomicPropertyFetchAnalyzer
                 }
             }
 
-            if (!$matched_mixin && $intersection_types !== [] && !$class_storage->final) {
+            // a `@property` the class reads through its own __get() wins over the types it is intersected with,
+            // except over a hooked property of an interface, which is a real property of the object
+            $class_reads_pseudo_property = isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+                && isset($class_storage->declaring_method_ids['__get'])
+                && self::findInterfaceWithPropertyHook($codebase, $lhs_type_part, $prop_name, false) === null;
+
+            if (!$matched_mixin
+                && !$class_reads_pseudo_property
+                && $intersection_types !== []
+                && !$class_storage->final
+            ) {
                 foreach ($intersection_types as $intersection_type) {
                     self::analyze(
                         $statements_analyzer,
@@ -1493,7 +1501,8 @@ final class AtomicPropertyFetchAnalyzer
         bool &$interface_exists,
         string &$fq_class_name,
         bool &$override_property_visibility,
-        bool $report_interface_property,
+        bool $inside_isset,
+        bool $intersected_with_class,
     ): void {
         if ($codebase->interfaceExists($lhs_type_part->value)) {
             $interface_exists = true;
@@ -1573,7 +1582,15 @@ final class AtomicPropertyFetchAnalyzer
                 && !$intersects_with_shape_property
                 && self::findMixinWithProperty($codebase, $lhs_type_part, $prop_name) === null
             ) {
-                if ($report_interface_property && IssueBuffer::accepts(
+                // the class the interface is intersected with answers for a property the interface can't have
+                if ($intersected_with_class) {
+                    $interface_exists = false;
+
+                    return;
+                }
+
+                // isset() and ?? only test whether the property is there
+                if (!$inside_isset && IssueBuffer::accepts(
                     new NoInterfaceProperties(
                         'Interfaces cannot have properties',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),

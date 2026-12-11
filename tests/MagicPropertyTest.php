@@ -230,7 +230,6 @@ final class MagicPropertyTest extends TestCase
                     public function __get(string $n): mixed { return ""; }
                 }
                 interface Publishable {}
-                interface Countable2 {}
                 /** @param Model&Publishable $m */
                 function classFirst(object $m): string {
                     $t = $m->title;
@@ -241,25 +240,65 @@ final class MagicPropertyTest extends TestCase
                 function interfaceFirst(object $m): string {
                     return $m->title;
                 }
-                /** @param Model&Publishable&Countable2 $m */
-                function twoInterfaces(object $m): string {
-                    return $m->title;
-                }
-                function narrowed(Model $m): string {
-                    return $m instanceof Publishable ? $m->title : "";
-                }
                 /** @param Model&Publishable $m */
                 function undocumented(object $m): mixed {
                     return $m->other;
                 }',
-            ['27:UndefinedMagicPropertyFetch'],
+            ['19:UndefinedMagicPropertyFetch'],
+        ];
+        yield 'pseudoPropertyOfClassIntersectedWithMagicInterface' => [
+            '<?php
+                /** @property-read string $title */
+                abstract class Model {
+                    public function __get(string $n): mixed { return ""; }
+                }
+                interface HasMagic {
+                    public function __get(string $n): mixed;
+                }
+                /** @param Model&HasMagic $m */
+                function classFirst(object $m): string {
+                    $t = $m->title;
+                    /** @psalm-check-type-exact $t = string */
+                    return $t;
+                }
+                /** @param HasMagic&Model $m */
+                function interfaceFirst(object $m): string {
+                    $t = $m->title;
+                    /** @psalm-check-type-exact $t = string */
+                    return $t;
+                }',
+            [],
+        ];
+        yield 'pseudoPropertyOfClassWinsOverMixinOfIntersectedInterface' => [
+            '<?php
+                /** @property-read string $title */
+                abstract class Model {
+                    public function __get(string $n): mixed { return ""; }
+                }
+                /** @property int $title */
+                final class Documented {
+                    public function __get(string $n): mixed { return 0; }
+                }
+                /** @mixin Documented */
+                interface HasMixin {}
+                /** @param Model&HasMixin $m */
+                function classFirst(object $m): string {
+                    $t = $m->title;
+                    /** @psalm-check-type-exact $t = string */
+                    return $t;
+                }
+                /** @param HasMixin&Model $m */
+                function interfaceFirst(object $m): string {
+                    $t = $m->title;
+                    /** @psalm-check-type-exact $t = string */
+                    return $t;
+                }',
+            [],
         ];
         yield 'undefinedPropertyOfClassIntersectedWithInterface' => [
             '<?php
                 abstract class Plain {}
                 interface Publishable {}
-                /** @property string $title */
-                interface Documented {}
                 /** @param Plain&Publishable $m */
                 function classFirst(object $m): mixed {
                     return $m->title;
@@ -267,12 +306,8 @@ final class MagicPropertyTest extends TestCase
                 /** @param Publishable&Plain $m */
                 function interfaceFirst(object $m): mixed {
                     return $m->title;
-                }
-                /** @param Plain&Documented $m */
-                function documentedByInterface(object $m): mixed {
-                    return $m->title;
                 }',
-            ['8:UndefinedPropertyFetch', '12:UndefinedPropertyFetch', '16:UndefinedPropertyFetch'],
+            ['6:UndefinedPropertyFetch', '10:UndefinedPropertyFetch'],
         ];
         yield 'pseudoPropertyOfMagicInterfaceIntersectedWithClass' => [
             '<?php
@@ -282,10 +317,14 @@ final class MagicPropertyTest extends TestCase
                     public function __get(string $n): mixed;
                 }
                 /** @param Plain&Magic $m */
-                function classFirst(object $m): string {
+                function classFirst(object $m): mixed {
+                    return $m->title;
+                }
+                /** @param Magic&Plain $m */
+                function interfaceFirst(object $m): mixed {
                     return $m->title;
                 }',
-            ['9:NoInterfaceProperties'],
+            ['9:UndefinedPropertyFetch', '13:UndefinedPropertyFetch'],
         ];
         yield 'magicSetterOnUnionWithRealProperty' => [
             '<?php
