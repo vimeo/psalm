@@ -669,6 +669,9 @@ final class Context
      *                                               $start_context and $end_context
      * @param  array<string>        $vars_to_update
      * @param  array<string, bool>  $updated_vars
+     * @param  ?Codebase   $codebase                 without it, a part of a type the block narrowed is replaced by
+     *                                               what the block left, even when some of its values skipped the
+     *                                               block (`string` narrowed by a `$s !== ''` condition)
      */
     public function update(
         Context $start_context,
