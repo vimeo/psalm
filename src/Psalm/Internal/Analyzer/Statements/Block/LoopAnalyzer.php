@@ -1973,13 +1973,7 @@ final class LoopAnalyzer
         if ($conditions === []
             || (new PhpParser\NodeFinder())->findFirst(
                 $evaluated_conditions,
-                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Assign
-                    || $node instanceof PhpParser\Node\Expr\AssignOp
-                    || $node instanceof PhpParser\Node\Expr\AssignRef
-                    || $node instanceof PhpParser\Node\Expr\PreInc
-                    || $node instanceof PhpParser\Node\Expr\PreDec
-                    || $node instanceof PhpParser\Node\Expr\PostInc
-                    || $node instanceof PhpParser\Node\Expr\PostDec
+                static fn(PhpParser\Node $node): bool => ExpressionIdentifier::isVarWrite($node)
                     || $node instanceof PhpParser\Node\Expr\CallLike,
             ) !== null
         ) {

@@ -190,7 +190,8 @@ final class PoolTest extends TestCase
             $this->assertStringContainsString('RuntimeException: task failed', $e->getMessage());
         }
 
-        $this->assertSame(['slow', 'fail'], array_keys($started));
+        // the two workers start their files at once, in either order
+        $this->assertEqualsCanonicalizing(['slow', 'fail'], array_keys($started));
         foreach ($started as $pid) {
             $this->assertFalse(posix_kill($pid, 0), "worker $pid is still running");
         }
