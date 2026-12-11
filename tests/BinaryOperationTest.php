@@ -789,10 +789,19 @@ final class BinaryOperationTest extends TestCase
                 $a = $GLOBALS["a"];
                 /** @var ' . implode('|', range(0, 6400, 100)) . ' */
                 $b = $GLOBALS["b"];
+                /** @var ' . implode('|', range(-64, 0)) . ' */
+                $negative = $GLOBALS["negative"];
+                /** @var ' . implode('|', range(-6400, 0, 100)) . ' */
+                $negative_hundreds = $GLOBALS["negative_hundreds"];
+                /** @var ' . implode('|', range(-32, 32)) . ' */
+                $both_signs = $GLOBALS["both_signs"];
 
                 $sum = $a + $b;
                 $difference = $a - $b;
-                $product = $a * $b;',
+                $product = $a * $b;
+                $negative_product = $negative * $b;
+                $product_of_negatives = $negative * $negative_hundreds;
+                $product_of_both_signs = $both_signs * $b;',
         );
 
         $context = new Context();
@@ -801,6 +810,9 @@ final class BinaryOperationTest extends TestCase
         $this->assertSame('int<0, 6464>', $context->vars_in_scope['$sum']->getId());
         $this->assertSame('int<-6400, 64>', $context->vars_in_scope['$difference']->getId());
         $this->assertSame('int<0, 409600>', $context->vars_in_scope['$product']->getId());
+        $this->assertSame('int<-409600, 0>', $context->vars_in_scope['$negative_product']->getId());
+        $this->assertSame('int<0, 409600>', $context->vars_in_scope['$product_of_negatives']->getId());
+        $this->assertSame('int<-204800, 204800>', $context->vars_in_scope['$product_of_both_signs']->getId());
     }
 
     public function testArithmeticOfLiteralsKeepsUpToTheLiteralLimitOfResults(): void
