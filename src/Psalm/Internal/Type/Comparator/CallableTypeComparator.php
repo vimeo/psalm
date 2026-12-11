@@ -69,7 +69,7 @@ final class CallableTypeComparator
         Atomic $container_type_part,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
-        $explains = $atomic_comparison_result?->mismatch_reasons !== null;
+        $explains = $atomic_comparison_result?->namesParts() === true;
         // the params and the return type are compared into this result, which is not one created for them
         $atomic_comparison_result = $atomic_comparison_result?->stopRecordingReasons();
 

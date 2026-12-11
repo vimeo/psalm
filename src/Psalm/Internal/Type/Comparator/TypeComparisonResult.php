@@ -65,6 +65,13 @@ final class TypeComparisonResult
     public ?array $mismatch_reasons = null;
 
     /**
+     * Whether the reasons recorded name the keys of array shapes only, each entry with its types in full: within a
+     * union whose value or expected type has several types, a type param, the keys or values of an array or a part
+     * of a callable could read as that of another type, one that fits or the one the value is meant for
+     */
+    public bool $names_keys_only = false;
+
+    /**
      * The input always has a key the sealed shape it was compared with does not declare, so it is no parent type
      * of that shape. It is never taken from the comparison of a nested shape.
      */
@@ -155,5 +162,27 @@ final class TypeComparisonResult
         $this->mismatch_reasons = null;
 
         return $this;
+    }
+
+    /**
+     * Records the reasons of a part of the comparison $parent explains, as $parent records them
+     *
+     * @psalm-external-mutation-free
+     */
+    public function recordReasonsAs(self $parent): void
+    {
+        $this->mismatch_reasons = [];
+        $this->names_keys_only = $parent->names_keys_only;
+    }
+
+    /**
+     * Whether the comparator records the reasons of the parts that are no keys of shapes: a type param, the keys or
+     * values of an array, a part of a callable. When the reasons name keys only, it leaves them as they are.
+     *
+     * @psalm-mutation-free
+     */
+    public function namesParts(): bool
+    {
+        return $this->mismatch_reasons !== null && !$this->names_keys_only;
     }
 }

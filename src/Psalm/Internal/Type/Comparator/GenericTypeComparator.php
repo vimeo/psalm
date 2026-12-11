@@ -243,7 +243,7 @@ final class GenericTypeComparator
                     $atomic_comparison_result->mergeFailedPart(
                         $param_comparison_result,
                         // a `*` is no type to name, and a param whose failure doesn't count is no reason
-                        $atomic_comparison_result->mismatch_reasons !== null
+                        $atomic_comparison_result->namesParts()
                             && !$input_is_star
                             && ($container_was_iterable || !$param_comparison_result->type_coerced_from_as_mixed)
                             ? self::getParamReason(
@@ -287,7 +287,10 @@ final class GenericTypeComparator
 
                     if ($atomic_comparison_result) {
                         $atomic_comparison_result->type_coerced = $atomic_comparison_result->type_coerced !== false;
-                        $atomic_comparison_result->stopRecordingReasons();
+
+                        if ($atomic_comparison_result->namesParts()) {
+                            $atomic_comparison_result->stopRecordingReasons();
+                        }
                     }
                 }
             } elseif (!$input_type_part instanceof TIterable
@@ -337,7 +340,9 @@ final class GenericTypeComparator
                                 if ($atomic_comparison_result) {
                                     $atomic_comparison_result->type_coerced = false;
 
-                                    if ($atomic_comparison_result->mismatch_reasons !== null) {
+                                    if ($atomic_comparison_result->mismatch_reasons !== null
+                                        && !$atomic_comparison_result->names_keys_only
+                                    ) {
                                         $reason = self::getParamReason(
                                             $codebase,
                                             $container_type_part,
@@ -378,7 +383,10 @@ final class GenericTypeComparator
             )
         ) {
             $all_types_contain = false;
-            $atomic_comparison_result?->stopRecordingReasons();
+
+            if ($atomic_comparison_result?->namesParts()) {
+                $atomic_comparison_result->stopRecordingReasons();
+            }
         }
 
         if ($atomic_comparison_result

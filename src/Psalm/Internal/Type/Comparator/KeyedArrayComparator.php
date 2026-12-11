@@ -368,7 +368,7 @@ final class KeyedArrayComparator
             foreach ($container_shapes as $container_shape) {
                 $shape_comparison = new TypeComparisonResult();
                 if ($collects_reasons) {
-                    $shape_comparison->mismatch_reasons = [];
+                    $shape_comparison->recordReasonsAs($atomic_comparison_result);
                 }
 
                 if (self::isContainedBy(
@@ -551,7 +551,7 @@ final class KeyedArrayComparator
         }
 
         $shapes_comparison = new TypeComparisonResult();
-        $shapes_comparison->mismatch_reasons = [];
+        $shapes_comparison->recordReasonsAs($atomic_comparison_result);
 
         self::areShapesContainedBy(
             $codebase,
@@ -788,7 +788,7 @@ final class KeyedArrayComparator
     ): bool {
         $part_comparison = new TypeComparisonResult();
         if ($named_shape && $atomic_comparison_result?->mismatch_reasons !== null) {
-            $part_comparison->mismatch_reasons = [];
+            $part_comparison->recordReasonsAs($atomic_comparison_result);
         }
 
         $is_contained = UnionTypeComparator::isContainedBy(

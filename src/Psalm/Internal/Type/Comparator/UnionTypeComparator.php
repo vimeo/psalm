@@ -118,6 +118,12 @@ final class UnionTypeComparator
         // does not depend on the order of the input parts
         $failed_parts = [];
 
+        // within a union of several types, the reasons name only the keys of shapes
+        $names_keys_only = $union_comparison_result?->mismatch_reasons !== null
+            && ($union_comparison_result->names_keys_only
+                || self::countArms($input_atomic_types) > 1
+                || self::countArms($container_type->getAtomicTypes()) > 1);
+
         // an ignored null or false still flows into a type variable, and has to be recorded as its bound
         $has_type_variable_part = false;
         if ($ignore_null || $ignore_false) {
@@ -265,7 +271,7 @@ final class UnionTypeComparator
                     && !self::takesTheArgumentsPassed($container_type_part->params, $input_type_part)
                 ) {
                     // the callable comparison gives no reasons for the params it is never passed
-                    if ($union_comparison_result?->mismatch_reasons !== null) {
+                    if ($union_comparison_result?->mismatch_reasons !== null && !$names_keys_only) {
                         $part_reasons = null;
                     }
 
@@ -276,6 +282,7 @@ final class UnionTypeComparator
                     $atomic_comparison_result = new TypeComparisonResult();
                     if ($union_comparison_result->mismatch_reasons !== null) {
                         $atomic_comparison_result->mismatch_reasons = [];
+                        $atomic_comparison_result->names_keys_only = $names_keys_only;
                     }
                 } else {
                     $atomic_comparison_result = null;
@@ -510,17 +517,7 @@ final class UnionTypeComparator
             }
 
             if ($union_comparison_result->mismatch_reasons !== null) {
-                $mismatch_reasons = self::getReasonsOfFailedParts($failed_parts);
-
-                // a type param, the keys or the values of an array or a part of a callable would read as those of
-                // each type of the input, also of those that fit, or as the reason of the one the input is meant for:
-                // the part that holds the union then names its types in full
-                $union_comparison_result->mismatch_reasons = $mismatch_reasons !== null
-                    && !MismatchReason::nameKeysOnly($mismatch_reasons)
-                    && (self::countArms($input_atomic_types) > 1
-                        || self::countArms($container_type->getAtomicTypes()) > 1)
-                    ? null
-                    : $mismatch_reasons;
+                $union_comparison_result->mismatch_reasons = self::getReasonsOfFailedParts($failed_parts);
             }
         }
 

@@ -342,7 +342,9 @@ final class ArgTest extends TestCase
                     . ' but class-string<Box<string>> provided',
                 'PossiblyInvalidArgument 215:37 Argument 1 of takesShapeOrMap expects ArrayObject<string,'
                     . ' Box<int>>|array{a: Box<int>}, but possibly different type ArrayObject<string,'
-                    . ' Box<int>>|array{a: Box<string>} provided',
+                    . ' Box<int>>|array{a: Box<string>} provided'
+                    // within a union of several types, an entry is named with its types in full
+                    . "\n  offset 'a' expects Box<int>, Box<string> provided",
                 'ArgumentTypeCoercion 216:41 Argument 1 of takesIterableOrList expects iterable<string,'
                     . ' int>|list<string>, but parent type array{0: string, 2?: string} provided',
                 'InvalidArgument 217:35 Argument 1 of takesNonEmpty expects non-empty-array<string, int>, but'
@@ -844,11 +846,10 @@ final class ArgTest extends TestCase
                 'Argument 1 of mapTuple expects list{array<string, int>}, but list{array<int, string>} provided'
                     . "\n  keys of offset 0 expect string, int provided"
                     . "\n  offset [0][*] expects int, string provided",
-                // the ArrayObject the value may be has a Box<int> at 'a': the entry that holds the union is named
+                // within a union of several types, an entry is named with its types in full
                 'Argument 1 of shapeOrMapInShape expects array{outer: ArrayObject<string, Box<int>>|array{a: Box<int>}},'
                     . ' but array{outer: ArrayObject<string, Box<int>>|array{a: Box<string>}} provided'
-                    . "\n  offset 'outer' expects ArrayObject<string, Box<int>>|array{a: Box<int>},"
-                    . ' ArrayObject<string, Box<int>>|array{a: Box<string>} provided',
+                    . "\n  offset ['outer']['a'] expects Box<int>, Box<string> provided",
                 'Argument 1 of map expects array<string, int>, but array<int, string> provided'
                     . "\n  keys expect string, int provided"
                     . "\n  values expect int, string provided",
