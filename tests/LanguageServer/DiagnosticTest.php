@@ -41,7 +41,6 @@ use Psalm\IssueBuffer;
 use Psalm\Tests\AsyncTestCase;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\LanguageServer\Message as MessageBody;
-use Psalm\Tests\LanguageServer\MockProtocolStream;
 use Psalm\Tests\TestConfig;
 use Revolt\EventLoop;
 

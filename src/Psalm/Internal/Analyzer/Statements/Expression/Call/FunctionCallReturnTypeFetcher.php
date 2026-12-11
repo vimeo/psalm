@@ -39,6 +39,7 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\TemplateBound;
@@ -46,6 +47,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
+use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPipeValue;
@@ -53,6 +55,7 @@ use Psalm\Node\VirtualArg;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
@@ -88,7 +91,9 @@ use function reset;
 use function str_contains;
 use function str_ends_with;
 use function str_replace;
+use function str_starts_with;
 use function strlen;
+use function strpbrk;
 use function strpos;
 use function strrpos;
 use function strspn;
@@ -120,7 +125,6 @@ final class FunctionCallReturnTypeFetcher
         Context $context,
     ): Union {
         $stmt_type = null;
-        $config = $codebase->config;
 
         if ($stmt->isFirstClassCallable()) {
             $candidate_callable = CallableTypeComparator::getCallableFromAtomic(
@@ -133,11 +137,15 @@ final class FunctionCallReturnTypeFetcher
             );
 
             if ($candidate_callable) {
-                $stmt_type = new Union([new TClosure(
-                    $candidate_callable->params,
-                    $candidate_callable->return_type,
-                    $candidate_callable->purity,
-                    callable_id: strtolower($function_id),
+                $stmt_type = new Union([self::getFirstClassCallable(
+                    $codebase,
+                    new TClosure(
+                        $candidate_callable->params,
+                        $candidate_callable->return_type,
+                        $candidate_callable->purity,
+                        callable_id: strtolower($function_id),
+                    ),
+                    $in_call_map && !$is_stubbed ? null : $function_storage,
                 )]);
             } else {
                 $stmt_type = Type::getClosure();
@@ -245,25 +253,28 @@ final class FunctionCallReturnTypeFetcher
                         $return_type = TypeVariableTracker::resolveTypeVariables($return_type, $codebase);
 
                         $return_type_location = $function_storage->return_type_location;
+                        $config = $codebase->config;
 
-                        $event = new AfterFunctionCallAnalysisEvent(
-                            $stmt,
-                            $function_id,
-                            $context,
-                            $statements_analyzer->getSource(),
-                            $codebase,
-                            $return_type,
-                            [],
-                        );
-
-                        $config->eventDispatcher->dispatchAfterFunctionCallAnalysis($event);
-                        $file_manipulations = $event->getFileReplacements();
-
-                        if ($file_manipulations) {
-                            FileManipulationBuffer::add(
-                                $statements_analyzer->getFilePath(),
-                                $file_manipulations,
+                        if ($config->eventDispatcher->after_function_checks !== []) {
+                            $event = new AfterFunctionCallAnalysisEvent(
+                                $stmt,
+                                $function_id,
+                                $context,
+                                $statements_analyzer->getSource(),
+                                $codebase,
+                                $return_type,
+                                [],
                             );
+
+                            $config->eventDispatcher->dispatchAfterFunctionCallAnalysis($event);
+                            $file_manipulations = $event->getFileReplacements();
+
+                            if ($file_manipulations) {
+                                FileManipulationBuffer::add(
+                                    $statements_analyzer->getFilePath(),
+                                    $file_manipulations,
+                                );
+                            }
                         }
 
                         $return_type = $return_type->setByRef($function_storage->returns_by_ref);
@@ -1438,7 +1449,16 @@ final class FunctionCallReturnTypeFetcher
                 $fake_call->setAttributes($attributes);
             }
 
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context) === false) {
+            // the arguments were counted already
+            $analyzer = $statements_analyzer->getCodebase()->analyzer;
+            $file_path = $statements_analyzer->getFilePath();
+            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
+            $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
+
+            $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+
+            if ($analyzed === false) {
                 continue;
             }
 
@@ -2006,7 +2026,6 @@ final class FunctionCallReturnTypeFetcher
 
         // the return value of a builtin whose calls return what was given to the others is the same for every call
         $return_node = DataFlowNode::getForCallableReturn(
-            'builtin',
             $function_id,
             InternalCallMapHandler::keepsStateBetweenCalls($function_id)
                 ? null
@@ -2199,7 +2218,7 @@ final class FunctionCallReturnTypeFetcher
             );
         }
 
-        $return_node = DataFlowNode::getForCallableReturn('builtin', 'array_column', $location);
+        $return_node = DataFlowNode::getForCallableReturn('array_column', $location);
         $graph->addNode($return_node);
 
         $rows_are_arrays = self::holdsOnlyArrays($array_type);
@@ -2501,8 +2520,18 @@ final class FunctionCallReturnTypeFetcher
 
                 $starting_arg = $function_id === 'sprintf' ? self::getArgSprintfFormatsStartWith($formats) : null;
 
+                // a precision cuts the end of the value formatted (see getRestoredTaints()): there is none only where
+                // all the formats are known and have none
+                $format_arg_type = $statements_analyzer->node_data->getType($format_arg->value);
+                $cut_taints = $format_arg_type !== null
+                    && $format_arg_type->allStringLiterals()
+                    && !$format_arg_type->isFromTypeVariable()
+                    && !self::hasSprintfPrecision($format_arg_type->getLiteralStrings())
+                    ? 0
+                    : TaintKind::SHADOW_URL_PATH;
+
                 foreach ($args as $i => $_) {
-                    $arg_restored_taints[$i] = TaintShadows::restoredBy($prefixes, $i === $starting_arg);
+                    $arg_restored_taints[$i] = TaintShadows::restoredBy($prefixes, $i === $starting_arg) | $cut_taints;
                 }
             }
 
@@ -2945,6 +2974,15 @@ final class FunctionCallReturnTypeFetcher
     ];
 
     /**
+     * The flows of START_KEEPING_FLOWS removing characters at the end of the string
+     */
+    private const END_CUTTING_FLOWS = [
+        'rtrim' => true,
+        'chop' => true,
+        'mb_rtrim' => true,
+    ];
+
+    /**
      * The filters filter_var() gives the value back with as it is, but for whitespace around it
      */
     private const START_KEEPING_FILTERS = [
@@ -3193,12 +3231,22 @@ final class FunctionCallReturnTypeFetcher
      * whitespace: a URL start doesn't begin with any. So does filter_var() when its filter only validates the value,
      * and str_replace() when it replaces whitespace (see isStartKeepingReplacement()).
      *
+     * What is left of a value a pattern kept from being a `..` segment of a URL path while it was whole can be one
+     * once a builtin removes some of its characters, though it keeps the start (rtrim(), the precision of sprintf()):
+     * these flows get `url_path` back (see PatternCharacters::getTaintsRemovedWhileWhole()). Whitespace isn't one of
+     * the characters of such a value, so trim() removes none of them, nor does a trim of a literal list of other
+     * characters (see isWholeKeepingTrim()).
+     *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
      */
     public static function getRestoredTaints(string $function_id, array $args): int
     {
         $function_id = strtolower($function_id);
+
+        if (isset(self::END_CUTTING_FLOWS[$function_id])) {
+            return self::isWholeKeepingTrim($args) ? 0 : TaintKind::SHADOW_URL_PATH;
+        }
 
         if (isset(self::START_KEEPING_FLOWS[$function_id])
             || (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true)
@@ -3210,7 +3258,74 @@ final class FunctionCallReturnTypeFetcher
             return 0;
         }
 
+        if (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true) && self::isWholeKeepingTrim($args)) {
+            return TaintShadows::ALL & ~TaintKind::SHADOW_URL_PATH;
+        }
+
+        // browsers drop the tabs and line breaks in a URL themselves, and what a URL start fixes is read without them
+        // (see ConcatAnalyzer::getTaintsRemovedAfterUrlOrigin()): removing them keeps it. They may be in a value a
+        // pattern let through, though, which can be a `..` segment without them
+        if ($function_id === 'str_replace' && self::isLineBreakRemoval(array_values($args))) {
+            return TaintKind::SHADOW_URL_PATH;
+        }
+
+        if ($function_id === 'sprintf' || $function_id === 'vsprintf') {
+            return TaintShadows::BEFORE_VALUE | TaintKind::SHADOW_URL_PATH;
+        }
+
         return isset(self::TEXT_PREPENDING_FLOWS[$function_id]) ? TaintShadows::BEFORE_VALUE : TaintShadows::ALL;
+    }
+
+    /**
+     * Whether any of the sprintf() formats has a precision, which cuts the end of the value formatted, or a `%` that
+     * starts no conversion specification PHP understands. A specification is `%`, an argument number (`1$`), flags
+     * (`-`, `+`, space, `0`, or `'` and any byte to pad with), a width, a precision (`.` and maybe digits) and a
+     * conversion letter.
+     *
+     * @param array<array-key, TLiteralString> $formats
+     * @psalm-pure
+     */
+    private static function hasSprintfPrecision(array $formats): bool
+    {
+        foreach ($formats as $format) {
+            preg_match_all('/%(?:%|(?:\\d+\\$)?(?:[-+ 0]|\'.)*\\d*(\\.\\d*)?[a-zA-Z]|)/s', $format->value, $matches);
+
+            foreach ($matches[0] ?? [] as $i => $specification) {
+                if ($specification === '%' || ($matches[1][$i] ?? '') !== '') {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a trim function given $args removes only whitespace, or only characters that a value a pattern kept from
+     * being a `..` segment while whole doesn't hold (see PatternCharacters::getTaintsRemovedWhileWhole()), nor `?` or
+     * `#`, which a value after a literal one stays after (see TaintShadows): it can't cut such a value, so it stays
+     * whole
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-mutation-free
+     */
+    private static function isWholeKeepingTrim(array $args): bool
+    {
+        $args = array_values($args);
+
+        if (count($args) === 1) {
+            return !$args[0]->unpack;
+        }
+
+        if (count($args) !== 2 || $args[0]->unpack || $args[1]->unpack || $args[1]->name !== null) {
+            return false;
+        }
+
+        $characters = $args[1]->value;
+
+        // `.` is also the range operator of the list (`a..z`)
+        return $characters instanceof PhpParser\Node\Scalar\String_
+            && strpbrk($characters->value, PatternCharacters::URL_SEGMENT_CHARACTERS . '.?#') === false;
     }
 
     /**
@@ -3255,6 +3370,25 @@ final class FunctionCallReturnTypeFetcher
         return self::areLiteralStrings($args[0]->value, '/\A\s+\z/')
             && $args[1]->value instanceof PhpParser\Node\Scalar\String_
             && preg_match('/\A[A-Za-z0-9%+_-]+\z/', $args[1]->value->value) === 1;
+    }
+
+    /**
+     * Whether str_replace() only removes tabs and line breaks
+     *
+     * @param list<PhpParser\Node\Arg> $args the arguments given to str_replace()
+     * @psalm-mutation-free
+     */
+    private static function isLineBreakRemoval(array $args): bool
+    {
+        if (count($args) !== 3 || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack
+            || $arg->name !== null)
+        ) {
+            return false;
+        }
+
+        return self::areLiteralStrings($args[0]->value, '/\A[\t\n\r]+\z/')
+            && $args[1]->value instanceof PhpParser\Node\Scalar\String_
+            && $args[1]->value->value === '';
     }
 
     /**
@@ -3518,5 +3652,77 @@ final class FunctionCallReturnTypeFetcher
         }
 
         return true;
+    }
+
+    /**
+     * The closure of a first-class callable of a function: generic, as `Closure<T>(T): T` is, if the function
+     * declares templates its signature can keep, else with the bounds of those templates
+     *
+     * @param TClosure $closure the closure with the bounds of the templates
+     */
+    private static function getFirstClassCallable(
+        Codebase $codebase,
+        TClosure $closure,
+        ?FunctionLikeStorage $storage,
+    ): TClosure {
+        if ($storage === null || $storage->template_types === null || $storage->template_types === []) {
+            return $closure;
+        }
+
+        foreach ($storage->template_types as $template_name => $bounds) {
+            foreach ($bounds as $bound) {
+                // the templates of its purity, and those a call gives a value of its own
+                if (Capabilities::isPurityType($bound)
+                    || str_starts_with($template_name, 'TGeneratedFromParam')
+                    || in_array($template_name, ['TFunctionArgCount', 'TPhpMajorVersion', 'TPhpVersionId'], true)
+                ) {
+                    return $closure;
+                }
+            }
+        }
+
+        $expand = static fn(Union $type): Union => TypeExpander::expandUnion(
+            $codebase,
+            $type,
+            null,
+            null,
+            null,
+            true,
+            true,
+        );
+        $params = [];
+        $types = [];
+
+        foreach ($storage->params as $param) {
+            if ($param->type) {
+                $types[] = $type = $expand($param->type);
+                $param = $param->setType($type);
+            }
+
+            $params[] = $param;
+        }
+
+        $return_type = $storage->return_type ? $expand($storage->return_type) : null;
+
+        if ($return_type) {
+            $types[] = $return_type;
+        }
+
+        // a type computed from the templates, as a conditional one, keeps the bounds
+        $template_expression_visitor = new ContainsTemplateExpressionVisitor();
+
+        if ($types !== []) {
+            $template_expression_visitor->traverseArray($types);
+        }
+
+        if ($template_expression_visitor->matches()) {
+            return $closure;
+        }
+
+        return CallableTemplates::bind(
+            $codebase,
+            new TClosure($params, $return_type, $closure->purity, callable_id: $closure->callable_id),
+            $storage,
+        );
     }
 }

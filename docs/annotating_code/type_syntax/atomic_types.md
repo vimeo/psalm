@@ -54,6 +54,7 @@ Atomic types are the basic building block of all type information used in Psalm.
     * [`iterable<TKey, TValue>`](other_types.md)
     * [void](other_types.md)
     * [resource](other_types.md)
+    * [open-resource](other_types.md)
     * [closed-resource](other_types.md)
 * [Top and bottom types](top_bottom_types.md)
     * [mixed](top_bottom_types.md#mixed)
