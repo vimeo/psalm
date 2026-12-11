@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -505,6 +506,7 @@ final class ArrayAnalyzer
                 DataFlowNode::getForAssignment('array', $location),
                 $unpacked_array_type->parent_nodes,
                 $has_nested_parent_nodes,
+                $unpacked_value_node !== null,
             ];
         }
 
@@ -608,15 +610,15 @@ final class ArrayAnalyzer
                         $removed_taints |= $nosql_removed_taints;
                     }
 
-                    foreach ($item_value_type->parent_nodes as $parent_node) {
-                        $graph->addPath(
-                            $parent_node,
-                            $new_parent_node,
-                            'arrayvalue-assignment' . $key_path_suffix,
-                            $added_taints,
-                            $removed_taints,
-                        );
-                    }
+                    self::addLeafCreationPaths(
+                        $graph,
+                        $taint_flow_graph,
+                        $item_value_type->parent_nodes,
+                        $new_parent_node,
+                        'arrayvalue-assignment' . $key_path_suffix,
+                        $added_taints,
+                        $removed_taints,
+                    );
 
                     if ($taint_flow_graph) {
                         if ($added_taints === 0
@@ -667,15 +669,15 @@ final class ArrayAnalyzer
                         $removed_taints |= $item_key_type->getTaintsToRemove($codebase->getInputTaints());
                     }
 
-                    foreach ($item_key_type->parent_nodes as $parent_node) {
-                        $graph->addPath(
-                            $parent_node,
-                            $new_parent_node,
-                            'arraykey-assignment',
-                            $added_taints,
-                            $removed_taints,
-                        );
-                    }
+                    self::addLeafCreationPaths(
+                        $graph,
+                        $taint_flow_graph,
+                        $item_key_type->parent_nodes,
+                        $new_parent_node,
+                        'arraykey-assignment',
+                        $added_taints,
+                        $removed_taints,
+                    );
 
                     if ($taint_flow_graph) {
                         if ($added_taints === 0
@@ -1151,6 +1153,7 @@ final class ArrayAnalyzer
                 $unpacked_node,
                 $unpacked_parent_nodes,
                 $has_nested_parent_nodes,
+                $has_unpacked_fallback_nodes,
             ]) {
                 $location = $unpacked_node->code_location;
 
@@ -1161,39 +1164,49 @@ final class ArrayAnalyzer
                 // The unpacked items keep their taint under the keys they end up at, if they have parent
                 // nodes of their own. The paths from the array unpacked take its values at any key, so
                 // they only carry the taint it has when they don't.
-                $has_item_paths = $has_nested_parent_nodes
-                    && ($taint_flow_graph?->addPathsFromNestedParentNodes(
-                        $unpacked_node,
-                        $type,
-                        $location,
-                    ) ?? false);
+                $has_uncovered_outer_parent = false;
+                $taint_flow_graph?->beginNestedTaintLeafCreation($unpacked_node);
+                try {
+                    $has_item_paths = $has_nested_parent_nodes
+                        && ($taint_flow_graph?->addPathsFromNestedParentNodes(
+                            $unpacked_node,
+                            $type,
+                            $location,
+                        ) ?? false);
 
-                if ($unpacked_parent_nodes) {
-                    $value_node = DataFlowNode::getForAssignment('unpacked-value', $location);
-                    $key_node = DataFlowNode::getForAssignment('unpacked-key', $location);
+                    if ($unpacked_parent_nodes) {
+                        $value_node = DataFlowNode::getForAssignment('unpacked-value', $location);
+                        $key_node = DataFlowNode::getForAssignment('unpacked-key', $location);
 
-                    $graph->addNode($value_node);
-                    $graph->addNode($key_node);
+                        $graph->addNode($value_node);
+                        $graph->addNode($key_node);
 
-                    foreach ($unpacked_parent_nodes as $unpacked_parent_node) {
-                        $removed_taints = $has_item_paths
-                            && $taint_flow_graph !== null
-                            && $taint_flow_graph->isNestedTaintNode($unpacked_parent_node->id)
-                            ? TaintKind::ALL
-                            : 0;
+                        foreach ($unpacked_parent_nodes as $unpacked_parent_node) {
+                            $removed_taints = $has_item_paths
+                                && $taint_flow_graph !== null
+                                && $taint_flow_graph->isNestedTaintNode($unpacked_parent_node->id)
+                                ? TaintKind::ALL
+                                : 0;
 
-                        $graph->addPath($unpacked_parent_node, $value_node, 'arrayvalue-fetch', 0, $removed_taints);
-                        $graph->addPath($unpacked_parent_node, $key_node, 'arraykey-fetch', 0, $removed_taints);
+                            if ($removed_taints === 0 && !$has_unpacked_fallback_nodes) {
+                                $has_uncovered_outer_parent = true;
+                            }
+
+                            $graph->addPath($unpacked_parent_node, $value_node, 'arrayvalue-fetch', 0, $removed_taints);
+                            $graph->addPath($unpacked_parent_node, $key_node, 'arraykey-fetch', 0, $removed_taints);
+                        }
+
+                        $graph->addPath($value_node, $unpacked_node, 'arrayvalue-assignment');
+                        $graph->addPath($key_node, $unpacked_node, 'arraykey-assignment');
+                    } elseif (!$has_item_paths) {
+                        continue;
                     }
-
-                    $graph->addPath($value_node, $unpacked_node, 'arrayvalue-assignment');
-                    $graph->addPath($key_node, $unpacked_node, 'arraykey-assignment');
-                } elseif (!$has_item_paths) {
-                    continue;
+                } finally {
+                    $taint_flow_graph?->endNestedTaintLeafCreation();
                 }
 
                 if ($taint_flow_graph) {
-                    if (TaintFlowGraph::hasNestedParentNodes($type)) {
+                    if (!$has_uncovered_outer_parent && TaintFlowGraph::hasNestedParentNodes($type)) {
                         $taint_flow_graph->markNestedTaintNode($unpacked_node);
                     } else {
                         $taint_flow_graph->unmarkNestedTaintNode($unpacked_node);
@@ -1503,5 +1516,27 @@ final class ArrayAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * @param array<string, DataFlowNode> $parent_nodes
+     */
+    private static function addLeafCreationPaths(
+        DataFlowGraph $graph,
+        ?TaintFlowGraph $taint_flow_graph,
+        array $parent_nodes,
+        DataFlowNode $leaf_node,
+        string $path_type,
+        int $added_taints,
+        int $removed_taints,
+    ): void {
+        $taint_flow_graph?->beginNestedTaintLeafCreation($leaf_node);
+        try {
+            foreach ($parent_nodes as $parent_node) {
+                $graph->addPath($parent_node, $leaf_node, $path_type, $added_taints, $removed_taints);
+            }
+        } finally {
+            $taint_flow_graph?->endNestedTaintLeafCreation();
+        }
     }
 }

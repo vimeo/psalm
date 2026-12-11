@@ -2165,33 +2165,41 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $this->fq_class_name,
             );
 
-            foreach ($trait_node->stmts as $trait_stmt) {
-                if ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
-                    $trait_method_analyzer = $this->analyzeClassMethod(
-                        $trait_stmt,
-                        $storage,
-                        $trait_analyzer,
-                        $class_context,
-                        $global_context,
-                    );
+            $trait_file_path = $trait_file_analyzer->getFilePath();
+            $taint_flow_graph = $codebase->taint_flow_graph;
+            $taint_flow_graph?->beginNestedTaintTracking($trait_file_path, true);
 
-                    if ($trait_stmt->name->name === '__construct') {
-                        $constructor_analyzer = $trait_method_analyzer;
-                    }
-                } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
-                    if ($this->analyzeTraitUse(
-                        $trait_aliases,
-                        $trait_stmt,
-                        $project_analyzer,
-                        $storage,
-                        $class_context,
-                        $global_context,
-                        $constructor_analyzer,
-                        $trait_analyzer,
-                    ) === false) {
-                        return false;
+            try {
+                foreach ($trait_node->stmts as $trait_stmt) {
+                    if ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
+                        $trait_method_analyzer = $this->analyzeClassMethod(
+                            $trait_stmt,
+                            $storage,
+                            $trait_analyzer,
+                            $class_context,
+                            $global_context,
+                        );
+
+                        if ($trait_stmt->name->name === '__construct') {
+                            $constructor_analyzer = $trait_method_analyzer;
+                        }
+                    } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
+                        if ($this->analyzeTraitUse(
+                            $trait_aliases,
+                            $trait_stmt,
+                            $project_analyzer,
+                            $storage,
+                            $class_context,
+                            $global_context,
+                            $constructor_analyzer,
+                            $trait_analyzer,
+                        ) === false) {
+                            return false;
+                        }
                     }
                 }
+            } finally {
+                $taint_flow_graph?->endNestedTaintTracking($trait_file_path, true, true);
             }
 
             $trait_file_analyzer->clearSourceBeforeDestruction();

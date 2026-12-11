@@ -123,10 +123,10 @@ final class ArrayCreationInfo
 
     /**
      * The nodes of the unpacked items, whose paths are added once the keys they end up at are
-     * known, with the parent nodes of the arrays unpacked and whether those arrays carry nested
-     * parent nodes of their own
+     * known, with the parent nodes of the arrays unpacked, whether those arrays carry nested
+     * parent nodes of their own, and whether fallback unpacked value/key nodes were attached
      *
-     * @var list<array{DataFlowNode, array<string, DataFlowNode>, bool}>
+     * @var list<array{DataFlowNode, array<string, DataFlowNode>, bool, bool}>
      */
     public array $unpacked_nodes = [];
 
