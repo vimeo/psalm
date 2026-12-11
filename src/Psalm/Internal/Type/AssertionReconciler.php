@@ -2103,9 +2103,15 @@ final class AssertionReconciler extends Reconciler
         if ($type_1_properties === []) {
             // none of its optional items fits: the shape is its rest, or the empty array
             if ($fallback_types !== null) {
+                if ($keyed_array->is_list) {
+                    return $iterable instanceof TNonEmptyArray
+                        ? Type::getNonEmptyListAtomic($fallback_types[1], $keyed_array->from_docblock)
+                        : Type::getListAtomic($fallback_types[1], $keyed_array->from_docblock);
+                }
+
                 return $iterable instanceof TNonEmptyArray
-                    ? new TNonEmptyArray($fallback_types)
-                    : new TArray($fallback_types);
+                    ? new TNonEmptyArray($fallback_types, from_docblock: $keyed_array->from_docblock)
+                    : new TArray($fallback_types, $keyed_array->from_docblock);
             }
 
             return $iterable instanceof TNonEmptyArray ? null : Type::getEmptyArrayAtomic();

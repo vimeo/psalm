@@ -4158,6 +4158,28 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'listShapeNarrowedToItsRestStaysAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: int, ...<string>} $row
+                     * @param array<int, string> $expected
+                     */
+                    function narrowedToItsRest(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = list<string> */;
+                        }
+                    }
+
+                    /**
+                     * @param list{0?: int, ...<string>} $row
+                     * @param non-empty-array<int, string> $expected
+                     */
+                    function narrowedToItsNonEmptyRest(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = non-empty-list<string> */;
+                        }
+                    }',
+            ],
             'genericListCanBeIdenticalToAGenericArrayOfIntKeys' => [
                 'code' => '<?php
                     /**
