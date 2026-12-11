@@ -1176,6 +1176,68 @@ final class ConstantTest extends TestCase
                     '$value===' => '1|2',
                 ],
             ],
+            'defineIfUndefinedGivesTheConstantTheTypeOfItsValue' => [
+                'code' => '<?php
+                    if (!defined("DEBUG")) {
+                        define("DEBUG", true);
+                    }
+
+                    defined("NAME") || define("NAME", "app");
+                    !defined("RETRIES") && define("RETRIES", 3);
+
+                    function init(): void {
+                        if (!defined("VERBOSE")) {
+                            define("VERBOSE", false);
+                        }
+                    }
+
+                    init();
+
+                    $debug = DEBUG;
+                    $name = NAME;
+                    $retries = RETRIES;
+                    $verbose = VERBOSE;',
+                'assertions' => [
+                    '$debug===' => 'bool',
+                    '$name===' => 'string',
+                    '$retries===' => 'int',
+                    '$verbose===' => 'bool',
+                ],
+            ],
+            'defineIfUndefinedIsNotAlwaysFalse' => [
+                'code' => '<?php
+                    if (!defined("APP_DEBUG")) {
+                        define("APP_DEBUG", false);
+                    }
+
+                    function logDebug(string $message): void {
+                        if (APP_DEBUG) {
+                            echo $message;
+                        }
+                    }',
+            ],
+            'defineUnderTheGuardOfAnotherConstantKeepsItsValue' => [
+                'code' => '<?php
+                    if (!defined("OTHER")) {
+                        define("LIMIT", 5);
+                    }
+
+                    $limit = LIMIT;',
+                'assertions' => [
+                    '$limit===' => '5',
+                ],
+            ],
+            'defineIfUndefinedOfANativeConstantKeepsItsValue' => [
+                'code' => '<?php
+                    if (!defined("E_DEPRECATED")) {
+                        define("E_DEPRECATED", 8192);
+                    }
+
+                    $level = E_DEPRECATED;',
+                'assertions' => [
+                    '$level===' => '8192',
+                ],
+            ],
             'classConstantFromAShiftOfANonLiteral' => [
                 'code' => '<?php
                     class Card
