@@ -79,6 +79,23 @@ final class ParamPropertyMutationResolver
     }
 
     /**
+     * The properties of `$this` a method writes, as MethodStorage::$this_property_mutations gives them, with those the
+     * calls it passes `$this` to write; null when it records none
+     *
+     * @return ?array<string, bool>
+     */
+    public static function getThisPropertyMutations(
+        StatementsAnalyzer $statements_analyzer,
+        MethodStorage $storage,
+    ): ?array {
+        $passed_this = self::getParamPropertyMutations($statements_analyzer, $storage)['this'] ?? [];
+
+        return $passed_this === []
+            ? $storage->this_property_mutations
+            : self::mergeWrites($storage->this_property_mutations ?? [], $passed_this);
+    }
+
+    /**
      * The properties of the objects held by the variables a closure captures that its body writes, by variable name,
      * as getParamPropertyMutations() gives them. The class of a captured variable is only known where the closure is
      * called, so the methods called on one are those of what it holds there.
@@ -197,7 +214,14 @@ final class ParamPropertyMutationResolver
         WeakMap $in_progress,
     ): array {
         if ($arg === null) {
-            return $callee_storage instanceof MethodStorage ? $callee_storage->this_property_mutations ?? [] : [];
+            if (!$callee_storage instanceof MethodStorage) {
+                return [];
+            }
+
+            return self::mergeWrites(
+                $callee_storage->this_property_mutations ?? [],
+                self::resolve($statements_analyzer, $callee_storage, $resolved, $in_progress)['this'] ?? [],
+            );
         }
 
         foreach ($callee_storage->params as $offset => $callee_param) {
@@ -214,6 +238,21 @@ final class ParamPropertyMutationResolver
         }
 
         return [];
+    }
+
+    /**
+     * @param array<string, bool> $written
+     * @param array<string, bool> $more
+     * @return array<string, bool>
+     * @psalm-pure
+     */
+    private static function mergeWrites(array $written, array $more): array
+    {
+        foreach ($more as $name => $writes_property) {
+            $written[$name] = $writes_property || ($written[$name] ?? false);
+        }
+
+        return $written;
     }
 
     /**

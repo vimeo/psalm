@@ -62,6 +62,7 @@ use function explode;
 use function in_array;
 use function key;
 use function reset;
+use function str_starts_with;
 use function strpos;
 use function strtolower;
 
@@ -459,8 +460,8 @@ final class Populator
     }
 
     /**
-     * Adds the properties of `$this` that the methods a method calls on `$this` write to those it writes, until
-     * nothing changes: the method called may call another one
+     * Adds the properties of `$this` that the methods a method calls on `$this` write, and the calls they pass `$this`
+     * to, to those of the method, until nothing changes: the method called may call another one
      */
     private function addPropertyMutationsOfCalledMethods(): void
     {
@@ -509,6 +510,17 @@ final class Populator
                             $method_storage->this_property_item_mutations[$name][$sub_path] = $merged;
                             $changed = true;
                         }
+                    }
+                }
+
+                // the calls it passes `$this` to, but for a method of a parameter: the caller has other parameters
+                foreach ($callee_storage->param_calls as $param_call) {
+                    if ($param_call[0] === 'this'
+                        && !str_starts_with($param_call[1], '$')
+                        && !in_array($param_call, $method_storage->param_calls, true)
+                    ) {
+                        $method_storage->param_calls[] = $param_call;
+                        $changed = true;
                     }
                 }
             }
