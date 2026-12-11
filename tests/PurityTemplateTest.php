@@ -4386,6 +4386,20 @@ final class PurityTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
+            'recursiveIteratorIteratorDoesNotWidenTheItemsOfAMutableInnerIterator' => [
+                'code' => '<?php
+                    /** @param RecursiveIteratorIterator<RecursiveArrayIterator<int, int|string>> $it */
+                    function write(RecursiveIteratorIterator $it): void {
+                        $it->offsetSet(1, 5);
+                    }
+
+                    /** @param RecursiveArrayIterator<int, string> $a */
+                    function f(RecursiveArrayIterator $a): void
+                    {
+                        write(new RecursiveIteratorIterator($a));
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'purityTemplateInferredFromAClosureAndItsReturnMakesCallImpure' => [
                 'code' => '<?php
                     /**
