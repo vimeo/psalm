@@ -28,11 +28,11 @@ use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\Comparator\ArrayTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
-use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
 use Psalm\Internal\TypeVisitor\DisjointShapeCollapser;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InvalidArrayAssignment;
@@ -123,7 +123,6 @@ final class ArrayAssignmentAnalyzer
             $assign_value,
             $assignment_value_type,
             $context,
-            true,
             by_reference: $by_reference,
         );
 
@@ -135,7 +134,6 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * @param bool $is_assignment whether $assign_value is the value assigned, not an operand of it
      * @param bool $assigns_root_property false when a reference to the item is only taken: a property holding the
      *     array then only has its type updated, it isn't assigned
      * @param bool $by_reference whether the item is passed by reference (or a reference to it is taken)
@@ -147,7 +145,6 @@ final class ArrayAssignmentAnalyzer
         ?PhpParser\Node\Expr $assign_value,
         Union $assignment_type,
         Context $context,
-        bool $is_assignment = false,
         bool $assigns_root_property = true,
         bool $by_reference = false,
     ): ?bool {
@@ -220,7 +217,6 @@ final class ArrayAssignmentAnalyzer
             $current_type,
             $current_dim,
             $offset_already_existed,
-            $is_assignment ? $context : null,
             $by_reference,
         );
 
@@ -671,14 +667,9 @@ final class ArrayAssignmentAnalyzer
             }
 
             $array_type = $context->vars_in_scope[$array_id];
-            $holds_mixed = $item_type->hasMixed();
 
             foreach ($array_type->getAtomicTypes() as $atomic_type) {
-                if ($atomic_type instanceof TKeyedArray) {
-                    $holds_mixed = $holds_mixed || $atomic_type->getGenericValueType()->hasMixed();
-                } elseif ($atomic_type instanceof TArray) {
-                    $holds_mixed = $holds_mixed || $atomic_type->type_params[1]->hasMixed();
-                } else {
+                if (!$atomic_type instanceof TKeyedArray && !$atomic_type instanceof TArray) {
                     return;
                 }
             }
@@ -712,6 +703,16 @@ final class ArrayAssignmentAnalyzer
                 }
 
                 // as for an assignment, an item under any of the keys that may be anything is mixed
+                $holds_mixed = $item_type->hasMixed();
+
+                foreach ($array_type->getAtomicTypes() as $atomic_type) {
+                    if ($atomic_type instanceof TKeyedArray) {
+                        $holds_mixed = $holds_mixed || $atomic_type->getGenericValueType()->hasMixed();
+                    } elseif ($atomic_type instanceof TArray) {
+                        $holds_mixed = $holds_mixed || $atomic_type->type_params[1]->hasMixed();
+                    }
+                }
+
                 $array_type = Type::combineUnionTypes(
                     $array_type,
                     new Union([new TNonEmptyArray([$key_type, $holds_mixed ? Type::getMixed() : $item_type])]),
@@ -1822,24 +1823,15 @@ final class ArrayAssignmentAnalyzer
         Union $array_type,
         Union $written_type,
     ): Union {
-        if (self::containsDisjointShapes($array_type) || self::containsDisjointShapes($written_type)) {
+        if (ArrayTypeComparator::containsDisjointShapes($array_type)
+            || ArrayTypeComparator::containsDisjointShapes($written_type)
+        ) {
             return $combined_type;
         }
 
         (new DisjointShapeCollapser())->traverse($combined_type);
 
         return $combined_type;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function containsDisjointShapes(Union $type): bool
-    {
-        $visitor = new ContainsDisjointShapesVisitor();
-        $visitor->traverseArray($type->getAtomicTypes());
-
-        return $visitor->matches();
     }
 
     /**
@@ -2026,7 +2018,6 @@ final class ArrayAssignmentAnalyzer
             if (isset($atomic_root_types['array'])) {
                 $atomic_root_type_array = $atomic_root_types['array'];
 
-
                 if ($array_atomic_type_class_string) {
                     $array_atomic_type = new TNonEmptyArray([
                         $array_atomic_type_class_string->getStandinKeyParam(),
@@ -2168,7 +2159,6 @@ final class ArrayAssignmentAnalyzer
             if (isset($atomic_root_types['array'])) {
                 $atomic_root_type_array = $atomic_root_types['array'];
 
-
                 if ($atomic_root_type_array instanceof TNonEmptyArray
                     && $atomic_root_type_array->count !== null
                 ) {
@@ -2241,7 +2231,6 @@ final class ArrayAssignmentAnalyzer
         Union &$current_type,
         ?PhpParser\Node\Expr &$current_dim,
         bool &$offset_already_existed,
-        ?Context $assignment_context,
         bool $by_reference,
     ): void {
         $var_id_additions = [];
@@ -2380,7 +2369,7 @@ final class ArrayAssignmentAnalyzer
                         $assignment_type,
                         $offset_type,
                         $assign_value,
-                        $assignment_context,
+                        $context,
                     );
                 }
             }
@@ -2939,7 +2928,7 @@ final class ArrayAssignmentAnalyzer
         Union $assignment_type,
         TLiteralInt|TLiteralString|null $offset_type,
         ?PhpParser\Node\Expr $assign_value,
-        ?Context $assignment_context,
+        Context $assignment_context,
     ): void {
         self::taintArrayAssignment(
             $statements_analyzer,
