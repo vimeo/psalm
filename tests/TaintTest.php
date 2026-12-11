@@ -5293,6 +5293,15 @@ final class TaintTest extends TestCase
                     redirectTo(str_replace(" ", "%20", "https://example.com/?x=" . $input));
                     redirectTo(str_replace([" ", "\t"], "+", "/search/" . $input));',
             ],
+            'lineBreaksRemovedFromAUrlKeepItsStart' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $input = (string) $_GET["a"];
+                    redirectTo(str_replace(["\\r", "\\n"], "", "https://example.com/?" . http_build_query(["x" => $input])));
+                    redirectTo(str_replace("\\t", "", "/search/" . $input));',
+            ],
             'safeTextReadBackFromAMemoryStream' => [
                 'code' => '<?php // --taint-analysis
                     $stream = fopen("php://memory", "w+");
@@ -17478,6 +17487,27 @@ final class TaintTest extends TestCase
                     function redirectTo(string $url): void {}
 
                     redirectTo(substr(sprintf("?%s", (string) $_GET["next"]), 1));',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterASlashAndALineBreak' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    redirectTo("/\\n" . (string) $_GET["value"]);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintFileAfterANetworkSchemeWithALineBreak' => [
+                'code' => '<?php // --taint-analysis
+                    file_get_contents("ht\\ntps://example.com/" . (string) $_GET["value"]);',
+                'error_message' => 'TaintedFile',
+            ],
+            'taintRedirectOfAUrlWithLineBreaksRemoved' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    redirectTo(str_replace(["\\r", "\\n"], "", (string) $_GET["value"]));',
                 'error_message' => 'TaintedRedirect',
             ],
             'taintRedirectAfterAQuestionMarkWithTextBeforeItCutByMbSubstr' => [
