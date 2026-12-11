@@ -17,6 +17,23 @@ function callFoo($s) : void {
 }
 ```
 
+For an array shape, the lines after the message name the keys that do not fit:
+
+```php
+<?php
+
+/** @param array{id: int, name: string} $user */
+function save(array $user): void {}
+
+save(['id' => '1']); // InvalidArgument
+```
+
+```
+Argument 1 of save expects array{id: int, name: string}, but array{id: '1'} provided
+  key 'name' is missing
+  offset 'id' expects int, '1' provided
+```
+
 ## Why it’s bad
 
 Calling functions with incorrect values will cause a fatal error at runtime.

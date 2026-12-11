@@ -142,6 +142,8 @@ vendor/bin/psalm --update-baseline
 ```
 
 This will remove fixed issues, but will _not_ add new issues. To add new issues, use `--set-baseline=...`.
+[`allowAddBaselineEntries="false"`](configuration.md#allowaddbaselineentries) makes `--set-baseline` an error, so
+the baseline only shrinks.
 
 In case you want to run psalm without the baseline, run
 
