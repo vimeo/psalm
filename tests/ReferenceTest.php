@@ -127,6 +127,29 @@ final class ReferenceTest extends TestCase
                     '$l===' => '1',
                 ],
             ],
+            'objectOfAPropertyPassedByReferenceIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var list<int> */
+                        public array $items = [2, 1];
+                    }
+
+                    /** @param list<int> $items */
+                    function clear(array &$items): void {
+                        $items = [];
+                    }
+
+                    $boxes = [new Box(), new Box(), new Box()];
+                    $i = 0;
+                    sort($boxes[$i++]->items);
+
+                    $j = 0;
+                    clear($boxes[$j++]->items);',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '1',
+                ],
+            ],
             'keyAssignedInAnArrayItemPassedByReferenceIsAssignedOnce' => [
                 'code' => '<?php
                     $a = [[3, 1], [2, 4], [6, 5]];
