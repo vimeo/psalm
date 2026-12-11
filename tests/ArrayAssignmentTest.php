@@ -4132,6 +4132,61 @@ final class ArrayAssignmentTest extends TestCase
                     '$a===' => "list{'OR', 'a', 'b', 'x'}",
                 ],
             ],
+            'unpackedArrayWithTheKeysOfAClassTemplateAtItsConstruction' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array {
+                            return $this->items;
+                        }
+                    }
+
+                    /** @param list<int> $a */
+                    function listUnpack(array $a): array {
+                        return [...(new Coll($a))->all()];
+                    }
+
+                    /** @param array<string, int> $a */
+                    function keyedUnpack(array $a): array {
+                        return ["first" => 0, ...(new Coll($a))->all()];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invalidKeysNextToKnownKeysAreTheKeysPhpMakesOfThem' => [
+                'code' => '<?php
+                    final class UserId {}
+                    /** @return mixed */
+                    function anything() { return 1; }
+                    function ratio(): float { return 1.5; }
+                    function name(): ?string { return null; }
+                    function flag(): bool { return true; }
+
+                    $scores = ["total" => 0, new UserId() => 1];
+                    $flags = ["enabled" => true, anything() => false];
+                    $ratios = ["unit" => "%", ratio() => "ratio"];
+                    $names = ["id" => 1, name() => "x"];
+                    $flagged = ["id" => 1, flag() => "x"];
+                    $onlyName = [name() => "x"];
+                ',
+                'assertions' => [
+                    '$scores===' => 'array{total: 0, ...<array-key, 1>}',
+                    '$flags===' => 'array{enabled: bool, ...<array-key, false>}',
+                    '$ratios===' => "array{unit: '%', ...<int, 'ratio'>}",
+                    '$names===' => "array{id: 'x'|1, ...<string, 'x'>}",
+                    '$flagged===' => "array{id: 1, ...<0|1, 'x'>}",
+                    '$onlyName===' => "non-empty-array<string, 'x'>",
+                ],
+                'ignored_issues' => ['InvalidArrayOffset', 'MixedArrayOffset'],
+            ],
             'itemWithAKeyOfUnknownValueMayOverwriteTheKnownKeysAndMovesTheNextKey' => [
                 'code' => '<?php
                     function name(): string { return "class"; }
@@ -4931,6 +4986,73 @@ final class ArrayAssignmentTest extends TestCase
                     '$e===' => 'non-empty-array<string, list<int>>',
                 ],
             ],
+            'offsetWriteKeepsTheEmptyArraysOfTheOtherKeys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<int, array{}> */
+                    function getEmptyArrays(): array {
+                        return [];
+                    }
+                    /** @return array<string, array{}> */
+                    function getEmptyArraysByString(): array {
+                        return [];
+                    }
+                    /** @return list<array{}> */
+                    function getListOfEmptyArrays(): array {
+                        return [];
+                    }
+                    /** @return array{a: array{}, ...<string, array{}>} */
+                    function getShapeOfEmptyArrays(): array {
+                        return ['a' => []];
+                    }
+                    /** @return array{a: array{}} */
+                    function getSealedShape(): array {
+                        return ['a' => []];
+                    }
+                    /** @return array<int, array<string, array{}>> */
+                    function getNestedEmptyArrays(): array {
+                        return [];
+                    }
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+
+                    $a = getEmptyArrays();
+                    $a[$i] = ['c' => true];
+
+                    $b = getEmptyArraysByString();
+                    $b[$k] = ['c' => true];
+
+                    $c = getListOfEmptyArrays();
+                    $c[] = [1];
+
+                    $d = getShapeOfEmptyArrays();
+                    $d[$k] = [1];
+
+                    $e = getSealedShape();
+                    $e[$k] = [1];
+
+                    $f = getNestedEmptyArrays();
+                    $f[$i][$k] = ['c' => true];
+
+                    $o = [];
+                    $o[$k] = [];
+                    $o[$j] = [];
+                    $o[$k] = [1];
+                PHP,
+                'assertions' => [
+                    '$a===' => 'non-empty-array<int, array{c?: true}>',
+                    '$b===' => 'non-empty-array<string, array{c?: true}>',
+                    '$c===' => 'non-empty-list<list{0?: 1}>',
+                    '$d===' => 'array{a: list{0?: 1}, ...<string, list{0?: 1}>}',
+                    '$e===' => 'array{a: list{0?: 1}, ...<string, list{1}>}',
+                    '$f===' => 'non-empty-array<int, non-empty-array<string, array{c?: true}>>',
+                    '$o===' => 'non-empty-array<string, list{0?: 1}>',
+                ],
+            ],
             'nestedWritesUnderAComputedKeyKeepTheWrittenKeysOptionalInTheOtherItems' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5262,6 +5384,51 @@ final class ArrayAssignmentTest extends TestCase
                         return $payload;
                     }',
                 'error_message' => 'MixedArrayAssignment',
+            ],
+            'objectKeyNextToAKnownKey' => [
+                'code' => '<?php
+                    final class UserId {}
+
+                    function countScores(UserId $id): int {
+                        $scores = ["total" => 0, $id => 1];
+                        return count($scores);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'mixedKeyNextToAKnownKey' => [
+                'code' => '<?php
+                    /** @param mixed $key */
+                    function countFlags($key): int {
+                        $flags = ["enabled" => true, $key => false];
+                        return count($flags);
+                    }',
+                'error_message' => 'MixedArrayOffset',
+            ],
+            'floatKeyNextToAKnownKey' => [
+                'code' => '<?php
+                    /** @return array<array-key, string> */
+                    function ratios(float $ratio): array {
+                        return ["unit" => "%", $ratio => "ratio"];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'nullKeyNextToAKnownKey' => [
+                'code' => '<?php
+                    function names(?string $name): int {
+                        $names = ["id" => 1, $name => "x"];
+                        return count($names);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'trueKeyNextToAKnownKey' => [
+                'code' => '<?php
+                    $flags = ["id" => 1, true => "x"];',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'falseKeyNextToAKnownKey' => [
+                'code' => '<?php
+                    $flags = ["id" => 1, false => "x"];',
+                'error_message' => 'InvalidArrayOffset',
             ],
             'knownKeyOverwrittenByAnItemWithAKeyOfUnknownValue' => [
                 'code' => '<?php
