@@ -399,10 +399,9 @@ final class ScopeAnalyzer
                     static fn(string $action): bool => $action === self::ACTION_NONE,
                 );
 
-                $all_catch_actions = [];
-
                 if ($stmt->catches) {
                     $all_leave = $try_leaves;
+                    $all_catch_actions = [];
 
                     foreach ($stmt->catches as $catch) {
                         $catch_actions = self::getControlActions(

@@ -1969,9 +1969,9 @@ final class WhileTest extends TestCase
                         $c += -3;
                     }',
                 'assertions' => [
-                    '$a===' => 'int<0, max>',
-                    '$b===' => 'int<min, 1>',
-                    '$c===' => 'int<min, 1>',
+                    '$a===' => 'int<0, 1>|int<3, max>',
+                    '$b===' => 'int<0, 1>|int<min, -2>',
+                    '$c===' => 'int<0, 1>|int<min, -2>',
                 ],
             ],
             'variableAssignedInTheBodyOfALoopWhoseConditionHoldsForTheInitialLiteral' => [
@@ -2935,6 +2935,38 @@ final class WhileTest extends TestCase
 
                         return $z;
                     }',
+            ],
+            'whileAlwaysEnteredVarDefinedBeforeIsAssignedBeforeContinue' => [
+                'code' => '<?php
+                    $v = "s";
+                    $i = 0;
+                    while ($i < 3) {
+                        $v = $i;
+                        $i++;
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        echo $v;
+                    }',
+                'assertions' => [
+                    '$v===' => 'int<0, 2>',
+                ],
+            ],
+            'whilePossiblyNotEnteredVarDefinedBeforeIsAssignedBeforeContinue' => [
+                'code' => '<?php
+                    $v = "s";
+                    $i = rand(0, 3);
+                    while ($i < 3) {
+                        $v = 1;
+                        $i++;
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        echo $v;
+                    }',
+                'assertions' => [
+                    '$v===' => "'s'|1",
+                ],
             ],
             'whileWhoseConditionHoldsOnEntryRunsAtLeastOnce' => [
                 'code' => '<?php

@@ -3954,6 +3954,131 @@ final class TypeAlgebraTest extends TestCase
                         return $a;
                     }',
             ],
+            'nullOrNarrowedObjectWithPropertyCheckKeptWhenObjectIsCheckedAgain' => [
+                'code' => '<?php
+                    class Node {}
+                    final class Variable extends Node {
+                        public function __construct(public string|Node $name) {}
+                    }
+                    function takeString(?string $s): void {}
+                    function f(?Node $key): void {
+                        if ($key === null || $key instanceof Variable && is_string($key->name)) {
+                            $name = $key instanceof Variable ? $key->name : null;
+                            takeString($name);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOrNarrowedPropertyWithPropertyCheckKeptWhenPropertyIsCheckedAgain' => [
+                'code' => '<?php
+                    class Node {}
+                    final class Variable extends Node {
+                        public function __construct(public string|Node $name) {}
+                    }
+                    function takeString(?string $s): void {}
+                    final class Loop {
+                        public function __construct(public ?Node $key) {}
+                    }
+                    function f(Loop $loop): void {
+                        if ($loop->key === null || $loop->key instanceof Variable && is_string($loop->key->name)) {
+                            $name = $loop->key instanceof Variable ? $loop->key->name : null;
+                            takeString($name);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOrNarrowedObjectWithPropertyCheckKeptWhenNullIsRuledOut' => [
+                'code' => '<?php
+                    class Node {}
+                    final class Variable extends Node {
+                        public function __construct(public string|Node $name) {}
+                    }
+                    function takeString(?string $s): void {}
+                    function f(?Node $key): void {
+                        if ($key === null || $key instanceof Variable && is_string($key->name)) {
+                            if ($key !== null) {
+                                takeString($key->name);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOrPropertyCheckKeptWhenInstanceofRulesOutNull' => [
+                'code' => '<?php
+                    class Node {}
+                    final class Variable extends Node {
+                        public function __construct(public string|Node $name) {}
+                    }
+                    function takeString(?string $s): void {}
+                    function f(?Variable $key): void {
+                        if ($key === null || is_string($key->name)) {
+                            if ($key instanceof Variable) {
+                                takeString($key->name);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOrPropertyCheckOfAnotherVariableKeptWhenIsArrayRulesOutNull' => [
+                'code' => '<?php
+                    class Node {}
+                    final class Variable extends Node {
+                        public function __construct(public string|Node $name) {}
+                    }
+                    function takeString(?string $s): void {}
+                    function f(?array $x, Variable $y): void {
+                        if ($x === null || is_string($y->name)) {
+                            if (is_array($x)) {
+                                takeString($y->name);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOrCheckOfAnotherVariableKeptWhenIsIterableRulesOutNull' => [
+                'code' => '<?php
+                    function f(?iterable $x, ?string $s): string {
+                        if ($x === null || $s !== null) {
+                            if (is_iterable($x)) {
+                                return $s;
+                            }
+                        }
+                        return "";
+                    }',
+            ],
+            'nullOrCheckOfAnotherVariableKeptWhenIsCallableRulesOutNull' => [
+                'code' => '<?php
+                    function f(?callable $x, ?string $s): string {
+                        if ($x === null || $s !== null) {
+                            if (is_callable($x)) {
+                                return $s;
+                            }
+                        }
+                        return "";
+                    }',
+            ],
+            'nullOrCheckOfAnotherVariableKeptWhenIsResourceRulesOutNull' => [
+                'code' => '<?php
+                    /** @param resource|null $x */
+                    function f($x, ?string $s): string {
+                        if ($x === null || $s !== null) {
+                            if (is_resource($x)) {
+                                return $s;
+                            }
+                        }
+                        return "";
+                    }',
+            ],
             'differentValueChecks' => [
                 'code' => '<?php
                     function foo(string $a): void {
@@ -8745,6 +8870,102 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],
+            'clauseOnVarIsDroppedWhenAReferenceToItIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+
+                        if ($a === null && $b === null) {
+                            return;
+                        }
+
+                        $r = load();
+
+                        if ($a === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnReferenceIsDroppedWhenItsTargetIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+
+                        if ($r === null && $b === null) {
+                            return;
+                        }
+
+                        $a = load();
+
+                        if ($r === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnReferenceIsDroppedWhenAnotherReferenceToTheSameVarIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+                        $s = &$a;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $r = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnVarIsDroppedWhenAReferenceFromAForeachByReferenceIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    /** @param list<?int> $list */
+                    function f(array $list, ?int $b): void {
+                        foreach ($list as &$v) {
+                            $r = &$v;
+
+                            if ($v === null && $b === null) {
+                                return;
+                            }
+
+                            $r = load();
+
+                            if ($v === null) {
+                                takesInt($b);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
             'clauseOnVarReassignedInTheRightOfAnAndInAnElseifConditionIsDropped' => [
                 'code' => '<?php
                     function takesInt(int $_i): void {}
@@ -8940,6 +9161,42 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:55',
                 'error_levels' => ['InvalidLiteralArgument'],
+            ],
+            'nullOrNarrowedObjectWithPropertyCheckForgottenWhenObjectIsReassigned' => [
+                'code' => '<?php
+                    class Node {}
+                    final class Variable extends Node {
+                        public function __construct(public string|Node $name) {}
+                    }
+                    function takeString(?string $s): void {}
+                    function f(?Node $key): void {
+                        if ($key === null || $key instanceof Variable && is_string($key->name)) {
+                            $key = new Variable(new Node());
+                            takeString($key->name);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOrNarrowedObjectWithPropertyCheckForgottenWhenPropertyIsReassigned' => [
+                'code' => '<?php
+                    class Node {}
+                    final class Variable extends Node {
+                        public function __construct(public string|Node $name) {}
+                    }
+                    function takeString(?string $s): void {}
+                    function f(?Node $key): void {
+                        if ($key === null || $key instanceof Variable && is_string($key->name)) {
+                            if ($key !== null) {
+                                $key->name = new Node();
+                                takeString($key->name);
+                            }
+                        }
+                    }',
+                'error_message' => 'expects null|string, but Node provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'flagOnAnArrayOffsetMakesItsTestRedundantInAnIfOnTheOffset' => [
                 'code' => '<?php

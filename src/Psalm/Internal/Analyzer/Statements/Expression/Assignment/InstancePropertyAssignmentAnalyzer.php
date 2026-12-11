@@ -653,10 +653,7 @@ final class InstancePropertyAssignmentAnalyzer
     ): bool {
         $codebase = $statements_analyzer->getCodebase();
 
-        $appearing_property_class = $codebase->properties->getAppearingClassForProperty(
-            $property_id,
-            true,
-        );
+        $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
         $can_set_readonly_property = true;
         if ($appearing_property_class) {
@@ -784,11 +781,11 @@ final class InstancePropertyAssignmentAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-
-        $data_flow_graph = $statements_analyzer->data_flow_graph;
-
         if ($class_storage->specialize_instance) {
+            $codebase = $statements_analyzer->getCodebase();
+
+            $data_flow_graph = $statements_analyzer->data_flow_graph;
+
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $stmt->var,
                 null,
@@ -2165,15 +2162,10 @@ final class InstancePropertyAssignmentAnalyzer
             true,
         );
 
-        $template_result = new TemplateResult(
-            $class_template_params ?: [],
-            [],
-        );
-
         if ($class_template_params) {
             $fleshed_out_type = TemplateStandinTypeReplacer::replace(
                 $fleshed_out_type,
-                $template_result,
+                new TemplateResult($class_template_params, []),
                 $codebase,
                 null,
                 null,

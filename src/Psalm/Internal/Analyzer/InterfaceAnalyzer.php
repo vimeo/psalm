@@ -10,9 +10,7 @@ use LogicException;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
-use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\InheritorViolation;
@@ -204,12 +202,12 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
                 $method_analyzer->analyze($interface_context, $type_provider);
 
-                $actual_method_id = $method_analyzer->getMethodId();
-
                 if ($stmt->name->name !== '__construct'
                     && $stmt->name->name !== '__destruct'
                     && $config->reportIssueInFile('InvalidReturnType', $this->getFilePath())
                 ) {
+                    $actual_method_id = $method_analyzer->getMethodId();
+
                     ClassAnalyzer::analyzeClassMethodReturnType(
                         $stmt,
                         $method_analyzer,
@@ -247,24 +245,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 );
 
                 foreach ($stmt->consts as $const) {
-                    $const_id = strtolower($this->fq_class_name) . '::' . $const->name;
-
-                    foreach ($codebase->class_constants_to_rename as $original_const_id => $new_const_name) {
-                        if ($const_id === $original_const_id) {
-                            $file_manipulations = [
-                                new FileManipulation(
-                                    (int) $const->name->getAttribute('startFilePos'),
-                                    (int) $const->name->getAttribute('endFilePos') + 1,
-                                    $new_const_name,
-                                ),
-                            ];
-
-                            FileManipulationBuffer::add(
-                                $this->getFilePath(),
-                                $file_manipulations,
-                            );
-                        }
-                    }
+                    $this->renameClassConstant($codebase, $const);
                 }
             }
         }
