@@ -34,6 +34,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -216,6 +217,10 @@ final class ArrayAnalyzer
                     [$item_key_type ?? Type::getArrayKey(), $item_value_type ?? Type::getMixed()],
                 $array_creation_info->all_list,
             );
+
+            if (!$array_creation_info->can_be_empty && $atomic_type instanceof TKeyedArray) {
+                $atomic_type = $atomic_type->setNonEmpty();
+            }
 
             return $atomic_type;
         }
@@ -1134,9 +1139,15 @@ final class ArrayAnalyzer
     ): void {
         $all_non_empty = true;
 
-        $has_possibly_undefined = false;
         foreach ($unpacked_array_type->getAtomicTypes() as $unpacked_atomic_type) {
             if ($unpacked_atomic_type instanceof TKeyedArray) {
+                $has_possibly_undefined = false;
+                // a shape that is not a list does not order its int keys: only a single one has a known offset
+                $shape_int_offsets_unknown = !$unpacked_atomic_type->is_list
+                    && (self::hasSeveralIntKeys($unpacked_atomic_type)
+                        || ($unpacked_atomic_type->fallback_params !== null
+                            && self::canHoldAnInt($unpacked_atomic_type->fallback_params[0])));
+
                 foreach ($unpacked_atomic_type->properties as $key => $property_value) {
                     if ($property_value->possibly_undefined) {
                         // a string key keeps its place: it is either what the unpacked array holds under it, or
@@ -1145,7 +1156,6 @@ final class ArrayAnalyzer
                         if (is_string($key) && $codebase->analysis_php_version_id > 8_00_00) {
                             $previous_value = $array_creation_info->property_types[$key] ?? null;
 
-                            $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($key);
                             $array_creation_info->all_list = false;
                             $array_creation_info->property_types[$key] = $previous_value === null
                                 ? $property_value
@@ -1174,7 +1184,6 @@ final class ArrayAnalyzer
                             continue 2;
                         }
                         $new_offset = $key;
-                        $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($new_offset);
                         $array_creation_info->all_list = false;
                     } else {
                         if ($array_creation_info->int_offset === PHP_INT_MAX) {
@@ -1187,8 +1196,12 @@ final class ArrayAnalyzer
                             );
                             continue 2;
                         }
-                        if (!$array_creation_info->int_offset_known) {
-                            // renumbered after an unpacked array of unknown length, so at an unknown index
+                        if (!$array_creation_info->int_offset_known || $shape_int_offsets_unknown) {
+                            // renumbered after an unpacked array of unknown length, or from a non-list shape whose
+                            // int keys have an unknown order, so at an unknown index
+                            $array_creation_info->can_create_objectlike = false;
+                            $array_creation_info->int_offset_known = false;
+                            $array_creation_info->int_key_seen = true;
                             $array_creation_info->item_key_atomic_types[] =
                                 $array_creation_info->getAppendedIntKeyType();
                             $array_creation_info->addItemValueTypes($property_value);
@@ -1196,7 +1209,6 @@ final class ArrayAnalyzer
                         }
                         $array_creation_info->int_key_seen = true;
                         $new_offset = ++$array_creation_info->int_offset;
-                        $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
                     }
 
                     $array_creation_info->array_keys[$new_offset] = true;
@@ -1296,5 +1308,43 @@ final class ArrayAnalyzer
         if ($all_non_empty) {
             $array_creation_info->can_be_empty = false;
         }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasSeveralIntKeys(TKeyedArray $shape): bool
+    {
+        $has_int_key = false;
+        foreach ($shape->properties as $key => $_) {
+            if (is_string($key)) {
+                continue;
+            }
+
+            if ($has_int_key) {
+                return true;
+            }
+
+            $has_int_key = true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a key type can hold an int, which makes the int keys of an unsealed non-list shape land at unknown
+     * offsets when unpacked
+     *
+     * @psalm-pure
+     */
+    private static function canHoldAnInt(Union $key_type): bool
+    {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TString && !$atomic_type instanceof TNever) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
