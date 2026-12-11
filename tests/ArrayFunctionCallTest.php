@@ -3599,6 +3599,40 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e===' => 'non-falsy-string',
                 ],
             ],
+            'implodeOfAShapeThatIsNotAListIsNotOneLiteral' => [
+                'code' => '<?php
+                    $name = rand(0, 1)
+                        ? ["last" => "Doe", "first" => "John"]
+                        : ["first" => "John", "last" => "Doe"];
+                    $full_name = implode(" ", $name);
+
+                    $params = ["page" => "2", "filter" => "new"];
+                    ksort($params);
+                    $key = implode("-", $params);',
+                'assertions' => [
+                    '$full_name===' => 'non-empty-literal-string',
+                    '$key===' => 'non-empty-literal-string',
+                ],
+            ],
+            'implodeOfAShapeWrittenInTheCallIsOneLiteral' => [
+                'code' => '<?php
+                    $shape = implode(",", ["a" => "x", "b" => "y"]);
+                    $unordered_keys = implode(",", [1 => "a", 0 => "b"]);
+                    $mixed_keys = implode(",", ["x", "a" => "y", 5 => "z", "w"]);
+                    $unpacked = implode(",", ["k" => "x", ...["p" => "q", "r" => "s"]]);
+
+                    $variable = ["a" => "x", "b" => "y"];
+                    $of_variable = implode(",", $variable);',
+                'assertions' => [
+                    '$shape===' => "'x,y'",
+                    '$unordered_keys===' => "'a,b'",
+                    '$mixed_keys===' => "'x,y,z,w'",
+                    '$unpacked===' => 'non-empty-literal-string',
+                    '$of_variable===' => 'non-empty-literal-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'implodeNonFalsyPieceOrSeparator' => [
                 'code' => '<?php
                     /** @return non-falsy-string */
