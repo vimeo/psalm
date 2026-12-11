@@ -4053,6 +4053,14 @@ final class TaintTest extends TestCase
                 hash_hkdf("sha256", $key, 32, "info", "salt");
                 sodium_crypto_aead_xchacha20poly1305_ietf_encrypt("message", "additional data", random_bytes(24), $key);
                 sodium_crypto_secretbox("message", random_bytes(24), $key);',
+            // what a builtin method returns of the literal one call gives it, other calls don't return
+            'literalsGivenToOtherCalls' => '
+                function format(DateTime $date): void {
+                    $date->format("Y-m-d");
+                }
+                function sign(DateTimeInterface $date, string $data): string {
+                    return hash_hmac("sha256", $data, $date->format((string) getenv("FORMAT")));
+                }',
             'constants' => '
                 const GLOBAL_KEY = "0123456789abcdef";
                 final class SecurityHelper {
@@ -10608,6 +10616,16 @@ final class TaintTest extends TestCase
                     $date = new DateTime();
                     $formatted = $date->format((string) $_GET["format"]);
                     echo $date->format("Y");',
+            ],
+            // the virtual calls of the interface a builtin method implements don't return what another call gave it
+            'dontTaintVirtualCallsOfABuiltinMethodFromOtherCalls' => [
+                'code' => '<?php
+                    function format(DateTime $date): void {
+                        $date->format((string) $_GET["format"]);
+                    }
+                    function show(DateTimeInterface $date): void {
+                        echo $date->format("Y");
+                    }',
             ],
             'rawUrlEncodeEscapesHtml' => [
                 'code' => '<?php
@@ -31625,6 +31643,13 @@ final class TaintTest extends TestCase
             'taintThroughCallMapOnlyMethod' => [
                 'code' => '<?php
                     echo (new DateTime())->format((string) $_GET["format"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughVirtualCallOfCallMapOnlyMethod' => [
+                'code' => '<?php
+                    function show(DateTimeInterface $date): void {
+                        echo $date->format((string) $_GET["format"]);
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintThroughStubbedArrayFunction' => [
