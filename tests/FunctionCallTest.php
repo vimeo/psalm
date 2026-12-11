@@ -31,6 +31,8 @@ final class FunctionCallTest extends TestCase
                     /** @return array{x: string, y: int} */
                     function getShape(): array { return ["x" => "ab", "y" => 1]; }
                     function getString(): string { return "ab"; }
+                    /** @return array<string, array<string>> */
+                    function getNested(): array { return ["k" => ["ab", "b"]]; }
 
                     $required_array = filter_var(
                         getArray(),
@@ -57,6 +59,16 @@ final class FunctionCallTest extends TestCase
                         FILTER_VALIDATE_REGEXP,
                         ["options" => ["regexp" => "/^a/"], "flags" => FILTER_FORCE_ARRAY],
                     );
+                    $nested = filter_var(
+                        getNested(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $non_literal_regexp = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => getString()], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
                     $without_flags = filter_var(getArray(), FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => "/^a/"]]);',
                 'assertions' => [
                     '$required_array===' => 'array<array-key, false|string>|false',
@@ -64,6 +76,8 @@ final class FunctionCallTest extends TestCase
                     '$required_array_from_string===' => 'false',
                     '$forced_array===' => 'array<array-key, false|string>',
                     '$forced_array_from_string===' => 'list{false|string}',
+                    '$nested===' => 'array<string, array<array-key, false|string>|false>|false',
+                    '$non_literal_regexp===' => 'array<array-key, false|string>|false',
                     '$without_flags===' => 'false',
                 ],
                 'ignored_issues' => [],
