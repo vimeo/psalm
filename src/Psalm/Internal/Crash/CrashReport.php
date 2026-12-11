@@ -135,8 +135,8 @@ final class CrashReport
             $this->context->hook = $this->context->handler = null;
         }
 
-        $handler_file = $this->context->handler === null ? null : self::getClassFile($this->context->handler);
         if ($this->context->handler !== null) {
+            $handler_file = self::getClassFile($this->context->handler);
             $this->plugin_package = $handler_file === null ? null : $this->findPackage($handler_file, false);
             $this->plugin_guessed = false;
         } else {

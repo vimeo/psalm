@@ -31,6 +31,46 @@ final class MixinAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticCallOnAUnionOfClassStringsHasTheTypesOfEachMixin' => [
+                'code' => '<?php
+                    final class IntMixin {
+                        public function read(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class StringMixin {
+                        public function read(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @mixin IntMixin */
+                    final class A {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return (new IntMixin())->read();
+                        }
+                    }
+
+                    /** @mixin StringMixin */
+                    final class B {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return (new StringMixin())->read();
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function read(string $class): int|string {
+                        return $class::read();
+                    }
+
+                    $r = read(A::class);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'inaccessiblePropertyOfAClassWithGetterIsReadFromItsMixin' => [
                 'code' => '<?php
                     /** @mixin Extras */
@@ -3391,6 +3431,200 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticCallOnAClassStringWithAUnionTemplateParamKeepsTheOrderOfTheMixins' => [
+                'code' => '<?php
+                    class Reader
+                    {
+                        public function read(int $id): int
+                        {
+                            return $id;
+                        }
+                    }
+
+                    final class A extends Reader {}
+
+                    final class B extends Reader {}
+
+                    final class Other
+                    {
+                        public function read(string $id): string
+                        {
+                            return $id;
+                        }
+                    }
+
+                    /**
+                     * @template T of Reader
+                     * @mixin T
+                     * @mixin Other
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return (new A())->read(42);
+                        }
+                    }
+
+                    /** @var class-string<Host<A|B>> $class */
+                    $class = Host::class;
+                    $result = $class::read(42);',
+                'assertions' => [
+                    '$result===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticCallThroughAGenericMixinReachesTheMethodTheStaticLookupFound' => [
+                'code' => '<?php
+                    class Base {}
+
+                    /** @method string read() */
+                    final class Extra extends Base {}
+
+                    /** @template T */
+                    final class Box
+                    {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @return T */
+                        public function read(): mixed
+                        {
+                            return $this->value;
+                        }
+                    }
+
+                    /**
+                     * @template T of Base
+                     * @mixin T
+                     * @mixin Box<int>
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): int
+                        {
+                            return (new Box(42))->read();
+                        }
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): string
+                        {
+                            return "instance";
+                        }
+                    }
+
+                    /** @var class-string<Host<Extra>> $class */
+                    $class = Host::class;
+                    $result = $class::read();',
+                'assertions' => [
+                    '$result===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticCallOnAClassStringWithAUnionTemplateParamReachesANestedTemplatedMixinThroughItsBound' => [
+                'code' => '<?php
+                    class Reader
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    final class A extends Reader {}
+
+                    final class B extends Reader {}
+
+                    /**
+                     * @template-covariant U of Reader
+                     * @mixin U
+                     */
+                    final class Wrapper {}
+
+                    trait ForwardRead
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): int
+                        {
+                            return (new Reader())->read();
+                        }
+                    }
+
+                    /**
+                     * @template T of Reader
+                     * @mixin Wrapper<T>
+                     */
+                    final class GenericHost
+                    {
+                        use ForwardRead;
+                    }
+
+                    /**
+                     * @template T of Wrapper<Reader>
+                     * @mixin T
+                     */
+                    final class TemplateHost
+                    {
+                        use ForwardRead;
+                    }
+
+                    /** @var class-string<GenericHost<A|B>> $generic */
+                    $generic = GenericHost::class;
+                    $through_wrapper = $generic::read();
+
+                    /** @var class-string<TemplateHost<Wrapper<A|B>>> $template */
+                    $template = TemplateHost::class;
+                    $through_template = $template::read();',
+                'assertions' => [
+                    '$through_wrapper===' => 'int',
+                    '$through_template===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticCallThroughAGenericMixinOnAnIntersectionKeepsTheMixinOfTheOtherMember' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box
+                    {
+                        /** @return T */
+                        abstract public function read(): mixed;
+                    }
+
+                    final class Narrow
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @mixin Narrow */
+                    interface NarrowReader {}
+
+                    /** @mixin Box<int|string> */
+                    class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): int|string
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @param Host&NarrowReader $host */
+                    function read(Host $host): int
+                    {
+                        return $host::read();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -3401,6 +3635,44 @@ final class MixinAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'staticCallOnAUnionOfClassStringsIsNotOnlyTheLastMixin' => [
+                'code' => '<?php
+                    final class IntMixin {
+                        public function read(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class StringMixin {
+                        public function read(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @mixin IntMixin */
+                    final class A {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return (new IntMixin())->read();
+                        }
+                    }
+
+                    /** @mixin StringMixin */
+                    final class B {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return (new StringMixin())->read();
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function read(string $class): string {
+                        return $class::read();
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'inaccessiblePropertyOfAClassWithGetterAndNoMixinIsStillReported' => [
                 'code' => '<?php
                     final class Host {
