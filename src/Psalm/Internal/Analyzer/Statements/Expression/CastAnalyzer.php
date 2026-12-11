@@ -39,7 +39,6 @@ use Psalm\Issue\RedundantCastGivenDocblockType;
 use Psalm\Issue\RiskyCast;
 use Psalm\Issue\UnrecognizedExpression;
 use Psalm\IssueBuffer;
-use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -834,7 +833,7 @@ final class CastAnalyzer
                                 );
 
                                 $statements_analyzer->signalMutation(
-                                    $to_string_capabilities & ~Capabilities::READ_PROPS,
+                                    $to_string_capabilities,
                                     $context,
                                     'possibly-mutating method ' . $intersection_type->value . '::__toString',
                                     ImpureMethodCall::class,

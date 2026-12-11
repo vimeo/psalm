@@ -1460,7 +1460,7 @@ final class FormulaGenerator
     /**
      * @param list<array<string, non-empty-list<non-empty-list<Assertion>>>> $anded_assertions
      * @return list<Clause>
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getClausesOfAssertions(
         array $anded_assertions,

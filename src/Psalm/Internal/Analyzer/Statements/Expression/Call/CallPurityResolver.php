@@ -309,8 +309,8 @@ final class CallPurityResolver
 
     /**
      * What an implicit call of a method (the `__toString()` of a cast, a comparison or a concatenation) costs on a
-     * receiver of the given type: the method's own capabilities and those of the purity templates it depends on, as
-     * the receiver's type binds them (`Stringable[pure]`)
+     * receiver of the given type, as an explicit call would: the method's own capabilities on that receiver and
+     * those of the purity templates it depends on, as the receiver's type binds them (`Stringable[pure]`)
      *
      * @return CapabilitySet
      */
@@ -322,8 +322,14 @@ final class CallPurityResolver
         TNamedObject $receiver_type,
         Expr $receiver_expr,
     ): int {
+        $capabilities = MethodCallPurityAnalyzer::getMethodCapabilities(
+            $statements_analyzer,
+            $receiver_expr,
+            $method_storage,
+        );
+
         if ($method_storage->purity_from_templates === []) {
-            return $method_storage->capabilities;
+            return $capabilities;
         }
 
         $class_template_params = ClassTemplateParamCollector::collect(
@@ -335,11 +341,11 @@ final class CallPurityResolver
             MethodCallPurityAnalyzer::isThis($receiver_expr),
         ) ?? [];
 
-        return self::getCallCapabilities(
+        return $capabilities | self::getCallCapabilities(
             $statements_analyzer,
             $codebase,
             $method_storage,
-            $method_storage->capabilities,
+            Capabilities::NONE,
             null,
             $class_template_params,
             MethodCallPurityAnalyzer::isReceiverThis($receiver_expr),
