@@ -623,6 +623,12 @@ final class ArgTest extends TestCase
                 /** @param array{outer: array{a: Box<int>}|ArrayObject<string, Box<int>>} $x */
                 function shapeOrMapInShape(array $x): void {}
 
+                /** @param array{t: "a", a: int, box: Box<int>}|array{t: "b", b: int, box: Box<int>} $x */
+                function taggedBox(array $x): void {}
+
+                /** @param array{t: string, a?: int, b?: int, box: Box<int>} $x */
+                function oneTaggedBox(array $x): void {}
+
                 /** @param array<string, int> $x */
                 function map(array $x): void {}
 
@@ -721,6 +727,7 @@ final class ArgTest extends TestCase
                  * @param Box<array{a: string, b: string, c: string, d: string, e: string, f: string, g: string}> $bs
                  * @param Box<string> $sb
                  * @param array{a: Box<string>}|ArrayObject<string, Box<int>> $shape_or_map
+                 * @param array{t: "a", a: int, box: Box<string>}|array{t: "b", b: int, box: Box<string>} $tagged
                  * @param array<int, string> $m
                  * @param array{tags: list<int>, a: int} $t
                  * @param array<int, string> $i
@@ -741,6 +748,7 @@ final class ArgTest extends TestCase
                     Box $bs,
                     Box $sb,
                     array|ArrayObject $shape_or_map,
+                    array $tagged,
                     array $m,
                     array $t,
                     array $i,
@@ -766,6 +774,8 @@ final class ArgTest extends TestCase
                     callableTuple([function (string $s): void {}]);
                     mapTuple([$m]);
                     shapeOrMapInShape(["outer" => $shape_or_map]);
+                    taggedBox(["t" => "a", "a" => 1, "box" => $sb]);
+                    oneTaggedBox($tagged);
                     map($m);
                     tagged($t);
                     iter($i);
@@ -850,6 +860,13 @@ final class ArgTest extends TestCase
                 'Argument 1 of shapeOrMapInShape expects array{outer: ArrayObject<string, Box<int>>|array{a: Box<int>}},'
                     . ' but array{outer: ArrayObject<string, Box<int>>|array{a: Box<string>}} provided'
                     . "\n  offset ['outer']['a'] expects Box<int>, Box<string> provided",
+                // as for a union of shapes the expected type or the value is
+                'Argument 1 of taggedBox expects array{a: int, box: Box<int>, t: \'a\'}|array{b: int, box: Box<int>, t: \'b\'},'
+                    . ' but array{a: 1, box: Box<string>, t: \'a\'} provided'
+                    . "\n  offset 'box' expects Box<int>, Box<string> provided",
+                'Argument 1 of oneTaggedBox expects array{a?: int, b?: int, box: Box<int>, t: string},'
+                    . ' but array{a: int, box: Box<string>, t: \'a\'}|array{b: int, box: Box<string>, t: \'b\'} provided'
+                    . "\n  offset 'box' expects Box<int>, Box<string> provided",
                 'Argument 1 of map expects array<string, int>, but array<int, string> provided'
                     . "\n  keys expect string, int provided"
                     . "\n  values expect int, string provided",

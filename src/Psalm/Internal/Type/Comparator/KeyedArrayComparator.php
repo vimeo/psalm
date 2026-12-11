@@ -367,8 +367,10 @@ final class KeyedArrayComparator
 
             foreach ($container_shapes as $container_shape) {
                 $shape_comparison = new TypeComparisonResult();
+                // the input or the container is a union of shapes: only their keys are named
                 if ($collects_reasons) {
-                    $shape_comparison->recordReasonsAs($atomic_comparison_result);
+                    $shape_comparison->mismatch_reasons = [];
+                    $shape_comparison->recordKeysOnly();
                 }
 
                 if (self::isContainedBy(

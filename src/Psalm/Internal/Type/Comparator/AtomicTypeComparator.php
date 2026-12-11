@@ -1690,7 +1690,9 @@ final class AtomicTypeComparator
 
             if (!$input_param->isNever()) {
                 $array_comparison_result = new TypeComparisonResult();
-                if ($atomic_comparison_result?->namesParts()) {
+                if ($atomic_comparison_result?->mismatch_reasons !== null
+                    && !$atomic_comparison_result->recordsKeysOnly()
+                ) {
                     $array_comparison_result->mismatch_reasons = [];
                 }
 
@@ -1712,7 +1714,7 @@ final class AtomicTypeComparator
                     $all_types_contain = false;
 
                     if ($atomic_comparison_result?->mismatch_reasons !== null
-                        && !$atomic_comparison_result->names_keys_only
+                        && !$atomic_comparison_result->recordsKeysOnly()
                     ) {
                         $atomic_comparison_result->mismatch_reasons[] = MismatchReason::ofKeysOrValues(
                             $i,
@@ -1739,7 +1741,7 @@ final class AtomicTypeComparator
             $atomic_comparison_result->type_coerced_from_mixed = $some_failure_from_mixed;
 
             // the array may be meant for this iterable, whose keys and values are no keys of shapes
-            if ($atomic_comparison_result->names_keys_only) {
+            if ($atomic_comparison_result->recordsKeysOnly()) {
                 $atomic_comparison_result->mismatch_reasons = null;
             }
         }

@@ -110,7 +110,8 @@ final class ArrayTypeComparator
 
         // the keys and the values of a generic array are named in the reasons of a mismatch: those of the generic
         // array a shape or a class-string-map is compared as are not its own
-        $named_array = $atomic_comparison_result?->namesParts()
+        $named_array = $atomic_comparison_result?->mismatch_reasons !== null
+            && !$atomic_comparison_result->recordsKeysOnly()
             && $container_type_part instanceof TArray
             && !$input_type_part instanceof TClassStringMap
             ? $container_type_part
@@ -229,7 +230,9 @@ final class ArrayTypeComparator
                 }
 
                 // the input may hold no values
-                if ($atomic_comparison_result->namesParts()) {
+                if ($atomic_comparison_result->mismatch_reasons !== null
+                    && !$atomic_comparison_result->recordsKeysOnly()
+                ) {
                     $atomic_comparison_result->stopRecordingReasons();
                 }
             }

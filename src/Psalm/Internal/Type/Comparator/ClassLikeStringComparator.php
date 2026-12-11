@@ -180,7 +180,7 @@ final class ClassLikeStringComparator
             );
 
         // the objects are not the class strings the result was created for: their type params would be named
-        if ($atomic_comparison_result?->namesParts()) {
+        if ($atomic_comparison_result?->mismatch_reasons !== null && !$atomic_comparison_result->recordsKeysOnly()) {
             $atomic_comparison_result->stopRecordingReasons();
         }
 

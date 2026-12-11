@@ -118,11 +118,8 @@ final class UnionTypeComparator
         // does not depend on the order of the input parts
         $failed_parts = [];
 
-        // within a union of several types, the reasons name only the keys of shapes
-        $names_keys_only = $union_comparison_result?->mismatch_reasons !== null
-            && ($union_comparison_result->names_keys_only
-                || self::countArms($input_atomic_types) > 1
-                || self::countArms($container_type->getAtomicTypes()) > 1);
+        // set once the comparison records reasons
+        $records_keys_only = null;
 
         // an ignored null or false still flows into a type variable, and has to be recorded as its bound
         $has_type_variable_part = false;
@@ -271,8 +268,16 @@ final class UnionTypeComparator
                     && !self::takesTheArgumentsPassed($container_type_part->params, $input_type_part)
                 ) {
                     // the callable comparison gives no reasons for the params it is never passed
-                    if ($union_comparison_result?->mismatch_reasons !== null && !$names_keys_only) {
-                        $part_reasons = null;
+                    if ($union_comparison_result?->mismatch_reasons !== null) {
+                        $records_keys_only ??= self::recordsKeysOnly(
+                            $union_comparison_result,
+                            $input_atomic_types,
+                            $container_type,
+                        );
+
+                        if (!$records_keys_only) {
+                            $part_reasons = null;
+                        }
                     }
 
                     continue;
@@ -282,7 +287,15 @@ final class UnionTypeComparator
                     $atomic_comparison_result = new TypeComparisonResult();
                     if ($union_comparison_result->mismatch_reasons !== null) {
                         $atomic_comparison_result->mismatch_reasons = [];
-                        $atomic_comparison_result->names_keys_only = $names_keys_only;
+                        $records_keys_only ??= self::recordsKeysOnly(
+                            $union_comparison_result,
+                            $input_atomic_types,
+                            $container_type,
+                        );
+
+                        if ($records_keys_only) {
+                            $atomic_comparison_result->recordKeysOnly();
+                        }
                     }
                 } else {
                     $atomic_comparison_result = null;
@@ -568,6 +581,22 @@ final class UnionTypeComparator
             && $container_required_param_count <= $input_all_param_count
             && $input_required_param_count <= $container_all_param_count
             && $input_required_param_count <= $container_required_param_count;
+    }
+
+    /**
+     * Whether the reasons of the comparison name the keys of array shapes only: as those of the comparison it is part
+     * of, or within a union of several types
+     *
+     * @param list<Atomic> $input_parts
+     */
+    private static function recordsKeysOnly(
+        TypeComparisonResult $union_comparison_result,
+        array $input_parts,
+        Union $container_type,
+    ): bool {
+        return $union_comparison_result->recordsKeysOnly()
+            || self::countArms($input_parts) > 1
+            || self::countArms($container_type->getAtomicTypes()) > 1;
     }
 
     /**
