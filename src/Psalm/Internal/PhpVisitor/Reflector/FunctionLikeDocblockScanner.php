@@ -910,8 +910,12 @@ final class FunctionLikeDocblockScanner
         foreach ($fixed_type_tokens as $i => $type_token) {
             $token_body = $type_token[0];
 
-            // the name of a parameter of a callable type is not a reference to a parameter of the function
-            if ($token_body[0] === '$' && !ParseTreeCreator::isCallableParamName($fixed_type_tokens, $i)) {
+            // the name of a parameter of a callable type and the key of a shape are no references to a parameter of
+            // the function
+            if ($token_body[0] === '$'
+                && !ParseTreeCreator::isCallableParamName($fixed_type_tokens, $i)
+                && !ParseTreeCreator::isShapeKeyAt($fixed_type_tokens, $i)
+            ) {
                 foreach ($storage->params as $j => $param_storage) {
                     if ('$' . $param_storage->name === $token_body) {
                         if (!isset($param_type_mapping[$token_body])) {
@@ -1449,6 +1453,15 @@ final class FunctionLikeDocblockScanner
                 if ($docblock_return_type === '$this' && !$fake_method && !$storage->is_static) {
                     $storage->returns_this = true;
                 }
+
+                // a docblock declaring the result replaces the one of an earlier declaration, as in a stub
+                $storage->this_member_return_type = $docblock_return_type !== '$this'
+                    && !$fake_method
+                    && !$storage->is_static
+                    && str_contains($docblock_return_type, '$this')
+                    && TypeParser::hasThisUnionMember(array_values($fixed_type_tokens))
+                        ? $docblock_return_type
+                        : null;
             }
 
             if ($storage->signature_return_type) {

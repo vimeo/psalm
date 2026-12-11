@@ -90,6 +90,31 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'argumentOfATemplateTypeKeepsItWhenGivenToAParameterOfItsGenericBound' => [
+                'code' => '<?php
+                    /** @template TItem */
+                    final class Box {
+                        /** @var list<TItem> */
+                        public array $items = [];
+                    }
+
+                    /** @param Box<int> $box */
+                    function countItems(Box $box): int {
+                        return count($box->items);
+                    }
+
+                    /** @template T of Box<int> */
+                    final class Applier {
+                        /**
+                         * @param T $box
+                         * @return T
+                         */
+                        public function apply(Box $box): Box {
+                            countItems($box);
+                            return $box;
+                        }
+                    }',
+            ],
             'classStringOfTheTemplateGivenToAnotherInstanceOfTheSameTypeArgument' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -5194,6 +5219,61 @@ final class ClassTemplateTest extends TestCase
                         }
                     }
                 ',
+            ],
+            'explicitImportNamedLikeClassTemplateInTheSameNamespaceInDocblockMethodReturn' => [
+                'code' => '<?php
+                    namespace Project {
+                        class Row {}
+                    }
+
+                    namespace Project {
+                        use Project\Row;
+
+                        /**
+                         * @template Row
+                         * @method item(): Row
+                         */
+                        interface Box {}
+
+                        /** @param Box<int> $box */
+                        function f(Box $box): Row {
+                            return $box->item();
+                        }
+                    }
+                ',
+            ],
+            'importAliasInAPseudoMethodIsNotTheClassTemplateItResolvesTo' => [
+                'code' => '<?php
+                    namespace {
+                        /**
+                         * @psalm-purity-template P
+                         * @psalm-purity-template D
+                         */
+                        final class Worker {}
+                    }
+
+                    namespace App {
+                        use Worker as External;
+
+                        /**
+                         * @template Worker
+                         * @method work(): External[pure, io]
+                         */
+                        class Jobs {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        /** @param Jobs<int> $jobs */
+                        function f(Jobs $jobs): void {
+                            $x = $jobs->work();
+                            /** @psalm-check-type-exact $x = \Worker[pure, io] */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'classTemplateShadowsImportAliasInDocblockMethodParam' => [
                 'code' => '<?php

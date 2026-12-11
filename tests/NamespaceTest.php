@@ -278,7 +278,7 @@ final class NamespaceTest extends TestCase
                 'code' => '<?php
                     /** @return namespace\ */
                     function f() {}',
-                'error_message' => 'UndefinedDocblockClass',
+                'error_message' => 'InvalidDocblock',
             ],
             'callRootFunctionFromNamespace' => [
                 'code' => '<?php

@@ -467,6 +467,23 @@ final class ScopeTest extends TestCase
                 ?>
                 <h1><?php $this->write(new Psalm\Internal\LanguageServer\Message(new AdvancedJsonRpc\Notification("a"))); ?></h1>',
             ],
+            'varOfAnAssignedClosureIsTheOnlyReferenceToTheClass' => [
+                'code' => '<?php
+                    /** @var Psalm\Tests\LanguageServer\MockProtocolStream|Closure $f */
+                    $f = function (): void {};
+
+                    function h(): void {
+                        /** @var Psalm\Tests\LanguageServer\MockProtocolStream|Closure $g */
+                        $g = static fn(): int => 1;
+                    }',
+            ],
+            'psalmScopeThisOfAnAssignedClosureIsTheOnlyReferenceToTheClass' => [
+                'code' => '<?php
+                    /** @psalm-scope-this Psalm\Tests\LanguageServer\MockProtocolStream */
+                    $f = function (): string {
+                        return get_class($this);
+                    };',
+            ],
             'psalmScopeThisInTemplateFQCN' => [
                 'code' => '<?php
                     $e = new Exception(); // necessary to trick Psalm’s scanner for test
@@ -500,6 +517,51 @@ final class ScopeTest extends TestCase
                         ?>
                         <h1><?php $this->f(); ?></h1>
                         <?php
+                    }
+                    PHP,
+            ],
+            'psalmScopeThisReachesClosure' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace A {
+                        final class View { public function f(): void {} }
+                    }
+                    namespace B {
+                        /** @psalm-scope-this \A\View */
+                        $f = function (): void {
+                            $this->f();
+                        };
+                    }
+                    PHP,
+            ],
+            'psalmScopeThisReachesNestedClosures' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace A {
+                        final class View { public function f(): int { return 1; } }
+                    }
+                    namespace B {
+                        /** @psalm-scope-this \A\View */
+                        $f = function (): \Closure {
+                            return function (): void {
+                                $this->f();
+                            };
+                        };
+                        $g = fn(): int => $this->f();
+                    }
+                    PHP,
+            ],
+            'psalmVarThisInsideClosure' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace A {
+                        final class View { public function f(): void {} }
+                    }
+                    namespace B {
+                        $f = function (): void {
+                            /** @var \A\View $this */
+                            $this->f();
+                        };
                     }
                     PHP,
             ],
@@ -558,6 +620,12 @@ final class ScopeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'varOfAnAssignedClosureNamesAClassThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @var No\Such\Thing|Closure $f */
+                    $f = function (): void {};',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
             'unknownAnnotationOnAStatementIsReported' => [
                 'code' => '<?php
                     /** @psalm-not-an-annotation */
@@ -573,6 +641,22 @@ final class ScopeTest extends TestCase
                 ?>
                 <h1><?= $this->getMessage() ?></h1>',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'psalmScopeThisDoesNotReachEarlierClosure' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace A {
+                        final class View { public function f(): void {} }
+                    }
+                    namespace B {
+                        $f = function (): void {
+                            $this->f();
+                        };
+                        /** @psalm-scope-this \A\View */
+                        $this->f();
+                    }
+                    PHP,
+                'error_message' => 'InvalidScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:9',
             ],
             'variableUnsetInACaseThatFallsThroughIsPossiblyUndefined' => [
                 'code' => '<?php
