@@ -11227,6 +11227,74 @@ final class TaintTest extends TestCase
                     echo (string) $b[0];
                     echo (string) $b[2];',
             ],
+            'taintThroughSpreadOfNonListShapeKeepsSafeNamedKey' => [
+                'code' => '<?php
+                    function f(string $safe): void {
+                        $r = [...["named" => $safe, 5 => (string) $_GET["b"], 3 => "x"]];
+                        echo $r["named"];
+                    }',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfUnsealedNonListShapeKeepsSafeNamedKey' => [
+                'code' => '<?php
+                    /** @param array<int, string> $more */
+                    function f(array $more, string $safe): void {
+                        $a = ["named" => $safe, 5 => (string) $_GET["b"], ...$more];
+                        $r = [...$a];
+                        echo $r["named"];
+                    }',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadAfterUnknownListKeepsSafeNamedKey' => [
+                'code' => '<?php
+                    /** @param list<string> $unknown */
+                    function f(array $unknown, string $safe): void {
+                        $r = [...$unknown, ...["named" => $safe, 5 => (string) $_GET["b"]]];
+                        echo $r["named"];
+                    }',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfOptionalIntKeyShapeKeepsSafeNamedKey' => [
+                'code' => '<?php
+                    function f(bool $cond, string $safe): void {
+                        $a = ["named" => $safe, 3 => "x"];
+                        if ($cond) {
+                            $a[5] = (string) $_GET["b"];
+                        }
+                        $r = [...$a];
+                        echo $r["named"];
+                    }',
+                'php_version' => '8.1',
+            ],
+            'timingComparisonThroughSpreadAfterUnknownListKeepsSafeNamedKey' => [
+                'code' => '<?php
+                    /** @param list<string> $unknown */
+                    function f(array $unknown, string $safe): bool {
+                        $r = [...$unknown, ...["named" => $safe, 5 => hash_hmac("sha256", "a", "key")]];
+                        return $r["named"] === (string) $_GET["u"];
+                    }',
+                'php_version' => '8.1',
+            ],
+            'taintThroughRespreadOfUnsealedShapeWithTaintedFallbackKeepsSafeNamedKey' => [
+                'code' => '<?php
+                    /** @param array<int, string> $more */
+                    function f(array $more, string $safe): void {
+                        $a = ["named" => $safe, 5 => "x", ...$more];
+                        $r = [...$a];
+                        echo $r["named"];
+                    }
+                    f([0 => (string) $_GET["b"]], "ok");',
+                'php_version' => '8.1',
+            ],
+            'noTaintThroughRespreadOfTernaryLiteralShapeAndTaintedShape' => [
+                'code' => '<?php
+                    function f(bool $cond): void {
+                        $a = $cond ? ["a" => "literal"] : ["b" => (string) $_GET["x"]];
+                        $r = [...$a];
+                        echo $r["a"] ?? "";
+                    }',
+                'php_version' => '8.1',
+            ],
             'writingToTheTerminalIsNotAnHtmlSink' => [
                 'code' => '<?php
                     fwrite(STDOUT, (string) $_GET["a"]);',
@@ -32489,6 +32557,312 @@ final class TaintTest extends TestCase
                         echo $v;
                     }',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughSpreadOfNonListShapeWithNamedAndIntKeys' => [
+                'code' => '<?php
+                    function f(string $safe): void {
+                        $r = [...["named" => $safe, 5 => (string) $_GET["b"], 3 => "x"]];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfUnsealedNonListShapeWithNamedAndIntKeys' => [
+                'code' => '<?php
+                    /** @param array<int, string> $more */
+                    function f(array $more, string $safe): void {
+                        $a = ["named" => $safe, 5 => (string) $_GET["b"], ...$more];
+                        $r = [...$a];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadAfterUnknownListWithNamedAndIntKeys' => [
+                'code' => '<?php
+                    /** @param list<string> $unknown */
+                    function f(array $unknown, string $safe): void {
+                        $r = [...$unknown, ...["named" => $safe, 5 => (string) $_GET["b"]]];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfOptionalIntKeyShape' => [
+                'code' => '<?php
+                    function f(bool $cond, string $safe): void {
+                        $a = ["named" => $safe, 3 => "x"];
+                        if ($cond) {
+                            $a[5] = (string) $_GET["b"];
+                        }
+                        $r = [...$a];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadFollowedBySafeRegularItem' => [
+                'code' => '<?php
+                    function f(string $safe): void {
+                        $r = [...explode(",", (string) $_GET["a"]), $safe];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughSpreadFollowedBySafeSpread' => [
+                'code' => '<?php
+                    function f(string $safe): void {
+                        $r = [...explode(",", (string) $_GET["a"]), ...[$safe]];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'timingComparisonThroughSpreadAfterUnknownListWithSecretIntKey' => [
+                'code' => '<?php
+                    /** @param list<string> $unknown */
+                    function f(array $unknown): bool {
+                        $r = [...$unknown, ...["named" => "safe", 5 => hash_hmac("sha256", "a", "key")]];
+                        return $r[0] === (string) $_GET["u"];
+                    }',
+                'error_message' => 'TaintedTimingComparison',
+                'php_version' => '8.1',
+            ],
+            'taintThroughRespreadOfSpreadFollowedBySafeSpread' => [
+                'code' => '<?php
+                    function f(string $safe): void {
+                        $a = [...explode(",", (string) $_GET["a"]), ...[$safe]];
+                        $r = [...$a];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughRespreadOfUnknownOffsetSpreadAndRegularItem' => [
+                'code' => '<?php
+                    function f(bool $cond, string $safe): void {
+                        $s = [3 => $safe];
+                        if ($cond) {
+                            $s[5] = "x";
+                        }
+                        $a = [...$s, (string) $_GET["b"]];
+                        $r = [...$a];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughRespreadOfUnsealedShapeWithTaintedFallback' => [
+                'code' => '<?php
+                    /** @param array<int, string> $more */
+                    function f(array $more, string $safe): void {
+                        $a = ["named" => $safe, 5 => "x", ...$more];
+                        $r = [...$a];
+                        echo $r[0];
+                    }
+                    f([0 => (string) $_GET["b"]], "ok");',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughRespreadOfDisjointShapeAndOuterSpread' => [
+                'code' => '<?php
+                    /** @param array{a: string}|array{b: string} $u */
+                    function f(array $u, string $safe): void {
+                        $a = [...$u, ...explode(",", (string) $_GET["x"]), ...[$safe]];
+                        $r = [...$a];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughRespreadOfOuterTaintedDisjointShapeAndSafeItem' => [
+                'code' => '<?php
+                    /** @param array{a: string}|array{b: string} $u */
+                    function f(array $u, string $safe): void {
+                        $a = [...$u, "c" => $safe];
+                        $r = [...$a];
+                        echo $r["a"] ?? "";
+                    }
+                    f(["a" => (string) $_GET["x"]], "ok");',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughRespreadOfTernaryShapeAndOuterSpread' => [
+                'code' => '<?php
+                    function f(bool $cond, string $safe): void {
+                        $a = $cond ? ["named" => $safe] : explode(",", (string) $_GET["a"]);
+                        $r = [...$a];
+                        echo $r[0] ?? "";
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughRespreadOfPartiallyMutatedOpaqueShape' => [
+                'code' => '<?php
+                    /** @param array{5: string, 3: string} $x */
+                    function f(array $x, string $safe): void {
+                        $x[5] = $safe;
+                        $r = [...$x];
+                        echo $r[0];
+                    }
+                    f([5 => "ok", 3 => (string) $_GET["taint"]], "safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughRespreadOfPartiallyMutatedOpaqueStringKeyShape' => [
+                'code' => '<?php
+                    /** @param array{a: string, b: string} $x */
+                    function f(array $x, string $safe): void {
+                        $x["a"] = $safe;
+                        $r = [...$x];
+                        echo $r["b"];
+                    }
+                    f(["a" => "ok", "b" => (string) $_GET["taint"]], "safe");',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughRespreadOfTernaryPartialLiteralShapeAndOpaqueShape' => [
+                'code' => '<?php
+                    /** @param array{5: string, 3: string} $x */
+                    function f(bool $cond, array $x, string $safe): void {
+                        $a = $cond ? [5 => $safe, 3 => "ok"] : $x;
+                        $r = [...$a];
+                        echo $r[0];
+                    }
+                    f(false, [5 => "ok", 3 => (string) $_GET["taint"]], "safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughRespreadOfTernaryTrackedListAndOpaqueList' => [
+                'code' => '<?php
+                    /** @param list<string> $x */
+                    function f(bool $cond, array $x, string $safe): void {
+                        $a = $cond ? [$safe] : $x;
+                        $r = [...$a];
+                        echo $r[0];
+                    }
+                    f(false, [(string) $_GET["taint"]], "safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughRespreadOfTernarySameKeyTrackedShapeAndOpaqueShape' => [
+                'code' => '<?php
+                    /** @param array{5: string, 3: string} $x */
+                    function f(bool $cond, array $x, string $safe): void {
+                        $a = $cond ? [5 => $safe, 3 => $safe] : $x;
+                        $r = [...$a];
+                        echo $r[0];
+                    }
+                    f(false, [5 => "ok", 3 => (string) $_GET["taint"]], "safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughDoubleRespreadOfTernarySameKeyTrackedShapeAndOpaqueShape' => [
+                'code' => '<?php
+                    /** @param array{5: string, 3: string} $x */
+                    function f(bool $cond, array $x, string $safe): void {
+                        $a = $cond ? [5 => $safe, 3 => $safe] : $x;
+                        $r = [...$a];
+                        $r2 = [...$r];
+                        echo $r2[0];
+                    }
+                    f(false, [5 => "ok", 3 => (string) $_GET["taint"]], "safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughRespreadOfTernaryShapeAndUntrackedShape' => [
+                'code' => '<?php
+                    /** @param array{0: string} $x */
+                    function f(bool $cond, array $x, string $safe): void {
+                        $a = $cond ? ["named" => $safe] : $x;
+                        $r = [...$a];
+                        echo $r[0] ?? "";
+                    }
+                    f(false, [0 => (string) $_GET["a"]], "ok");',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughGlobalSpreadDoesNotLoseCrossFunctionTaint' => [
+                'code' => '<?php
+                    function writer(): void {
+                        global $g;
+                        $g = [0 => (string) $_GET["a"]];
+                    }
+                    function reader(bool $cond, string $safe): void {
+                        global $g;
+                        if ($cond) {
+                            $g = [0 => $safe];
+                        }
+                        $r = [...$g];
+                        echo $r[0];
+                    }
+                    writer();
+                    reader(false, "ok");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughSpreadOfFromTypeVariableKey' => [
+                'code' => '<?php
+                    /** @template T of array-key */
+                    final class Coll {
+                        /** @var array<string, T> */
+                        private array $items;
+                        /** @param array<string, T> $items */
+                        public function __construct(array $items) { $this->items = $items; }
+                        /** @param T $item */
+                        public function add(string $key, $item): void { $this->items[$key] = $item; }
+                        /** @return T */
+                        public function get(string $key) { return $this->items[$key]; }
+                    }
+                    /** @param Coll<array-key> $c */
+                    function fill(Coll $c): void { $c->add("k", (string) $_GET["a"]); }
+                    $f = new Coll(["a" => "b"]);
+                    fill($f);
+                    $k = $f->get("k");
+                    $a = [$k => "safe"];
+                    $r = [...$a];
+                    foreach ($r as $rk => $_) {
+                        echo $rk;
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughDoubleRespreadOfFromTypeVariableArray' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /** @var array<string, T> */
+                        private array $items;
+                        /** @param array<string, T> $items */
+                        public function __construct(array $items) { $this->items = $items; }
+                        /** @param T $item */
+                        public function add(string $key, $item): void { $this->items[$key] = $item; }
+                        /** @return T */
+                        public function get(string $key) { return $this->items[$key]; }
+                    }
+                    /** @param Coll<mixed> $c */
+                    function fillArray(Coll $c): void { $c->add("k", [0 => (string) $_GET["a"]]); }
+                    $f = new Coll(["a" => [0 => "safe"]]);
+                    fillArray($f);
+                    $a = $f->get("k");
+                    $r = [...$a];
+                    $r2 = [...$r];
+                    echo $r2[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughSpreadOfDynamicKeyAssignedShape' => [
+                'code' => '<?php
+                    function f(int $idx): void {
+                        $a = [0 => "safe"];
+                        $a[$idx] = (string) $_GET["a"];
+                        $r = [...$a];
+                        echo $r[0];
+                    }
+                    f(0);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughSpreadOfKeyPrefixAssignedShape' => [
+                'code' => '<?php
+                    function f(string $suffix): void {
+                        $a = ["k_a" => "safe"];
+                        $a["k_" . $suffix] = (string) $_GET["a"];
+                        $r = [...$a];
+                        echo $r["k_a"];
+                    }
+                    f("a");',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintThroughReferenceToArrayItem' => [
                 'code' => '<?php

@@ -3624,8 +3624,8 @@ final class ArrayAssignmentTest extends TestCase
                     $arr3 = [1 => 0, ...$arr1];',
                 'assertions' => [
                     '$result' => 'list{int, int, int, int, int, int, int, int}',
-                    '$arr2' => 'non-empty-list<int>',
-                    '$arr3' => 'array{1: int, ...<int<2, max>, int>}',
+                    '$arr2' => 'list{int, int, int}',
+                    '$arr3' => 'array{1: int, 2: int, 3: int, 4: int}',
                 ],
             ],
             'arraySpreadWithString' => [
@@ -4521,6 +4521,16 @@ final class ArrayAssignmentTest extends TestCase
             ],
             'unpackNonListShapeWithIntKeys' => [
                 'code' => '<?php
+                    final class UnpackedConstShape {
+                        /** @var array{5: int, 3: string} */
+                        public const IN = [3 => "x", 5 => 1];
+                        public const OUT = [...self::IN];
+                        public const OUT_WITH_SUFFIX = [...self::IN, "last"];
+                        /** @var array{5: int, ...<int, string>} */
+                        public const UNSEALED = [5 => 1];
+                        public const OUT_UNSEALED = [...self::UNSEALED];
+                    }
+
                     /**
                      * @param array{5: int, 3: string} $sealed
                      * @param array{0: int, 1: string} $nonListSequential
@@ -4529,6 +4539,7 @@ final class ArrayAssignmentTest extends TestCase
                      * @param array{5: int} $singleInt
                      * @param array{a: bool, 5: int} $singleIntWithString
                      * @param array{5: int, ...<string, bool>} $singleIntWithStringRest
+                     * @param array{5: int, 3: string, ...<string, bool>} $multiIntWithStringRest
                      * @param array{a: bool, 5: int, 3: string} $mixed
                      * @param array{a?: bool, 5: int, 3: string} $optionalStringWithMultiInt
                      * @param array{5: int, 3: string}|array{a: bool} $unionShape
@@ -4542,15 +4553,16 @@ final class ArrayAssignmentTest extends TestCase
                         array $singleInt,
                         array $singleIntWithString,
                         array $singleIntWithStringRest,
+                        array $multiIntWithStringRest,
                         array $mixed,
                         array $optionalStringWithMultiInt,
                         array $unionShape,
                         array $list,
                     ): void {
                         $_sealed = [...$sealed];
-                        /** @psalm-check-type-exact $_sealed = non-empty-list<int|string> */
+                        /** @psalm-check-type-exact $_sealed = list{int|string, int|string} */
                         $_nonListSequential = [...$nonListSequential];
-                        /** @psalm-check-type-exact $_nonListSequential = non-empty-list<int|string> */
+                        /** @psalm-check-type-exact $_nonListSequential = list{int|string, int|string} */
                         $_withOptionalInt = [...$withOptionalInt];
                         /** @psalm-check-type-exact $_withOptionalInt = non-empty-list<int|string> */
                         $_withIntRest = [...$withIntRest];
@@ -4561,22 +4573,33 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $_singleIntWithString = array{0: int, a: bool} */
                         $_singleIntWithStringRestFirst = [...$singleIntWithStringRest][0];
                         /** @psalm-check-type-exact $_singleIntWithStringRestFirst = int */
+                        $_multiIntWithStringRest = [...$multiIntWithStringRest];
+                        $_multiIntWithStringRestFirst = $_multiIntWithStringRest[0];
+                        /** @psalm-check-type-exact $_multiIntWithStringRestFirst = int|string */
+                        $_multiIntWithStringRestSecond = $_multiIntWithStringRest[1];
+                        /** @psalm-check-type-exact $_multiIntWithStringRestSecond = int|string */
                         $_mixed = [...$mixed];
-                        /** @psalm-check-type-exact $_mixed = array{a: bool, ...<int<0, max>, int|string>} */
+                        /** @psalm-check-type-exact $_mixed = array{0: int|string, 1: int|string, a: bool} */
                         $_optionalStringWithMultiInt = [...$optionalStringWithMultiInt];
-                        /** @psalm-check-type-exact $_optionalStringWithMultiInt = non-empty-array{a?: bool, ...<int<0, max>, int|string>} */
+                        /** @psalm-check-type-exact $_optionalStringWithMultiInt = array{0: int|string, 1: int|string, a?: bool} */
                         $_negativePrefixed = [-5 => "a", ...$sealed];
-                        /** @psalm-check-type-exact $_negativePrefixed = array{-5: \'a\', ...<int<-4, max>, int|string>} */
+                        /** @psalm-check-type-exact $_negativePrefixed = array{-5: \'a\', -4: int|string, -3: int|string} */
                         $_singleThenSealed = [...$singleIntWithString, ...$sealed];
-                        /** @psalm-check-type-exact $_singleThenSealed = array{0: int, a: bool, ...<int<1, max>, int|string>} */
+                        /** @psalm-check-type-exact $_singleThenSealed = array{0: int, 1: int|string, 2: int|string, a: bool} */
                         $_unionShape = [...$unionShape];
-                        /** @psalm-check-type-exact $_unionShape = array{a: bool}|non-empty-list<int|string> */
+                        /** @psalm-check-type-exact $_unionShape = array{a: bool}|list{int|string, int|string} */
                         $_prefixed = ["first", ...$sealed];
-                        /** @psalm-check-type-exact $_prefixed = list{\'first\', ...<int|string>} */
+                        /** @psalm-check-type-exact $_prefixed = list{\'first\', int|string, int|string} */
                         $_suffixed = [...$sealed, "last"];
-                        /** @psalm-check-type-exact $_suffixed = non-empty-list<\'last\'|int|string> */
+                        /** @psalm-check-type-exact $_suffixed = list{int|string, int|string, \'last\'} */
                         $_list = [...$list];
                         /** @psalm-check-type-exact $_list = list{int, string} */
+                        $_constOut = UnpackedConstShape::OUT;
+                        /** @psalm-check-type-exact $_constOut = list{int|string, int|string} */
+                        $_constOutWithSuffix = UnpackedConstShape::OUT_WITH_SUFFIX;
+                        /** @psalm-check-type-exact $_constOutWithSuffix = list{int|string, int|string, \'last\'} */
+                        $_constOutUnsealed = UnpackedConstShape::OUT_UNSEALED;
+                        /** @psalm-check-type-exact $_constOutUnsealed = non-empty-list<int|string> */
                     }
                 ',
                 'assertions' => [],
@@ -6164,6 +6187,31 @@ final class ArrayAssignmentTest extends TestCase
                 ',
                 'error_message' => 'InvalidOperand',
             ],
+            'unpackNonListShapeWithSeveralIntKeysDoesNotKeepOrder' => [
+                'code' => '<?php
+                    /** @param array{5: int, 3: string} $sealed */
+                    function f(array $sealed): int {
+                        $r = [...$sealed];
+                        return $r[0];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unpackNonListShapeWithDuplicateKey' => [
+                'code' => '<?php
+                    /** @param array{5: int, 3: string} $sealed */
+                    function f(array $sealed): array {
+                        return [...$sealed, 0 => false];
+                    }',
+                'error_message' => 'DuplicateArrayKey',
+            ],
+            'unpackNonListShapeBeyondPhpIntMax' => [
+                'code' => '<?php
+                    /** @param array{5: int, 3: string} $sealed */
+                    function f(array $sealed): array {
+                        return [9223372036854775806 => null, ...$sealed];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
             'itemUnderAKeyNarrowedToALiteralTheArrayCantHave' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6276,24 +6324,6 @@ final class ArrayAssignmentTest extends TestCase
                     function takesU(array $u): void {}
                     takesU([5]);',
                 'error_message' => 'InvalidArgument',
-            ],
-            'unpackNonListShapeWithSeveralIntKeysDoesNotKeepOrder' => [
-                'code' => '<?php
-                    /** @param array{5: int, 3: string} $sealed */
-                    function f(array $sealed): int {
-                        $r = [...$sealed];
-                        return $r[0];
-                    }',
-                'error_message' => 'InvalidReturnStatement',
-            ],
-            'unpackUnsealedNonListShapeWithIntRestDoesNotKeepOrder' => [
-                'code' => '<?php
-                    /** @param array{5: int, ...<int, string>} $unsealed */
-                    function f(array $unsealed): int {
-                        $r = [...$unsealed];
-                        return $r[0];
-                    }',
-                'error_message' => 'InvalidReturnStatement',
             ],
         ];
     }
