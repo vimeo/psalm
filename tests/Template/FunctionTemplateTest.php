@@ -98,6 +98,38 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => ['MixedAssignment', 'MixedArgument', 'UnusedVariable'],
                 'php_version' => '8.0',
             ],
+            'templateWithABoundNamingItselfOrAnIntersectionGivenMixed' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param T $a
+                     * @return T
+                     */
+                    function pick(mixed $a): mixed { return $a; }
+
+                    /**
+                     * @template T
+                     * @template U of T&Countable
+                     * @param T $a
+                     * @param U $b
+                     * @return U
+                     */
+                    function countableSecond(mixed $a, mixed $b): mixed { return $b; }
+
+                    function m(): mixed { return 1; }
+
+                    $picked = pick(m());
+                    $countable = countableSecond(m(), m());',
+                'assertions' => [
+                    '$picked===' => 'Comparable<mixed>',
+                    '$countable===' => 'Countable',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
             'concatenatingATemplateBoundByStringable' => [
                 'code' => '<?php
                     /**
