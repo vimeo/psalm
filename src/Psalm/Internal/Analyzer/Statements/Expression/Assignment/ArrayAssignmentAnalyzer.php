@@ -635,8 +635,9 @@ final class ArrayAssignmentAnalyzer
             ? $context->arrays_before_item_writes[$item_var_id] ?? [null, null]
             : [null, null];
         $item_written_before = $array_type_id === $root_type->getId();
-        $array_before_item_writes = $item_written_before ? $array_before_item_writes : $root_type;
-        assert($array_before_item_writes !== null);
+        $array_before_item_writes = $item_written_before && $array_before_item_writes !== null
+            ? $array_before_item_writes->addParentNodes($root_type->parent_nodes)
+            : $root_type;
 
         $new_child_type = self::updateArrayAssignmentChildType(
             $statements_analyzer,
