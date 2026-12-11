@@ -174,7 +174,6 @@ final class ArgumentAnalyzer
     ];
     /**
      * @param  array<string, array<string, Union>> $class_generic_params
-     * @return false|null
      */
     public static function checkArgumentMatches(
         StatementsAnalyzer $statements_analyzer,
@@ -196,9 +195,9 @@ final class ArgumentAnalyzer
         bool $specialize_taint,
         bool $in_call_map,
         bool $static_is_called_class = false,
-    ): ?bool {
+    ): void {
         if ($arg->getAttribute(self::NOT_PASSED) === true) {
-            return null;
+            return;
         }
 
         $codebase = $statements_analyzer->getCodebase();
@@ -283,11 +282,11 @@ final class ArgumentAnalyzer
                 }
             }
 
-            return null;
+            return;
         }
 
         if (!$function_param) {
-            return null;
+            return;
         }
 
         if ($function_param->expect_variable
@@ -329,7 +328,7 @@ final class ArgumentAnalyzer
             }
         }
 
-        if (self::checkFunctionLikeTypeMatches(
+        self::checkFunctionLikeTypeMatches(
             $statements_analyzer,
             $codebase,
             $cased_method_id,
@@ -350,11 +349,7 @@ final class ArgumentAnalyzer
             $specialize_taint,
             $in_call_map,
             $static_is_called_class,
-        ) === false) {
-            return false;
-        }
-
-        return null;
+        );
     }
 
     /**
@@ -419,7 +414,6 @@ final class ArgumentAnalyzer
 
     /**
      * @param  array<string, array<string, Union>> $class_generic_params
-     * @return false|null
      */
     private static function checkFunctionLikeTypeMatches(
         StatementsAnalyzer $statements_analyzer,
@@ -442,10 +436,10 @@ final class ArgumentAnalyzer
         bool $specialize_taint,
         bool $in_call_map,
         bool $static_is_called_class,
-    ): ?bool {
+    ): void {
         if (!$function_param->type) {
             if (!$codebase->infer_types_from_usage && !$statements_analyzer->data_flow_graph) {
-                return null;
+                return;
             }
 
             $param_type = Type::getMixed();
@@ -603,7 +597,7 @@ final class ArgumentAnalyzer
                     $in_call_map,
                 );
 
-                return null;
+                return;
             }
 
             if ($arg_value_type->hasArray()) {
@@ -620,7 +614,7 @@ final class ArgumentAnalyzer
                 );
 
                 if ($arg_value_type === null) {
-                    return null;
+                    return;
                 }
             } else {
                 self::analyzeUnpackedIterableArgument(
@@ -640,7 +634,7 @@ final class ArgumentAnalyzer
                     $in_call_map,
                 );
 
-                return null;
+                return;
             }
         } else {
             if (!$allow_named_args && $arg->name !== null) {
@@ -661,10 +655,10 @@ final class ArgumentAnalyzer
         if ($arg instanceof VirtualArg
             && $context->collect_initializations
         ) {
-            return null;
+            return;
         }
 
-        if (self::verifyType(
+        self::verifyType(
             $statements_analyzer,
             $arg_value_type,
             $param_type,
@@ -684,11 +678,7 @@ final class ArgumentAnalyzer
             $function_call_location,
             $arg->name?->name,
             $unpacked_argument_offset,
-        ) === false) {
-            return false;
-        }
-
-        return null;
+        );
     }
 
     private static function analyzeMixedUnpackedArgument(
@@ -1199,7 +1189,6 @@ final class ArgumentAnalyzer
     /**
      * @param (Closure(): Union)|null $signature_param_type
      * @param TKeyedArray|TArray|TClassStringMap|null $unpacked_atomic_array
-     * @return  null|false
      */
     public static function verifyType(
         StatementsAnalyzer $statements_analyzer,
@@ -1221,7 +1210,7 @@ final class ArgumentAnalyzer
         CodeLocation $function_call_location,
         ?string $argument_name = null,
         int $unpacked_argument_offset = 0,
-    ): ?bool {
+    ): void {
         $codebase = $statements_analyzer->getCodebase();
 
         if ($param_type->hasUnconstrainedMixed()) {
@@ -1263,7 +1252,7 @@ final class ArgumentAnalyzer
                 );
             }
 
-            return null;
+            return;
         }
 
         $method_identifier = $cased_method_id ? ' of ' . $cased_method_id : '';
@@ -1355,7 +1344,7 @@ final class ArgumentAnalyzer
             }
 
             if ($input_type->isMixed()) {
-                return null;
+                return;
             }
         }
 
@@ -1391,7 +1380,7 @@ final class ArgumentAnalyzer
                 );
             }
 
-            return null;
+            return;
         }
 
         $statements_analyzer->countMixed($context, false);
@@ -1726,7 +1715,7 @@ final class ArgumentAnalyzer
         );
 
         if (!$mismatch_reporter->reportComparison($type_match_found, $union_comparison_results)) {
-            return null;
+            return;
         }
 
         if ($input_expr instanceof PhpParser\Node\Scalar\String_
@@ -1741,11 +1730,11 @@ final class ArgumentAnalyzer
                 $context,
             );
 
-            return null;
+            return;
         }
 
         if ($mismatch_reporter->reportNullAndFalse()) {
-            return null;
+            return;
         }
 
         if (($type_match_found || $input_type->hasMixed())
@@ -1768,8 +1757,6 @@ final class ArgumentAnalyzer
                 $unpacked_atomic_array,
             );
         }
-
-        return null;
     }
 
     /**
