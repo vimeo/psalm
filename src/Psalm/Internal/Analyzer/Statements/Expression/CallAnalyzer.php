@@ -2182,7 +2182,7 @@ abstract class CallAnalyzer
         TemplateResult $template_result,
         CodeLocation $code_location,
         ?string $function_id,
-        ?Context $context = null,
+        Context $context,
     ): void {
         if ($template_result->lower_bounds && $template_result->upper_bounds) {
             foreach ($template_result->upper_bounds as $template_name => $defining_map) {
@@ -2234,7 +2234,7 @@ abstract class CallAnalyzer
 
                         $source = $statements_analyzer->getSource();
 
-                        if (!$is_contained_by && $context && $source instanceof FunctionLikeAnalyzer) {
+                        if (!$is_contained_by && $source instanceof FunctionLikeAnalyzer) {
                             // a callable of a trait method takes what the `@use` of the class gives the template
                             $bound_upper_bound_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
                                 $statements_analyzer->getCodebase(),
