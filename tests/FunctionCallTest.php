@@ -7,8 +7,11 @@ namespace Psalm\Tests;
 use Override;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_column;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -24,6 +27,22 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'hashOptionsTakeASeedOrASecret' => [
+                'code' => '<?php
+                    $secret = str_repeat("a", 136);
+
+                    echo hash("xxh3", "data", false, ["secret" => $secret]);
+                    echo hash("xxh3", "data", false, ["seed" => 42]);
+                    echo hash("xxh3", "data", false, []);
+                    echo hash_file("xxh3", __FILE__, false, ["secret" => $secret]);
+
+                    $context = hash_init("xxh3", 0, "", ["secret" => $secret]);
+                    hash_update($context, "data");
+                    echo hash_final($context);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayIsListOfAnArrayKeyedByATemplateIsAListOfItsValues' => [
                 'code' => '<?php
                     /**
@@ -3317,6 +3336,25 @@ final class FunctionCallTest extends TestCase
                         foo($x);
                     }',
             ],
+            'rangeWithNumericOrNonNumericStrings' => [
+                'code' => '<?php
+                    function months(string $from, string $to): void {
+                        foreach (range($from, $to) as $m) {
+                            if (is_int($m)) {
+                                echo "int";
+                            }
+                        }
+                    }
+
+                    $letters = range("a", "z");
+                    $numbers = range("1", "12");
+                    $lettersWithFloatStep = range("a", "c", 1.5);',
+                'assertions' => [
+                    '$letters===' => 'non-empty-list<string>',
+                    '$numbers===' => 'non-empty-list<float|int|string>',
+                    '$lettersWithFloatStep===' => 'non-empty-list<float|int|string>',
+                ],
+            ],
             'rangeWithFloatStep' => [
                 'code' => '<?php
 
@@ -6080,6 +6118,13 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'hashOptionsSeedIsAnInt' => [
+                'code' => '<?php
+                    echo hash("xxh3", "data", false, ["seed" => "42"]);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'iteratorToArrayOfAnArrayOrAGeneratorKeepsTheValuesOfTheArray' => [
                 'code' => '<?php
                     /**
@@ -8573,15 +8618,6 @@ final class FunctionCallTest extends TestCase
                 ',
                 'error_message' => 'ImplicitToStringCast',
             ],
-            'additionalFieldsOfANestedShapeInAnExtraEntry' => [
-                'code' => '<?php
-                    /** @param array{id: int, ...<string, array{name: string}>} $a */
-                    function takesShape(array $a): void {}
-
-                    takesShape(["id" => 1, "child" => ["name" => 1, "age" => 2]]);
-                ',
-                'error_message' => 'with additional array shape fields (age) was provided',
-            ],
             'parentTypeOfAnEntryDoesNotHideAnInvalidEntry' => [
                 'code' => '<?php
                     class P {}
@@ -9059,6 +9095,34 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidArrayOffset',
             ],
         ];
+    }
+
+    public function testAdditionalFieldsOfANestedShapeInAnExtraEntryAreNamedByTheirPath(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array{id: int, ...<string, array{name: string}>} $a */
+                function takesShape(array $a): void {}
+
+                takesShape(["id" => 1, "child" => ["name" => 1, "age" => 2]]);',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'Argument 1 of takesShape expects array{id: int, ...<string, array{name: string}>},'
+                    . ' but array{child: array{age: 2, name: 1}, id: 1} provided'
+                    . "\n  offset ['child']['name'] expects string, 1 provided"
+                    . "\n  extra key ['child']['age']",
+            ],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
     }
 
     public function testTriggerErrorDefault(): void

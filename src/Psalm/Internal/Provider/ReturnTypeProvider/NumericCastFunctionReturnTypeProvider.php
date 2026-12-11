@@ -50,7 +50,6 @@ final class NumericCastFunctionReturnTypeProvider implements FunctionReturnTypeP
             $value_type,
             $call_args[0]->value,
             $event->getFunctionId() === 'intval' ? 'int' : 'float',
-            true,
         );
 
         return null;
