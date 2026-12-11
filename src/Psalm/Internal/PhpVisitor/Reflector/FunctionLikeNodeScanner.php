@@ -536,6 +536,18 @@ final class FunctionLikeNodeScanner
                     $cased_function_id,
                 );
 
+                // after addDocblockInfo(), as a thrown exception may be a template of the function-like
+                FunctionLikeDocblockScanner::scanThrows(
+                    $this->codebase,
+                    $this->file_scanner,
+                    $this->file_storage,
+                    $this->aliases,
+                    $storage,
+                    $docblock_info,
+                    ($storage->template_types ?? []) + $this->existing_function_template_types
+                        + ($this->classlike_storage->template_types ?? []),
+                );
+
                 if ($stmt instanceof PhpParser\Node\Stmt\Function_
                     || ($stmt instanceof PhpParser\Node\Stmt\ClassMethod && !$fake_method)
                 ) {
