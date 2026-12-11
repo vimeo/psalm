@@ -55,6 +55,47 @@ final class CallableTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testStrictOptionalCallableParamsRejectsARequiredClosureParamForAVariadicOne(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidArgument');
+
+        Config::getInstance()->strict_optional_callable_params = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param callable(int...):void $callable */
+                function run(callable $callable): void {
+                    $callable();
+                }
+
+                run(function (int $a): void {});',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testStrictOptionalCallableParamsAcceptsClosuresCallableWithoutTheVariadicParam(): void
+    {
+        Config::getInstance()->strict_optional_callable_params = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param callable(int...):void $callable */
+                function run(callable $callable): void {
+                    $callable();
+                }
+
+                run(function (int ...$a): void {});
+                run(function (int $a = 1): void {});
+                run(function (): void {});',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testStrictOptionalCallableParamsRejectsARequiredSecondClosureParam(): void
     {
         $this->expectException(CodeException::class);
@@ -175,6 +216,35 @@ final class CallableTest extends TestCase
                     '$i===' => 'Invokable|callable-object',
                     '$c===' => 'Closure[pure](Foo):1|callable-object',
                 ],
+            ],
+            'callableArrayOfAMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method int magic()
+                     */
+                    interface Foo {}
+
+                    function call(callable $_c): void {}
+
+                    function f(Foo $f): void {
+                        call([$f, "magic"]);
+                    }
+
+                    function g(Foo $f): array {
+                        return array_map([$f, "magic"], [1]);
+                    }',
+            ],
+            'callableArrayOfAMethodAssertedByMethodExists' => [
+                'code' => '<?php
+                    interface Foo {}
+
+                    function call(callable $_c): void {}
+
+                    function f(Foo $f): void {
+                        if (method_exists($f, "magic")) {
+                            call([$f, "magic"]);
+                        }
+                    }',
             ],
             'invokableObjectGivenForAnIntersectionWithACallableSignature' => [
                 'code' => '<?php
@@ -6294,6 +6364,20 @@ final class CallableTest extends TestCase
                         array_map($x, [1]);
                     }',
                 'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'callableArrayOfAMethodNeitherDeclaredNorTagged' => [
+                'code' => '<?php
+                    /**
+                     * @method int magic()
+                     */
+                    interface Foo {}
+
+                    function call(callable $_c): void {}
+
+                    function f(Foo $f): void {
+                        call([$f, "nope"]);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'invokableObjectOfAnotherSignatureGivenForAnIntersectionWithACallable' => [
                 'code' => '<?php
