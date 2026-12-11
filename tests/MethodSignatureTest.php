@@ -952,6 +952,19 @@ final class MethodSignatureTest extends TestCase
                      */
                     final class W extends SplObjectStorage {
                         public function attach(mixed $object, mixed $info = null): void {}
+                    }
+
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class V extends SplObjectStorage {
+                        public function attach(mixed ...$objects): void {}
+                    }
+
+                    final class F extends SplFileObject {
+                        /** @psalm-capabilities read-props|write-this-props|write-refs|io */
+                        public function flock(int $operation, mixed &$wouldBlock = null): bool { return true; }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -2899,6 +2912,29 @@ final class MethodSignatureTest extends TestCase
                         public function attach(stdClass $object, mixed $info = null): void {}
                     }',
                 'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:57 - Argument 1 of E::attach has wrong type \'stdClass\', expecting \'object\' as defined by SplObjectStorage::attach',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'splObjectStorageAttachCoveredByAVariadicOfTheTypeOfItsFirstParam' => [
+                'code' => '<?php
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class V extends SplObjectStorage {
+                        public function attach(object ...$objects): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:58 - Argument 1 of V::attach has wrong type \'object\', expecting \'mixed\' as defined by SplObjectStorage::attach',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'untypedParamOfABuiltinMethodNarrowed' => [
+                'code' => '<?php
+                    final class F extends SplFileObject {
+                        /** @psalm-capabilities read-props|write-this-props|write-refs|io */
+                        public function flock(int $operation, ?bool &$wouldBlock = null): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:70 - Argument 2 of F::flock has wrong type \'bool|null\', expecting \'mixed\' as defined by SplFileObject::flock',
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
