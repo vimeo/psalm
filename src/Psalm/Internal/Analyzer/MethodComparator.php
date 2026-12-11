@@ -308,6 +308,7 @@ final class MethodComparator
                         $guide_param,
                         $implementer_params[$variadic_index],
                         $variadic_index,
+                        $i,
                         $cased_guide_method_id,
                         $cased_implementer_method_id,
                         $prevent_method_signature_mismatch,
@@ -355,6 +356,7 @@ final class MethodComparator
                     $i,
                 ),
                 $implementer_params[$i],
+                $i,
                 $i,
                 $cased_guide_method_id,
                 $cased_implementer_method_id,
@@ -1067,6 +1069,7 @@ final class MethodComparator
         FunctionLikeParameter $guide_param,
         FunctionLikeParameter $implementer_param,
         int $i,
+        int $guide_offset,
         string $cased_guide_method_id,
         string $cased_implementer_method_id,
         bool $prevent_method_signature_mismatch,
@@ -1244,7 +1247,7 @@ final class MethodComparator
                 $codebase,
                 $guide_classlike_storage->name,
                 (string) $guide_method_storage->cased_name,
-                $i,
+                $guide_offset,
             )) !== null
             && !UnionTypeComparator::isContainedBy(
                 $codebase,
@@ -1369,7 +1372,12 @@ final class MethodComparator
 
         $native_type = $params[$param_offset]->getType();
 
-        if ($native_type === null || preg_match('/\b(self|static|parent)\b/i', (string) $native_type)) {
+        // an untyped parameter takes anything
+        if ($native_type === null) {
+            return Type::getMixed();
+        }
+
+        if (preg_match('/\b(self|static|parent)\b/i', (string) $native_type)) {
             return null;
         }
 
