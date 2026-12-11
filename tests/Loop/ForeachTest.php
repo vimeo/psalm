@@ -673,6 +673,51 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'propertyAssignedBeforeOnlySomeBreaksHasItsDeclaredTypeAfterTheLoop' => [
+                'code' => '<?php
+                    final class Settings {
+                        public ?string $url = null;
+                    }
+
+                    /** @param non-empty-list<string> $urls */
+                    function readFirstUrl(Settings $settings, array $urls): ?string {
+                        foreach ($urls as $url) {
+                            if ($url === "") {
+                                break;
+                            }
+                            $settings->url = $url;
+                            break;
+                        }
+                        $url = $settings->url;
+                        /** @psalm-check-type-exact $url = null|string */;
+                        return $url;
+                    }',
+            ],
+            'propertyNarrowedBeforeTheLoopKeepsTheTypesOfEveryBreakAfterTheLoop' => [
+                'code' => '<?php
+                    final class Settings {
+                        /** @var mixed */
+                        public $url;
+                    }
+
+                    /** @param non-empty-list<string> $urls */
+                    function readFirstUrl(Settings $settings, array $urls): void {
+                        $settings->url = null;
+                        foreach ($urls as $url) {
+                            if ($url === "") {
+                                break;
+                            }
+                            if ($url === "0") {
+                                $settings->url = 0;
+                                break;
+                            }
+                            $settings->url = $url;
+                            break;
+                        }
+                        $url = $settings->url;
+                        /** @psalm-check-type-exact $url = null|non-falsy-string|0 */;
+                    }',
+            ],
             'propertyNarrowedBeforeTheLoopIsKeptAfterABreakNotReassigningItsObject' => [
                 'code' => '<?php
                     final class D {

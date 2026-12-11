@@ -31,7 +31,6 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
 use Psalm\Type\Union;
-use ReflectionProperty;
 
 use function array_change_key_case;
 use function array_key_exists;
@@ -744,10 +743,7 @@ final class ConstFetchAnalyzer
             $const_name_parts = explode('\\', $fq_const_name);
             $short_const_name = array_pop($const_name_parts);
             $namespace_name = implode('\\', $const_name_parts);
-            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace(
-                $namespace_name,
-                ReflectionProperty::IS_PUBLIC,
-            );
+            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace($namespace_name);
 
             if (isset($namespace_constants[$short_const_name])) {
                 return $namespace_constants[$short_const_name];
