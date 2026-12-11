@@ -57,6 +57,40 @@ final class ClassTest extends TestCase
         );
     }
 
+    public function testAClassADependencyDeclaresPerPhpVersionIsTheDeclarationOfTheAnalysedVersion(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $outside_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'outside.php';
+
+        $this->addFile($outside_path, '<?php
+            namespace Lib;
+
+            if (\PHP_VERSION_ID >= 80000) {
+                class TokenPolyfill extends \PhpToken {}
+            } else {
+                class TokenPolyfill {
+                    public function is(int $kind): bool {
+                        return $kind === 1;
+                    }
+                }
+            }');
+        $this->addFile($file_path, '<?php
+            final class Token extends Lib\TokenPolyfill {}
+
+            function f(Token $t): bool {
+                return $t->is(1);
+            }');
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFilesToShallowScan([$outside_path => $outside_path]);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame([], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'));
+    }
+
     public function testAnUndefinedClassOfTheSameNativeAndDocblockTypeIsReportedOnce(): void
     {
         $this->testConfig->throw_exception = false;
@@ -1524,6 +1558,111 @@ final class ClassTest extends TestCase
                         }
                     }',
             ],
+            'methodCallOnAClassAFileLevelClassExistsNamesKeepsItsReturnType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    interface TranslatorInterface {
+                        public function trans(string $id): string;
+                    }
+
+                    class_exists(TranslatorInterface::class);
+
+                    final class Ext {
+                        public function __construct(private TranslatorInterface $translator) {}
+
+                        public function trans(string $m): string {
+                            return $this->translator->trans($m);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodOfAClassAfterAReturnGuardUsesTheMissingClass' => [
+                'code' => '<?php
+                    if (!class_exists(\\Missing\\Dep::class)) {
+                        return;
+                    }
+
+                    final class UsesDep {
+                        public function make(): void {
+                            \\Missing\\Dep::create();
+                            new \\Missing\\Dep();
+                        }
+                    }',
+            ],
+            'classImplementingAMissingInterfaceAfterAReturnOfTheFileInANamespace' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                        return;
+                    }
+
+                    final class Runner implements \\Missing\\RunnerInterface {}',
+            ],
+            'classExtendingAMissingClassAfterAReturnOfTheFile' => [
+                'code' => '<?php
+                    if (!class_exists(\\Missing\\Base::class)) {
+                        return;
+                    }
+
+                    final class Child extends \\Missing\\Base {}',
+            ],
+            'classAfterAReturnOfTheFileDoesNotDependOnTheMissingInterface' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                        return;
+                    }
+
+                    final class Plain implements \\Countable {
+                        public function count(): int {
+                            return 0;
+                        }
+                    }',
+            ],
+            'interfaceAndEnumExtendingAMissingInterfaceAfterAReturnOfTheFile' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\J::class)) {
+                        return;
+                    }
+
+                    interface I extends \\Missing\\J {}
+
+                    enum E: int implements \\Missing\\J {
+                        case A = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classImplementingAMissingInterfaceAfterAThrowOfTheFile' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                        throw new \\LogicException("missing");
+                    }
+
+                    final class Runner implements \\Missing\\RunnerInterface {}',
+            ],
+            'functionAndClassWithoutParentAfterAReturnOfTheFileAreStillDeclared' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                        return;
+                    }
+
+                    final class Runner implements \\Missing\\RunnerInterface {}
+
+                    final class Plain {
+                        public function run(): int {
+                            return helper();
+                        }
+                    }
+
+                    function helper(): int {
+                        return 1;
+                    }',
+            ],
             'classImplementingAMissingInterfaceUnderInterfaceExists' => [
                 'code' => '<?php
                     if (interface_exists(\Missing\CacheException::class)) {
@@ -1594,6 +1733,198 @@ final class ClassTest extends TestCase
                             parent::__construct();
                         }
                     }',
+            ],
+            'classDeclaredPerPhpVersionIsTheDeclarationOfTheAnalysedVersion' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (\PHP_VERSION_ID >= 80000) {
+                        class TokenPolyfill extends \PhpToken {}
+                        return;
+                    }
+
+                    class TokenPolyfill {
+                        public function is(int $kind): bool {
+                            return $kind === 1;
+                        }
+                    }
+
+                    final class Token extends TokenPolyfill {}
+
+                    function f(Token $t): bool {
+                        return $t->is(1);
+                    }',
+            ],
+            'classDeclaredPerPhpVersionBeforeAReturnIsTheDeclarationOfTheAnalysedVersion' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function f(TokenPolyfill $t): bool {
+                        return $t->is(1);
+                    }
+
+                    if (\PHP_VERSION_ID >= 80000) {
+                        class TokenPolyfill extends \PhpToken {}
+                        return;
+                    }
+
+                    class TokenPolyfill {
+                        public function is(int $kind): bool {
+                            return $kind === 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classDeclaredPerPhpVersionInAnElseBeforeAReturnIsTheDeclarationOfTheAnalysedVersion' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function f(TokenPolyfill $t): bool {
+                        return $t->is(1);
+                    }
+
+                    if (\PHP_VERSION_ID < 80000) {
+                        echo "7.x";
+                    } else {
+                        class TokenPolyfill extends \PhpToken {}
+                        return;
+                    }
+
+                    class TokenPolyfill {
+                        public function is(int $kind): bool {
+                            return $kind === 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionDeclaredAfterATopLevelReturnIsDeclared' => [
+                'code' => '<?php
+                    echo hoisted();
+
+                    if (\PHP_VERSION_ID >= 70000) {
+                        return;
+                    }
+
+                    function hoisted(): string {
+                        return "declared when the file is compiled";
+                    }',
+            ],
+            'classDeclaredAfterATopLevelReturnIsDeclared' => [
+                'code' => '<?php
+                    echo (new AfterReturn())->f();
+
+                    if (\PHP_VERSION_ID >= 70000) {
+                        return;
+                    }
+
+                    final class AfterReturn {
+                        public function f(): string {
+                            return "declared when the file is compiled";
+                        }
+                    }',
+            ],
+            'symbolsDeclaredPerPhpVersionInTheIfOfAnElseifChain' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (\PHP_VERSION_ID >= 80100) {
+                        function version(): string { return "8.1"; }
+                        final class Feature { public function since81(): void {} }
+                    } elseif (\PHP_VERSION_ID >= 80000) {
+                        function version(): int { return 80000; }
+                        final class Feature { public function since80(): void {} }
+                    } else {
+                        function version(): float { return 7.4; }
+                        final class Feature { public function before80(): void {} }
+                    }
+
+                    $v = version();
+                    (new Feature())->since81();',
+                'assertions' => ['$v' => 'string'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'symbolsDeclaredPerPhpVersionInTheElseifOfAnElseifChain' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (\PHP_VERSION_ID >= 80100) {
+                        function version(): string { return "8.1"; }
+                        final class Feature { public function since81(): void {} }
+                    } elseif (\PHP_VERSION_ID >= 80000) {
+                        function version(): int { return 80000; }
+                        final class Feature { public function since80(): void {} }
+                    } else {
+                        function version(): float { return 7.4; }
+                        final class Feature { public function before80(): void {} }
+                    }
+
+                    $v = version();
+                    (new Feature())->since80();',
+                'assertions' => ['$v' => 'int'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'symbolsDeclaredPerPhpVersionInTheElseOfAnElseifChain' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (\PHP_VERSION_ID >= 80100) {
+                        function version(): string { return "8.1"; }
+                        final class Feature { public function since81(): void {} }
+                    } elseif (\PHP_VERSION_ID >= 80000) {
+                        function version(): int { return 80000; }
+                        final class Feature { public function since80(): void {} }
+                    } else {
+                        function version(): float { return 7.4; }
+                        final class Feature { public function before80(): void {} }
+                    }
+
+                    $v = version();
+                    (new Feature())->before80();',
+                'assertions' => ['$v' => 'float'],
+            ],
+            'classDeclaredPerPhpVersionInANestedIf' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID >= 70000) {
+                        if (\PHP_VERSION_ID >= 80000) {
+                            final class Feature { public function since80(): void {} }
+                        } else {
+                            final class Feature { public function before80(): void {} }
+                        }
+                    } else {
+                        final class Feature { public function before70(): void {} }
+                    }
+
+                    (new Feature())->before80();',
+            ],
+            'returnInARunningBranchOfAnIfThatMayNotRunKeepsTheRestOfTheFile' => [
+                'code' => '<?php
+                    if (getenv("SKIP") !== false) {
+                        if (\PHP_VERSION_ID >= 70000) {
+                            return;
+                        }
+                    }
+
+                    final class After {}
+
+                    new After();',
+            ],
+            'returnInARunningElseifAfterAConditionThatMayBeTrueKeepsTheRestOfTheFile' => [
+                'code' => '<?php
+                    if (getenv("SKIP") !== false) {
+                        echo "skipped";
+                    } elseif (\PHP_VERSION_ID >= 70000) {
+                        return;
+                    }
+
+                    final class After {}
+
+                    new After();',
             ],
             'classOfANegatedClassExistsInAnElseifExistsInItsElse' => [
                 'code' => '<?php
@@ -2324,6 +2655,72 @@ final class ClassTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classImplementingAnotherMissingInterfaceAfterAReturnOfTheFile' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                        return;
+                    }
+
+                    final class Runner implements \\Other\\RunnerInterface {}',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classAfterAReturnOfAnotherNamespaceOfTheFileIsStillAnalysed' => [
+                'code' => '<?php
+                    namespace First {
+                        if (!class_exists(\\Missing\\Dep::class)) {
+                            return;
+                        }
+                    }
+
+                    namespace Second {
+                        final class InSecond implements \\Countable {
+                            public function count(): int {
+                                return "not an int";
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'classImplementingAMissingInterfaceAfterAReturnOfAFunction' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                            return;
+                        }
+                    }
+
+                    final class Runner implements \\Missing\\RunnerInterface {}',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classImplementingAMissingInterfaceAfterAReturnOfTheFileInsideACondition' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                            return;
+                        }
+                    }
+
+                    final class Runner implements \\Missing\\RunnerInterface {}',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classAfterAReturnGuardOfAnInterfaceDeclaredEarlierInTheFileIsDeclared' => [
+                'code' => '<?php
+                    namespace App;
+
+                    interface Known {}
+
+                    if (!interface_exists(Known::class)) {
+                        return;
+                    }
+
+                    final class Runner implements Known {
+                        public function f(): string {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for App\Runner::f',
+            ],
             'parentConstructorOfAClassDeclaredInAnIfInANamespaceDoesNotSetThePropertyOfTheChild' => [
                 'code' => '<?php
                     namespace Foo;

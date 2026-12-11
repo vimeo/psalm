@@ -424,6 +424,58 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'paramTypeOfAGenericCallableInAClassOfATemplateOfTheSameName' => [
+                'input' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return T
+                     */
+                    function id(mixed $x): mixed {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        public function run(): void {
+                            $this->m(id(...));
+                        }
+
+                        private function m($g): void {}
+                    }
+
+                    (new Box())->run();',
+                'output' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return T
+                     */
+                    function id(mixed $x): mixed {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        public function run(): void {
+                            $this->m(id(...));
+                        }
+
+                        /**
+                         * @psalm-param Closure[impure]<T>(T):T $g
+                         */
+                        private function m(Closure $g): void {}
+                    }
+
+                    (new Box())->run();',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'StaticParamForbidden' => [
                 'input' => '<?php
                     class A {
