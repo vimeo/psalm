@@ -1236,6 +1236,21 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * What a call of the closure returns: what its body returns is inferred from the variables it captured by
+     * reference as they were once it was created, and holds only while they still are
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getReturnTypeOfClosureCall(Context $context, TClosure|TCallable $closure): ?Union
+    {
+        return $closure instanceof TClosure
+            && $closure->declared_return_type !== null
+            && !ClosureAnalyzer::holdsCreationTypes($context->vars_in_scope, $closure)
+                ? $closure->declared_return_type
+                : $closure->return_type;
+    }
+
+    /**
      * The methods a callable array `[$object, 'method']` may call when the class of its object doesn't have the
      * method, but the object is an intersection: the method of each other part that has it.
      *
@@ -2199,8 +2214,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $function_call_info->function_params = $var_type_part->params;
 
         // the type variables the closure returns resolve as those a method call returns
-        $closure_return_type = $var_type_part->return_type
-            ? TypeVariableTracker::resolveTypeVariables($var_type_part->return_type, $codebase)
+        $closure_return_type = self::getReturnTypeOfClosureCall($context, $var_type_part);
+        $closure_return_type = $closure_return_type
+            ? TypeVariableTracker::resolveTypeVariables($closure_return_type, $codebase)
             : null;
 
         self::addToTypeOfCall($statements_analyzer, $real_stmt, $closure_return_type);

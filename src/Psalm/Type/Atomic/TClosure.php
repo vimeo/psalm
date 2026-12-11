@@ -55,6 +55,9 @@ final class TClosure extends TNamedObject
      * @param array<string, Union> $byref_use_creation_types For a name of $byref_uses, the type of the variable once
      *                                  the closure is created
      * @param non-empty-list<CallableTemplateParam>|null $templates see {@see CallableTrait::$templates}
+     * @param ?Union $declared_return_type What the closure declares it returns, when $return_type is the narrower
+     *                                  type its body returns from the variables of $byref_use_creation_types: a call
+     *                                  returns it once they may hold something else
      */
     public function __construct(
         ?array $params = null,
@@ -68,6 +71,7 @@ final class TClosure extends TNamedObject
         public array $byref_use_types = [],
         public array $byref_use_creation_types = [],
         ?array $templates = null,
+        public ?Union $declared_return_type = null,
     ) {
         $this->params = $params;
         $this->return_type = $return_type;
@@ -156,6 +160,7 @@ final class TClosure extends TNamedObject
             $this->byref_use_types,
             $this->byref_use_creation_types,
             $this->templates,
+            $this->declared_return_type,
         );
     }
 
@@ -214,6 +219,7 @@ final class TClosure extends TNamedObject
             $this->byref_use_types,
             $this->byref_use_creation_types,
             $this->templates,
+            $this->declared_return_type,
         );
     }
 
