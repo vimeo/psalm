@@ -3203,8 +3203,9 @@ final class TaintFlowResolution
      * object, each assigned to its own array key, converge at the array of all of them. A fetch past the
      * convergence ignores all of them but one there, and in any convergence their flows enter later on, where
      * the open assignments of the flows entering it are only known through those of the flows entering the
-     * first one (see getAssignmentClass()). Past MAX_CONVERGENCE_KEYS of them at a node, the flows share one
-     * convergence that knows none.
+     * first one (see getAssignmentClass()). Past MAX_CONVERGENCE_KEYS of them at a node, the flows share a
+     * convergence that knows only the class of their innermost array assignment (see
+     * getConvergenceOpenAssignmentClass()).
      *
      * @psalm-external-mutation-free
      */
@@ -3236,13 +3237,51 @@ final class TaintFlowResolution
             if (count($this->convergence_open_assignments[$id] ?? []) >= self::MAX_CONVERGENCE_KEYS) {
                 Perf\Collector::cap('taint.convergence_keys');
 
-                return self::CALL_OPEN_ASSIGNMENTS;
+                return $this->getConvergenceOpenAssignmentClass($known, $id);
             }
 
             $this->convergence_open_assignments[$id][$open_assignments] = true;
         }
 
         return $open_assignments;
+    }
+
+    /**
+     * The open assignments the walk of the convergence of node $id starts with for flows with innermost open
+     * assignments $known, past MAX_CONVERGENCE_KEYS of them: a value assigned under a key becomes one under a key
+     * not known (UNKEYED_VALUE_CLASS), which a fetch of a value under any key takes but a fetch of a key doesn't, as
+     * the flows did; an assignment of a key or a serialization stays, and the others are forgotten. E.g. the arrays
+     * of many call sites, each with its own keys, converge at a property: a fetch of their keys doesn't take
+     * their values, nor one of their values their keys. There are only a few such convergences at a node.
+     *
+     * @param array<int, list<int>> $known
+     * @psalm-external-mutation-free
+     */
+    private function getConvergenceOpenAssignmentClass(array $known, string $id): int
+    {
+        $array_assignments = [];
+
+        foreach ($known[self::ARRAY_FAMILY] ?? [] as $assignment) {
+            $class = $this->getClass($assignment, self::ARRAY_FAMILY);
+
+            if ($class === self::KEY_CLASS || $class === self::SERIALIZATION_CLASS) {
+                $array_assignments[] = $assignment;
+            } elseif ($class !== '') {
+                $array_assignments[] = $this->getPathTypeId('arrayvalue-assignment');
+            }
+        }
+
+        if ($array_assignments === []) {
+            return self::CALL_OPEN_ASSIGNMENTS;
+        }
+
+        return $this->truncateOpenAssignments(
+            $this->internOpenAssignments(
+                [self::ARRAY_FAMILY => $array_assignments, self::PROPERTY_FAMILY => []],
+                [self::ARRAY_FAMILY => count($array_assignments), self::PROPERTY_FAMILY => 0],
+            ),
+            $id,
+        );
     }
 
     /**
