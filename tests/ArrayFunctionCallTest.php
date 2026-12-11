@@ -3599,6 +3599,40 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e===' => 'non-falsy-string',
                 ],
             ],
+            'implodeOfAShapeThatIsNotAListIsNotOneLiteral' => [
+                'code' => '<?php
+                    $name = rand(0, 1)
+                        ? ["last" => "Doe", "first" => "John"]
+                        : ["first" => "John", "last" => "Doe"];
+                    $full_name = implode(" ", $name);
+
+                    $params = ["page" => "2", "filter" => "new"];
+                    ksort($params);
+                    $key = implode("-", $params);',
+                'assertions' => [
+                    '$full_name===' => 'non-empty-literal-string',
+                    '$key===' => 'non-empty-literal-string',
+                ],
+            ],
+            'implodeOfAShapeWrittenInTheCallIsOneLiteral' => [
+                'code' => '<?php
+                    $shape = implode(",", ["a" => "x", "b" => "y"]);
+                    $unordered_keys = implode(",", [1 => "a", 0 => "b"]);
+                    $mixed_keys = implode(",", ["x", "a" => "y", 5 => "z", "w"]);
+                    $unpacked = implode(",", ["k" => "x", ...["p" => "q", "r" => "s"]]);
+
+                    $variable = ["a" => "x", "b" => "y"];
+                    $of_variable = implode(",", $variable);',
+                'assertions' => [
+                    '$shape===' => "'x,y'",
+                    '$unordered_keys===' => "'a,b'",
+                    '$mixed_keys===' => "'x,y,z,w'",
+                    '$unpacked===' => 'non-empty-literal-string',
+                    '$of_variable===' => 'non-empty-literal-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'implodeNonFalsyPieceOrSeparator' => [
                 'code' => '<?php
                     /** @return non-falsy-string */
@@ -4203,6 +4237,30 @@ final class ArrayFunctionCallTest extends TestCase
                     '$j===' => "array{0: array{k: 0, v: 'a'}, 1?: array{k: 1, v: 'b'}, 2: array{k: 2, v: 'c'}}",
                     '$k===' => "list{0: array{k: 0, v: 'a'}, 1: array{k: 1, v: 'b'}, 2?: array{k: 2, v: 'c'}}",
                     '$l===' => "list{'a', 'b'}",
+                ],
+            ],
+            'arrayColumnOfShapeRowsWithAnOptionalIndexColumn' => [
+                'code' => '<?php
+                    /** @var list<array{k?: string, v: string}> $rows */
+                    $rows = [];
+                    $a = array_column($rows, "v", "k");
+
+                    /** @var array{array{k?: "x", v: string}} $sealed */
+                    $sealed = [];
+                    $b = array_column($sealed, "v", "k");
+
+                    /** @var list<array{k: string, v: string}> $required */
+                    $required = [];
+                    $c = array_column($required, "v", "k");
+
+                    /** @var array{array{k: "x", v: string}} $sealed_required */
+                    $sealed_required = [];
+                    $d = array_column($sealed_required, "v", "k");',
+                'assertions' => [
+                    '$a===' => 'array<int|string, string>',
+                    '$b===' => "non-empty-array<'x'|int, string>",
+                    '$c===' => 'array<string, string>',
+                    '$d===' => 'array{x: string}',
                 ],
             ],
             'arrayColumnOfShapeRowsWithAnOptionalValueColumn' => [
