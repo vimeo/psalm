@@ -71,11 +71,15 @@ use Psalm\Node\VirtualNode;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 
+use function array_all;
+use function array_filter;
 use function count;
 use function in_array;
 use function ltrim;
@@ -287,12 +291,20 @@ final class ExpressionAnalyzer
         if (count($atomic_types) > 1
             && !(isset($atomic_types['mixed']) && $atomic_types['mixed']::class === TMixed::class)
         ) {
+            // when one of the ints of a union may be 0 or not, all of them are: they are compared like one int type
+            $ints = array_filter($atomic_types, static fn(Atomic $atomic): bool => $atomic instanceof TInt);
+            $ints_are_exclusive = array_all(
+                $ints,
+                static fn(Atomic $int): bool => $int->isTruthy() || $int->isFalsy(),
+            );
+
             $has_truthy_or_falsy_exclusive_type = false;
             $both_types = $type->getBuilder();
             foreach ($both_types->getAtomicTypes() as $key => $atomic_type) {
-                if ($atomic_type->isTruthy()
-                    || $atomic_type->isFalsy()
-                    || $atomic_type instanceof TBool) {
+                if ($atomic_type instanceof TInt
+                    ? $ints_are_exclusive
+                    : $atomic_type->isTruthy() || $atomic_type->isFalsy() || $atomic_type instanceof TBool
+                ) {
                     $both_types->removeType($key);
                     $has_truthy_or_falsy_exclusive_type = true;
                 }
@@ -789,10 +801,6 @@ final class ExpressionAnalyzer
             )
         ) {
             foreach ($new_issues as $offset => $issue_type) {
-                if ($issue_type === 'InaccessibleMethod') {
-                    continue;
-                }
-
                 IssueBuffer::addUnusedSuppression(
                     $statements_analyzer->getFilePath(),
                     $offset,
@@ -808,7 +816,7 @@ final class ExpressionAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     public static function isMock(string $fq_class_name): bool
     {
