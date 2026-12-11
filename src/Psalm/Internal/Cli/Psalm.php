@@ -452,7 +452,7 @@ final class Psalm
 
         $taint_flow_graph = $project_analyzer->getCodebase()->taint_flow_graph;
         if ($taint_flow_graph !== null && isset($options['dump-taint-graph'])) {
-            $taint_flow_graph->is_dumped = true;
+            $taint_flow_graph->keep_edges = true;
         }
 
         // Prime cache
