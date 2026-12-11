@@ -489,6 +489,8 @@ final class AtomicStaticCallAnalyzer
                         || $codebase->classExtends($context->self, $class_storage->name))
                         ? $context->self
                         : null;
+                $this_var_type = $this_class !== null ? $context->vars_in_scope['$this'] ?? null : null;
+                $this_type = $this_var_type?->isSingleAtomic() ? $this_var_type->getSingleAtomic() : null;
 
                 $mixin_context = clone $context;
                 // the instance call looks the class up by the name of its storage, which an alias isn't
@@ -511,6 +513,13 @@ final class AtomicStaticCallAnalyzer
                         'magic' => $this_class !== null
                             ? new MethodIdentifier($this_class, '__call')
                             : new MethodIdentifier($class_storage->name, '__callstatic'),
+                        // the object handed back by a class that hands back itself, which the receiver of the
+                        // instance call doesn't hold
+                        'receiver' => $this_type instanceof TNamedObject
+                            ? $this_type
+                            : ($lhs_type_part instanceof TTemplateParamClass
+                                ? ExistingAtomicStaticCallAnalyzer::getTemplateParamOfClass($lhs_type_part)
+                                : null),
                     ]],
                 );
             }

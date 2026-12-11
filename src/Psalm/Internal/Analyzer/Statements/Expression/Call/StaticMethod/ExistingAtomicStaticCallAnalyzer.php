@@ -786,7 +786,7 @@ final class ExistingAtomicStaticCallAnalyzer
      *
      * @psalm-pure
      */
-    private static function getTemplateParamOfClass(TTemplateParamClass $class_string): TTemplateParam
+    public static function getTemplateParamOfClass(TTemplateParamClass $class_string): TTemplateParam
     {
         return new TTemplateParam(
             $class_string->param_name,

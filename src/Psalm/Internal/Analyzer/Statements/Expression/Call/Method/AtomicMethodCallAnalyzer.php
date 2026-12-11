@@ -346,10 +346,15 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $mixin_method_id = null;
         // the magic method PHP runs for the call of the mixin's method
         $mixin_magic_method_id = null;
+        // what `static` and `$this` returned by the mixin's method are, when not the mixin
+        $handed_back_type = null;
         // the mixin whose `@method` is called
         $pseudo_method_mixin = null;
 
-        /** @var array{magic: MethodIdentifier}|null $static_call set by AtomicStaticCallAnalyzer */
+        /**
+         * @var array{magic: MethodIdentifier, receiver: TNamedObject|TTemplateParam|null}|null $static_call set by
+         *     AtomicStaticCallAnalyzer
+         */
         $static_call = $stmt->getAttribute(CallAnalyzer::STATIC_MIXIN_ATTRIBUTE);
         // __callStatic() for a static call outside an object of the class
         $magic_method_name_lc = $static_call['magic']->method_name ?? '__call';
@@ -425,10 +430,15 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                             $mixin_magic_method_id = $static_call['magic']
                                 ?? new MethodIdentifier($fq_class_name, '__call');
 
-                            // the method runs on the mixin; an interface leaves the call to the object implementing it
-                            if (!$class_storage->is_interface) {
-                                $static_type = $mixin['type'];
+                            // the method runs on the mixin, and the call hands back the object it returns, or an
+                            // object the call went through
+                            if (MixinLookup::handsBackItself($codebase, $mixin_magic_method_id)) {
+                                $handed_back_type = $static_call['receiver'] ?? $static_type;
+                            } elseif ($mixin['returned'] !== $mixin['type']) {
+                                $handed_back_type = $mixin['returned'];
                             }
+
+                            $static_type = $mixin['type'];
                         }
 
                         ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
@@ -635,6 +645,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             ),
             $mixin_user_type_params,
             $method_id === $mixin_method_id ? $mixin_magic_method_id : null,
+            $method_id === $mixin_method_id ? $handed_back_type : null,
         );
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
@@ -957,7 +968,12 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
      *
      * @param lowercase-string $method_name_lc
      * @return array{
-     *     array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null,
+     *     array{
+     *         type: TNamedObject,
+     *         storage: ClassLikeStorage,
+     *         declared: TNamedObject|TTemplateParam,
+     *         returned: TNamedObject,
+     *     }|null,
      *     bool,
      * }
      */
@@ -988,8 +1004,14 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         /**
          * @var array{
          *     class: string,
-         *     mixin: array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam},
+         *     mixin: array{
+         *         type: TNamedObject,
+         *         storage: ClassLikeStorage,
+         *         declared: TNamedObject|TTemplateParam,
+         *         returned: TNamedObject,
+         *     },
          *     magic: MethodIdentifier,
+         *     receiver: TNamedObject|TTemplateParam|null,
          * }|null $static_mixin set by AtomicStaticCallAnalyzer
          */
         $static_mixin = $stmt->getAttribute(CallAnalyzer::STATIC_MIXIN_ATTRIBUTE);

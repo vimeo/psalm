@@ -73,6 +73,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
      *                                                         receiver declare it
      * @param  ?non-empty-list<Union> $mixin_user_type_params the template params of `$mixin_user_class` on the receiver
      * @param  ?MethodIdentifier $mixin_magic_method_id the magic method PHP runs for a call through `$mixin_user_class`
+     * @param  TNamedObject|TTemplateParam|null $handed_back_type what `static` and `$this` returned by the method are,
+     *                                                           when not the mixin it runs on
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -92,6 +94,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         array $intersection_method_ids = [],
         ?array $mixin_user_type_params = null,
         ?MethodIdentifier $mixin_magic_method_id = null,
+        ?Atomic $handed_back_type = null,
     ): Union {
         // a method of a mixin runs on an object no variable holds
         $receiver_var_id = $mixin_user_class !== null ? null : $lhs_var_id;
@@ -373,6 +376,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $template_result,
             $overload,
             $premixin_type_params,
+            $handed_back_type,
         );
 
         if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {
@@ -453,7 +457,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($method_storage->self_out_type && ($receiver_var_id !== null || $method_storage->returns_this)) {
+            // the object a method of a mixin changed is returned only when the call hands back the mixin
+            $returns_self_out = $method_storage->returns_this && $handed_back_type === null;
+
+            if ($method_storage->self_out_type && ($receiver_var_id !== null || $returns_self_out)) {
                 $self_out_candidate = $method_storage->self_out_type;
 
                 if ($template_result->lower_bounds) {
@@ -495,7 +502,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 }
 
                 // the object returned is the one the method changed
-                if ($method_storage->returns_this) {
+                if ($returns_self_out) {
                     $return_type_candidate = $self_out_candidate->setParentNodes($return_type_candidate->parent_nodes);
                 }
             }

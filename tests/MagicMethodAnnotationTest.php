@@ -654,6 +654,99 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticWithTypeArgumentsOfAMixinMethodTagIsTheCallerWithItsOwn' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @method static<string> rebind()
+                     */
+                    class Mx
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @mixin Mx<T>
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $this;
+                        }
+                    }
+
+                    /** @var Host<int> $host */
+                    $host = new Host();
+                    $a = $host->rebind();',
+                'assertions' => [
+                    '$a===' => 'Host<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticIntersectedInAMixinMethodTagKeepsTheIntersection' => [
+                'code' => '<?php
+                    interface Marker
+                    {
+                        public function mark(): int;
+                    }
+
+                    /** @method static&Marker decorate() */
+                    class Mx implements Marker
+                    {
+                        public function mark(): int
+                        {
+                            return 1;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return $this;
+                        }
+                    }
+
+                    /** @mixin Mx */
+                    class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return new MarkedHost();
+                        }
+                    }
+
+                    final class MarkedHost extends Host implements Marker
+                    {
+                        public function mark(): int
+                        {
+                            return 2;
+                        }
+                    }
+
+                    function acceptMarker(Marker $marker): int
+                    {
+                        return $marker->mark();
+                    }
+
+                    function f(Host $host): int
+                    {
+                        $result = $host->decorate();
+                        /** @psalm-check-type-exact $result = Marker&Host */
+
+                        return acceptMarker($result);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'shapeReturnTypesOfAMethod' => [
                 'code' => <<<'PHP'
                     <?php
