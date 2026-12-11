@@ -464,45 +464,50 @@ final class Populator
      */
     private function addPropertyMutationsOfCalledMethods(): void
     {
+        // the method each call runs, resolved once: the merges below don't change it
+        $calls = [];
+
+        foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+            foreach ($class_storage->methods as $method_storage) {
+                if ($method_storage->is_static) {
+                    continue;
+                }
+
+                foreach ($method_storage->called_function_like_ids as $function_like_id => $_) {
+                    $callee_storage = $this->getCalledMethodStorage($class_storage, $function_like_id);
+
+                    if ($callee_storage !== null
+                        && $callee_storage !== $method_storage
+                        && !$callee_storage->is_static
+                    ) {
+                        $calls[] = [$method_storage, $callee_storage];
+                    }
+                }
+            }
+        }
+
         do {
             $changed = false;
 
-            foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
-                foreach ($class_storage->methods as $method_storage) {
-                    if ($method_storage->is_static) {
-                        continue;
+            foreach ($calls as [$method_storage, $callee_storage]) {
+                foreach ($callee_storage->this_property_mutations ?? [] as $name => $writes_property) {
+                    $existing = $method_storage->this_property_mutations[$name] ?? null;
+                    $merged = $writes_property || $existing === true;
+
+                    if ($existing !== $merged) {
+                        $method_storage->this_property_mutations[$name] = $merged;
+                        $changed = true;
                     }
+                }
 
-                    foreach ($method_storage->called_function_like_ids as $function_like_id => $_) {
-                        $callee_storage = $this->getCalledMethodStorage($class_storage, $function_like_id);
+                foreach ($callee_storage->this_property_item_mutations as $name => $item_mutations) {
+                    foreach ($item_mutations as $sub_path => $writes_last) {
+                        $existing = $method_storage->this_property_item_mutations[$name][$sub_path] ?? null;
+                        $merged = $writes_last || $existing === true;
 
-                        if ($callee_storage === null
-                            || $callee_storage === $method_storage
-                            || $callee_storage->is_static
-                        ) {
-                            continue;
-                        }
-
-                        foreach ($callee_storage->this_property_mutations ?? [] as $name => $writes_property) {
-                            $existing = $method_storage->this_property_mutations[$name] ?? null;
-                            $merged = $writes_property || $existing === true;
-
-                            if ($existing !== $merged) {
-                                $method_storage->this_property_mutations[$name] = $merged;
-                                $changed = true;
-                            }
-                        }
-
-                        foreach ($callee_storage->this_property_item_mutations as $name => $item_mutations) {
-                            foreach ($item_mutations as $sub_path => $writes_last) {
-                                $existing = $method_storage->this_property_item_mutations[$name][$sub_path] ?? null;
-                                $merged = $writes_last || $existing === true;
-
-                                if ($existing !== $merged) {
-                                    $method_storage->this_property_item_mutations[$name][$sub_path] = $merged;
-                                    $changed = true;
-                                }
-                            }
+                        if ($existing !== $merged) {
+                            $method_storage->this_property_item_mutations[$name][$sub_path] = $merged;
+                            $changed = true;
                         }
                     }
                 }
@@ -1141,9 +1146,9 @@ final class Populator
 
         foreach ($method_storages as $method_name => $method_storage) {
             $is_own_method = isset($storage->methods[$method_name]);
-            $inherited_return_type = $is_own_method ? $method_storage->inherited_return_type : false;
 
             if (isset($storage->overridden_method_ids[$method_name])) {
+                $inherited_return_type = $is_own_method ? $method_storage->inherited_return_type : false;
                 $overridden_method_ids = $storage->overridden_method_ids[$method_name];
 
                 $candidate_overridden_ids = null;
@@ -2234,7 +2239,7 @@ final class Populator
         ClassLikeStorage $parent_storage,
     ): void {
         $fq_class_name = $storage->name;
-        $fq_class_name_lc = strtolower($fq_class_name);
+        $parent_name_lc = strtolower($parent_storage->name);
 
         if ($parent_storage->sealed_methods !== null) {
             $storage->sealed_methods = $parent_storage->sealed_methods;
@@ -2257,21 +2262,9 @@ final class Populator
                 $storage->appearing_method_ids[$aliased_method_name] =
                     $parent_storage->is_trait ? $implemented_method_id : $appearing_method_id;
 
-                $this_method_id = $fq_class_name_lc . '::' . $method_name_lc;
-
-                if (isset($storage->methods[$aliased_method_name])) {
-                    $storage->potential_declaring_method_ids[$aliased_method_name] = [$this_method_id => true];
-                } else {
-                    if (isset($parent_storage->potential_declaring_method_ids[$aliased_method_name])) {
-                        $storage->potential_declaring_method_ids[$aliased_method_name]
-                            = $parent_storage->potential_declaring_method_ids[$aliased_method_name];
-                    }
-
-                    $storage->potential_declaring_method_ids[$aliased_method_name][$this_method_id] = true;
-
-                    $parent_method_id = strtolower($parent_storage->name) . '::' . $method_name_lc;
-                    $storage->potential_declaring_method_ids[$aliased_method_name][$parent_method_id] = true;
-                }
+                $storage->inherited_method_sources[$aliased_method_name] = $aliased_method_name === $method_name_lc
+                    ? $parent_name_lc
+                    : $parent_name_lc . '::' . $method_name_lc;
             }
         }
 

@@ -1225,6 +1225,32 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'allowPropertiesOnIntersectionsWithEnums' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {}
+
+                    enum Suit { case Hearts; }
+                    enum Num: int { case One = 1; }
+
+                    /** @param I&Suit $i */
+                    function docblock($i): void {
+                        $_name = $i->name;
+                    }
+
+                    function narrowed(I $i): void {
+                        if ($i instanceof Suit) {
+                            $_unit_name = $i->name;
+                        }
+                        if ($i instanceof Num) {
+                            $_value = $i->value;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'enumWithCasesReferencingClassConstantsWhereClassIsDefinedAfterTheEnum' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1619,6 +1645,20 @@ final class EnumTest extends TestCase
                     }
 
                     echo Suit::Hearts->value;',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'undefinedPropertyOnIntersectionWithEnum' => [
+                'code' => '<?php
+                    interface I {}
+                    enum Suit { case Hearts; }
+
+                    function f(I $i): void {
+                        if ($i instanceof Suit) {
+                            $_value = $i->value;
+                        }
+                    }',
                 'error_message' => 'UndefinedPropertyFetch',
                 'error_levels' => [],
                 'php_version' => '8.1',
