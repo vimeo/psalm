@@ -14,6 +14,7 @@ use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\DoesNotHaveArrayValue;
 use Psalm\Storage\Assertion\FailsCtype;
 use Psalm\Storage\Assertion\IsClassNotEqual;
+use Psalm\Storage\Assertion\IsNotAClass;
 use Psalm\Storage\Assertion\IsNotCountable;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
@@ -95,6 +96,11 @@ final class NegatedAssertionReconciler extends Reconciler
                 $inside_loop,
                 $failed_reconciliation,
             );
+        }
+
+        // `class-string<T>` names any class of T: a value of T, or the name of one, may still not be of that class
+        if ($assertion instanceof IsNotAClass && $assertion->type instanceof TTemplateParamClass) {
+            return $existing_var_type;
         }
 
         $original_var_type = $existing_var_type;
@@ -287,9 +293,11 @@ final class NegatedAssertionReconciler extends Reconciler
 
             $is_direct_hit = $assertion_type
                 && (!$same_key_type
-                    // the key of an iterable leaves out its intersected types
+                    // the key of an array or an iterable leaves out its type params
                     || ($same_key_type::class === $assertion_type::class
-                        && !($assertion_type instanceof TIterable && $assertion_type->extra_types))
+                        && !$assertion_type instanceof TArray
+                        && !$assertion_type instanceof TKeyedArray
+                        && !$assertion_type instanceof TIterable)
                     || AtomicTypeComparator::isContainedBy($codebase, $same_key_type, $assertion_type))
                 && (!$late_static_assertion || self::isLateStatic($same_key_type))
                 && $existing_var_type->removeType($assertion_type->getKey());

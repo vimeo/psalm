@@ -754,6 +754,39 @@ final class ClassTemplateExtendsTest extends TestCase
                         }
                     }',
             ],
+            'constructorOfAMiddleClassPassesItsTemplatedParamToTheParentForTheInitializationsOfASubclass' => [
+                'code' => '<?php
+                    class A {}
+                    class B extends A {}
+                    final class C extends B {}
+
+                    /** @template-covariant T of A */
+                    abstract class Base {
+                        /** @param T $value */
+                        public function __construct(protected A $value) {}
+                    }
+
+                    /**
+                     * @template-covariant T of B
+                     * @extends Base<T>
+                     */
+                    abstract class Middle extends Base {
+                        /** @param T $value */
+                        public function __construct(B $value) {
+                            parent::__construct($value);
+                        }
+                    }
+
+                    /** @extends Middle<C> */
+                    final class Leaf extends Middle {
+                        public function __construct(C $value) {
+                            parent::__construct($value);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
             'nonTemplatedParentMethodsImplementAnInterfaceOfTheChild' => [
                 'code' => '<?php
                     interface Entity {}
