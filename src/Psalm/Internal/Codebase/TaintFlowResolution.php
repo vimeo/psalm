@@ -457,9 +457,10 @@ final class TaintFlowResolution
     private array $open_assignment_truncations = [];
 
     /**
-     * Open assignments key => the open assignments widened (see widenOpenAssignments())
+     * Open assignments key => whether the flow is outside of any specialized call (0 or 1) => the open assignments
+     * widened (see widenOpenAssignments())
      *
-     * @var array<int, int>
+     * @var array<int, array<int, int>>
      */
     private array $open_assignment_widenings = [];
 
@@ -480,6 +481,15 @@ final class TaintFlowResolution
      * @var array<string, array<int, int>>
      */
     private array $state_ids = [];
+
+    /**
+     * Node id => how many of its states a convergence's flows were widened into keeping the open assignments of
+     * its callers (see widenOpenAssignments()): they don't count towards WIDENING_STATES and FORGETTING_STATES,
+     * and are bounded on their own, by FORGETTING_STATES
+     *
+     * @var array<string, int>
+     */
+    private array $kept_state_counts = [];
 
     /** @var list<string> */
     private array $state_nodes = [];
@@ -1185,6 +1195,7 @@ final class TaintFlowResolution
         $this->observable_depths = [];
         $this->taint_adding_reachable = [];
         $this->state_ids = [];
+        $this->kept_state_counts = [];
         $this->state_copies = [];
         $this->entry_ids = [];
         $this->node_numbers = [];
@@ -2407,12 +2418,21 @@ final class TaintFlowResolution
      * known. A fetch only ignores an open assignment the flow knows, so forgetting some only lets the flow go
      * on through more fetches.
      *
+     * Outside of any specialized call ($outside_of_calls), the flow is in a convergence, if in any context: those
+     * of the flows entering it stay known below the open assignments the flow keeps, if it forgets none. The
+     * convergence tells its callers apart by them (see getConvergenceOpenAssignments()), and the flows it walks
+     * for all of them come back to the nodes holding many states, or enter other convergences there (see walk()).
+     * Forgotten, they would take what any of its callers holds under any key, as soon as a fetch closes the open
+     * assignments the flow keeps. In the walk of a specialized call, a node isn't a convergence, and a flow with
+     * fewer open assignments ignores fewer fetches, which bounds the states its walk makes. The states kept so are
+     * bounded on their own (see $kept_state_counts).
+     *
      * @psalm-external-mutation-free
      */
-    private function widenOpenAssignments(int $open_assignments): int
+    private function widenOpenAssignments(int $open_assignments, bool $outside_of_calls): int
     {
-        if (isset($this->open_assignment_widenings[$open_assignments])) {
-            return $this->open_assignment_widenings[$open_assignments];
+        if (isset($this->open_assignment_widenings[$open_assignments][(int) $outside_of_calls])) {
+            return $this->open_assignment_widenings[$open_assignments][(int) $outside_of_calls];
         }
 
         [$made, $closed] = $this->open_assignments[$open_assignments];
@@ -2420,34 +2440,45 @@ final class TaintFlowResolution
         foreach (self::FAMILIES as $family => $_) {
             $made[$family] ??= [];
             $closed[$family] ??= self::NO_CALL;
+            // forgets those of the call entering their context if it forgets one it made
             self::capOpenAssignments($made, $closed, $family, 1);
 
-            if ($closed[$family] !== self::NO_CALL) {
+            if (!$outside_of_calls && $closed[$family] !== self::NO_CALL) {
                 $closed[$family] = self::FORGOTTEN;
             }
         }
 
         // the slot is that of the innermost ones
-        return $this->open_assignment_widenings[$open_assignments] = $this->internOpenAssignments(
-            $made,
-            $closed,
-            $this->open_assignment_slots[$open_assignments],
-        );
+        $widened = $this->internOpenAssignments($made, $closed, $this->open_assignment_slots[$open_assignments]);
+        $this->open_assignment_widenings[$open_assignments][(int) $outside_of_calls] = $widened;
+
+        return $widened;
     }
 
     /**
-     * The open assignments $open_assignments, widened already (see widenOpenAssignments()), of a flow reaching a node
-     * with FORGETTING_STATES states: none, those of the call entering their context stay unknown. A fetch only
-     * ignores an open assignment the flow knows, so forgetting them all only lets the flow go on through more
-     * fetches.
+     * The open assignments $open_assignments of a flow reaching a node with FORGETTING_STATES states: none, and
+     * those of the call entering their context unknown. A fetch only ignores an open assignment the flow knows, so
+     * forgetting them all only lets the flow go on through more fetches.
      *
      * @psalm-external-mutation-free
      */
     private function forgetOpenAssignments(int $open_assignments): int
     {
-        return $this->open_assignment_forgettings[$open_assignments] ??= $this->internOpenAssignments(
+        if (isset($this->open_assignment_forgettings[$open_assignments])) {
+            return $this->open_assignment_forgettings[$open_assignments];
+        }
+
+        $closed = $this->open_assignments[$open_assignments][1];
+
+        foreach ($closed as $family => $family_closed) {
+            if ($family_closed !== self::NO_CALL) {
+                $closed[$family] = self::FORGOTTEN;
+            }
+        }
+
+        return $this->open_assignment_forgettings[$open_assignments] = $this->internOpenAssignments(
             [],
-            $this->open_assignments[$open_assignments][1],
+            $closed,
             $this->open_assignment_slots[$open_assignments],
         );
     }
@@ -2558,14 +2589,25 @@ final class TaintFlowResolution
 
         $copied_position = $this->copied_position;
 
-        if (isset($this->state_ids[$node_id])
-            && count($this->state_ids[$node_id]) >= self::WIDENING_STATES
-        ) {
-            $open_assignments = $this->widenOpenAssignments($open_assignments);
+        // The states a convergence's flows keep the open assignments of its callers in don't push the other flows
+        // of the node past the thresholds: they would forget more of their own, as the node gets more of those.
+        $kept_states = $this->kept_state_counts[$node_id] ?? 0;
+        $states = count($this->state_ids[$node_id] ?? []) - $kept_states;
 
-            if (count($this->state_ids[$node_id]) >= self::FORGETTING_STATES) {
-                $open_assignments = $this->forgetOpenAssignments($open_assignments);
+        if ($states >= self::FORGETTING_STATES) {
+            $open_assignments = $this->forgetOpenAssignments($open_assignments);
+        } elseif ($states >= self::WIDENING_STATES) {
+            $keeps_calls = $kept_states < self::FORGETTING_STATES && $this->isOutsideOfCalls($context);
+            $widened = $this->widenOpenAssignments($open_assignments, $keeps_calls);
+
+            if ($keeps_calls
+                && $widened !== $this->widenOpenAssignments($open_assignments, false)
+                && !isset($this->state_ids[$node_id][(($context + 1) << 32) | $widened])
+            ) {
+                $this->kept_state_counts[$node_id] = $kept_states + 1;
             }
+
+            $open_assignments = $widened;
         }
 
         $key = (($context + 1) << 32) | $open_assignments;

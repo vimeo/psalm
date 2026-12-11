@@ -7508,6 +7508,46 @@ final class TaintTest extends TestCase
                     relay(["wrapper" => ["name" => "safe"]]);
                 ',
             ],
+            'fetchOfAKeyOfRowsWithAsManyTaintedKeysAsANodeHoldsStatesTakesNoOtherKey' => [
+                // The flows of the tainted keys fill $rows up to the states a node holds before widening (see
+                // TaintFlowResolution::WIDENING_STATES): the convergence walking them once more for all keys tells
+                // its callers apart by the keys below the one it starts with, which widening keeps.
+                'code' => '<?php
+                    function load(string $query): void {
+                        $name = (string) ($_GET["name"] ?? "");
+                        $rows = [];
+                        $rows[] = [
+                            "k1" => $name, "k2" => $name, "k3" => $name, "k4" => $name,
+                            "k5" => $name, "k6" => $name, "k7" => $name, "k8" => $name,
+                            "k9" => $name, "k10" => $name, "k11" => $name, "k12" => $name,
+                            "k13" => $name, "k14" => $name, "k15" => $name, "k16" => $name,
+                            "query" => $query,
+                        ];
+                        foreach ($rows as $row) {
+                            unserialize($row["query"]);
+                        }
+                    }',
+            ],
+            'fetchOfAKeyOfRowsPutBackInALoopWithAsManyTaintedKeysAsANodeHoldsStatesTakesNoOtherKey' => [
+                // Same, with the flows of the convergence coming back to $rows around a loop
+                'code' => '<?php
+                    function load(string $query): void {
+                        $name = (string) ($_GET["name"] ?? "");
+                        $rows = [[
+                            "k1" => $name, "k2" => $name, "k3" => $name, "k4" => $name,
+                            "k5" => $name, "k6" => $name, "k7" => $name, "k8" => $name,
+                            "k9" => $name, "k10" => $name, "k11" => $name, "k12" => $name,
+                            "k13" => $name, "k14" => $name, "k15" => $name, "k16" => $name,
+                            "query" => $query,
+                        ]];
+                        foreach ($rows as $row) {
+                            $rows[] = $row;
+                        }
+                        foreach ($rows as $row) {
+                            unserialize($row["query"]);
+                        }
+                    }',
+            ],
             'keysOfArraysOfManyCallSitesInAPropertyTakeNoValue' => [
                 // The arrays of the calls of many functions, each with its own keys, converge at the property, past
                 // MAX_CONVERGENCE_KEYS: the flows share a convergence knowing only that a value was assigned under a
@@ -28275,6 +28315,44 @@ final class TaintTest extends TestCase
                     unset($row);
                     echo $rows[0]["name"];',
                 'error_message' => 'TaintedHtml',
+            ],
+            'fetchOfATaintedKeyOfRowsWithAsManyTaintedKeysAsANodeHoldsStates' => [
+                'code' => '<?php
+                    function load(string $query): void {
+                        $name = (string) ($_GET["name"] ?? "");
+                        $rows = [];
+                        $rows[] = [
+                            "k1" => $name, "k2" => $name, "k3" => $name, "k4" => $name,
+                            "k5" => $name, "k6" => $name, "k7" => $name, "k8" => $name,
+                            "k9" => $name, "k10" => $name, "k11" => $name, "k12" => $name,
+                            "k13" => $name, "k14" => $name, "k15" => $name, "k16" => $name,
+                            "query" => $query,
+                        ];
+                        foreach ($rows as $row) {
+                            unserialize($row["k16"]);
+                        }
+                    }',
+                'error_message' => 'TaintedUnserialize',
+            ],
+            'fetchOfATaintedKeyOfRowsPutBackInALoopWithAsManyTaintedKeysAsANodeHoldsStates' => [
+                'code' => '<?php
+                    function load(string $query): void {
+                        $name = (string) ($_GET["name"] ?? "");
+                        $rows = [[
+                            "k1" => $name, "k2" => $name, "k3" => $name, "k4" => $name,
+                            "k5" => $name, "k6" => $name, "k7" => $name, "k8" => $name,
+                            "k9" => $name, "k10" => $name, "k11" => $name, "k12" => $name,
+                            "k13" => $name, "k14" => $name, "k15" => $name, "k16" => $name,
+                            "query" => $query,
+                        ]];
+                        foreach ($rows as $row) {
+                            $rows[] = $row;
+                        }
+                        foreach ($rows as $row) {
+                            unserialize($row["k16"]);
+                        }
+                    }',
+                'error_message' => 'TaintedUnserialize',
             ],
             'taintFlowReachingANodeThroughManySpecializedCallEntries' => [
                 // Each call enters keep() with an entry of its own, arriving a round later than the one before:
