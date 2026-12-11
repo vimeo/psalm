@@ -69,6 +69,30 @@ use const PHP_INT_MAX;
 final class UnionTypeComparator
 {
     /**
+     * Which of every int, string, numeric string and float a union takes: the class must match exactly, as int ranges
+     * and literals have other keys, but non-empty-string, lowercase-string… share the `string` key
+     *
+     * @return array{int: bool, string: bool, numeric-string: bool, float: bool}
+     * @psalm-pure
+     */
+    private static function getWholeScalarTypes(Union $union): array
+    {
+        $types = $union->getAtomicTypes();
+        $array_key = isset($types['array-key']) && $types['array-key']::class === TArrayKey::class;
+        $string = $array_key || (isset($types['string']) && $types['string']::class === TString::class);
+
+        return [
+            'int' => $array_key || (isset($types['int']) && $types['int']::class === TInt::class),
+            'string' => $string,
+            // numeric strings are never empty
+            'numeric-string' => $string
+                || (isset($types['string']) && $types['string']::class === TNonEmptyString::class)
+                || (isset($types['numeric-string']) && $types['numeric-string']::class === TNumericString::class),
+            'float' => isset($types['float']) && $types['float']::class === TFloat::class,
+        ];
+    }
+
+    /**
      * Does the input param type match the given param type
      */
     public static function isContainedBy(
@@ -131,20 +155,7 @@ final class UnionTypeComparator
             }
         }
 
-        // whether the container takes every int, string and numeric string: the class must match exactly, as int ranges
-        // and literals have other keys, but non-empty-string, lowercase-string… share the `string` key
-        $container_types = $container_type->getAtomicTypes();
-        $container_has_array_key = isset($container_types['array-key'])
-            && $container_types['array-key']::class === TArrayKey::class;
-        $container_has_any_int = $container_has_array_key
-            || (isset($container_types['int']) && $container_types['int']::class === TInt::class);
-        $container_has_any_string = $container_has_array_key
-            || (isset($container_types['string']) && $container_types['string']::class === TString::class);
-        // numeric strings are never empty
-        $container_has_any_numeric_string = $container_has_any_string
-            || (isset($container_types['string']) && $container_types['string']::class === TNonEmptyString::class)
-            || (isset($container_types['numeric-string'])
-                && $container_types['numeric-string']::class === TNumericString::class);
+        $container_whole_types = self::getWholeScalarTypes($container_type);
 
         foreach ($input_atomic_types as $input_type_part) {
             if ($input_type_part instanceof TNull && $ignore_null && !$has_type_variable_part) {
@@ -216,7 +227,10 @@ final class UnionTypeComparator
             // gave none or there are several such parts
             $part_reasons = [];
 
-            if ($input_type_part instanceof TArrayKey && $container_has_any_int && $container_has_any_string) {
+            if ($input_type_part instanceof TArrayKey
+                && $container_whole_types['int']
+                && $container_whole_types['string']
+            ) {
                 continue;
             }
 
@@ -386,10 +400,9 @@ final class UnionTypeComparator
                 }
 
                 if ($input_type_part instanceof TNumeric
-                    && $container_has_any_numeric_string
-                    && $container_has_any_int
-                    && isset($container_types['float'])
-                    && $container_types['float']::class === TFloat::class
+                    && $container_whole_types['numeric-string']
+                    && $container_whole_types['int']
+                    && $container_whole_types['float']
                 ) {
                     $scalar_type_match_found = false;
                     $is_atomic_contained_by = true;
