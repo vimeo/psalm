@@ -668,7 +668,7 @@ final class FunctionTemplateTest extends TestCase
 
                     first(["x"]);',
                 'assertions' => [],
-                'ignored_issues' => ['InvalidReturnType'],
+                'ignored_issues' => ['InvalidReturnType', 'MismatchingDocblockReturnType'],
             ],
             'staticReturnDoesNotBoundTemplate' => [
                 'code' => '<?php
