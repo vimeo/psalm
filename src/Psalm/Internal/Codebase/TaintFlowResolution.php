@@ -1105,7 +1105,7 @@ final class TaintFlowResolution
             $this->reach($id, -1, $open_assignments, 0, $source_taints, -1, 0, -1);
         }
 
-        unset($sink_reachable);
+        unset($sink_reachable, $sources);
 
         // Each round walks the states reached, or given more taints, in the previous one. The states are
         // finitely many: there is an entry per unspecialized node entered and per convergence, a filter per
@@ -1225,10 +1225,12 @@ final class TaintFlowResolution
             }
         }
 
+        // Into new arrays: the graph keeps its own, and removing most of the entries of a copy of it wouldn't make
+        // the copy smaller. The flows only reach nodes from which a sink is reachable, and the links of those.
+        $forward_edges = [];
+
         foreach ($this->forward_edges as $from_id => $destinations) {
             if (!isset($sink_reachable[$from_id])) {
-                unset($this->forward_edges[$from_id]);
-
                 continue;
             }
 
@@ -1243,8 +1245,22 @@ final class TaintFlowResolution
             if (count($destinations) > 1) {
                 ksort($destinations, SORT_STRING);
             }
-            $this->forward_edges[$from_id] = $destinations;
+            $forward_edges[$from_id] = $destinations;
         }
+
+        $this->forward_edges = $forward_edges;
+        unset($forward_edges);
+
+        $specialization_links = [];
+
+        foreach ($this->specialization_links as $id => $linked_ids) {
+            if (isset($sink_reachable[$id])) {
+                $specialization_links[$id] = $linked_ids;
+            }
+        }
+
+        $this->specialization_links = $specialization_links;
+        unset($specialization_links);
 
         // The states, and so where flows converge (see enterConvergence()) and the traces of the flows
         // reported, depend on the order the call sites of a node are left through (see walk()).
