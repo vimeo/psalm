@@ -58,7 +58,6 @@ use function array_values;
 use function assert;
 use function count;
 use function implode;
-use function in_array;
 use function is_array;
 use function sort;
 
@@ -132,6 +131,21 @@ final class UnionTypeComparator
             }
         }
 
+        // whether the container takes every int, string and numeric string: the class must match exactly, as int ranges
+        // and literals have other keys, but non-empty-string, lowercase-string… share the `string` key
+        $container_types = $container_type->getAtomicTypes();
+        $container_has_array_key = isset($container_types['array-key'])
+            && $container_types['array-key']::class === TArrayKey::class;
+        $container_has_any_int = $container_has_array_key
+            || (isset($container_types['int']) && $container_types['int']::class === TInt::class);
+        $container_has_any_string = $container_has_array_key
+            || (isset($container_types['string']) && $container_types['string']::class === TString::class);
+        // numeric strings are never empty
+        $container_has_any_numeric_string = $container_has_any_string
+            || (isset($container_types['string']) && $container_types['string']::class === TNonEmptyString::class)
+            || (isset($container_types['numeric-string'])
+                && $container_types['numeric-string']::class === TNumericString::class);
+
         foreach ($input_atomic_types as $input_type_part) {
             if ($input_type_part instanceof TNull && $ignore_null && !$has_type_variable_part) {
                 continue;
@@ -200,12 +214,6 @@ final class UnionTypeComparator
 
             $some_missing_shape_fields = null;
 
-            $container_types = $container_type->getAtomicTypes();
-            $container_has_any_int = isset($container_types['int']) && $container_types['int']::class === TInt::class;
-            $container_has_any_string = isset($container_types['string'])
-                && $container_types['string']::class === TString::class;
-
-            // an int range or a literal doesn't take every array key
             if ($input_type_part instanceof TArrayKey && $container_has_any_int && $container_has_any_string) {
                 continue;
             }
@@ -371,14 +379,7 @@ final class UnionTypeComparator
                 }
 
                 if ($input_type_part instanceof TNumeric
-                    && array_filter(
-                        $container_types,
-                        static fn(Atomic $type): bool => in_array(
-                            $type::class,
-                            [TString::class, TNonEmptyString::class, TNumericString::class],
-                            true,
-                        ),
-                    )
+                    && $container_has_any_numeric_string
                     && $container_has_any_int
                     && isset($container_types['float'])
                     && $container_types['float']::class === TFloat::class
