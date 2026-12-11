@@ -139,6 +139,27 @@ final class TypeTest extends TestCase
                 'ignored_issues' => ['MixedFunctionCall'],
                 'php_version' => '8.0',
             ],
+            'methodExistsKeepsTheCallablePartOfACallableObject' => [
+                'code' => '<?php
+                    /**
+                     * @param callable(int): string $c
+                     * @param callable-object $o
+                     */
+                    function f(callable $c, object $o): void {
+                        if (is_object($c) && method_exists($c, "reset")) {
+                            $result = $c(1);
+                            /** @psalm-check-type-exact $result = string */;
+                        }
+
+                        if (method_exists($o, "reset") && method_exists($o, "close")) {
+                            $o();
+                            $o->close();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceofANonFinalClassOrAnInterfaceKeepsTheObjectShape' => [
                 'code' => '<?php
                     class Open {}
