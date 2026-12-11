@@ -7,8 +7,11 @@ namespace Psalm\Tests;
 use Override;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_column;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -24,6 +27,22 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'hashOptionsTakeASeedOrASecret' => [
+                'code' => '<?php
+                    $secret = str_repeat("a", 136);
+
+                    echo hash("xxh3", "data", false, ["secret" => $secret]);
+                    echo hash("xxh3", "data", false, ["seed" => 42]);
+                    echo hash("xxh3", "data", false, []);
+                    echo hash_file("xxh3", __FILE__, false, ["secret" => $secret]);
+
+                    $context = hash_init("xxh3", 0, "", ["secret" => $secret]);
+                    hash_update($context, "data");
+                    echo hash_final($context);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayIsListOfAnArrayKeyedByATemplateIsAListOfItsValues' => [
                 'code' => '<?php
                     /**
@@ -48,6 +67,37 @@ final class FunctionCallTest extends TestCase
                      */
                     function intValues(array $a): array {
                         return array_is_list($a) ? $a : array_values($a);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayIsListOfAPossiblyEmptyArrayOfStringKeysIsTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = array<never, never> */;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param array<string, T> $a
+                     * @return list<T>
+                     */
+                    function g(array $a): array {
+                        if (array_is_list($a)) {
+                            return $a;
+                        }
+                        return [];
+                    }
+
+                    /** @param array{a?: int, ...<string, int>} $a */
+                    function shape(array $a): void {
+                        if (array_is_list($a)) {
+                            /** @psalm-check-type-exact $a = array<never, never> */;
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -411,6 +461,18 @@ final class FunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'quoteStringReturnsANonEmptyString' => [
+                'code' => '<?php
+                    $m = new mysqli();
+                    $method = $m->quote_string("");
+                    $function = mysqli_quote_string($m, "");',
+                'assertions' => [
+                    '$method===' => 'non-empty-string',
+                    '$function===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
             ],
             'functionImportedWithAnAliasIsCalledWithoutAWrongCaseIssue' => [
                 'code' => '<?php
@@ -1338,6 +1400,130 @@ final class FunctionCallTest extends TestCase
                     '$knownMinAndNotANumberMax===' => 'false|int',
                     '$bigMinAndKnownMax===' => 'false|int',
                     '$knownRange===' => '5',
+                ],
+            ],
+            'filterVarOnALiteralUsesTheFlagsOfTheCall' => [
+                'code' => '<?php
+                    $hex = filter_var("0x1A", FILTER_VALIDATE_INT, FILTER_FLAG_ALLOW_HEX);
+                    $octal = filter_var("0755", FILTER_VALIDATE_INT, ["flags" => FILTER_FLAG_ALLOW_OCTAL]);
+                    $hexWithOctalFlag = filter_var("0x1A", FILTER_VALIDATE_INT, FILTER_FLAG_ALLOW_OCTAL);
+                    $notOctal = filter_var(
+                        "0799",
+                        FILTER_VALIDATE_INT,
+                        FILTER_FLAG_ALLOW_OCTAL | FILTER_NULL_ON_FAILURE,
+                    );
+                    $hexOutOfRange = filter_var(
+                        "0x1A",
+                        FILTER_VALIDATE_INT,
+                        ["flags" => FILTER_FLAG_ALLOW_HEX, "options" => ["min_range" => 0, "max_range" => 10]],
+                    );
+                    $hexInArray = filter_var("0x1A", FILTER_VALIDATE_INT, FILTER_FLAG_ALLOW_HEX | FILTER_FORCE_ARRAY);
+                    $thousand = filter_var("1,000.5", FILTER_VALIDATE_FLOAT, FILTER_FLAG_ALLOW_THOUSAND);
+                    $fraction = filter_var("12.50 EUR", FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+                    $fractionOfFloat = filter_var(1.5, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+                    $scientific = filter_var("1e3x", FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_SCIENTIFIC);
+                    $thousandKept = filter_var("1,000.5", FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_THOUSAND);
+                    $hexWithoutFlag = filter_var("0x1A", FILTER_VALIDATE_INT);
+                    $thousandWithoutFlag = filter_var("1,000.5", FILTER_VALIDATE_FLOAT);
+                    $fractionWithoutFlag = filter_var("12.50 EUR", FILTER_SANITIZE_NUMBER_FLOAT);',
+                'assertions' => [
+                    '$hex===' => '26',
+                    '$octal===' => '493',
+                    '$hexWithOctalFlag===' => 'false',
+                    '$notOctal===' => 'null',
+                    '$hexOutOfRange===' => 'false',
+                    '$hexInArray===' => 'list{26}',
+                    '$thousand===' => 'float(1000.5)',
+                    '$fraction===' => "'12.50'",
+                    '$fractionOfFloat===' => "'1.5'",
+                    '$scientific===' => "'1e3'",
+                    '$thousandKept===' => "'1,0005'",
+                    '$hexWithoutFlag===' => 'false',
+                    '$thousandWithoutFlag===' => 'false',
+                    '$fractionWithoutFlag===' => "'1250'",
+                ],
+            ],
+            'filterVarFloatUsesTheDecimalOption' => [
+                'code' => '<?php
+                    $separator = rand(0, 1) ? "." : ",";
+                    $float = (float) rand();
+                    /** @var list<"1,5"|"2,5"> $list */
+                    $list = [];
+                    /** @var array<string, "1,5"> $map */
+                    $map = [];
+                    /** @var list{"1,5", ...<"2,5">} $unsealedList */
+                    $unsealedList = ["1,5"];
+                    $maybeMin = ["decimal" => ","];
+                    if (rand(0, 1)) {
+                        $maybeMin["min_range"] = 1;
+                    }
+
+                    $comma = filter_var("1,5", FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $dot = filter_var("1.5", FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $thousand = filter_var(
+                        "1.000,5",
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_FLAG_ALLOW_THOUSAND, "options" => ["decimal" => ","]],
+                    );
+                    $belowMin = filter_var(
+                        "1,5",
+                        FILTER_VALIDATE_FLOAT,
+                        ["options" => ["decimal" => ",", "min_range" => 2]],
+                    );
+                    $unknown = filter_var("1,5", FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => $separator]]);
+                    $floatLiteral = filter_var(1.5, FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $wholeFloatLiteral = filter_var(2.0, FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $floatLiteralUnknown = filter_var(
+                        1.5,
+                        FILTER_VALIDATE_FLOAT,
+                        ["options" => ["decimal" => $separator]],
+                    );
+                    $anyFloat = filter_var($float, FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => ","]]);
+                    $anyFloatWithDot = filter_var($float, FILTER_VALIDATE_FLOAT, ["options" => ["decimal" => "."]]);
+                    $shape = filter_var(
+                        ["a" => "1,5"],
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_REQUIRE_ARRAY, "options" => ["decimal" => ","]],
+                    );
+                    $filteredList = filter_var(
+                        $list,
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_REQUIRE_ARRAY, "options" => ["decimal" => ","]],
+                    );
+                    $filteredMap = filter_var(
+                        $map,
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_REQUIRE_ARRAY, "options" => ["decimal" => ","]],
+                    );
+                    $filteredUnsealedList = filter_var(
+                        $unsealedList,
+                        FILTER_VALIDATE_FLOAT,
+                        ["flags" => FILTER_REQUIRE_ARRAY, "options" => ["decimal" => ","]],
+                    );
+                    $unknownRange = filter_var("1,5", FILTER_VALIDATE_FLOAT, ["options" => $maybeMin]);
+                    $fromInput = filter_input(
+                        INPUT_SERVER,
+                        "REQUEST_TIME_FLOAT",
+                        FILTER_VALIDATE_FLOAT,
+                        ["options" => ["decimal" => ","]],
+                    );',
+                'assertions' => [
+                    '$comma===' => 'float(1.5)',
+                    '$dot===' => 'false',
+                    '$thousand===' => 'float(1000.5)',
+                    '$belowMin===' => 'false',
+                    '$unknown===' => 'false|float',
+                    '$floatLiteral===' => 'false',
+                    '$wholeFloatLiteral===' => 'float(2)',
+                    '$floatLiteralUnknown===' => 'false|float',
+                    '$anyFloat===' => 'false|float',
+                    '$anyFloatWithDot===' => 'float',
+                    '$shape===' => 'array{a: float(1.5)}|false',
+                    '$filteredList===' => 'false|list<float(1.5)|float(2.5)>',
+                    '$filteredMap===' => 'array<string, float(1.5)>|false',
+                    '$filteredUnsealedList===' => 'false|list{float(1.5), ...<float(2.5)>}',
+                    '$unknownRange===' => 'false|float',
+                    '$fromInput===' => 'false|float|null',
                 ],
             ],
 
@@ -2683,6 +2869,62 @@ final class FunctionCallTest extends TestCase
                     '$a' => 'list<string>',
                 ],
             ],
+            'iteratorToArrayOfAnArrayOrAnIteratorTakesTheArrayToo' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $map_or_generator
+                     * @param array{x: int}|ArrayIterator<int, string> $shape_or_iterator
+                     * @param list<int> $list
+                     * @param array<string, int>|iterable<int, string> $map_or_iterable
+                     */
+                    function f($map_or_generator, $shape_or_iterator, $list, $map_or_iterable): void {
+                        $from_a_map_or_a_generator = iterator_to_array($map_or_generator);
+                        $renumbered = iterator_to_array($map_or_generator, false);
+                        $from_a_shape_or_an_iterator = iterator_to_array($shape_or_iterator);
+                        $from_a_list = iterator_to_array($list);
+                        $from_a_map_or_an_iterable = iterator_to_array($map_or_iterable);
+                        /** @psalm-check-type-exact $from_a_map_or_a_generator = array<string, int|string> */
+                        /** @psalm-check-type-exact $renumbered = list<int|string> */
+                        /** @psalm-check-type-exact $from_a_shape_or_an_iterator = array<"x"|int, int|string> */
+                        /** @psalm-check-type-exact $from_a_list = array<int<0, max>, int> */
+                        /** @psalm-check-type-exact $from_a_map_or_an_iterable = array<int|string, int|string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'iteratorToArrayOfAnArrayOrAnIteratorKeepsWhatTheIteratorGives' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Iterator<string, string> $map_or_iterator
+                     * @param array<string, int>|Iterator $map_or_untyped_iterator
+                     * @param Iterator<int, string>|IteratorAggregate<string, float> $two_iterators
+                     */
+                    function f($map_or_iterator, $map_or_untyped_iterator, $two_iterators): void {
+                        $from_a_map_or_an_iterator = iterator_to_array($map_or_iterator);
+                        $from_a_map_or_an_untyped_iterator = iterator_to_array($map_or_untyped_iterator);
+                        $from_two_iterators = iterator_to_array($two_iterators);
+                        /** @psalm-check-type-exact $from_a_map_or_an_iterator = array<string, int|string> */
+                        /** @psalm-check-type-exact $from_a_map_or_an_untyped_iterator = array<array-key, mixed> */
+                        /** @psalm-check-type-exact $from_two_iterators = array<int|string, float|string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'iteratorToArrayOfAnArrayOrAnIteratorBeforePhp82TakesOnlyTheIterator' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $map_or_generator
+                     */
+                    function f($map_or_generator): void {
+                        $from_the_generator = iterator_to_array($map_or_generator);
+                        /** @psalm-check-type-exact $from_the_generator = array<string, string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument'],
+                'php_version' => '8.1',
+            ],
             'strtrWithPossiblyFalseFirstArg' => [
                 'code' => '<?php
                     /**
@@ -3093,6 +3335,25 @@ final class FunctionCallTest extends TestCase
                     foreach (range("a", "z") as $x) {
                         foo($x);
                     }',
+            ],
+            'rangeWithNumericOrNonNumericStrings' => [
+                'code' => '<?php
+                    function months(string $from, string $to): void {
+                        foreach (range($from, $to) as $m) {
+                            if (is_int($m)) {
+                                echo "int";
+                            }
+                        }
+                    }
+
+                    $letters = range("a", "z");
+                    $numbers = range("1", "12");
+                    $lettersWithFloatStep = range("a", "c", 1.5);',
+                'assertions' => [
+                    '$letters===' => 'non-empty-list<string>',
+                    '$numbers===' => 'non-empty-list<float|int|string>',
+                    '$lettersWithFloatStep===' => 'non-empty-list<float|int|string>',
+                ],
             ],
             'rangeWithFloatStep' => [
                 'code' => '<?php
@@ -5140,6 +5401,42 @@ final class FunctionCallTest extends TestCase
                         return 0;
                     }',
             ],
+            'builtinCalledWithVariablesInTheConditionOfAnEarlyReturnIsCheckedOnceByAnAssert' => [
+                'code' => '<?php
+                    function identical(string $text): void {
+                        if (stristr($text, "<x") === false) {
+                            return;
+                        }
+
+                        assert(true);
+                    }
+
+                    function negated(string $text): void {
+                        if (!(stristr($text, "<x") !== false)) {
+                            return;
+                        }
+
+                        assert(true);
+                    }
+
+                    function rememberedAfterAnOr(string $text, bool $skip): string {
+                        if (stristr($text, "<x") === false || $skip) {
+                            return "";
+                        }
+
+                        return stristr($text, "<x");
+                    }',
+            ],
+            'typeCheckOfARememberedCallReturningAnIntThatMayOverflowIsNotRedundant' => [
+                'code' => '<?php
+                    function isInt(int $i): void {
+                        if (is_int(pow($i, 2))) {}
+                    }
+
+                    function isFloat(int $i): void {
+                        if (is_float(pow($i, 2))) {}
+                    }',
+            ],
             'builtinCalledWithVariablesIsRememberedWhileAnotherVariableChanges' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle, string $other, bool $change): int {
@@ -5290,6 +5587,7 @@ final class FunctionCallTest extends TestCase
             ],
             'rememberedCallKeepsWhatTheFunctionAssertsOfItsArguments' => [
                 'code' => '<?php
+                    /** @param non-empty-string $needle */
                     function check(string $haystack, string $needle): void {
                         if (strpos($haystack, $needle)) {
                             /** @psalm-check-type-exact $haystack = non-empty-string */
@@ -5820,6 +6118,29 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'hashOptionsSeedIsAnInt' => [
+                'code' => '<?php
+                    echo hash("xxh3", "data", false, ["seed" => "42"]);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'iteratorToArrayOfAnArrayOrAGeneratorKeepsTheValuesOfTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int>|Generator<string, string> $a
+                     */
+                    function f($a): int {
+                        foreach (iterator_to_array($a) as $v) {
+                            return strlen($v);
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'filterVarPossiblyUndefinedOptionsKeyOfWrongType' => [
                 'code' => '<?php
                     /** @param array{options?: string} $options */
@@ -6340,6 +6661,44 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'PossiblyFalseArgument',
             ],
+            'typeCheckOfARememberedBuiltinCallWithAVariableIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        if (is_float(round($f))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'typeCheckOfARememberedBuiltinCallWithLiteralsIsRedundant' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (is_float(round(3.5))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'typeCheckOfACallRememberedBeforeTheConditionIsRedundant' => [
+                'code' => '<?php
+                    function f(float $f): void {
+                        echo round($f);
+
+                        if (is_float(round($f))) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'isFloatOfARememberedCallThatIsNotAnIntIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): float {
+                        if (is_int(pow($i, 2))) {
+                            return 0.0;
+                        }
+
+                        if (is_float(pow($i, 2))) {
+                            return pow($i, 2);
+                        }
+
+                        return 1.0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
             'rememberedCallIsForgottenWhenAnArgumentIsAssigned' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle): int {
@@ -6348,6 +6707,17 @@ final class FunctionCallTest extends TestCase
                         }
 
                         $haystack = strrev($haystack);
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+                'error_message' => 'PossiblyFalseOperand',
+            ],
+            'rememberedCallIsForgottenWhenAnArgumentIsAssignedInTheConditionOfAnEarlyReturn' => [
+                'code' => '<?php
+                    function before(string $haystack, string $needle): int {
+                        if (!is_int(strpos($haystack, $needle)) || ($haystack = strrev($haystack)) === "") {
+                            return 0;
+                        }
 
                         return strpos($haystack, $needle) - 1;
                     }',
@@ -8248,15 +8618,6 @@ final class FunctionCallTest extends TestCase
                 ',
                 'error_message' => 'ImplicitToStringCast',
             ],
-            'additionalFieldsOfANestedShapeInAnExtraEntry' => [
-                'code' => '<?php
-                    /** @param array{id: int, ...<string, array{name: string}>} $a */
-                    function takesShape(array $a): void {}
-
-                    takesShape(["id" => 1, "child" => ["name" => 1, "age" => 2]]);
-                ',
-                'error_message' => 'with additional array shape fields (age) was provided',
-            ],
             'parentTypeOfAnEntryDoesNotHideAnInvalidEntry' => [
                 'code' => '<?php
                     class P {}
@@ -8734,6 +9095,34 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidArrayOffset',
             ],
         ];
+    }
+
+    public function testAdditionalFieldsOfANestedShapeInAnExtraEntryAreNamedByTheirPath(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array{id: int, ...<string, array{name: string}>} $a */
+                function takesShape(array $a): void {}
+
+                takesShape(["id" => 1, "child" => ["name" => 1, "age" => 2]]);',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'Argument 1 of takesShape expects array{id: int, ...<string, array{name: string}>},'
+                    . ' but array{child: array{age: 2, name: 1}, id: 1} provided'
+                    . "\n  offset ['child']['name'] expects string, 1 provided"
+                    . "\n  extra key ['child']['age']",
+            ],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
     }
 
     public function testTriggerErrorDefault(): void

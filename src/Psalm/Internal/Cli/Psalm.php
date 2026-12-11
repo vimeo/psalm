@@ -239,10 +239,7 @@ final class Psalm
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo self::getHelpText();
@@ -339,6 +336,15 @@ final class Psalm
         if (isset($options['set-baseline'])) {
             if (is_array($options['set-baseline'])) {
                 fwrite(STDERR, 'Only one baseline file can be created at a time' . PHP_EOL);
+                exit(1);
+            }
+
+            if (!$config->allow_add_baseline_entries) {
+                fwrite(
+                    STDERR,
+                    'Cannot create the baseline: the config sets allowAddBaselineEntries="false". Fix the issues'
+                        . ' instead; --update-baseline removes the fixed ones from the baseline' . PHP_EOL,
+                );
                 exit(1);
             }
         }
@@ -442,6 +448,11 @@ final class Psalm
 
         if ($config->run_taint_analysis || $run_taint_analysis) {
             $is_diff = false;
+        }
+
+        $taint_flow_graph = $project_analyzer->getCodebase()->taint_flow_graph;
+        if ($taint_flow_graph !== null && isset($options['dump-taint-graph'])) {
+            $taint_flow_graph->keep_edges = true;
         }
 
         // Prime cache
@@ -757,14 +768,13 @@ final class Psalm
     {
         $debug = array_key_exists('debug', $options) || array_key_exists('debug-by-line', $options);
 
-        $show_info = self::initShowInfo($options);
-
         if ($debug) {
             $progress = new DebugProgress();
         } elseif (CliUtils::progressIsSuppressed($options)) {
             $progress = new VoidProgress();
         } else {
             $show_errors = !$config->error_baseline || isset($options['ignore-baseline']);
+            $show_info = self::initShowInfo($options);
             // A `\r`-based progress bar on a piped stderr just floods the log
             // with every intermediate update. Fall back to the CI-style output,
             // which emits one line per phase transition.
