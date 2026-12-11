@@ -435,6 +435,15 @@ final class ForeachTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayAnItemIsWrittenToInAForeachOverANonEmptyArrayIsDefinedAfterIt' => [
+                'code' => '<?php
+                    foreach ([1, 2, 3, 4] as $_b) {
+                        $array[] = "hello";
+                    }',
+                'assertions' => [
+                    '$array===' => "non-empty-list<'hello'>",
+                ],
+            ],
             'typeAssignedOnAReturningPathDoesNotStartTheNextIteration' => [
                 'code' => '<?php
                     /** @param list<string> $metas */
@@ -671,6 +680,51 @@ final class ForeachTest extends TestCase
                             unset($v);
                             /** @psalm-check-type-exact $list = list<int|null|string> */;
                         }
+                    }',
+            ],
+            'propertyAssignedBeforeOnlySomeBreaksHasItsDeclaredTypeAfterTheLoop' => [
+                'code' => '<?php
+                    final class Settings {
+                        public ?string $url = null;
+                    }
+
+                    /** @param non-empty-list<string> $urls */
+                    function readFirstUrl(Settings $settings, array $urls): ?string {
+                        foreach ($urls as $url) {
+                            if ($url === "") {
+                                break;
+                            }
+                            $settings->url = $url;
+                            break;
+                        }
+                        $url = $settings->url;
+                        /** @psalm-check-type-exact $url = null|string */;
+                        return $url;
+                    }',
+            ],
+            'propertyNarrowedBeforeTheLoopKeepsTheTypesOfEveryBreakAfterTheLoop' => [
+                'code' => '<?php
+                    final class Settings {
+                        /** @var mixed */
+                        public $url;
+                    }
+
+                    /** @param non-empty-list<string> $urls */
+                    function readFirstUrl(Settings $settings, array $urls): void {
+                        $settings->url = null;
+                        foreach ($urls as $url) {
+                            if ($url === "") {
+                                break;
+                            }
+                            if ($url === "0") {
+                                $settings->url = 0;
+                                break;
+                            }
+                            $settings->url = $url;
+                            break;
+                        }
+                        $url = $settings->url;
+                        /** @psalm-check-type-exact $url = null|non-falsy-string|0 */;
                     }',
             ],
             'propertyNarrowedBeforeTheLoopIsKeptAfterABreakNotReassigningItsObject' => [
@@ -5515,12 +5569,12 @@ final class ForeachTest extends TestCase
             ],
             'possiblyUndefinedArrayInForeach' => [
                 'code' => '<?php
-                    foreach ([1, 2, 3, 4] as $b) {
+                    foreach ($_GET as $_b) {
                         $array[] = "hello";
                     }
 
                     echo $array;',
-                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Possibly undefined ' .
+                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Possibly undefined ' .
                     'global variable $array, first seen on line 3',
             ],
             'possibleUndefinedVariableInForeachAndIfWithBreak' => [

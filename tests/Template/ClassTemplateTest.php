@@ -90,6 +90,31 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'argumentOfATemplateTypeKeepsItWhenGivenToAParameterOfItsGenericBound' => [
+                'code' => '<?php
+                    /** @template TItem */
+                    final class Box {
+                        /** @var list<TItem> */
+                        public array $items = [];
+                    }
+
+                    /** @param Box<int> $box */
+                    function countItems(Box $box): int {
+                        return count($box->items);
+                    }
+
+                    /** @template T of Box<int> */
+                    final class Applier {
+                        /**
+                         * @param T $box
+                         * @return T
+                         */
+                        public function apply(Box $box): Box {
+                            countItems($box);
+                            return $box;
+                        }
+                    }',
+            ],
             'classStringOfTheTemplateGivenToAnotherInstanceOfTheSameTypeArgument' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -439,6 +464,27 @@ final class ClassTemplateTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'instanceofStaticKeepsTheTypeArgumentsOfAGenericObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @param Box<int> $b */
+                        public function fromStatic(Box $b): void {
+                            if ($b instanceof static) {
+                                /** @psalm-check-type-exact $b = Box<int>&static */;
+                            } else {
+                                /** @psalm-check-type-exact $b = Box<int> */;
+                            }
+                        }
+
+                        /** @param Box<mixed> $b */
+                        public function ofMixed(Box $b): void {
+                            if ($b instanceof static) {
+                                /** @psalm-check-type-exact $b = Box<mixed>&static */;
+                            }
+                        }
+                    }',
             ],
             'staticWithTheTypeArgumentsOfATemplateReceiverIsTheTemplate' => [
                 'code' => '<?php

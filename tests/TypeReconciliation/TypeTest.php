@@ -110,6 +110,56 @@ final class TypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'instanceofANonFinalClassOrAnInterfaceKeepsTheCallablePartOfACallableObject' => [
+                'code' => '<?php
+                    /** @param pure-callable(int): string $c */
+                    function takesCallable(callable $c): void {}
+
+                    /**
+                     * @param object&pure-callable(int): string $c
+                     * @param callable-object|int $u
+                     */
+                    function f(object $c, object|int $u): void {
+                        if ($c instanceof Countable) {
+                            /** @psalm-check-type-exact $c = Countable&(callable-object[pure](int):string) */;
+                            echo $c(1);
+                            takesCallable($c);
+                        }
+
+                        if ($c instanceof ArrayObject) {
+                            echo $c(1);
+                        }
+
+                        if ($u instanceof Countable) {
+                            /** @psalm-check-type-exact $u = Countable&callable-object */;
+                            $u();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedFunctionCall'],
+                'php_version' => '8.0',
+            ],
+            'methodExistsKeepsTheCallablePartOfACallableObject' => [
+                'code' => '<?php
+                    /**
+                     * @param callable(int): string $c
+                     * @param callable-object $o
+                     */
+                    function f(callable $c, object $o): void {
+                        if (is_object($c) && method_exists($c, "reset")) {
+                            $result = $c(1);
+                            /** @psalm-check-type-exact $result = string */;
+                        }
+
+                        if (method_exists($o, "reset") && method_exists($o, "close")) {
+                            $o();
+                            $o->close();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceofANonFinalClassOrAnInterfaceKeepsTheObjectShape' => [
                 'code' => '<?php
                     class Open {}
