@@ -2167,6 +2167,38 @@ final class CapabilitiesTest extends TestCase
                             : [];
                     }',
             ],
+            'noToStringInLooseSearchAmongClassStringMaps' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    class Foo {}
+
+                    /**
+                     * @psalm-pure
+                     * @param list<class-string-map<T of Foo, T>> $maps
+                     */
+                    function has(Name $name, array $maps): bool {
+                        return in_array($name, $maps);
+                    }',
+            ],
+            'noToStringInLooseSearchAmongConditionalNonStrings' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @template T of bool
+                     * @param T $flag
+                     * @param list<(T is true ? int : float)> $values
+                     */
+                    function has(Name $name, bool $flag, array $values): bool {
+                        return in_array($name, $values);
+                    }',
+            ],
             'noToStringOfValuesNotComparedAsStrings' => [
                 'code' => '<?php
                     final class Name {
@@ -9201,6 +9233,21 @@ final class CapabilitiesTest extends TestCase
                     /**
                      * @psalm-pure
                      * @param array<scalar> $values
+                     */
+                    function has(Name $name, array $values): bool {
+                        return in_array($name, $values);
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'impureToStringInLooseInArrayOfArrayKeys' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array<array-key> $values
                      */
                     function has(Name $name, array $values): bool {
                         return in_array($name, $values);

@@ -635,29 +635,15 @@ final class AtomicPropertyFetchAnalyzer
             }
         }
 
-        if (!self::isFreeToAccess($statements_analyzer, $stmt, $class_storage)) {
-            if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, $class_property_type)) {
-                if (!$unset_charged) {
-                    $statements_analyzer->signalMutation(
-                        $stmt_var_id === '$this'
-                            ? Capabilities::WRITE_THIS_PROPS
-                            : Capabilities::WRITE_PROPS,
-                        $context,
-                        'unsetting a property on a mutable object',
-                        ImpurePropertyAssignment::class,
-                        $stmt,
-                    );
-                }
-            } else {
-                $statements_analyzer->signalMutation(
-                    Capabilities::READ_PROPS,
-                    $context,
-                    'accessing a property on a mutable object',
-                    ImpurePropertyFetch::class,
-                    $stmt,
-                );
-            }
-        }
+        self::signalFetchMutation(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $stmt_var_id,
+            $class_property_type,
+            $class_storage,
+            $unset_charged,
+        );
 
         self::processTaints(
             $statements_analyzer,
@@ -1386,12 +1372,52 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
+     * Signals the capability fetching the property needs: reading it, or writing it when the fetch is unset
+     * (unless the caller already charged that write)
+     */
+    public static function signalFetchMutation(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+        ?string $stmt_var_id,
+        ?Union $fetched_type,
+        ClassLikeStorage $class_storage,
+        bool $unset_charged,
+    ): void {
+        if (self::isFreeToAccess($statements_analyzer, $stmt, $class_storage)) {
+            return;
+        }
+
+        if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, $fetched_type)) {
+            if (!$unset_charged) {
+                $statements_analyzer->signalMutation(
+                    $stmt_var_id === '$this'
+                        ? Capabilities::WRITE_THIS_PROPS
+                        : Capabilities::WRITE_PROPS,
+                    $context,
+                    'unsetting a property on a mutable object',
+                    ImpurePropertyAssignment::class,
+                    $stmt,
+                );
+            }
+        } else {
+            $statements_analyzer->signalMutation(
+                Capabilities::READ_PROPS,
+                $context,
+                'accessing a property on a mutable object',
+                ImpurePropertyFetch::class,
+                $stmt,
+            );
+        }
+    }
+
+    /**
      * Whether accessing a property of the object needs no capability: the object is immutable, or the
      * caller created it, from a class whose contract keeps its changes to itself or with a constructor that
      * can't keep a reference to it (see NewAnalyzer), so nobody else can see or change its properties. This
      * is the same waiver a method call on such an object gets, and writing its properties.
      */
-    public static function isFreeToAccess(
+    private static function isFreeToAccess(
         StatementsAnalyzer $statements_analyzer,
         PropertyFetch $stmt,
         ClassLikeStorage $class_storage,
@@ -1511,7 +1537,8 @@ final class AtomicPropertyFetchAnalyzer
                         || $codebase->classlike_storage_provider->get($intersection_type->value)->final;
                 } elseif ($intersection_type instanceof TNamedObject
                     && (in_array($intersection_type->value, ['UnitEnum', 'BackedEnum'], true)
-                        || in_array('UnitEnum', $codebase->getParentInterfaces($intersection_type->value)))
+                        || in_array('UnitEnum', $codebase->getParentInterfaces($intersection_type->value))
+                        || $codebase->classlikes->enumExists($intersection_type->value))
                 ) {
                     $intersects_with_enum = true;
                 }
@@ -1833,7 +1860,7 @@ final class AtomicPropertyFetchAnalyzer
                 $codebase,
                 $class_property_type,
                 $declaring_class_storage,
-                $codebase->properties->getAppearingClassForProperty($property_id, true) ?? $fq_class_name,
+                $codebase->properties->getAppearingClassForProperty($property_id) ?? $fq_class_name,
                 $lhs_type_part,
                 $class_storage->final,
             );
