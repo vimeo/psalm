@@ -384,8 +384,8 @@ class FileAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * The class-likes declared in the blocks of a statement (the branches of an `if`, a `try`, a loop, ...), at any
-     * depth
+     * The class-likes declared in the blocks of a statement (the branches of an `if`, a `try`, a loop, a `declare`,
+     * ...), at any depth
      *
      * @return list<PhpParser\Node\Stmt\ClassLike>
      * @psalm-capabilities read-props
@@ -423,6 +423,8 @@ class FileAnalyzer extends SourceAnalyzer
             || $stmt instanceof PhpParser\Node\Stmt\For_
             || $stmt instanceof PhpParser\Node\Stmt\Foreach_
         ) {
+            $blocks = [$stmt->stmts];
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Declare_ && $stmt->stmts !== null) {
             $blocks = [$stmt->stmts];
         }
 
