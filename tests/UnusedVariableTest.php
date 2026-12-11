@@ -2914,7 +2914,6 @@ final class UnusedVariableTest extends TestCase
             'instantArrayAssignment' => [
                 'code' => '<?php
                     function foo(string $b) : array {
-                        /** @psalm-suppress PossiblyUndefinedVariable */
                         $arr["foo"] = $b;
 
                         return $arr;
@@ -4891,7 +4890,6 @@ final class UnusedVariableTest extends TestCase
             'noUseOfInstantArrayAssignment' => [
                 'code' => '<?php
                     function foo() : void {
-                        /** @psalm-suppress PossiblyUndefinedVariable */
                         $arr["foo"] = 1;
                     }',
                 'error_message' => 'UnusedVariable',
