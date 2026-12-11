@@ -1084,7 +1084,7 @@ return array (
         'algo' => 'string',
         'data' => 'string',
         'binary=' => 'bool',
-        'options=' => 'array{seed?: int, secret?: string}',
+        'options=' => 'array{secret?: string, seed?: int}',
       ),
     ),
     'hash_file' => 
@@ -1102,7 +1102,7 @@ return array (
         'algo' => 'string',
         'filename' => 'string',
         'binary=' => 'bool',
-        'options=' => 'array{seed?: int, secret?: string}',
+        'options=' => 'array{secret?: string, seed?: int}',
       ),
     ),
     'hash_init' => 
@@ -1120,7 +1120,7 @@ return array (
         'algo' => 'string',
         'flags=' => 'int',
         'key=' => 'string',
-        'options=' => 'array{seed?: int, secret?: string}',
+        'options=' => 'array{secret?: string, seed?: int}',
       ),
     ),
     'hash_pbkdf2' => 
