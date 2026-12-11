@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -655,6 +658,51 @@ final class CastTest extends TestCase
         ];
     }
 
+    public function testACastOfAValueThatCantExistIsNever(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param positive-int $i */
+                function f(int $i): void {
+                    if ($i <= 0) {
+                        echo (int) $i;
+                        echo (float) $i;
+                        echo (bool) $i;
+                        echo (string) $i;
+                        echo "a $i";
+                        echo count((array) $i);
+                        echo count(get_object_vars((object) $i));
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+
+        self::assertSame(
+            [
+                'DocblockTypeContradiction 4:25',
+                'NoValue 5:30',
+                'NoValue 6:30',
+                'NoValue 7:30',
+                'NoValue 8:30',
+                'NoValue 9:30',
+                'NoValue 10:36',
+                'NoValue 11:52',
+            ],
+            $issues,
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -737,6 +785,18 @@ final class CastTest extends TestCase
                 }',
             'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR
                 . 'somefile.php:4:29 - array<array-key, string> cannot be cast to string',
+        ];
+        yield 'interpolationOfAValueThatCantExistIsNoValue' => [
+            'code' => '<?php
+                /** @param positive-int $i */
+                function f(int $i): void {
+                    if ($i <= 0) {
+                        throw new \\Error("Invalid argument $i");
+                    }
+                }',
+            'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:42 - All possible types for this argument were invalidated',
+            'error_levels' => ['DocblockTypeContradiction'],
         ];
         yield 'arrayInterpolatedWithAPrefixIsInvalid' => [
             'code' => '<?php
