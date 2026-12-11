@@ -323,6 +323,85 @@ final class AssertAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'negatedArrayAssertionKeepsAWiderArrayOfAUnion' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true array<string, string> $value */
+                    function isStringMap(mixed $value): bool {
+                        return is_array($value) && rand(0, 1) === 1;
+                    }
+
+                    /** @psalm-assert-if-true iterable<string, string> $value */
+                    function isStringIterable(mixed $value): bool {
+                        return is_iterable($value) && rand(0, 1) === 1;
+                    }
+
+                    /** @param array<string, mixed>|null $options */
+                    function nullable(?array $options): void {
+                        if (!isStringMap($options)) {
+                            /** @psalm-check-type-exact $options = array<string, mixed>|null */
+                            echo 1;
+                        }
+                    }
+
+                    /** @param array<string, mixed>|string $options */
+                    function orString(array|string $options): void {
+                        if (!isStringMap($options)) {
+                            /** @psalm-check-type-exact $options = array<string, mixed>|string */
+                            echo 1;
+                        }
+                    }
+
+                    /** @param array{0: int, 1: string}|null $pair */
+                    function shape(?array $pair): void {
+                        if (is_array($pair) && array_is_list($pair)) {
+                            echo 1;
+                        } else {
+                            /** @psalm-check-type-exact $pair = array{0: int, 1: string}|null */
+                            echo 2;
+                        }
+                    }
+
+                    /** @param iterable<int, int>|null $items */
+                    function iter(?iterable $items): void {
+                        if (!isStringIterable($items)) {
+                            /** @psalm-check-type-exact $items = iterable<int, int>|null */
+                            echo 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayAssertionRemovesAnArrayItHoldsWhole' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true array<string, string> $value */
+                    function isStringMap(mixed $value): bool {
+                        return is_array($value) && rand(0, 1) === 1;
+                    }
+
+                    /**
+                     * @param array<string, string>|null $same
+                     * @param array<string, mixed>|null $any
+                     * @param iterable<int, int>|null $items
+                     */
+                    function f(?array $same, ?array $any, ?iterable $items): void {
+                        if (!isStringMap($same)) {
+                            /** @psalm-check-type-exact $same = null */
+                            echo 1;
+                        }
+                        if (!is_array($any)) {
+                            /** @psalm-check-type-exact $any = null */
+                            echo 1;
+                        }
+                        if (!is_iterable($items)) {
+                            /** @psalm-check-type-exact $items = null */
+                            echo 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'assertingTheClassWithNarrowerTypeArgumentsNarrowsThemInsteadOfIntersecting' => [
                 'code' => '<?php
                     /** @template T of object */
