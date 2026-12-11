@@ -174,6 +174,31 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
+        // a named member resolves the method: `object{a: int}&Foo` is called as `Foo&object{a: int}` is
+        if ($lhs_type_part instanceof TObjectWithProperties && $lhs_type_part->extra_types) {
+            $extra_types = $lhs_type_part->extra_types;
+            $named_object = null;
+
+            foreach ($extra_types as $key => $extra_type) {
+                if ($extra_type instanceof TNamedObject) {
+                    $named_object = $extra_type;
+                    unset($extra_types[$key]);
+                    break;
+                }
+            }
+
+            if ($named_object) {
+                // the shape stays a member: it holds what `method_exists()` and `static` need to know of the receiver
+                $shape = $lhs_type_part->setIntersectionTypes([]);
+                $lhs_type_part = $named_object->setIntersectionTypes([
+                    ...$named_object->getIntersectionTypes(),
+                    $shape->getKey() => $shape,
+                    ...$extra_types,
+                ]);
+                $static_type ??= $lhs_type_part;
+            }
+        }
+
         if (!$lhs_type_part instanceof TNamedObject) {
             self::handleInvalidClass(
                 $statements_analyzer,
@@ -209,13 +234,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         ) {
             $result->return_type = Type::getMixed();
 
-            ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                null,
-                null,
-                $context,
-            );
+            self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
 
             return;
         }
@@ -258,13 +277,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 return;
             }
 
-            ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                null,
-                null,
-                $context,
-            );
+            self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
 
             $unknown_method_capabilities = MethodCallPurityAnalyzer::getUnknownMethodCapabilities(
                 $statements_analyzer,
@@ -510,9 +523,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        $intersection_method_id = $intersection_types
-            ? '(' . $lhs_type_part->getId() . ')'  . '::' . $stmt->name->name
-            : null;
         $cased_method_id = $fq_class_name . '::' . $stmt->name->name;
 
         // in the body of an inherited method analyzed for a class inheriting it, `$this` is an object of that class
@@ -547,6 +557,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             || ($codebase->config->use_phpdoc_method_without_magic_or_parent
                 && isset($class_storage->pseudo_methods[$method_name_lc]))
         ) {
+            $intersection_method_id = $intersection_types
+                ? '(' . $lhs_type_part->getId() . ')'  . '::' . $stmt->name->name
+                : null;
+
             MissingMethodCallHandler::handleMissingOrMagicMethod(
                 $statements_analyzer,
                 $codebase,
@@ -872,13 +886,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 if ($stmt->isFirstClassCallable()) {
                     $result->return_type = Type::getClosure();
                 } else {
-                    if (ArgumentsAnalyzer::analyze(
-                        $statements_analyzer,
-                        $stmt->getArgs(),
-                        null,
-                        null,
-                        $context,
-                    ) === false) {
+                    if (!self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result)) {
                         return;
                     }
 
@@ -894,6 +902,32 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $result->invalid_method_call_types[] = (string)$lhs_type_part;
                 return;
         }
+    }
+
+    /**
+     * Analyses the arguments of a call that finds no method, unless another type of the receiver already did
+     *
+     * @return bool false if the analysis of the arguments failed
+     */
+    public static function analyzeArgumentsOnce(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        AtomicMethodCallAnalysisResult $result,
+    ): bool {
+        if (!$result->arguments_analyzed) {
+            $result->arguments_analyzed = true;
+
+            $result->arguments_analysis_failed = ArgumentsAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                null,
+                null,
+                $context,
+            ) === false;
+        }
+
+        return !$result->arguments_analysis_failed;
     }
 
     /**

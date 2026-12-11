@@ -440,6 +440,155 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A flow skips the nodes it only passes through (see TaintFlowResolution::contractPassThroughNodes()): the traces
+     * still show them, and what they decide still holds
+     *
+     * @param list<string> $expected_traces
+     */
+    #[DataProvider('providerPassThroughNodes')]
+    public function testPassThroughNodes(string $code, array $expected_traces, bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $traces = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (!str_starts_with($issue->type, 'Tainted')) {
+                continue;
+            }
+
+            $nodes = [];
+
+            foreach ($issue->taint_trace ?? [] as $node) {
+                $nodes[] = $node instanceof DataFlowNodeData
+                    ? $node->label . ' (' . $node->line_from . ')'
+                    : $node['label'];
+            }
+
+            $traces[] = $issue->type . ': ' . implode(' -> ', $nodes);
+        }
+
+        self::assertEqualsCanonicalizing($expected_traces, $traces);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, bool}>
+     * @psalm-pure
+     */
+    public static function providerPassThroughNodes(): iterable
+    {
+        $cases = [
+            'assignmentChain' => [
+                '<?php
+                    function show(): void {
+                        $a = $_GET["x"];
+                        $b = $a;
+                        $c = $b;
+                        $d = $c;
+                        echo $d;
+                    }',
+                ['$_GET (3) -> $_GET[\'x\'] (3) -> $a (3) -> $b (4) -> $c (5) -> $d (6) -> call to echo (7)'],
+            ],
+            'assignmentChainOfStrings' => [
+                '<?php
+                    function show(): void {
+                        $a = (string) $_GET["x"];
+                        $b = $a;
+                        $c = $b;
+                        echo $c;
+                    }',
+                ['$_GET (3) -> $_GET[\'x\'] (3) -> string-cast (3) -> $a (3) -> $b (4) -> $c (5) -> call to echo (6)'],
+            ],
+            'chainRemovingTaints' => [
+                '<?php
+                    function show(mixed $other): void {
+                        $a = $_GET["x"];
+                        /** @var int $b */
+                        $b = $a;
+                        $c = $b ?: $other;
+                        echo $c;
+                    }
+
+                    show("");',
+                [],
+            ],
+            'foreachSlotDroppedInAChain' => [
+                '<?php
+                    /** @param array<string, mixed> $data */
+                    function show(array $data): void {
+                        $result = [];
+                        foreach ($data as $key => $value) {
+                            $result[$key] = $previous ?? "";
+                            $previous = $value;
+                        }
+                        echo $result["city"] ?? "";
+                    }
+
+                    $data = [];
+                    $data["name_tail"] = $_GET["name_tail"] ?? "";
+                    $data["city"] = "Moscow";
+                    show($data);',
+                ['$_GET (13) -> $_GET[\'name_tail\'] (13) -> coalesce (13) -> $data (13) -> $data (14) -> call to show (15)'
+                    . ' -> show#1 (3) -> $data (3) -> arrayvalue-fetch (5) -> $value (5) -> $previous (7) -> coalesce (6)'
+                    . ' -> $result (6) -> $result[\'city\'] (9) -> coalesce (9) -> call to echo (9)'],
+            ],
+            'chainInASpecializedCall' => [
+                '<?php
+                    /** @psalm-suppress MissingParamType */
+                    function wrap($s): mixed {
+                        $t = $s;
+                        $u = $t;
+                        return $u;
+                    }
+
+                    $a = wrap($_GET["x"]);
+                    $b = wrap("safe");
+                    echo $a;
+                    echo $b;',
+                ['$_GET (9) -> $_GET[\'x\'] (9) -> call to wrap (9) -> wrap#1 (3) -> $s (3) -> $t (4) -> $u (5) -> wrap (3)'
+                    . ' -> $a (9) -> call to echo (11)'],
+            ],
+            'chainOfStringsInASpecializedCall' => [
+                '<?php
+                    function wrap(string $s): string {
+                        $t = $s;
+                        $u = $t;
+                        return $u;
+                    }
+
+                    $a = wrap((string) $_GET["x"]);
+                    $b = wrap("safe");
+                    echo $a;
+                    echo $b;',
+                ['$_GET (8) -> $_GET[\'x\'] (8) -> string-cast (8) -> call to wrap (8) -> wrap#1 (2) -> $s (2) -> $t (3)'
+                    . ' -> $u (4) -> wrap (2) -> $a (8) -> call to echo (10)'],
+            ],
+        ];
+
+        foreach ($cases as $name => [$code, $traces]) {
+            $expected_traces = [];
+
+            foreach ($traces as $trace) {
+                $expected_traces[] = 'TaintedHtml: ' . $trace;
+                $expected_traces[] = 'TaintedTextWithQuotes: ' . $trace;
+            }
+
+            yield $name => [$code, $expected_traces, false];
+            yield $name . ' tracking unused variables' => [$code, $expected_traces, true];
+        }
+    }
+
+    /**
      * Every level of this chain of specialized functions calls the next level
      * twice, the second time with what the first call stored in a static
      * property, and every call site of the outermost function is a distinct
@@ -2787,6 +2936,59 @@ final class TaintTest extends TestCase
             'sixteenCallStacks' => [16],
             'seventeenCallStacks' => [17],
         ];
+    }
+
+    /**
+     * Sends whose searches go through the same functions are each only linked to the generators they are sent to,
+     * through calls nested in each other and through a recursive call nesting deeper than the calls the search
+     * matches.
+     */
+    public function testGeneratorSendsThroughSharedFunctions(): void
+    {
+        $code = "<?php\n"
+            . "function pass(Generator \$generator): Generator { return \$generator; }\n"
+            . "function wrap(Generator \$generator): Generator { return pass(pass(\$generator)); }\n"
+            . "function recurse(Generator \$generator, int \$n): Generator {\n"
+            . "    return \$n > 0 ? recurse(wrap(\$generator), \$n - 1) : wrap(\$generator);\n"
+            . "}\n";
+        $sends = '';
+
+        for ($i = 0; $i < 6; $i++) {
+            // lines 7 to 12
+            $code .= "function gen$i(): Generator { \$sent = yield 1; echo \$sent; }\n";
+            $generator = $i < 3 ? "wrap(gen$i())" : "recurse(gen$i(), $i)";
+            $sent = $i % 2 === 0 ? "(string) \$_GET['value']" : "'literal'";
+            $sends .= "\$values$i = $generator;\n"
+                . "\$values{$i}->current();\n"
+                . "\$values{$i}->send($sent);\n";
+        }
+
+        self::assertSame([7, 9, 11], $this->getTaintedHtmlLines($code . $sends));
+    }
+
+    /**
+     * More sends than the call stacks a node keeps reach `pass()`, each with a call stack of its own: the cap is per
+     * send, and each one is only linked to its generator.
+     */
+    public function testGeneratorSendsThroughOneFunction(): void
+    {
+        $code = "<?php\n"
+            . "function pass(Generator \$generator): Generator { return \$generator; }\n";
+        $sends = '';
+        $expected_lines = [];
+
+        for ($i = 0; $i < 20; $i++) {
+            $code .= "function gen$i(): Generator { \$sent = yield 1; echo \$sent; }\n";
+            $sends .= "\$values$i = pass(gen$i());\n"
+                . "\$values{$i}->current();\n"
+                . "\$values{$i}->send(" . ($i % 3 === 0 ? "(string) \$_GET['value']" : "'literal'") . ");\n";
+
+            if ($i % 3 === 0) {
+                $expected_lines[] = $i + 3;
+            }
+        }
+
+        self::assertSame($expected_lines, $this->getTaintedHtmlLines($code . $sends));
     }
 
     /**
@@ -7765,6 +7967,19 @@ final class TaintTest extends TestCase
                     redirectToUrl(["url" => $url]);
                     redirectToEach([$url]);',
             ],
+            'dontTaintAnElementOfAnIterableOfUrls' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @param iterable<int, string> $urls */
+                    function redirectToFirst(iterable $urls): void {
+                        /** @psalm-suppress PossiblyInvalidArrayAccess */
+                        redirectTo($urls[0]);
+                    }
+
+                    redirectToFirst(["https://example.com/" . (string) $_GET["value"]]);',
+            ],
             'dontTaintSsrfAfterAPathFromTheRoot' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-sink ssrf $uri */
@@ -10457,6 +10672,64 @@ final class TaintTest extends TestCase
                     remember((string) $_GET["x"]);
                     echo remember("safe");',
             ],
+            'aTemplateBoundByANumberIsNotTaintedHtml' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $x
+                     */
+                    function echoInt($x): void {
+                        echo $x;
+                    }
+
+                    /**
+                     * @template T of float|int
+                     * @param T $x
+                     */
+                    function echoNumber($x): void {
+                        echo $x;
+                    }
+
+                    echoInt($_GET["a"]);
+                    echoNumber($_GET["b"]);',
+            ],
+            'aTemplateBoundByAStringOrAnArrayKeyIsNotTaintedNoSql' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink nosql $filter */
+                    function query($filter): void {}
+
+                    /**
+                     * @template T of string
+                     * @param T $x
+                     */
+                    function queryString($x): void {
+                        query($x);
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param T $x
+                     */
+                    function queryKey($x): void {
+                        query($x);
+                    }
+
+                    queryString($_GET["a"]);
+                    queryKey($_GET["b"]);',
+            ],
+            'aTemplateBoundByATemplateBoundByANumberIsNotTaintedHtml' => [
+                'code' => '<?php
+                    /**
+                     * @template U of int
+                     * @template T of U
+                     * @param T $x
+                     */
+                    function echoInt($x): void {
+                        echo $x;
+                    }
+
+                    echoInt($_GET["a"]);',
+            ],
             'dontTaintWithAStaticVariableCounter' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
@@ -13007,6 +13280,85 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'anUnboundTemplateIsStillTaintedNoSql' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink nosql $filter */
+                    function query($filter): void {}
+
+                    /**
+                     * @template T
+                     * @param T $x
+                     */
+                    function queryAnything($x): void {
+                        query($x);
+                    }
+
+                    queryAnything($_GET["a"]);',
+                'error_message' => 'TaintedNosql',
+            ],
+            'aTemplateBoundByANumberKeepsACustomTaint' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    /**
+                     * @template T of int
+                     * @param T $x
+                     */
+                    function sinkInt($x): void {
+                        sink($x);
+                    }
+
+                    sinkInt(input());',
+                'error_message' => 'TaintedCustom',
+            ],
+            'anUnboundTemplateIsStillTaintedHtml' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     */
+                    function echoAnything($x): void {
+                        echo $x;
+                    }
+
+                    echoAnything($_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'aTemplateBoundByAStringIsStillTaintedHtml' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T $x
+                     */
+                    function echoString($x): void {
+                        echo $x;
+                    }
+
+                    echoString($_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'aTemplateBoundByAnIntOrAStringIsStillTaintedHtml' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|string
+                     * @param T $x
+                     */
+                    function echoIntOrString($x): void {
+                        echo $x;
+                    }
+
+                    echoIntOrString($_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'pregReplaceKeepingSpacesKeepsUnquotedSql' => [
                 'code' => '<?php
                     function run(PDO $pdo): void {
@@ -24588,6 +24940,24 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintWhatIsSentToAGeneratorALaterSendSentToAnother' => [
+                'code' => '<?php // --taint-analysis
+                    function receiver(): Generator {
+                        $received = yield 1;
+                        echo $received;
+                    }
+
+                    function relay(): Generator {
+                        /** @var Generator $sent */
+                        $sent = yield 1;
+                        $own = relay();
+                        $target = rand() ? $sent : $own;
+                        // the search from this send goes through `$sent` before the next one links `receiver()` to it
+                        $sent->send((string) $_GET["value"]);
+                        $target->send(rand() ? receiver() : "");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintWhatIsSentToAGeneratorAnEarlierSendSentToASpecializedOne' => [
                 'code' => '<?php // --taint-analysis
                     function receiver(): Generator {
@@ -27081,6 +27451,26 @@ final class TaintTest extends TestCase
                     parse_str((string) $_GET["value"], $result);
                     echo (string) $result["key"];',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintParseStrResultOfAValueKeepingOnlyTaintsTheNextAssignmentRemoves' => [
+                // parse_str() decodes what the escapes removed, whatever the assignments of its result remove after it
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @psalm-taint-escape shell
+                     * @psalm-taint-escape header
+                     * @psalm-impure
+                     */
+                    function clean(string $s): string {
+                        return $s;
+                    }
+
+                    function run(): void {
+                        parse_str(clean((string) $_GET["value"]), $result);
+                        /** @var numeric-string $command */
+                        $command = $result;
+                        shell_exec($command);
+                    }',
+                'error_message' => 'TaintedShell',
             ],
             'taintArrayUnshiftedValue' => [
                 'code' => '<?php // --taint-analysis

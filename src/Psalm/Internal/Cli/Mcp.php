@@ -26,9 +26,7 @@ use function array_values;
 use function chdir;
 use function dirname;
 use function extension_loaded;
-use function fwrite;
 use function gc_disable;
-use function is_array;
 use function is_string;
 use function realpath;
 use function setlocale;
@@ -38,7 +36,6 @@ use const DIRECTORY_SEPARATOR;
 use const LC_CTYPE;
 use const PHP_BINARY;
 use const PHP_EOL;
-use const STDERR;
 
 // phpcs:disable PSR1.Files.SideEffects
 
@@ -95,10 +92,7 @@ final class Mcp
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
