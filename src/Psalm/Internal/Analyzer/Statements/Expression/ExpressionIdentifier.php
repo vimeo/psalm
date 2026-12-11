@@ -5,6 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
+use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\AssignOp;
+use PhpParser\Node\Expr\AssignRef;
+use PhpParser\Node\Expr\PostDec;
+use PhpParser\Node\Expr\PostInc;
+use PhpParser\Node\Expr\PreDec;
+use PhpParser\Node\Expr\PreInc;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\FileSource;
@@ -381,6 +388,23 @@ final class ExpressionIdentifier
         }
 
         return self::getVarId($stmt, $this_class_name, $source);
+    }
+
+    /**
+     * Whether $node writes what its `var` holds (an assignment, by reference included, or an increment or decrement)
+     *
+     * @psalm-assert-if-true Assign|AssignOp|AssignRef|PreInc|PreDec|PostInc|PostDec $node
+     * @psalm-pure
+     */
+    public static function isVarWrite(PhpParser\Node $node): bool
+    {
+        return $node instanceof Assign
+            || $node instanceof AssignOp
+            || $node instanceof AssignRef
+            || $node instanceof PreInc
+            || $node instanceof PreDec
+            || $node instanceof PostInc
+            || $node instanceof PostDec;
     }
 
     /**
