@@ -17,7 +17,7 @@ A secret of the system (a key, a password, a token) that reaches output, a log o
  * @psalm-taint-source system_secret
  */
 function getConfigValue(string $data) {
-    return "$omePa$$word";
+    return '$omePa$$word';
 }
 
 echo getConfigValue("secret");
