@@ -31,7 +31,7 @@ use function str_starts_with;
  *
  * A literal of at least MIN_PART_LETTERS letters or digits is also a part of a secret (HARDCODED_SECRET_PART), which
  * joining it with other values keeps: the key of a MAC computed with a plain hash (`md5(SECRET . $data)`). It is
- * reported where the hash is compared with user input (see TaintFlowGraph::connectTimingComparisons()).
+ * reported where the hash is compared with user input (see TaintFlowGraph::findKeyOfMac()).
  *
  * The literals are many, the sinks few: their flows are resolved on their own (see
  * TaintFlowGraph::connectSinksAndSources()).

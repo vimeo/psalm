@@ -81,7 +81,7 @@ final class TaintKind
      * A part of a value written in the code: a string literal or a constant holding one, of at least a few letters or
      * digits (see HardcodedSecrets), kept through what joins it with other values, unlike HARDCODED_SECRET. Hashed
      * with them, and the hash compared with user input, it is the key of a MAC anyone who has the code can compute.
-     * No annotation names it: only the sinks of what these hashes are computed from take it.
+     * No annotation names it, and no sink takes it: the walks back from what these hashes are computed from find it.
      */
     public const HARDCODED_SECRET_PART = (1 << 36);
 

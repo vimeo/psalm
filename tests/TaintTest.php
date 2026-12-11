@@ -4519,7 +4519,26 @@ final class TaintTest extends TestCase
                 if (hash_equals(Links::sign($path), $signature)) {} // TaintedHardcodedSecret
                 if (hash_equals(Links::hash($path, "1"), $signature)) {} // TaintedHardcodedSecret
                 if (hash_equals($signature, sha1($path . $key))) {} // TaintedHardcodedSecret
-                if (hash_equals(hash("sha256", "{$path}:secret"), $signature)) {} // TaintedHardcodedSecret',
+                if (hash_equals(hash("sha256", "{$path}:secret"), $signature)) {} // TaintedHardcodedSecret
+                // a part given to the function-like computing the hash at the call returning it
+                final class Digest {
+                    public static function of(string $data): string {
+                        return base64_encode(hash("sha256", $data, true));
+                    }
+                }
+                if (hash_equals(Digest::of("secret" . $path), $signature)) {} // TaintedHardcodedSecret
+                // a part given to the function-like checking the MAC, through a helper that is not specialized
+                class Credentials {
+                    public static function required(string $value): string {
+                        return $value;
+                    }
+                }
+                final class Verifier {
+                    public static function verify(string $data, string $signature, string $key): bool {
+                        return hash_equals(md5($data . ":" . $key), $signature); // TaintedHardcodedSecret
+                    }
+                }
+                Verifier::verify($path, $signature, Credentials::required("password"));',
             'macsNotKeyedInTheCode' => '
                 $path = (string) $_GET["path"];
                 $signature = (string) $_GET["s"];
@@ -4548,6 +4567,21 @@ final class TaintTest extends TestCase
                     }
                 }
                 if (hash_equals(md5((new Options())->prefix . $path), $signature)) {}
+                // a part another call gives the function-like computing the hash does not key the hash of this call
+                final class Digest {
+                    public static function of(string $data): string {
+                        return base64_encode(hash("sha256", $data, true));
+                    }
+                }
+                $content = Digest::of("window.translations = " . $path);
+                if (hash_equals(Digest::of($path), $signature)) {}
+                // nor one given at a call of a function-like that is not specialized, which may be any of its calls
+                class Encoder {
+                    public static function of(string $data): string {
+                        return base64_encode(hash("sha256", $data, true));
+                    }
+                }
+                if (hash_equals(Encoder::of("secret" . $path), $signature)) {}
                 // a prefix of a string holding a hash is no MAC check, only a comparison in a time that depends on it
                 if (str_starts_with("framework/" . sha1("command" . $path), $signature)) {} // TaintedTimingComparison',
         ];
