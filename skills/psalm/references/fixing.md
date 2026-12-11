@@ -17,7 +17,7 @@ vendor/bin/psalter --issues=MissingReturnType,MissingParamType src/Foo.php
 3. Review types Psalter took from usage, such as `MissingParamType`: they describe how the code is called
    today, which may be narrower or wider than the intent.
 
-Fixes that delete methods and properties (`UnusedMethod`, `PossiblyUnusedMethod`, `UnusedProperty`, …)
+Fixes that delete methods and properties (`UnusedMethod`, `UnusedConstructor`, `PossiblyUnusedMethod`, `UnusedProperty`, …)
 need `--find-unused-code`, a run on the whole project rather than single files, and a check that the
 symbol has no caller outside the analysed code (`@api` in [annotations.md](annotations.md)).
 

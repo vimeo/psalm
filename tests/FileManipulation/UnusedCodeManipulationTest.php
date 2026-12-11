@@ -324,6 +324,183 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedMethod'],
                 'safe_types' => true,
             ],
+            'removeUnusedConstructor' => [
+                'input' => '<?php
+                    final class H {
+                        private function __construct(int $x) { echo $x; }
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'output' => '<?php
+                    final class H {
+
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedConstructor'],
+                'safe_types' => true,
+            ],
+            'removeUnusedConstructorWithParameter' => [
+                'input' => '<?php
+                    final class H {
+                        private function __construct(int $id) {}
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'output' => '<?php
+                    final class H {
+
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedConstructor'],
+                'safe_types' => true,
+            ],
+            'dontRemoveEmptyUnusedConstructor' => [
+                'input' => '<?php
+                    final class H {
+                        private function __construct() {}
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'output' => '<?php
+                    final class H {
+                        private function __construct() {}
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedConstructor'],
+                'safe_types' => true,
+            ],
+            'dontRemoveSuppressedUnusedConstructor' => [
+                'input' => '<?php
+                    final class H {
+                        /** @psalm-suppress UnusedConstructor */
+                        private function __construct(int $x) { echo $x; }
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'output' => '<?php
+                    final class H {
+                        /** @psalm-suppress UnusedConstructor */
+                        private function __construct(int $x) { echo $x; }
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedConstructor'],
+                'safe_types' => true,
+            ],
+            'removeUnusedConstructorWithDocblock' => [
+                'input' => '<?php
+                    final class H {
+                        public static function make() : void {}
+
+                        /** @param int $x */
+                        private function __construct(int $x) { echo $x; }
+                    }
+
+                    H::make();',
+                'output' => '<?php
+                    final class H {
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedConstructor'],
+                'safe_types' => true,
+            ],
+            'dontRemoveCalledUnusedConstructor' => [
+                'input' => '<?php
+                    final class H {
+                        private function __construct(int $x) { echo $x; }
+
+                        public static function make(int $x) : void {
+                            new self($x);
+                        }
+                    }
+
+                    H::make(1);',
+                'output' => '<?php
+                    final class H {
+                        private function __construct(int $x) { echo $x; }
+
+                        public static function make(int $x) : void {
+                            new self($x);
+                        }
+                    }
+
+                    H::make(1);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedConstructor'],
+                'safe_types' => true,
+            ],
+            'dontRemovePrivateMethodForUnusedConstructor' => [
+                'input' => '<?php
+                    final class H {
+                        private function __construct(int $x) { echo $x; }
+
+                        private function hidden() : void {}
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'output' => '<?php
+                    final class H {
+
+
+                        private function hidden() : void {}
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedConstructor'],
+                'safe_types' => true,
+            ],
+            'unusedMethodStillRemovesUnusedConstructor' => [
+                'input' => '<?php
+                    final class H {
+                        private function __construct(int $x) { echo $x; }
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'output' => '<?php
+                    final class H {
+
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedMethod'],
+                'safe_types' => true,
+            ],
             'dontRemovePossiblyUnusedMethodWithVariableCall' => [
                 'input' => '<?php
                     class A {
