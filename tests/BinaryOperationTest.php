@@ -910,6 +910,25 @@ final class BinaryOperationTest extends TestCase
                     '$e===' => 'int',
                 ],
             ],
+            'unaryOperatorsOfAMixedOperandAreMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     */
+                    function negateTemplate($x): void {
+                        $r = -$x;
+                        /** @psalm-check-type-exact $r = mixed */
+                    }
+
+                    /** @param mixed $x */
+                    function negateMixed($x): void {
+                        $r = -$x;
+                        /** @psalm-check-type-exact $r = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'arithmeticOnUnionsOfLiteralsKeepsEachResult' => [
                 'code' => '<?php
                     /** @var 1|3 */

@@ -114,8 +114,13 @@ final class UnaryPlusMinusAnalyzer
             return [new TNamedObject($type_part->value)];
         }
 
+        // as for a mixed operand: it may be an object that overloads the operator
+        if ($type_part instanceof TMixed) {
+            return [new TMixed()];
+        }
+
         // a numeric string, or a scalar that may be a float
-        if (($type_part instanceof Scalar && !$type_part instanceof TBool) || $type_part instanceof TMixed) {
+        if ($type_part instanceof Scalar && !$type_part instanceof TBool) {
             return [new TInt, new TFloat];
         }
 
