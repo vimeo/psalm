@@ -47,10 +47,10 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
         }
 
         $type_provider = $source->getNodeTypeProvider();
-        $codebase = $source->getCodebase();
-        $context = $event->getContext();
 
         if ($method_name_lowercase === 'fromcallable') {
+            $codebase = $source->getCodebase();
+            $context = $event->getContext();
             $closure_types = [];
             $parent_nodes = [];
 
@@ -87,6 +87,7 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
                             $candidate_callable->return_type,
                             $candidate_callable->purity,
                             callable_id: $candidate_callable->callable_id,
+                            templates: $candidate_callable->templates,
                         );
                     } else {
                         return Type::getClosure();

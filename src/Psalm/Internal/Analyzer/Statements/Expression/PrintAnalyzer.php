@@ -11,14 +11,12 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
-use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\ImpureFunctionCall;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
-use Psalm\Type\TaintKind;
 
 /**
  * @internal
@@ -37,21 +35,14 @@ final class PrintAnalyzer
         }
 
         if ($statements_analyzer->taint_flow_graph) {
-            $call_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-
-            $print_param_sink = DataFlowNode::getForCallableArg(
-                'builtin',
+            CliOutput::addPrintSink(
+                $statements_analyzer,
+                $context,
+                $statements_analyzer->taint_flow_graph,
                 'print',
                 0,
-                $call_location,
-                (TaintKind::INPUT_HTML
-                    | TaintKind::INPUT_HAS_QUOTES
-                    | TaintKind::USER_SECRET
-                    | TaintKind::SYSTEM_SECRET)
-                & ~(CliOutput::isInCliOnlyCode($statements_analyzer, $context) ? CliOutput::HTML_TAINTS : 0),
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
-
-            $statements_analyzer->taint_flow_graph->addSink($print_param_sink);
         }
 
         if ($stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr)) {
@@ -81,7 +72,8 @@ final class PrintAnalyzer
         if (isset($codebase->config->forbidden_functions['print'])) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of print',
+                    $codebase->config->forbidden_function_messages['print']
+                        ?? 'You have forbidden the use of print',
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),

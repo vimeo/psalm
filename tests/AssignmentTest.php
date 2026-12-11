@@ -14,6 +14,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_filter;
 use function array_map;
 use function array_values;
+use function str_contains;
 
 final class AssignmentTest extends TestCase
 {
@@ -50,6 +51,31 @@ final class AssignmentTest extends TestCase
 
         // the assignment the if checks is not reported, the one used as mixed before it is
         self::assertSame([4], $mixed_assignment_lines);
+    }
+
+    public function testVariableOnlyTheConditionOfATernaryNarrowsStaysUndefined(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function g(): int {
+                    $x = is_int($u) ? 1 : 0;
+                    return $u + $x;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['UndefinedVariable', 'UndefinedVariable'],
+            array_values(array_filter(
+                array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file_path)),
+                static fn(string $type): bool => str_contains($type, 'UndefinedVariable'),
+            )),
+        );
     }
 
     public function testMixedAssignmentTypedOnEveryWayThroughTheFollowingIfIsNotReported(): void
@@ -577,6 +603,154 @@ final class AssignmentTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'chainedAssignmentEvaluatesTheValueOnce' => [
+                'code' => '<?php
+                    final class O {
+                        public int $p = 0;
+                        public static int $s = 0;
+                    }
+
+                    $queue = [1, 2];
+                    $first = $current = array_shift($queue);
+
+                    $i = 0;
+                    $a = $b = $c = ++$i;
+
+                    $j = 0;
+                    $o = new O();
+                    $o->p = $d = ++$j;
+
+                    $k = 0;
+                    O::$s = $e = ++$k;
+
+                    $l = 0;
+                    $arr = [];
+                    $arr["x"] = $f = ++$l;
+
+                    $m = 0;
+                    [$g] = $h = [++$m];',
+                'assertions' => [
+                    '$queue===' => 'list{2}',
+                    '$first===' => '1',
+                    '$i===' => '1',
+                    '$a===' => '1',
+                    '$c===' => '1',
+                    '$j===' => '1',
+                    '$k===' => '1',
+                    '$l===' => '1',
+                    '$arr===' => 'array{x: 1}',
+                    '$m===' => '1',
+                    '$g===' => '1',
+                ],
+            ],
+            'variableOfAChainedAssignmentOfAPropertyIsNotAProperty' => [
+                'code' => '<?php
+                    final class A {
+                        public int $p;
+
+                        public function __construct() {
+                            $this->p = 1;
+                        }
+
+                        public function f(): void {
+                            try {
+                                $a = $b = $this->p;
+                                echo $a + $b;
+                                throw new Exception();
+                            } catch (Exception $e) {
+                                if (!isset($a)) {
+                                    echo "not set";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'constantNarrowedByTheConditionOfATernaryIsNotCopiedFromABranch' => [
+                'code' => '<?php
+                    function f(): array {
+                        return [
+                            (\PHP_VERSION_ID < 80400 ? 1 : 2) => true,
+                            (\PHP_VERSION_ID < 80400 ? 3 : 4) => false,
+                        ];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variableOnlyABranchOfATernaryOrACoalesceAssignmentDefinesKeepsItsType' => [
+                'code' => '<?php
+                    function t(bool $c): void {
+                        $c ? ($t = 1) : 2;
+
+                        /** @psalm-check-type-exact $t? = 1 */;
+                    }
+
+                    function c(?string $q): void {
+                        $q ??= ($u = "a");
+
+                        /** @psalm-check-type-exact $u? = \'a\' */;
+                    }
+
+                    final class Cfg {}
+
+                    final class L {
+                        public function __construct(Cfg $_c) {}
+                    }
+
+                    final class P {
+                        public function __construct(Cfg $_c) {}
+                    }
+
+                    final class A {
+                        private ?L $l = null;
+                        private ?P $p = null;
+
+                        public function f(): void {
+                            $this->l ??= new L($config = new Cfg());
+
+                            /** @psalm-check-type-exact $config? = Cfg */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable', 'UnusedProperty'],
+            ],
+            'variableTheOtherBranchOfATernaryMayDefineIsNotNarrowedToOneBranch' => [
+                'code' => '<?php
+                    function orInElse(bool $c): void {
+                        $c ? ($t = 1) : (rand(0, 1) || ($t = "s"));
+                        if (isset($t) && $t === "s") {}
+                    }
+
+                    function condOr(): void {
+                        (($x = rand(0, 1)) || ($y = rand(0, 1))) ? 1 : 2;
+                        if (isset($y) && $y === 1) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'variablePossiblyDefinedBeforeATernaryKeepsItsType' => [
+                'code' => '<?php
+                    /** @var array<string, mixed> $controls */
+                    $controls = $GLOBALS["c"];
+
+                    if (isset($_GET["base"])) {
+                        foreach ($controls as $control) {
+                            if ($_GET["base"] === $control["id_base"]) {
+                                break;
+                            }
+                        }
+                    }
+
+                    if (isset($controls["x"]) && !isset($control)) {
+                        $control = $controls["x"];
+                    }
+
+                    echo isset($control["id_base"]) ? (string) $control["id_base"] : "";
+
+                    if (isset($control) && is_string($control)) {}',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
+            ],
             'nestedAssignment' => [
                 'code' => '<?php
                     $a = $b = $c = 5;',

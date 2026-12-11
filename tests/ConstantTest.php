@@ -868,6 +868,104 @@ final class ConstantTest extends TestCase
                     '$a===' => '7',
                 ],
             ],
+            'constantsOfAClassConstantResolveInTheNamespaceDeclaringIt' => [
+                'code' => '<?php
+                    namespace Vendor\Pkg {
+                        const X = 11;
+                    }
+
+                    namespace Lib\Sub {
+                        const X = 22;
+                    }
+
+                    namespace Other\Sub {
+                        const X = 33;
+                    }
+
+                    namespace Lib {
+                        use Vendor\Pkg as Alias;
+
+                        const OWN = 7;
+
+                        final class C {
+                            const UNQUALIFIED = OWN;
+                            const QUALIFIED = Sub\X;
+                            const ALIASED = Alias\X;
+                            const GLOBAL_FALLBACK = GLOBAL_ONLY;
+                            const BUILTIN = E_WARNING;
+                        }
+                    }
+
+                    namespace {
+                        const GLOBAL_ONLY = 5;
+                    }
+
+                    namespace Other {
+                        use Vendor\Pkg as Sub;
+
+                        const OWN = 3;
+                        const GLOBAL_ONLY = 4;
+                        const E_WARNING = 1;
+
+                        $unqualified = \Lib\C::UNQUALIFIED;
+                        $qualified = \Lib\C::QUALIFIED;
+                        $aliased = \Lib\C::ALIASED;
+                        $global_fallback = \Lib\C::GLOBAL_FALLBACK;
+                        $builtin = \Lib\C::BUILTIN;
+                    }',
+                'assertions' => [
+                    '$unqualified===' => '7',
+                    '$qualified===' => '22',
+                    '$aliased===' => '11',
+                    '$global_fallback===' => '5',
+                    '$builtin===' => '2',
+                ],
+            ],
+            'constantsOfAParamDefaultResolveInTheNamespaceDeclaringIt' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const OWN = 7;
+
+                        /**
+                         * @template T
+                         * @param T $v
+                         * @return T
+                         */
+                        function f($v = OWN) {
+                            return $v;
+                        }
+
+                        final class D {
+                            /**
+                             * @template T
+                             * @param T $v
+                             * @return T
+                             */
+                            public static function g($v = Sub\X) {
+                                return $v;
+                            }
+                        }
+                    }
+
+                    namespace Lib\Sub {
+                        const X = 22;
+                    }
+
+                    namespace Other\Sub {
+                        const X = 33;
+                    }
+
+                    namespace Other {
+                        const OWN = 3;
+
+                        $from_a_function = \Lib\f();
+                        $from_a_method = \Lib\D::g();
+                    }',
+                'assertions' => [
+                    '$from_a_function===' => '7',
+                    '$from_a_method===' => '22',
+                ],
+            ],
             'namespaceConstantShadowsAPhpConstantInAParamDefault' => [
                 'code' => '<?php
                     namespace Lib {
@@ -1455,6 +1553,87 @@ final class ConstantTest extends TestCase
                     foo(C::STR);
                 ',
             ],
+            'classConstantSpreadingListKeepsUnknownLength' => [
+                'code' => '<?php
+                    class A {
+                        /** @var list<string> */
+                        public const BASE = ["id", "name"];
+                        /** @var non-empty-list<string> */
+                        public const FILLED = ["id", "name"];
+
+                        public const COPY = [...self::BASE];
+                        public const APPENDED = [...self::BASE, "email"];
+                        public const TWICE = [...self::FILLED, ...self::BASE];
+                    }
+                    $copy = A::COPY;
+                    $appended = A::APPENDED;
+                    $twice = A::TWICE;
+                ',
+                'assertions' => [
+                    '$copy===' => 'list<string>',
+                    '$appended===' => 'non-empty-list<string>',
+                    '$twice===' => 'non-empty-list<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classConstantSpreadingStringKeysIsNotAList' => [
+                'code' => '<?php
+                    class A {
+                        /** @var array<string, int> */
+                        public const MAP = ["a" => 1];
+                        /** @var array{id: int, ...<string, int>} */
+                        public const OPEN = ["id" => 1];
+                        /** @var array<int, int> */
+                        public const NUMS = [1, 2];
+                        public const SHAPE = ["b" => 2];
+
+                        public const MAP_COPY = [...self::MAP];
+                        public const OPEN_COPY = [...self::OPEN];
+                        public const MIXED_KEYS = [...self::SHAPE, ...self::NUMS];
+                    }
+                    $map_copy = A::MAP_COPY;
+                    $open_copy = A::OPEN_COPY;
+                    $mixed_keys = A::MIXED_KEYS;
+                ',
+                'assertions' => [
+                    '$map_copy===' => 'array<string, int>',
+                    '$open_copy===' => 'non-empty-array<string, int>',
+                    '$mixed_keys===' => 'non-empty-array<\'b\'|int, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classConstantSpreadingSealedShapeWithOptionalIntKey' => [
+                'code' => '<?php
+                    class P {
+                        /** @var array{0: string, 1?: string} */
+                        public const S = ["a"];
+                        public const X = [...self::S, "z"];
+                    }
+                    $x = P::X;
+                ',
+                'assertions' => [
+                    '$x===' => 'non-empty-list<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classConstantExplicitKeyAfterUnknownLengthSpread' => [
+                'code' => '<?php
+                    class A {
+                        /** @var list<string> */
+                        public const BASE = ["id"];
+                        public const X = [...self::BASE, 5 => "x", "y"];
+                    }
+                    $x = A::X;
+                ',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'lateConstantResolutionSpreadEmptyArray' => [
                 'code' => '<?php
                     class A {
@@ -1902,6 +2081,24 @@ final class ConstantTest extends TestCase
                     }
 
                     echo Clazz::cons2;',
+            ],
+            'ternaryBranchNotTakenMayReferToTheConstant' => [
+                'code' => '<?php
+                    class A {
+                        const X = true ? 1 : self::X;
+                        const Y = false ? self::Y : 2;
+                        const Z = 0 ? self::Z : 3;
+                    }
+
+                    $x = A::X;
+                    $y = A::Y;
+                    $z = A::Z;',
+                'assertions' => [
+                    '$x===' => '1',
+                    '$y===' => '2',
+                    '$z===' => '3',
+                ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'classConstantClassReferencedLazily' => [
                 'code' => '<?php
@@ -2870,6 +3067,72 @@ final class ConstantTest extends TestCase
                     '$file===' => 'non-empty-string',
                 ],
             ],
+            'nestedConcatOfAnotherClassConstantIsLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        const TYPE = "smm";
+                    }
+                    final class B {
+                        const FEATURE = A::TYPE;
+                        const DAYS = self::FEATURE . "_days";
+                        const BONUS_DAYS = "bonus_" . self::FEATURE . "_days";
+                        const BONUS_OF_DAYS = "bonus_" . self::DAYS;
+                    }
+                    $days = B::DAYS;
+                    $bonus_days = B::BONUS_DAYS;
+                    $bonus_of_days = B::BONUS_OF_DAYS;
+                ',
+                'assertions' => [
+                    '$days===' => '\'smm_days\'',
+                    '$bonus_days===' => '\'bonus_smm_days\'',
+                    '$bonus_of_days===' => '\'bonus_smm_days\'',
+                ],
+            ],
+            'concatOfAnotherClassConstantInAnArrayIsLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        const TYPE = "smm";
+                    }
+                    final class B {
+                        const FEATURE = A::TYPE;
+                        const BONUS = ["days" => "bonus_" . self::FEATURE . "_days"];
+                        const NESTED = [["name" => A::TYPE . "_" . A::TYPE]];
+                        const BY_KEY = [A::TYPE . "_key" => 1];
+                    }
+                    $bonus = B::BONUS;
+                    $nested = B::NESTED;
+                    $by_key = B::BY_KEY;
+                ',
+                'assertions' => [
+                    '$bonus===' => 'array{days: \'bonus_smm_days\'}',
+                    '$nested===' => 'list{array{name: \'smm_smm\'}}',
+                    '$by_key===' => 'array{smm_key: 1}',
+                ],
+            ],
+            'itemAfterAKeyOfUnknownValueHasAnIntKey' => [
+                'code' => '<?php
+                    final class B {
+                        const ITEMS = ["" . UNKNOWN_KEY => 1, "b"];
+                    }
+                    $items = B::ITEMS;
+                ',
+                'assertions' => [
+                    '$items===' => 'non-empty-array<int|string, \'b\'|1>',
+                ],
+                'ignored_issues' => ['UndefinedConstant'],
+            ],
+            'nestedConcatOfAnUnknownConstantIsNonEmpty' => [
+                'code' => '<?php
+                    final class B {
+                        const BONUS_DAYS = "bonus_" . UNKNOWN_FEATURE . "_days";
+                    }
+                    $bonus_days = B::BONUS_DAYS;
+                ',
+                'assertions' => [
+                    '$bonus_days===' => 'non-empty-string',
+                ],
+                'ignored_issues' => ['UndefinedConstant'],
+            ],
             'noCrashWithStaticInDocblock' => [
                 'code' => '<?php
                     class Test {
@@ -2970,6 +3233,214 @@ final class ConstantTest extends TestCase
                       }
 
                     }',
+            ],
+            'negatedIntMinInClassConstant' => [
+                'code' => '<?php
+                    final class A {
+                        public const MIN = -9223372036854775807 - 1;
+                        public const ABS = -self::MIN;
+                    }
+                    $abs = A::ABS;',
+                'assertions' => [
+                    '$abs' => 'float',
+                ],
+            ],
+            'negatedIntMinInGlobalConstant' => [
+                'code' => '<?php
+                    const X = -(1 << 63);
+                    $x = X;',
+                'assertions' => [
+                    '$x' => 'float',
+                ],
+            ],
+            'negatedIntMinInParamDefault' => [
+                'code' => '<?php
+                    function f(float $max = -(-9223372036854775807 - 1)): float {
+                        return $max;
+                    }',
+            ],
+            'negatedIntInClassConstantStaysInt' => [
+                'code' => '<?php
+                    final class A {
+                        public const MAX = 9223372036854775807;
+                        public const NEG = -self::MAX;
+                    }
+                    $neg = A::NEG;',
+                'assertions' => [
+                    '$neg===' => '-9223372036854775807',
+                ],
+            ],
+            'negatedPhpIntMinInClassConstantMayBeAFloat' => [
+                'code' => '<?php
+                    final class C {
+                        public const M = PHP_INT_MIN;
+                        public const N = -self::M;
+                    }
+
+                    function f(): int {
+                        $n = C::N;
+                        if (is_float($n)) {
+                            return 0;
+                        }
+                        return $n;
+                    }',
+            ],
+            'negatedIntRangeInClassConstantIsNegated' => [
+                'code' => '<?php
+                    final class A {
+                        public const MAX = PHP_INT_MAX;
+                        public const NEG = -self::MAX;
+                        public const POS = -self::NEG;
+                        public const PLUS = +self::NEG;
+                    }
+                    $neg = A::NEG;
+                    $pos = A::POS;
+                    $plus = A::PLUS;',
+                'assertions' => [
+                    '$neg===' => 'int<min, -1>',
+                    '$pos===' => 'int<1, max>',
+                    '$plus===' => 'int<min, -1>',
+                ],
+            ],
+            'overflowingOperationInClassConstantMayBeAFloat' => [
+                'code' => '<?php
+                    final class A {
+                        public const CHAIN = self::COPY;
+                        public const COPY = self::ADD;
+                        public const ADD = PHP_INT_MAX + 1;
+                        public const SUB = PHP_INT_MIN - 1;
+                        public const MUL = PHP_INT_MAX * 2;
+                        public const POW = PHP_INT_MAX ** 2;
+                        public const int|float TYPED = PHP_INT_MAX + 1;
+                    }
+
+                    final class B {
+                        public const COPY = A::ADD;
+                    }
+
+                    function copiedFromAnotherClass(): int {
+                        $a = B::COPY;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function add(): int {
+                        $a = A::ADD;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function sub(): int {
+                        $a = A::SUB;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function mul(): int {
+                        $a = A::MUL;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function power(): int {
+                        $a = A::POW;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function copied(): int {
+                        $a = A::COPY;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function copiedFromACopy(): int {
+                        $a = A::CHAIN;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function typed(): int {
+                        $a = A::TYPED;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }
+
+                    function cast(): int {
+                        return (int) A::ADD;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'overflowingOperationInInheritedClassConstantMayBeAFloat' => [
+                'code' => '<?php
+                    interface I {
+                        public const ADD = PHP_INT_MAX + 1;
+                    }
+
+                    trait T {
+                        public const MUL = PHP_INT_MAX * 2;
+
+                        public function fromTrait(): int {
+                            $a = self::MUL;
+                            if (is_float($a)) {
+                                return 0;
+                            }
+                            return $a;
+                        }
+                    }
+
+                    class P {
+                        public const SUB = PHP_INT_MIN - 1;
+                    }
+
+                    final class A extends P implements I {
+                        use T;
+
+                        public function fromInterface(): int {
+                            $a = self::ADD;
+                            if (is_float($a)) {
+                                return 0;
+                            }
+                            return $a;
+                        }
+
+                        public function fromParent(): int {
+                            $a = parent::SUB;
+                            if (is_float($a)) {
+                                return 0;
+                            }
+                            return $a;
+                        }
+                    }
+
+                    function fromOutside(): int {
+                        $a = A::SUB;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
             ],
             'classConstantReferencingEnumCase' => [
                 'code' => '<?php
@@ -3838,6 +4309,51 @@ final class ConstantTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'operationWithoutOverflowInClassConstantIsNotAFloat' => [
+                'code' => '<?php
+                    final class A {
+                        public const ALMOST_MAX = PHP_INT_MAX - 1;
+                    }
+
+                    function f(): int {
+                        $a = A::ALMOST_MAX;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'moduloOfAnOverflowingOperationInClassConstantIsNotAFloat' => [
+                'code' => '<?php
+                    final class A {
+                        public const MOD = (PHP_INT_MAX + 1) % 5;
+                    }
+
+                    function f(): int {
+                        $a = A::MOD;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'negatedIntRangeInClassConstantWithALowerBoundIsNotAFloat' => [
+                'code' => '<?php
+                    final class A {
+                        public const NEG = -PHP_INT_MAX;
+                    }
+
+                    function f(): int {
+                        $a = A::NEG;
+                        if (is_float($a)) {
+                            return 0;
+                        }
+                        return $a;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'overrideOfAConstantWithMoreConstantsOfItsClass' => [
                 'code' => '<?php
                     class P {
@@ -4457,6 +4973,33 @@ final class ConstantTest extends TestCase
                     class C {
                         const FOO = A::FOO;
                     }',
+                'error_message' => 'CircularReference',
+            ],
+            'cyclicConstReferenceInTernaryBranchTaken' => [
+                'code' => '<?php
+                    class A {
+                        const X = true ? self::X : 1;
+                    }
+
+                    echo A::X;',
+                'error_message' => 'CircularReference',
+            ],
+            'cyclicConstReferenceInTernaryElseOfFalsyLiteral' => [
+                'code' => '<?php
+                    class A {
+                        const X = 0 ? 1 : self::X;
+                    }
+
+                    echo A::X;',
+                'error_message' => 'CircularReference',
+            ],
+            'cyclicConstReferenceInTernaryWithUnknownCondition' => [
+                'code' => '<?php
+                    class A {
+                        const X = PHP_OS ? self::X : 1;
+                    }
+
+                    echo A::X;',
                 'error_message' => 'CircularReference',
             ],
             'keyOfBadValue' => [

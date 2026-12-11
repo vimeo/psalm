@@ -10,6 +10,7 @@ use Psalm\CodeLocation\Raw;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\Storage\Capabilities;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -19,6 +20,7 @@ use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -108,6 +110,27 @@ final class TypeCombinationTest extends TestCase
             ['literals.combine.float' => 1, 'literals.combine.int' => 1, 'literals.combine.string' => 1],
             array_column($result['caps'], 'count', 'name'),
         );
+    }
+
+    public function testCombiningTooManyDisjointIntRangesCountsTheCap(): void
+    {
+        $ints = array_map(static fn(int $i): TLiteralInt => new TLiteralInt($i * 10), range(0, 8));
+
+        Collector::start(null, []);
+
+        try {
+            $this->assertSame(
+                '0|10|20|30|40|50|int<100, 200>|int<60, 80>',
+                TypeCombiner::combine([...$ints, new TIntRange(100, 200)])->getId(),
+            );
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $this->assertSame(['int_ranges.disjoint' => 1], array_column($result['caps'], 'count', 'name'));
     }
 
     public function testCombiningALiteralAlreadyHeldKeepsTheLiteralsAndMergesTheFlags(): void
@@ -455,6 +478,18 @@ final class TypeCombinationTest extends TestCase
         );
     }
 
+    public function testCallableObjectsOfADifferentPurityAreKeptApart(): void
+    {
+        $return_type = Type::getString();
+        $pure = new TCallableObject(false, new TCallable([], $return_type, Capabilities::NONE));
+        $impure = new TCallableObject(false, new TCallable([], $return_type));
+
+        $this->assertSame(
+            'callable-object():string|callable-object[pure]():string',
+            TypeCombiner::combine([$pure, $impure])->getId(),
+        );
+    }
+
     public function testCallableObjectsWhoseIntersectionReadsLikeTheirReturnTypeAreKeptApart(): void
     {
         $iterator_returning_countable = (new TCallableObject(
@@ -648,6 +683,77 @@ final class TypeCombinationTest extends TestCase
     public static function providerTestValidTypeCombination(): iterable
     {
         return [
+            'shapeAndNonEmptyArrayOfLiteralKeys' => [
+                'non-empty-array{a?: int|string, b?: int}',
+                [
+                    'array{a: string}',
+                    'non-empty-array<"a"|"b", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfOtherLiteralKeys' => [
+                'non-empty-array{a?: int, b?: int, c?: string}',
+                [
+                    'array{c: string}',
+                    'non-empty-array<"a"|"b", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfClassStringKeys' => [
+                'non-empty-array{Exception::class?: int, b?: int, x?: int}',
+                [
+                    'array{x: int}',
+                    'non-empty-array<Exception::class|"b", int>',
+                ],
+            ],
+            'shapeWithAStringKeyAndNonEmptyArrayOfThatKeyAsAClassString' => [
+                'non-empty-array{Exception?: int|string, b?: int}',
+                [
+                    'array{Exception: string}',
+                    'non-empty-array<Exception::class|"b", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfItsOnlyKey' => [
+                'array{a: int|string}',
+                [
+                    'array{a: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'shapeWithAnOptionalKeyAndNonEmptyArrayOfThatKey' => [
+                'non-empty-array{a?: int|string, c?: string}',
+                [
+                    'array{a?: string, c: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfAnotherSingleLiteralKey' => [
+                'non-empty-array{a?: int, c?: string}',
+                [
+                    'array{c: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'unsealedShapeAndNonEmptyArrayOfAKeyInItsFallback' => [
+                'non-empty-array{a?: float|int, c?: string, ...<string, float>}',
+                [
+                    'array{c: string, ...<string, float>}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'twoShapesAndNonEmptyArrayOfALiteralKey' => [
+                'non-empty-array{a?: int|string, b?: float}',
+                [
+                    'array{a: string}',
+                    'array{b: float}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'listAndNonEmptyArrayOfALiteralKey' => [
+                'non-empty-array{0?: string, a?: int, ...<int<0, max>, string>}',
+                [
+                    'non-empty-list<string>',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
             'numericStringAndNonEmptyLiteralString' => [
                 'non-empty-string',
                 [
@@ -697,6 +803,38 @@ final class TypeCombinationTest extends TestCase
             'allBuiltinScalarTypesCollapseToScalar' => [
                 'scalar',
                 ['int', 'float', 'bool', 'string'],
+            ],
+            'builtinScalarTypesWithNumericStringKeepTheRefinement' => [
+                'bool|float|int|numeric-string',
+                ['int', 'float', 'bool', 'numeric-string'],
+            ],
+            'builtinScalarTypesWithNonEmptyStringKeepTheRefinement' => [
+                'bool|float|int|non-empty-string',
+                ['int', 'float', 'bool', 'non-empty-string'],
+            ],
+            'builtinScalarTypesWithLiteralStringKeepTheRefinement' => [
+                'bool|float|int|literal-string',
+                ['int', 'float', 'bool', 'literal-string'],
+            ],
+            'builtinScalarTypesWithIntRangeKeepTheRefinement' => [
+                'bool|float|int<0, max>|string',
+                ['int<0, max>', 'float', 'bool', 'string'],
+            ],
+            'builtinScalarTypesWithComplementaryIntRangesCollapseToScalar' => [
+                'scalar',
+                ['int<min, 0>', 'int<1, max>', 'float', 'bool', 'string'],
+            ],
+            'builtinScalarTypesWithLiteralIntKeepTheRefinement' => [
+                'bool|float|literal-int|string',
+                ['literal-int', 'float', 'bool', 'string'],
+            ],
+            'builtinScalarTypesInAnotherOrderCollapseToScalar' => [
+                'scalar',
+                ['string', 'bool', 'float', 'int'],
+            ],
+            'refinedStringWidenedByStringCollapsesToScalar' => [
+                'scalar',
+                ['int', 'float', 'bool', 'numeric-string', 'string'],
             ],
             'literalIntIsAbsorbedByInt' => [
                 'int|string',
@@ -1458,6 +1596,27 @@ final class TypeCombinationTest extends TestCase
                     'Traversable<mixed, mixed>&Iterator',
                 ],
             ],
+            'traversableIntersectionsWithDifferentTypesAreKept' => [
+                'Traversable&ArrayAccess|Traversable&Countable',
+                [
+                    'Traversable&Countable',
+                    'Traversable&ArrayAccess',
+                ],
+            ],
+            'traversableIntersectionAndPlainTraversableAreKept' => [
+                'Traversable|Traversable&Countable',
+                [
+                    'Traversable&Countable',
+                    'Traversable',
+                ],
+            ],
+            'generatorIntersectionAndPlainGeneratorAreKept' => [
+                'Generator|Generator&Countable',
+                [
+                    'Generator&Countable',
+                    'Generator',
+                ],
+            ],
             'iterableIsNotIntersectedWithWhatOnlyAnotherIterableIs' => [
                 'iterable<mixed, mixed>',
                 [
@@ -1933,7 +2092,7 @@ final class TypeCombinationTest extends TestCase
                 ],
             ],
             'combinePositiveIntAndMinusOne' => [
-                'int<-1, max>',
+                '-1|int<1, max>',
                 [
                     'positive-int',
                     '-1',
@@ -1948,7 +2107,7 @@ final class TypeCombinationTest extends TestCase
                 ],
             ],
             'combineMinusOneAndPositiveInt' => [
-                'int<-1, max>',
+                '-1|int<1, max>',
                 [
                     '-1',
                     'positive-int',
@@ -1983,6 +2142,90 @@ final class TypeCombinationTest extends TestCase
                 [
                     'positive-int',
                     'positive-int',
+                ],
+            ],
+            'combineDisjointIntRanges' => [
+                'int<0, 5>|int<10, 20>',
+                [
+                    'int<10, 20>',
+                    'int<0, 5>',
+                ],
+            ],
+            'combineAdjacentIntRanges' => [
+                'int<0, 9>',
+                [
+                    'int<5, 9>',
+                    'int<0, 4>',
+                ],
+            ],
+            'combineIntRangesAndARangeFillingTheirGap' => [
+                'int<0, 20>',
+                [
+                    'int<0, 5>',
+                    'int<10, 20>',
+                    'int<4, 11>',
+                ],
+            ],
+            'combineIntRangeAndAdjacentLiteral' => [
+                'int<0, 5>',
+                [
+                    'int<0, 4>',
+                    '5',
+                ],
+            ],
+            'combineIntRangeAndLiteralsAroundIt' => [
+                '-5|9|int<0, 5>',
+                [
+                    'int<0, 5>',
+                    '9',
+                    '3',
+                    '-5',
+                ],
+            ],
+            'combineIntRangesWithOneIntBetweenThem' => [
+                'int<1, max>|int<min, -1>',
+                [
+                    'negative-int',
+                    'positive-int',
+                ],
+            ],
+            'combineIntRangesWithTheIntBetweenThem' => [
+                'int<min, max>',
+                [
+                    'negative-int',
+                    'positive-int',
+                    '0',
+                ],
+            ],
+            'combineDisjointIntRangesAndInt' => [
+                'int',
+                [
+                    'int<0, 5>',
+                    'int<10, 20>',
+                    'int',
+                ],
+            ],
+            'combineIntRangesOfOneIntToLiterals' => [
+                '0|2',
+                [
+                    'int<0, 0>',
+                    'int<2, 2>',
+                ],
+            ],
+            'combineTooManyDisjointIntRangesClosesTheSmallestGaps' => [
+                '0|10|20|30|int<100, 200>|int<40, 42>|int<50, 52>|int<60, 62>',
+                [
+                    '0',
+                    '10',
+                    '20',
+                    '30',
+                    '40',
+                    '42',
+                    '50',
+                    '52',
+                    '60',
+                    '62',
+                    'int<100, 200>',
                 ],
             ],
             'combineNonEmptyArrayAndKeyedArray' => [
@@ -2067,6 +2310,50 @@ final class TypeCombinationTest extends TestCase
                 [
                     'non-empty-scalar',
                     'empty-scalar',
+                ],
+            ],
+            'combineNonEmptyScalarAndAFalsyScalar' => [
+                'scalar',
+                [
+                    'non-empty-scalar',
+                    '0',
+                ],
+            ],
+            'combineAFalsyScalarAndNonEmptyScalar' => [
+                'scalar',
+                [
+                    'false',
+                    'non-empty-scalar',
+                ],
+            ],
+            'combineEmptyScalarAndATruthyScalar' => [
+                'scalar',
+                [
+                    '"yes"',
+                    'empty-scalar',
+                ],
+            ],
+            'combineEmptyScalarAndABool' => [
+                'scalar',
+                [
+                    'empty-scalar',
+                    'bool',
+                ],
+            ],
+            'combineNonEmptyScalarAndATruthyScalar' => [
+                'non-empty-scalar',
+                [
+                    'non-empty-scalar',
+                    '"x"',
+                    '5',
+                ],
+            ],
+            'combineEmptyScalarAndAFalsyScalar' => [
+                'empty-scalar',
+                [
+                    '0',
+                    'empty-scalar',
+                    '""',
                 ],
             ],
             'combineLiteralStringAndNonspecificLiteral' => [

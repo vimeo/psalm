@@ -28,6 +28,48 @@ final class InternalAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'firstClassCallableOfAnInternalMethodFromItsOwnNamespace' => [
+                'code' => '<?php
+                    namespace A {
+                        final class M {
+                            /** @internal */
+                            public function run(): void {}
+
+                            /** @internal */
+                            public static function make(): void {}
+
+                            public function again(): void {
+                                $f = $this->run(...);
+                                $g = self::make(...);
+                                $g();
+                                $f();
+                            }
+                        }
+
+                        $f = (new M())->run(...);
+                        $g = M::make(...);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnInternalMethodUnderSuppress' => [
+                'code' => '<?php
+                    namespace A {
+                        final class M {
+                            /** @internal */
+                            public function run(): void {}
+                        }
+                    }
+
+                    namespace B {
+                        /** @psalm-suppress InternalMethod */
+                        $f = (new \\A\\M())->run(...);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'traitReachesTheInternalPropertiesOfTheClassUsingIt' => [
                 'code' => '<?php
                     namespace App\\Greeting {
@@ -1091,6 +1133,36 @@ final class InternalAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'firstClassCallableOfAnInternalFunction' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        function inter(): void {}
+                    }
+
+                    namespace B {
+                        $f = \\A\\inter(...);
+                    }',
+                'error_message' => 'InternalFunction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnInternalMethod' => [
+                'code' => '<?php
+                    namespace A {
+                        final class M {
+                            /** @internal */
+                            public function run(): void {}
+                        }
+                    }
+
+                    namespace B {
+                        $f = (new \\A\\M())->run(...);
+                    }',
+                'error_message' => 'InternalMethod',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'traitInstantiatesTheClassUsingItThroughAnInternalConstructorOfItsParent' => [
                 'code' => '<?php
                     namespace App {

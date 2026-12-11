@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -18,6 +19,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Union;
 
 use function array_values;
+use function assert;
 use function count;
 use function is_int;
 
@@ -131,7 +133,7 @@ final class PowReturnTypeProvider implements FunctionReturnTypeProviderInterface
 
         if ($second_arg_literal === 0) {
             if ($first_arg_is_int) {
-                return Type::getInt(true, 1);
+                return Type::getInt(false, 1);
             }
             if ($first_arg_is_float) {
                 return Type::getFloat(1.0);
@@ -140,7 +142,7 @@ final class PowReturnTypeProvider implements FunctionReturnTypeProviderInterface
         if ($first_arg_literal === 0 && !$second_arg_can_be_negative) {
             // 0 ** 0 is 1, so the result is only 0 when the exponent is known to be positive
             if ($second_arg_is_int && $second_arg_is_positive) {
-                return Type::getInt(true, 0);
+                return Type::getInt(false, 0);
             }
             if ($second_arg_literal !== null && $second_arg_literal > 0) {
                 return Type::getFloat(0.0);
@@ -149,14 +151,24 @@ final class PowReturnTypeProvider implements FunctionReturnTypeProviderInterface
         if ($first_arg_literal !== 0 && $first_arg_literal !== null && $second_arg_literal !== null) {
             $result = $first_arg_literal ** $second_arg_literal;
 
-            return is_int($result) ? Type::getInt(true, $result) : Type::getFloat($result);
+            return is_int($result) ? Type::getInt(false, $result) : Type::getFloat($result);
         }
         if ($first_arg_is_int && $second_arg_is_int) {
             if ($second_arg_is_negative) {
                 return Type::getFloat();
             }
 
-            return $second_arg_can_be_negative ? new Union([new TInt(), new TFloat()]) : Type::getInt();
+            if ($second_arg_can_be_negative) {
+                return new Union([new TInt(), new TFloat()]);
+            }
+
+            // as for the ** operator, the power may leave the int range and be a float
+            assert($first_atomic_type instanceof TInt && $second_atomic_type instanceof TInt);
+
+            return Type::getInt(ArithmeticOpAnalyzer::powOfIntRangesMayOverflow(
+                TIntRange::convertToIntRange($first_atomic_type),
+                TIntRange::convertToIntRange($second_atomic_type),
+            ));
         }
         if ($first_arg_is_float || $second_arg_is_float) {
             return Type::getFloat();

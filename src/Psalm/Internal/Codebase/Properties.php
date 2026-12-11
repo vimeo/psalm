@@ -153,19 +153,16 @@ final class Properties
     /**
      * Get the class this property appears in (vs is declared in, which could give a trait)
      */
-    public function getAppearingClassForProperty(
-        string $property_id,
-        bool $read_mode,
-        ?StatementsSource $source = null,
-    ): ?string {
+    public function getAppearingClassForProperty(string $property_id): ?string
+    {
         [$fq_class_name, $property_name] = explode('::$', $property_id);
 
         if ($this->property_existence_provider->has($fq_class_name)) {
             if ($this->property_existence_provider->doesPropertyExist(
                 $fq_class_name,
                 $property_name,
-                $read_mode,
-                $source,
+                true,
+                null,
                 null,
             )) {
                 return $fq_class_name;

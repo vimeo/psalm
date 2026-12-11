@@ -28,7 +28,7 @@ final class FileReferenceCacheProvider
     private const FILE_MAPS_CACHE_NAME = 'file_maps';
     private const TYPE_COVERAGE_CACHE_NAME = 'type_coverage';
     private const UNKNOWN_MEMBER_CACHE_NAME = 'unknown_member_references';
-    private const METHOD_PARAM_USE_CACHE_NAME = 'method_param_uses';
+    private const METHOD_PARAM_USE_CACHE_NAME = 'method_param_use_files';
     private const CODE_USE_GRAPH_CACHE_NAME = 'code_use_graph';
     /** @var Cache<array> */
     private readonly Cache $cache;

@@ -6,39 +6,53 @@ namespace Psalm\Internal\Type;
 
 use InvalidArgumentException;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ConditionalSubjectReplacer;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
+use Psalm\Type\Atomic\TTraitString;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
+use Psalm\Type\CallableTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -48,6 +62,8 @@ use function array_filter;
 use function array_merge;
 use function array_shift;
 use function array_values;
+use function count;
+use function is_int;
 use function str_starts_with;
 use function strtolower;
 
@@ -66,6 +82,10 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): Union {
+        if (LeafTypes::isLeafUnion($union)) {
+            return $union;
+        }
+
         $union = self::replaceTypes($union, $template_result, $codebase);
 
         if (!$codebase
@@ -117,13 +137,7 @@ final class TemplateInferredTypeReplacer
                 $atomic_type = self::expandStaticOfCall($codebase, $atomic_type, $template_result);
             }
 
-            $replaced_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
-
-            $atomic_type = $codebase
-                && $atomic_type instanceof TGenericObject
-                && $replaced_type instanceof TGenericObject
-                ? StarProjection::readStars($atomic_type, $replaced_type, $template_result, $codebase)
-                : $replaced_type;
+            $atomic_type = self::replaceInAtomic($atomic_type, $template_result, $codebase);
 
             if ($atomic_type instanceof TTemplateParam) {
                 $template_type = self::replaceTemplateParam(
@@ -156,31 +170,11 @@ final class TemplateInferredTypeReplacer
                     $new_types = [...$new_types, ...$class_template_types];
                 }
             } elseif ($atomic_type instanceof TTemplateIndexedAccess) {
-                $should_set = false;
+                /** @psalm-suppress ImpureMethodCall reads codebase storage */
+                $template_type = self::resolveIndexedAccess($atomic_type, $template_result, $codebase);
 
-                $template_type = null;
-
-                if (isset($inferred_lower_bounds[$atomic_type->array_param_name][$atomic_type->defining_class])
-                    && !empty($inferred_lower_bounds[$atomic_type->offset_param_name])
-                ) {
-                    $array_template_type
-                        = TemplateStandinTypeReplacer::getReadTypeFromBounds(
-                            $inferred_lower_bounds[$atomic_type->array_param_name][$atomic_type->defining_class],
-                            $codebase,
-                        );
-
-                    $offset_template_type
-                        = TemplateStandinTypeReplacer::getReadTypeFromBounds(
-                            array_values($inferred_lower_bounds[$atomic_type->offset_param_name])[0],
-                            $codebase,
-                        );
-
-                    $template_type = self::getIndexedAccessType(
-                        $array_template_type,
-                        $offset_template_type,
-                        $codebase,
-                    );
-                }
+                // like a template, it is left to the bindings applied after the star marks
+                $should_set = $template_type === null && $template_result->star_marks_only;
 
                 if ($template_type) {
                     foreach ($template_type->getAtomicTypes() as $template_type_part) {
@@ -190,7 +184,7 @@ final class TemplateInferredTypeReplacer
 
                         $new_types[] = $template_type_part;
                     }
-                } else {
+                } elseif (!$should_set) {
                     $new_types[] = new TMixed();
                 }
             } elseif ($atomic_type instanceof TTemplateKeyOf
@@ -274,31 +268,277 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
-     * The type that a shape gives at the literal keys of `$offset_type`, or null if one of them isn't a known offset
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public static function getIndexedAccessType(Union $array_type, Union $offset_type, ?Codebase $codebase): ?Union
-    {
-        $array_atomic = $array_type->isSingleAtomic() ? $array_type->getSingleAtomic() : null;
+    private static function replaceInAtomic(
+        Atomic $atomic_type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): Atomic {
+        if ((!$atomic_type instanceof TCallable && !$atomic_type instanceof TClosure)
+            || $atomic_type->templates === null
+        ) {
+            $replaced_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
 
-        if (!$array_atomic instanceof TKeyedArray || $offset_type->isUnionEmpty()) {
-            return null;
+            return $codebase
+                && $atomic_type instanceof TGenericObject
+                && $replaced_type instanceof TGenericObject
+                ? StarProjection::readStars($atomic_type, $replaced_type, $template_result, $codebase)
+                : $replaced_type;
         }
 
-        $types = [];
+        // a template the callable declares hides one of the same name that a callable around it declares
+        foreach ($atomic_type->templates as $template) {
+            if (isset($template_result->lower_bounds[$template->name][CallableTemplates::OWNER])) {
+                $template_result = clone $template_result;
+                unset($template_result->lower_bounds[$template->name][CallableTemplates::OWNER]);
+            }
+        }
 
-        foreach ($offset_type->getAtomicTypes() as $offset_atomic) {
-            if ((!$offset_atomic instanceof TLiteralString && !$offset_atomic instanceof TLiteralInt)
-                || !isset($array_atomic->properties[$offset_atomic->value])
-            ) {
+        // the bounds and defaults of the templates a callable declares may use templates of the scope
+        $replaced_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase)->setTemplates(
+            self::replaceCallableTemplates($atomic_type->templates, $template_result, $codebase),
+        );
+
+        // a template the signature gets is none of those the callable declares, whatever its name
+        return $replaced_type === $atomic_type
+            ? $atomic_type
+            : CallableTemplates::distinct($codebase, $replaced_type, $atomic_type);
+    }
+
+    /**
+     * @param non-empty-list<CallableTemplateParam> $templates
+     * @return non-empty-list<CallableTemplateParam>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceCallableTemplates(
+        array $templates,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): array {
+        $replaced_templates = [];
+        $replaced = false;
+
+        foreach ($templates as $template) {
+            $replaced_template = $template->replace(
+                self::replace($template->as, $template_result, $codebase),
+                $template->default ? self::replace($template->default, $template_result, $codebase) : null,
+            );
+            $replaced = $replaced || $replaced_template !== $template;
+            $replaced_templates[] = $replaced_template;
+        }
+
+        return $replaced ? $replaced_templates : $templates;
+    }
+
+    /**
+     * What `T[offset]` is once the templates stand for their bounds: mixed if the array has nothing at the offset, or
+     * null while one of them is unknown
+     */
+    public static function resolveIndexedAccess(
+        TTemplateIndexedAccess $atomic_type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): ?Union {
+        // the template types of a receiver's class are what its templates stand for
+        $array_type = $template_result->readonly
+            ? $template_result->template_types[$atomic_type->array_param_name][$atomic_type->defining_class] ?? null
+            : null;
+
+        if ($array_type !== null) {
+            $array_type = TypeVariableResolver::resolveTopLevel($array_type, $codebase);
+        }
+
+        if ($array_type === null) {
+            $array_bounds = $template_result->getLowerBounds()[$atomic_type->array_param_name]
+                [$atomic_type->defining_class] ?? null;
+
+            if ($array_bounds === null) {
                 return null;
             }
 
-            $types[] = $array_atomic->properties[$offset_atomic->value];
+            $array_type = TemplateStandinTypeReplacer::getReadTypeFromBounds($array_bounds, $codebase);
         }
 
-        return Type::combineUnionTypeArray($types, $codebase);
+        $offset = TypeVariableResolver::resolveTopLevel(
+            self::replace(
+                $atomic_type->offset,
+                $template_result->readonly
+                    ? new TemplateResult([], $template_result->template_types)
+                    : $template_result,
+                $codebase,
+            ),
+            $codebase,
+        );
+
+        if ($codebase) {
+            $offset = TypeExpander::expandUnion($codebase, $offset, null, null, null);
+        }
+
+        $template_collector = new TemplateTypeCollector(true);
+        $template_collector->traverse($offset);
+
+        if ($template_collector->getTemplateTypes()) {
+            return null;
+        }
+
+        $type = self::getIndexedAccessType($array_type, $offset, $codebase);
+
+        // a `never` would end the code that reads the offset
+        return $type === null || $type->isNever() ? Type::getMixed() : $type;
+    }
+
+    /**
+     * The type that each array of `$array_type` gives at each key of `$offset_type`, or null if one of them has
+     * nothing there; for a shape, the keys that fit a type that is not a literal are read together
+     */
+    public static function getIndexedAccessType(Union $array_type, Union $offset_type, ?Codebase $codebase): ?Union
+    {
+        $types = [];
+
+        foreach ($array_type->getAtomicTypes() as $array_atomic) {
+            foreach ($offset_type->getAtomicTypes() as $offset_atomic) {
+                foreach (self::getOffsetKeys($offset_atomic) as $key_atomic) {
+                    if (!($array_atomic instanceof TKeyedArray
+                        ? self::addShapeOffsetTypes($types, $array_atomic, $key_atomic, $codebase)
+                        : $array_atomic instanceof TArray
+                            && self::addArrayOffsetType($types, $array_atomic->type_params, $key_atomic, $codebase))
+                    ) {
+                        return null;
+                    }
+                }
+            }
+        }
+
+        return $types === [] ? null : Type::combineUnionTypeArray($types, $codebase);
+    }
+
+    /**
+     * The keys PHP reads an offset as: a bool as an int, null as '' and a string holding a decimal int as the int
+     *
+     * @return non-empty-list<Atomic>
+     */
+    private static function getOffsetKeys(Atomic $offset_atomic): array
+    {
+        if ($offset_atomic instanceof TNull) {
+            return [Type::getAtomicStringFromLiteral('')];
+        }
+
+        if ($offset_atomic instanceof TBool) {
+            return match (true) {
+                $offset_atomic instanceof TTrue => [new TLiteralInt(1)],
+                $offset_atomic instanceof TFalse => [new TLiteralInt(0)],
+                default => [new TLiteralInt(0), new TLiteralInt(1)],
+            };
+        }
+
+        if ($offset_atomic instanceof TLiteralString
+            && !$offset_atomic instanceof TLiteralClassString
+            && ($int = ArrayAnalyzer::getLiteralArrayKeyInt($offset_atomic->value)) !== false
+        ) {
+            return [new TLiteralInt($int)];
+        }
+
+        return [$offset_atomic];
+    }
+
+    /**
+     * Adds the types the shape has at the keys of the offset, or returns false if it has nothing there
+     *
+     * @param list<Union> $types
+     */
+    private static function addShapeOffsetTypes(
+        array &$types,
+        TKeyedArray $shape,
+        Atomic $offset_atomic,
+        ?Codebase $codebase,
+    ): bool {
+        if ($offset_atomic instanceof TLiteralString || $offset_atomic instanceof TLiteralInt) {
+            if (isset($shape->properties[$offset_atomic->value])) {
+                $types[] = $shape->properties[$offset_atomic->value]->setPossiblyUndefined(false);
+
+                return true;
+            }
+
+            return $shape->fallback_params !== null
+                && self::addArrayOffsetType($types, $shape->fallback_params, $offset_atomic, $codebase);
+        }
+
+        $found = false;
+
+        // a key is read by an offset type that holds it, and an int key also by a string type that holds the int
+        if ($codebase) {
+            foreach ($shape->properties as $key => $property) {
+                if (AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    is_int($key) ? new TLiteralInt($key) : Type::getAtomicStringFromLiteral($key),
+                    $offset_atomic,
+                ) || (is_int($key) && AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    Type::getAtomicStringFromLiteral((string) $key),
+                    $offset_atomic,
+                ))) {
+                    $types[] = $property->setPossiblyUndefined(false);
+                    $found = true;
+                }
+            }
+        }
+
+        // the keys of the rest of a list come after those it lists
+        if ($shape->fallback_params !== null
+            && !($shape->is_list
+                && $offset_atomic instanceof TIntRange
+                && $offset_atomic->max_bound !== null
+                && $offset_atomic->max_bound < count($shape->properties))
+        ) {
+            $found = self::addArrayOffsetType($types, $shape->fallback_params, $offset_atomic, $codebase) || $found;
+        }
+
+        return $found;
+    }
+
+    /**
+     * Adds the value of an array with these key and value types if the offset may be one of its keys, or returns
+     * false if it may not
+     *
+     * @param list<Union> $types
+     * @param array{Union, Union} $type_params
+     */
+    private static function addArrayOffsetType(
+        array &$types,
+        array $type_params,
+        Atomic $offset_atomic,
+        ?Codebase $codebase,
+    ): bool {
+        // an empty array has nothing at any offset
+        if (!$codebase
+            || $type_params[1]->isNever()
+            || !(UnionTypeComparator::canExpressionTypesBeIdentical(
+                $codebase,
+                new Union([$offset_atomic]),
+                $type_params[0],
+            ) || ($type_params[0]->hasInt() && self::mayReadAsAnIntKey($offset_atomic)))
+        ) {
+            return false;
+        }
+
+        $types[] = $type_params[1];
+
+        return true;
+    }
+
+    /**
+     * Whether PHP may read the offset as an int key: a string that holds an integer is one
+     *
+     * @psalm-pure
+     */
+    private static function mayReadAsAnIntKey(Atomic $offset_atomic): bool
+    {
+        return $offset_atomic instanceof TString
+            && !$offset_atomic instanceof TLiteralString
+            && !$offset_atomic instanceof TClassString
+            && !$offset_atomic instanceof TNonDecimalIntString
+            && !$offset_atomic instanceof TTraitString;
     }
 
     /**
@@ -336,7 +576,7 @@ final class TemplateInferredTypeReplacer
 
                     $class_template_types[] = new TTemplateParamClass(
                         $template_type_part->param_name,
-                        $template_type_part->as->getId(),
+                        $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
                         $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
                         $template_type_part->defining_class,
                     );
@@ -441,11 +681,7 @@ final class TemplateInferredTypeReplacer
                     $atomic_type->array_param_name,
                     $atomic_type->defining_class,
                     $template_result,
-                ) || self::isNeverTemplateAsInput(
-                    $atomic_type->offset_param_name,
-                    $atomic_type->defining_class,
-                    $template_result,
-                ),
+                ) || self::isNeverOffsetAsInput($atomic_type->offset, $template_result),
             // unlike the types above, these do not grow with the template: what they give for the `X` of a
             // `contravariant X` may not be what they give for the unknown type around it
             $atomic_type instanceof TTemplatePropertiesOf,
@@ -453,6 +689,24 @@ final class TemplateInferredTypeReplacer
                 => $template_result->isStarInput($atomic_type->param_name, $atomic_type->defining_class),
             default => false,
         };
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isNeverOffsetAsInput(Union $offset, TemplateResult $template_result): bool
+    {
+        $template_collector = new TemplateTypeCollector();
+        $template_collector->traverse($offset);
+
+        return array_any(
+            $template_collector->getTemplateTypes(),
+            static fn(TTemplateParam $template): bool => self::isNeverTemplateAsInput(
+                $template->param_name,
+                $template->defining_class,
+                $template_result,
+            ),
+        );
     }
 
     /**
@@ -553,7 +807,12 @@ final class TemplateInferredTypeReplacer
                             $atomic_type->extra_types,
                             $atomic_template_type->extra_types,
                         ));
-                    } elseif ($atomic_template_type instanceof TObject) {
+                    } elseif ($atomic_template_type instanceof TObject
+                        || TemplateStandinTypeReplacer::canOnlyBeIntersectedWithAnObject(
+                            $atomic_template_type,
+                            $atomic_type->extra_types,
+                        )
+                    ) {
                         $extra_types = $atomic_type->extra_types;
                         $first_atomic_type = array_shift($extra_types);
 
@@ -627,6 +886,19 @@ final class TemplateInferredTypeReplacer
             $inferred_lower_bounds[$atomic_type->param_name][$atomic_type->defining_class],
             $codebase,
         );
+
+        // the template stands for a template of a callable type: `key-of<T>` with `T` of a callable type opened or
+        // renamed, which is the template under its bound
+        $template = $template_type->isSingleAtomic() ? $template_type->getSingleAtomic() : null;
+
+        if ($template instanceof TTemplateParam && CallableTemplates::isOwner($template->defining_class)) {
+            return TemplateKeyOrValueOf::withTemplate(
+                $atomic_type,
+                $template->param_name,
+                $template->defining_class,
+                $template->as,
+            );
+        }
 
         if ($atomic_type instanceof TTemplateKeyOf
             && TKeyOf::isViableTemplateType($template_type)

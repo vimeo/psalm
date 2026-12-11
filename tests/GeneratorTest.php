@@ -22,6 +22,35 @@ final class GeneratorTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'voidTReturnReadThroughATemplateOrAFirstClassCallableIsNull' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, mixed, void> */
+                    function gv(): Generator { yield "a"; }
+
+                    /** @return Generator<int, string, mixed, int> */
+                    function gi(): Generator { yield "a"; return 1; }
+
+                    /**
+                     * @template T
+                     * @param Generator<int, string, mixed, T> $g
+                     * @return T
+                     */
+                    function tpl(Generator $g) { return $g->getReturn(); }
+
+                    $t = tpl(gv());
+                    $i = tpl(gi());
+
+                    $c = gv()->getReturn(...);
+                    $r = $c();',
+                'assertions' => [
+                    '$t===' => 'null',
+                    '$i===' => 'int',
+                    '$c===' => 'Closure[pure]():null',
+                    '$r===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'generatorWhoseEndIsUnreachableNeverReturns' => [
                 'code' => '<?php
                     /** @return Generator<int, int, mixed, never> */
@@ -633,6 +662,40 @@ final class GeneratorTest extends TestCase
                       /** @var int */
                       $value = yield from other_generator();
                       var_export($value);
+                    }',
+            ],
+            'yieldOfANestedClosureDoesNotMakeTheOuterOneAGenerator' => [
+                'code' => '<?php
+                    $outer = function () {
+                        $inner = function () {
+                            yield 1;
+                        };
+                        return 5;
+                    };
+                    $r = $outer();
+
+                    $arrow = fn() => yield 1;
+                    $g = $arrow();',
+                'assertions' => [
+                    '$r===' => '5',
+                    '$g===' => 'Generator[pure]<int, 1, mixed, 1>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'generatorMethodOfATrait' => [
+                'code' => '<?php
+                    trait T {
+                        /** @return Generator<int, int|bool, mixed, void> */
+                        public function gen(bool $b): Generator {
+                            if (rand(0, 1)) {
+                                yield 1;
+                            } elseif (yield $b) {
+                                return;
+                            }
+                        }
+                    }
+                    final class A {
+                        use T;
                     }',
             ],
             'generatorVoidReturn' => [

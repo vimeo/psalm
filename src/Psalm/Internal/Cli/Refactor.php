@@ -9,7 +9,6 @@ use Psalm\Exception\RefactorException;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Preloader;
 use Psalm\IssueBuffer;
 use Psalm\Report;
 
@@ -28,7 +27,6 @@ use function microtime;
 use function preg_last_error_msg;
 use function preg_match;
 use function preg_split;
-use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strpos;
@@ -105,10 +103,7 @@ final class Refactor
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
@@ -199,8 +194,6 @@ final class Refactor
 
         // If Xdebug is enabled, restart without it
         CliUtils::createRestarter('PSALTER')->check();
-
-        Preloader::preload();
 
         $path_to_config = CliUtils::getPathToConfig($options);
 
@@ -467,10 +460,6 @@ final class Refactor
 
             if (!preg_match($class, $destination)) {
                 return 'Destination for ' . $source . ' must be a class name like Foo\\Bar, got ' . $destination;
-            }
-
-            if (str_contains($source, '\\') && !str_contains($destination, '\\')) {
-                return 'Renaming a namespaced class into the global namespace is not supported';
             }
 
             $destination_segments = explode('\\', $destination);

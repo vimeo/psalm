@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer;
 
 use InvalidArgumentException;
 use PhpParser\Node\Stmt;
+use PhpParser\Node\Stmt\Namespace_;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
@@ -29,6 +30,7 @@ use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidFalsableReturnType;
 use Psalm\Issue\InvalidNullableReturnType;
 use Psalm\Issue\InvalidReturnType;
+use Psalm\Issue\LegacySyntax;
 use Psalm\Issue\LessSpecificReturnType;
 use Psalm\Issue\MismatchingDocblockParamType;
 use Psalm\Issue\MismatchingDocblockReturnType;
@@ -56,7 +58,6 @@ use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
-use ReflectionProperty;
 use UnexpectedValueException;
 
 use function array_combine;
@@ -173,6 +174,7 @@ final class ProjectAnalyzer
         InvalidFalsableReturnType::class,
         InvalidNullableReturnType::class,
         InvalidReturnType::class,
+        LegacySyntax::class,
         LessSpecificReturnType::class,
         MismatchingDocblockParamType::class,
         MismatchingDocblockReturnType::class,
@@ -489,7 +491,8 @@ final class ProjectAnalyzer
 
         $this->full_run = true;
 
-        // only `--diff`, unused code detection and reference lookups read the code use graph edges
+        // only `--diff`, unused code detection, reference lookups and the taint analysis of what methods print (see
+        // Analyzer::analyzeFiles()) read the code use graph edges
         $this->codebase->code_use_graph->record_edges = $is_diff
             || $this->codebase->find_unused_code !== null
             || $this->codebase->collect_locations;
@@ -666,6 +669,23 @@ final class ProjectAnalyzer
                 $destination_parts = explode('\\', $destination, -1);
                 $destination_ns = implode('\\', $destination_parts);
 
+                if ($destination_ns === '' && $source_class_storage->namespace_name_location) {
+                    $semicolon_namespaces = array_filter(
+                        $this->codebase->getStatementsForFile(
+                            $source_class_storage->namespace_name_location->file_path,
+                        ),
+                        static fn(Stmt $stmt): bool => $stmt instanceof Namespace_
+                            && $stmt->getAttribute('kind') === Namespace_::KIND_SEMICOLON,
+                    );
+
+                    if (count($semicolon_namespaces) > 1) {
+                        throw new RefactorException(
+                            'Cannot rename ' . $source . ' into the global namespace:'
+                            . ' its file declares several namespaces',
+                        );
+                    }
+                }
+
                 $this->codebase->classes_to_move[strtolower($source)] = $destination;
 
                 $destination_class_storage = $this->codebase->classlike_storage_provider->create($destination);
@@ -799,10 +819,7 @@ final class ProjectAnalyzer
                 continue;
             }
 
-            $source_class_constants = $this->codebase->classlikes->getConstantsForClass(
-                $source_parts[0],
-                ReflectionProperty::IS_PRIVATE,
-            );
+            $source_class_constants = $this->codebase->classlikes->getConstantsForClass($source_parts[0]);
 
             if (isset($source_class_constants[$source_parts[1]])) {
                 $source_storage = $this->codebase->classlike_storage_provider->get($source_parts[0]);
@@ -840,7 +857,6 @@ final class ProjectAnalyzer
 
                 $destination_class_constants = $this->codebase->classlikes->getConstantsForClass(
                     $destination_parts[0],
-                    ReflectionProperty::IS_PRIVATE,
                 );
 
                 if (isset($destination_class_constants[$destination_parts[1]])) {
@@ -1578,8 +1594,6 @@ final class ProjectAnalyzer
         string $root_file_name,
         ?FileAnalyzer $calling_file_analyzer = null,
     ): void {
-        $fq_class_name = $original_method_id->fq_class_name;
-
         $appearing_method_id = $this->codebase->methods->getAppearingMethodId($original_method_id);
 
         if (!$appearing_method_id) {
@@ -1596,6 +1610,7 @@ final class ProjectAnalyzer
         }
 
         if (!$this_context->self) {
+            $fq_class_name = $original_method_id->fq_class_name;
             $this_context->self = $fq_class_name;
             $this_context->vars_in_scope['$this'] = Type::parseString($fq_class_name);
         }

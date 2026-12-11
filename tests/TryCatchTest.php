@@ -82,6 +82,28 @@ final class TryCatchTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'flagKeepsItsNarrowingAfterAnAssignmentRightBeforeAReturnInATry' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x, bool $c): void {
+                        $has = $x !== null;
+                        try {
+                            if ($c) {
+                                $x = null;
+                                return;
+                            }
+                        } catch (Exception $e) {
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+            ],
             'conditionOfTheTryBodyIsReachableThroughACatchThatContinues' => [
                 'code' => '<?php
                     function f(string $o): void {
@@ -1209,6 +1231,58 @@ final class TryCatchTest extends TestCase
                         /** @psalm-check-type-exact $t = Exception|null */;
                     }',
             ],
+            'staticCallInAConditionOfAFinallyBlockHasTheTypeOfTheStateAfterTheTry' => [
+                'code' => '<?php
+                    final class A {
+                        /** @return ($arg is int ? 1 : 2) */
+                        public static function digit(int|string $arg): int {
+                            return is_int($arg) ? 1 : 2;
+                        }
+                    }
+
+                    final class B {
+                        /** @return 3 */
+                        public static function digit(int|string $_arg): int {
+                            return 3;
+                        }
+                    }
+
+                    function staticCall(bool $fail): void {
+                        $arg = 1;
+                        $result = 0;
+                        try {
+                            if ($fail) {
+                                throw new RuntimeException();
+                            }
+                            $arg = "hi";
+                        } finally {
+                            if (rand(0, 1)) {
+                                $result = A::digit($arg);
+                            }
+                        }
+                        /** @psalm-check-type-exact $result = 0|2 */;
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function staticCallOnSeveralClasses(bool $fail, string $class): void {
+                        $arg = 1;
+                        $result = 0;
+                        try {
+                            if ($fail) {
+                                throw new RuntimeException();
+                            }
+                            $arg = "hi";
+                        } finally {
+                            if (rand(0, 1)) {
+                                $result = $class::digit($arg);
+                            }
+                        }
+                        /** @psalm-check-type-exact $result = 0|2|3 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'variableWrittenByReferenceInACatchOfAFinallyOfAClosureIsNotNull' => [
                 'code' => '<?php
                     interface App {
@@ -1279,6 +1353,54 @@ final class TryCatchTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'flagLosesItsNarrowingAfterAnAssignmentBeforeAThrowInATry' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x, bool $c): ?int {
+                        $has = $x !== null;
+                        try {
+                            if ($c) {
+                                $x = null;
+                                throw new RuntimeException("x");
+                            }
+                        } catch (Exception $e) {
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                        return null;
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+            ],
+            'flagLosesItsNarrowingAfterAnAssignmentBeforeAReturnThatMayThrowInATry' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x, bool $c): ?int {
+                        $has = $x !== null;
+                        try {
+                            if ($c) {
+                                $x = null;
+                                return strlen("a") > 1 ? 1 : null;
+                            }
+                        } catch (Exception $e) {
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                        return null;
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+            ],
             'variableAssignedInAForeachThatMayNotRunInATryIsPossiblyUndefinedAfterIt' => [
                 'code' => '<?php
                     /** @param list<int> $a */
