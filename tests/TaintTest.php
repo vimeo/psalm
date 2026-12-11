@@ -13380,6 +13380,42 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'suppressingATaintKeepsTheOthers' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-sink html $html
+                     * @psalm-taint-sink sql $html
+                     */
+                    function render(string $html): void {}
+
+                    /** @psalm-suppress TaintedHtml */
+                    render((string) $_GET["x"]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'suppressingHardcodedSecretsKeepsTheOtherTaints' => [
+                'code' => '<?php
+                    /** @psalm-suppress TaintedHardcodedSecret */
+                    echo (string) $_GET["x"] . hash_hmac("sha256", "data", "0123456789abcdef");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'suppressingATaintKeepsHardcodedSecrets' => [
+                'code' => '<?php
+                    /** @psalm-suppress TaintedHtml, TaintedTextWithQuotes */
+                    echo openssl_encrypt((string) $_GET["x"], "aes-128-cbc", "0123456789abcdef", 0, random_bytes(16));',
+                'error_message' => 'TaintedHardcodedSecret',
+            ],
+            'suppressingATaintInAStatementKeepsItsOtherFlows' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink html $html */
+                    function render(string $html): void {}
+
+                    $a = (string) $_GET["x"];
+                    /** @psalm-suppress TaintedHtml */
+                    $b = $a;
+                    render($b);
+                    render($a);',
+                'error_message' => 'somefile.php:9:28) -> render#1',
+            ],
             'anUnboundTemplateIsStillTaintedNoSql' => [
                 'code' => '<?php
                     /** @psalm-taint-sink nosql $filter */

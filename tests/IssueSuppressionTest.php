@@ -167,6 +167,132 @@ final class IssueSuppressionTest extends TestCase
         }
     }
 
+    /**
+     * A suppression of a taint issue in front of a statement drops the flows of its taints through the statement,
+     * wherever the issue would be reported, and is used if it drops one that reaches a sink of its taints
+     */
+    #[DataProvider('providerSuppressedTaints')]
+    public function testSuppressedTaintIsNotReportedAndTheSuppressionIsUsed(string $code): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerSuppressedTaints(): iterable
+    {
+        $sink = '<?php
+                /** @psalm-taint-sink html $html */
+                function render(string $html): void {}
+                ';
+
+        yield 'atTheSink' => [$sink . '
+                /** @psalm-suppress TaintedHtml */
+                render((string) filter_input(INPUT_GET, "foo"));'];
+        yield 'beforeTheSink' => [$sink . '
+                function show(string $html): void {
+                    render($html);
+                }
+
+                $a = (string) filter_input(INPUT_GET, "foo");
+                /** @psalm-suppress TaintedHtml the flow is dropped here, the issue would be in show() */
+                $b = $a;
+                show($b);'];
+        yield 'inAFunction' => [$sink . '
+                /** @psalm-suppress TaintedHtml */
+                function show(): void {
+                    $a = (string) filter_input(INPUT_GET, "foo");
+                    render($a);
+                }'];
+        yield 'inASpecializedFunction' => [$sink . '
+                /** @psalm-taint-specialize */
+                function pass(string $s): string {
+                    /** @psalm-suppress TaintedHtml */
+                    $t = $s;
+                    return $t;
+                }
+
+                render(pass((string) filter_input(INPUT_GET, "foo")));'];
+        yield 'onAPathMadeOfSteps' => [$sink . '
+                /**
+                 * @param array<string, array<string, string>> $a
+                 * @psalm-flow ($a) -(arrayvalue-fetch+arrayvalue-fetch)-> return
+                 */
+                function inner(array $a): string {
+                    return "";
+                }
+
+                /** @psalm-suppress TaintedHtml */
+                $s = inner(["k" => ["k" => (string) filter_input(INPUT_GET, "foo")]]);
+                render($s);'];
+        yield 'aKeyWrittenInTheCode' => ['<?php
+                final class Token {
+                    private const LEGACY_KEY = "0123456789abcdef";
+
+                    public static function check(string $data, string $mac): bool {
+                        /** @psalm-suppress TaintedHardcodedSecret the legacy key is accepted until the tokens expire */
+                        return hash_equals(self::sign($data, self::LEGACY_KEY), $mac);
+                    }
+
+                    private static function sign(string $data, string $key): string {
+                        return hash_hmac("sha256", $data, $key);
+                    }
+                }'];
+    }
+
+    #[DataProvider('providerUnusedTaintSuppressions')]
+    public function testUnusedTaintSuppressionIsReported(string $code): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^UnusedPsalmSuppress/');
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerUnusedTaintSuppressions(): iterable
+    {
+        $sink = '<?php
+                /** @psalm-taint-sink html $html */
+                function render(string $html): void {}
+                ';
+
+        yield 'noSinkOfTheTaint' => [$sink . '
+                /** @psalm-suppress TaintedHtml, TaintedSql */
+                render((string) filter_input(INPUT_GET, "foo"));'];
+        yield 'escapedBeforeTheSink' => [$sink . '
+                /** @psalm-taint-escape html */
+                function escape(string $s): string {
+                    return $s;
+                }
+
+                /** @psalm-suppress TaintedHtml */
+                $a = (string) filter_input(INPUT_GET, "foo");
+                render(escape($a));'];
+        yield 'aStringWrittenInTheCodeNoKeyTakes' => ['<?php
+                /** @psalm-suppress TaintedHardcodedSecret */
+                $iv = "0123456789abcdef";
+                echo $iv;'];
+        yield 'noTaint' => [$sink . '
+                /** @psalm-suppress TaintedHtml */
+                render("foo");'];
+    }
+
     public function testMissingThrowsDocblockSuppressed(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;

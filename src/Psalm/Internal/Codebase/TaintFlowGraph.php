@@ -68,6 +68,7 @@ use function explode;
 use function get_object_vars;
 use function implode;
 use function in_array;
+use function is_int;
 use function ksort;
 use function min;
 use function pack;
@@ -400,6 +401,26 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $impure_functions = [];
 
     /**
+     * The taints the paths added now drop, for the suppressions of $suppressions (see suppressTaints())
+     */
+    private int $suppressed_taints = 0;
+
+    /**
+     * The file, offset and taints of each `@psalm-suppress` tag the taints of $suppressed_taints are dropped for
+     *
+     * @var list<array{string, int, int}>
+     */
+    private array $suppressions = [];
+
+    /**
+     * The sinks standing for the paths suppressions drop taints on (see addSuppressedPath()): the node each path leads
+     * to, and the file, offset and taints of each of the suppressions
+     *
+     * @var array<string, array{string, list<array{string, int, int}>}>
+     */
+    private array $suppression_sinks = [];
+
+    /**
      * @psalm-capabilities read-props
      */
     public function __construct()
@@ -712,7 +733,7 @@ final class TaintFlowGraph extends DataFlowGraph
                     $step_node = $next_node;
                 }
 
-                parent::addPath(
+                $this->addSuppressedPath(
                     $step_node,
                     $to,
                     '=',
@@ -721,14 +742,176 @@ final class TaintFlowGraph extends DataFlowGraph
                     $position_removed_taints,
                     $restored_taints,
                 );
+                parent::addPath(
+                    $step_node,
+                    $to,
+                    '=',
+                    $added_taints,
+                    $removed_taints | $this->suppressed_taints,
+                    $position_removed_taints,
+                    $restored_taints,
+                );
             }
 
             return;
         }
 
+        $this->addSuppressedPath(
+            $from,
+            $to,
+            $path_type,
+            $added_taints,
+            $removed_taints,
+            $position_removed_taints,
+            $restored_taints,
+        );
         parent::addPath(
             $from,
             $to,
+            $path_type,
+            $added_taints,
+            $removed_taints | $this->suppressed_taints,
+            $position_removed_taints,
+            $restored_taints,
+        );
+    }
+
+    /**
+     * The taints of an issue `@psalm-suppress` suppresses where a flow goes, rather than where the issue is reported
+     * (see suppressTaints()), as TaintedInput drops the flows of the code it covers. A timing comparison isn't reported
+     * for a flow into a sink, but for one into a comparison.
+     *
+     * @return int|null null for no such issue
+     * @psalm-pure
+     */
+    private static function getSuppressibleTaints(string $issue_type): ?int
+    {
+        return match ($issue_type) {
+            'TaintedCallable' => TaintKind::INPUT_CALLABLE,
+            'TaintedUnserialize' => TaintKind::INPUT_UNSERIALIZE,
+            'TaintedInclude' => TaintKind::INPUT_INCLUDE,
+            'TaintedEval' => TaintKind::INPUT_EVAL,
+            'TaintedSql' => TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED,
+            'TaintedNosql' => TaintKind::INPUT_NOSQL,
+            'TaintedHtml' => TaintKind::INPUT_HTML,
+            'TaintedTextWithQuotes' => TaintKind::INPUT_HAS_QUOTES,
+            'TaintedHtmlAttribute' => TaintKind::INPUT_HTML_ATTRIBUTE,
+            'TaintedUrlScheme' => TaintKind::INPUT_URL_SCHEME,
+            'TaintedShell' => TaintKind::INPUT_SHELL,
+            'TaintedUserSecret' => TaintKind::USER_SECRET,
+            'TaintedSystemSecret' => TaintKind::SYSTEM_SECRET,
+            'TaintedSSRF' => TaintKind::INPUT_SSRF,
+            'TaintedUrlComponent' => TaintKind::INPUT_URL_COMPONENT,
+            'TaintedUrlPath' => TaintKind::INPUT_URL_PATH,
+            'TaintedLdap' => TaintKind::INPUT_LDAP,
+            'TaintedCookie' => TaintKind::INPUT_COOKIE,
+            'TaintedFile' => TaintKind::INPUT_FILE,
+            'TaintedHeader' => TaintKind::INPUT_HEADER,
+            'TaintedRedirect' => TaintKind::INPUT_REDIRECT,
+            'TaintedXpath' => TaintKind::INPUT_XPATH | TaintKind::INPUT_XPATH_LITERAL,
+            'TaintedSleep' => TaintKind::INPUT_SLEEP,
+            'TaintedExtract' => TaintKind::INPUT_EXTRACT,
+            'TaintedLlmPrompt' => TaintKind::INPUT_LLM_PROMPT,
+            'TaintedHardcodedSecret' => TaintKind::HARDCODED_SECRET,
+            // the taints plugins and annotations add
+            'TaintedCustom' => ~((1 << TaintKind::BUILTIN_TAINT_COUNT) - 1),
+            default => null,
+        };
+    }
+
+    /**
+     * Makes the paths added from now on drop the taints of the taint issues in $suppressed_issues, the issues
+     * suppressed where the code of $file_path being analysed is: `@psalm-suppress TaintedHtml` in front of a statement
+     * drops the flows of HTML through it, and only those, wherever their issues would be reported.
+     *
+     * @param array<array-key, string> $suppressed_issues
+     * @psalm-external-mutation-free
+     */
+    public function suppressTaints(string $file_path, array $suppressed_issues, Config $config): void
+    {
+        $this->suppressed_taints = 0;
+        $this->suppressions = [];
+
+        foreach ($suppressed_issues as $offset => $issue_type) {
+            $taints = self::getSuppressibleTaints($issue_type);
+
+            if ($taints === null) {
+                continue;
+            }
+
+            // the suppressions Psalm adds itself have issue types as keys (see StatementsSource::addSuppressedIssues())
+            if (is_int($offset)) {
+                if (!$config->isSuppressible($issue_type)) {
+                    continue;
+                }
+
+                $this->suppressions[] = [$file_path, $offset, $taints];
+            }
+
+            $this->suppressed_taints |= $taints;
+        }
+    }
+
+    /**
+     * The suppressions applying now, for restoreSuppressedTaints()
+     *
+     * @return array{int, list<array{string, int, int}>}
+     * @psalm-mutation-free
+     */
+    public function getSuppressedTaints(): array
+    {
+        return [$this->suppressed_taints, $this->suppressions];
+    }
+
+    /**
+     * @param array{int, list<array{string, int, int}>} $suppressions what getSuppressedTaints() returned
+     * @psalm-external-mutation-free
+     */
+    public function restoreSuppressedTaints(array $suppressions): void
+    {
+        [$this->suppressed_taints, $this->suppressions] = $suppressions;
+    }
+
+    /**
+     * Records a path the suppressions applying now drop taints on: a path keeping them leads into a sink of these
+     * taints too, which marks the suppressions used when a flow of their taints reaches it, and could reach a sink of
+     * them past the path (see TaintFlowResolution::markSuppressionsUsed()).
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function addSuppressedPath(
+        DataFlowNode $from,
+        DataFlowNode $to,
+        string $path_type,
+        int $added_taints,
+        int $removed_taints,
+        int $position_removed_taints,
+        int $restored_taints,
+    ): void {
+        if ($this->suppressions === []
+            || (($removed_taints | $position_removed_taints) & $this->suppressed_taints) === $this->suppressed_taints
+        ) {
+            return;
+        }
+
+        $location = $to->code_location ?? $from->code_location;
+
+        if ($location === null) {
+            return;
+        }
+
+        $sink = DataFlowNode::getForTaint(
+            'suppressed ' . $from->id . ' -> ' . $to->id,
+            $location,
+            $this->suppressed_taints,
+        );
+
+        $this->addSink($sink);
+        $this->suppression_sinks[$sink->id] = [$to->id, $this->suppressions];
+
+        parent::addPath(
+            $from,
+            $sink,
             $path_type,
             $added_taints,
             $removed_taints,
@@ -949,6 +1132,18 @@ final class TaintFlowGraph extends DataFlowGraph
             'is_secret' => $is_secret,
             'data' => $data_sink ? [$data_sink->id, $this->table->encode($data_sink), array_keys($data)] : null,
         ];
+    }
+
+    /**
+     * The node the path sink $sink_id stands for leads to, and the suppressions dropping taints on it, with the file,
+     * offset and taints of each, if it stands for one (see addSuppressedPath())
+     *
+     * @return array{string, list<array{string, int, int}>}|null
+     * @psalm-mutation-free
+     */
+    public function getSuppressedPath(string $sink_id): ?array
+    {
+        return $this->suppression_sinks[$sink_id] ?? null;
     }
 
     /**
@@ -1617,6 +1812,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->addTimingComparisonsOf($other, $strings, $files);
 
         $this->specialized_calls += $other->specialized_calls;
+        $this->suppression_sinks += $other->suppression_sinks;
         $this->generator_sent_nodes += $other->generator_sent_nodes;
         $this->shared_state += $other->shared_state;
 

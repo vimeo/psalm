@@ -346,6 +346,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
 
             foreach ($stmts as $stmt) {
+                // the statement suppresses taints for itself only
+                $taint_suppressions = $this->taint_flow_graph?->getSuppressedTaints();
+
                 try {
                     if (Perf\Collector::$enabled) {
                         $perf_outer_child_ns = Perf\Collector::$child_ns;
@@ -363,6 +366,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 } catch (Throwable $e) {
                     CrashContext::recordStatement($e, $this, $stmt);
                     throw $e;
+                } finally {
+                    if ($taint_suppressions !== null) {
+                        $this->taint_flow_graph?->restoreSuppressedTaints($taint_suppressions);
+                    }
                 }
 
                 if ($this->outer_mixed_assignments) {
@@ -908,6 +915,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if (!$hasParsed) {
             $statements_analyzer->parsed_docblock = null;
         }
+
+        // the flows of the taints of the issues suppressed here drop them (see TaintFlowGraph::suppressTaints())
+        $statements_analyzer->taint_flow_graph?->suppressTaints(
+            $statements_analyzer->getFilePath(),
+            $statements_analyzer->getSuppressedIssues(),
+            $codebase->config,
+        );
 
         if ($context->has_returned
             && !$context->collect_initializations

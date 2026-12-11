@@ -11,6 +11,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\NodeTable;
 use Psalm\Internal\DataFlow\Path;
 use Psalm\Internal\Perf;
+use Psalm\IssueBuffer;
 use Psalm\Progress\Progress;
 use Psalm\Type\TaintKind;
 
@@ -332,6 +333,14 @@ final class TaintFlowResolution
      * @var array<string, int>
      */
     private array $sink_taints = [];
+
+    /**
+     * The sinks of the paths suppressions drop taints on (see TaintFlowGraph::addSuppressedPath()) flows reached, with
+     * the taints they reached them with
+     *
+     * @var array<string, int>
+     */
+    private array $suppressed_flows = [];
 
     /** @var array<string, int> */
     private array $path_type_ids = [];
@@ -1130,6 +1139,8 @@ final class TaintFlowResolution
             }
         }
 
+        $this->markSuppressionsUsed();
+
         // the walks back to the origins of the flows (see buildTrace()) only need the states, how they were reached,
         // and the calls entering the entries first or with new taints: the rest goes before they make theirs
         $this->forward_edges = [];
@@ -1158,6 +1169,80 @@ final class TaintFlowResolution
         $this->reported_pointers = [];
 
         $this->reportFlows();
+    }
+
+    /**
+     * Marks as used the suppressions of the paths flows reached with the taints they drop (see
+     * TaintFlowGraph::addSuppressedPath()), if a sink of these taints is reachable past the path, through edges not
+     * removing them all: whether a flow would reach it isn't known, as the flows go no further.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function markSuppressionsUsed(): void
+    {
+        foreach ($this->suppressed_flows as $sink_id => $taints) {
+            [$to_id, $suppressions] = $this->graph->getSuppressedPath($sink_id) ?? ['', []];
+
+            foreach ($suppressions as [$file_path, $offset, $suppressed_taints]) {
+                if ($this->reachesSinkOf($to_id, $taints & $suppressed_taints)) {
+                    IssueBuffer::addUsedSuppressions([$file_path => [$offset => true]]);
+                }
+            }
+        }
+
+        $this->suppressed_flows = [];
+    }
+
+    /**
+     * Whether a sink taking some of the taints $taints is reachable from node $id through edges that don't remove all
+     * of them, as they would be without suppressions, and the links between specialized nodes and their unspecialized
+     * bases
+     *
+     * @psalm-capabilities read-props
+     */
+    private function reachesSinkOf(string $id, int $taints): bool
+    {
+        if ($taints === 0) {
+            return false;
+        }
+
+        // node => the taints it was reached with
+        $reached = [$id => $taints];
+        $queue = [$id];
+
+        while ($queue !== []) {
+            $id = array_pop($queue);
+            $taints = $reached[$id];
+
+            if (($taints & ($this->sink_taints[$id] ?? 0)) !== 0) {
+                return true;
+            }
+
+            $next = [];
+
+            foreach ($this->forward_edges[$id] ?? [] as $to_id => $path) {
+                $next_taints = $taints & ~$path->removed_taints;
+                // the path of a suppression without it: the flows the suppressions of the statement drop on its
+                // other paths would have gone on
+                $to_id = $this->graph->getSuppressedPath($to_id)[0] ?? $to_id;
+                $next[$to_id] = ($next[$to_id] ?? 0) | $next_taints;
+            }
+
+            foreach ($this->specialization_links[$id] ?? [] as $linked_id => $_) {
+                $next[$linked_id] = ($next[$linked_id] ?? 0) | $taints;
+            }
+
+            foreach ($next as $to_id => $next_taints) {
+                $known = $reached[$to_id] ?? 0;
+
+                if (($next_taints & ~$known) !== 0) {
+                    $reached[$to_id] = $known | $next_taints;
+                    $queue[] = $to_id;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -4724,6 +4809,13 @@ final class TaintFlowResolution
         }
 
         $this->reported_pointers[$sink_id][$pointer_key] = $looked_at | $taints;
+
+        // a flow into a path a suppression dropped taints on is no issue (see markSuppressionsUsed())
+        if ($this->graph->getSuppressedPath($sink_id) !== null) {
+            $this->suppressed_flows[$sink_id] = ($this->suppressed_flows[$sink_id] ?? 0) | $taints;
+
+            return;
+        }
 
         if ($caller !== -1) {
             $link = $this->getLink($caller, $link);

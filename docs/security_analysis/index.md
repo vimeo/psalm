@@ -726,21 +726,24 @@ checks and caveats.
 
 ### Suppressing
 
-Taint issues are reported at the **sink**, not at the call site that passes the tainted value, so suppressing a specific
-issue name (like `TaintedHeader`) on the caller has no effect. Instead:
+Taint issues are reported at the **sink**, not at the call site that passes the tainted value. To suppress them:
 
-- put `@psalm-suppress TaintedInput` on the statement or function to stop taint tracking there; or
+- put `@psalm-suppress` with the name of the issue (like `TaintedHeader`) on a statement, a function or a class the
+  flow goes through: the flows of its kind of taint through that code are dropped, wherever the issue would be
+  reported, and those of the other kinds are still tracked (`TaintedTimingComparison` is only suppressed where it is
+  reported, at the comparison);
+- put `@psalm-suppress TaintedInput` on the statement or function to stop taint tracking there altogether; or
 - suppress an issue type project-wide with `<issueHandlers>` in `psalm.xml`.
 
 ```php
 <?php
 
 /** @psalm-taint-sink header $value */
-function sendHeader(string $value): void {} // TaintedHeader (from a() below)
+function sendHeader(string $value): void {}
 
 function a(): void {
     /** @psalm-suppress TaintedHeader */
-    sendHeader($_GET['h']); // NOT suppressed — issue is reported at sendHeader()
+    sendHeader($_GET['h']); // no TaintedHeader, other taints of $_GET['h'] are still tracked
 }
 
 function b(): void {
@@ -748,6 +751,10 @@ function b(): void {
     sendHeader($_GET['h']); // no issue
 }
 ```
+
+With [findUnusedPsalmSuppress](../running_psalm/configuration.md#findunusedpsalmsuppress), a suppression of a taint
+issue is reported unused if no flow of its taint goes through the code it covers into a path from which a sink of it is
+reachable.
 
 ```xml
 <issueHandlers>
