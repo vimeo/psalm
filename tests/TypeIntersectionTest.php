@@ -106,6 +106,25 @@ final class TypeIntersectionTest extends TestCase
         $this->assertFalse($intersection->possibly_undefined);
     }
 
+    public function testLiteralStringAndRefinedStringIntersectIntoTheLiteralString(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+
+        foreach ([
+            ['literal-string', 'lowercase-string', 'literal-string'],
+            ['literal-string', 'non-empty-lowercase-string', 'non-empty-literal-string'],
+            ['literal-string', 'non-falsy-string', 'non-empty-literal-string'],
+            ['literal-string', 'numeric-string', 'non-empty-literal-string'],
+            ['non-empty-literal-string', 'lowercase-string', 'non-empty-literal-string'],
+            ['non-empty-literal-string', 'lowercase-string&numeric-string', 'non-empty-literal-string'],
+        ] as [$literal, $refined, $expected]) {
+            foreach ([[$literal, $refined], [$refined, $literal]] as [$left, $right]) {
+                $intersection = Type::intersectUnionTypes(Type::parseString($left), Type::parseString($right), $codebase);
+                $this->assertSame($expected, $intersection?->getId(), "$left & $right");
+            }
+        }
+    }
+
     public function testArrayIntersectionPreservesNestedGenericElements(): void
     {
         $value = new Union([new TTemplateParam('T', Type::getMixed(), 'test')]);

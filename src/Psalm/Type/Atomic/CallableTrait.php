@@ -10,14 +10,17 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\TypeVisitor\LiteralStringHasher;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\CallableTemplateParam;
 use Psalm\Type\Union;
 
 use function count;
 use function implode;
+use function str_contains;
 use function strtolower;
 
 /**
@@ -141,9 +144,22 @@ trait CallableTrait
      * @param ?string $purity the purity as it should be printed, if not by its id
      * @psalm-mutation-free
      */
-    private function getPurityString(?string $purity = null): string
+    private function getPurityString(?string $purity = null, ?string $name = null): string
     {
-        return $this->value . '[' . ($purity ?? $this->purity->getId()) . ']';
+        return ($name ?? $this->value) . '[' . ($purity ?? $this->purity->getId()) . ']';
+    }
+
+    /**
+     * The keyword, or for a closure the name of its class as written in the namespace
+     *
+     * @param array<lowercase-string, string> $aliased_classes
+     * @psalm-mutation-free
+     */
+    private function getNamespacedName(?string $namespace, array $aliased_classes, ?string $this_class): string
+    {
+        return $this instanceof TNamedObject
+            ? Type::getStringFromFQCLN($this->value, $namespace, $aliased_classes, $this_class)
+            : $this->value;
     }
 
     /**
@@ -199,8 +215,34 @@ trait CallableTrait
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return $this->getPurityString() . $this->getTemplatesId() . $this->getParamString()
-            . $this->getReturnTypeString();
+        return $this->getSignatureKey();
+    }
+
+    /**
+     * Ids abbreviate long literal strings. When the key has one, it is built with each literal string replaced by its
+     * hash, so that callables differing by such a literal get different keys.
+     *
+     * @internal
+     * @param ?string $keyword the keyword with its purity suffix, if not the one of the callable
+     */
+    public function getSignatureKey(?string $keyword = null): string
+    {
+        $keyword ??= $this->getPurityString();
+
+        $key = $keyword . $this->getTemplatesId() . $this->getParamString() . $this->getReturnTypeString();
+
+        if (!str_contains($key, "...'") && !str_contains($key, '..."')) {
+            return $key;
+        }
+
+        $callable = $this;
+        /** @psalm-suppress ImpureMethodCall LiteralStringHasher will always clone */
+        (new LiteralStringHasher())->traverse($callable);
+
+        // a short literal may be the hash of a long one: keys built from ids never contain `...'`, so the suffix
+        // keeps them apart
+        return $keyword . $callable->getTemplatesId() . $callable->getParamString()
+            . $callable->getReturnTypeString() . "{'...'}";
     }
 
     /**
@@ -214,7 +256,7 @@ trait CallableTrait
         bool $use_phpdoc_format,
     ): string {
         if ($use_phpdoc_format) {
-            return $this->value;
+            return $this->getNamespacedName($namespace, $aliased_classes, $this_class);
         }
 
         return $this->toNamespacedSignature($namespace, $aliased_classes, $this_class, true);
@@ -232,6 +274,7 @@ trait CallableTrait
         ?string $this_class,
         bool $with_keyword = false,
     ): string {
+        $keyword = $this->getNamespacedName($namespace, $aliased_classes, $this_class);
         $header = '';
 
         if ($this->templates !== null) {
@@ -267,6 +310,7 @@ trait CallableTrait
         $prefix = $with_keyword
             ? $this->getPurityString(
                 $this->purity->toNamespacedString($namespace, $aliased_classes, $this_class, false),
+                $keyword,
             ) . $header
             : $header;
 
