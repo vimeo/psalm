@@ -1062,23 +1062,6 @@ final class TryCatchTest extends TestCase
                         }
                     }',
             ],
-            'finallyChecksAVariableTheCatchOfEveryExceptionDoesNotDefine' => [
-                'code' => '<?php
-                    function mightThrow(): void {}
-
-                    function f(): void {
-                        try {
-                            mightThrow();
-                            $duration = 1.5;
-                        } catch (Throwable $e) {
-                            $failure = $e;
-                            mightThrow();
-                        } finally {
-                            echo $duration ?? 0.0;
-                            echo isset($failure) ? "failed" : "ok";
-                        }
-                    }',
-            ],
             'finallyArgIsNotUndefinedIfSet' => [
                 'code' => '<?php
                     function fooFunction (): string {
@@ -1894,6 +1877,36 @@ final class TryCatchTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableOnlyTheCatchOfEveryExceptionDefines' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                        } catch (Throwable $e) {
+                            $failure = $e;
+                        } finally {
+                            echo get_class($failure);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:44 - Possibly undefined variable $failure',
+            ],
+            'finallySeesAVariableOnlyTheTryDefinesWithACatchOfEveryException' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $duration = 1.5;
+                        } catch (Throwable $e) {
+                        } finally {
+                            echo $duration;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34 - Possibly undefined variable $duration',
             ],
             'finallySeesAVariableTheCatchOfSomeExceptionsDefines' => [
                 'code' => '<?php
