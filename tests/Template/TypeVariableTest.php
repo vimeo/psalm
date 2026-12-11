@@ -3564,7 +3564,7 @@ final class TypeVariableTest extends TestCase
                     $box->add($box);
                     assert($box instanceof Base);',
                 'assertions' => [
-                    '$box===' => 'Box<`_0:Box<`_0:P>|P>',
+                    '$box===' => 'Box<`_0:Box<`_0>|P>',
                 ],
                 'ignored_issues' => ['RedundantCondition'],
             ],
