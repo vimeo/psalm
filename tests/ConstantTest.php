@@ -1199,9 +1199,44 @@ final class ConstantTest extends TestCase
                     $verbose = VERBOSE;',
                 'assertions' => [
                     '$debug===' => 'bool',
-                    '$name===' => 'string',
+                    '$name===' => 'non-falsy-string',
                     '$retries===' => 'int',
                     '$verbose===' => 'bool',
+                ],
+            ],
+            'defineIfUndefinedOfAStringKeepsWhetherItMayBeEmpty' => [
+                'code' => '<?php
+                    if (!defined("SEPARATOR")) {
+                        define("SEPARATOR", ",");
+                    }
+
+                    if (!defined("ZERO")) {
+                        define("ZERO", "0");
+                    }
+
+                    if (!defined("PREFIX")) {
+                        define("PREFIX", "");
+                    }
+
+                    $parts = explode(SEPARATOR, "a,b");
+                    $separator = SEPARATOR;
+                    $zero = ZERO;
+                    $prefix = PREFIX;',
+                'assertions' => [
+                    '$separator===' => 'non-falsy-string',
+                    '$zero===' => 'non-empty-string',
+                    '$prefix===' => 'string',
+                ],
+            ],
+            'defineIfUndefinedOfAConstantTheLoadedCodeDefinesIsNotNative' => [
+                'code' => '<?php
+                    if (!defined("PSALM_VERSION")) {
+                        define("PSALM_VERSION", "dev");
+                    }
+
+                    $version = PSALM_VERSION;',
+                'assertions' => [
+                    '$version===' => 'non-falsy-string',
                 ],
             ],
             'defineIfUndefinedIsNotAlwaysFalse' => [

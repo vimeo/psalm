@@ -37,6 +37,7 @@ use function array_key_exists;
 use function array_pop;
 use function dirname;
 use function explode;
+use function get_defined_constants;
 use function implode;
 use function in_array;
 use function preg_match;
@@ -461,12 +462,18 @@ final class ConstFetchAnalyzer
     }
 
     /**
-     * Whether the constant is a native global one, of the PHP Psalm runs on or of another version
+     * Whether the constant is a native global one, of the PHP Psalm runs on or of another version: not one the
+     * code Psalm loaded defines, like the files the project autoloads
      */
-    public static function isNative(Codebase $codebase, string $const_name): bool
+    public static function isNative(string $const_name): bool
     {
-        return array_key_exists($const_name, $codebase->config->getPredefinedConstants())
-            || self::getIntroduction($const_name) !== null;
+        foreach (get_defined_constants(true) as $extension => $constants) {
+            if ($extension !== 'user' && array_key_exists($const_name, $constants)) {
+                return true;
+            }
+        }
+
+        return self::getIntroduction($const_name) !== null;
     }
 
     /**
