@@ -73,6 +73,43 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'filterVarOfAnObjectThatMayHaveToStringMayBeAString' => [
+                'code' => '<?php
+                    interface HasName {}
+
+                    class Plain {}
+
+                    final class FinalPlain {}
+
+                    /** @param object{a: int} $shape */
+                    function filter(
+                        object $o,
+                        HasName&Stringable $stringable_name,
+                        Plain $plain,
+                        HasName $name,
+                        object $shape,
+                        FinalPlain $final,
+                        Closure $closure
+                    ): void {
+                        $object = filter_var($o);
+                        /** @psalm-check-type-exact $object = false|string */;
+                        $stringable_intersection = filter_var($stringable_name);
+                        /** @psalm-check-type-exact $stringable_intersection = string */;
+                        $non_final_class = filter_var($plain);
+                        /** @psalm-check-type-exact $non_final_class = false|string */;
+                        $interface = filter_var($name, FILTER_VALIDATE_INT);
+                        /** @psalm-check-type-exact $interface = false|int */;
+                        $object_shape = filter_var($shape);
+                        /** @psalm-check-type-exact $object_shape = false|string */;
+                        $final_class = filter_var($final);
+                        /** @psalm-check-type-exact $final_class = false */;
+                        $closure_object = filter_var($closure);
+                        /** @psalm-check-type-exact $closure_object = false */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
             'arrayIsListOfAnArrayKeyedByATemplateIsAListOfItsValues' => [
                 'code' => '<?php
                     /**

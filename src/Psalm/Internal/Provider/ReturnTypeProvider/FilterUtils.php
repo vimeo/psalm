@@ -39,6 +39,8 @@ use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -757,7 +759,7 @@ final class FilterUtils
 
     /**
      * The input as the scalars the filters know: an array-key is an int or a string, a template is what its bound
-     * allows, and an object with __toString() is converted to a string
+     * allows, and an object with __toString() is converted to a string, as an object that may have it may be
      */
     private static function getFilteredInputType(Union $input_type, Codebase $codebase): Union
     {
@@ -772,11 +774,19 @@ final class FilterUtils
                 foreach (self::getFilteredInputType($atomic_type->as, $codebase)->getAtomicTypes() as $bound_type) {
                     $atomic_types[] = $bound_type;
                 }
-            } elseif ($atomic_type instanceof TNamedObject
-                && $codebase->classOrInterfaceExists($atomic_type->value)
-                && $codebase->methodExists(new MethodIdentifier($atomic_type->value, '__tostring'))
-            ) {
+            } elseif ($atomic_type instanceof TNamedObject || $atomic_type instanceof TObject) {
+                $stringable = self::isStringable($atomic_type, $codebase);
+
+                if ($stringable === false) {
+                    $atomic_types[] = $atomic_type;
+                    continue;
+                }
+
                 $atomic_types[] = new TString($atomic_type->from_docblock);
+
+                if ($stringable === null) {
+                    $atomic_types[] = $atomic_type;
+                }
             } else {
                 $atomic_types[] = $atomic_type;
                 continue;
@@ -786,6 +796,41 @@ final class FilterUtils
         }
 
         return $changed ? TypeCombiner::combine($atomic_types, $codebase) : $input_type;
+    }
+
+    /**
+     * Whether the object has __toString(): true when it has, null when it may have (an object of another class, or a
+     * subclass), false when it can't have
+     */
+    private static function isStringable(TNamedObject|TObject $atomic_type, Codebase $codebase): ?bool
+    {
+        if (!$atomic_type instanceof TNamedObject) {
+            return $atomic_type instanceof TObjectWithProperties && isset($atomic_type->methods['__tostring'])
+                ? true
+                : null;
+        }
+
+        $may_be_stringable = false;
+
+        foreach ([$atomic_type, ...$atomic_type->extra_types] as $type) {
+            if (!$type instanceof TNamedObject) {
+                $may_be_stringable = true;
+                continue;
+            }
+
+            if (!$codebase->classOrInterfaceExists($type->value)) {
+                $may_be_stringable = true;
+                continue;
+            }
+
+            if ($codebase->methodExists(new MethodIdentifier($type->value, '__tostring'))) {
+                return true;
+            }
+
+            $may_be_stringable = $may_be_stringable || !$codebase->classlike_storage_provider->get($type->value)->final;
+        }
+
+        return $may_be_stringable ? null : false;
     }
 
     /**
