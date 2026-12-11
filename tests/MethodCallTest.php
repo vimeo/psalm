@@ -6355,6 +6355,57 @@ final class MethodCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'aVariablePassedByReferenceToATargetThatNeverReturnsIsNotLimitedByIt' => [
+                'code' => '<?php
+                    final class A {
+                        public function m(int &$x): void {
+                            $x = 1;
+                        }
+                    }
+
+                    final class B {
+                        public function m(int|string &$x): never {
+                            $x = "a";
+                            exit;
+                        }
+                    }
+
+                    function f(A|B $o): string {
+                        $x = 1;
+                        $o->m($x);
+                        $x = "b";
+                        return $x;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:25 - Variable $x is limited to values of type int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'aVariablePassedByReferenceToAStaticTargetThatNeverReturnsIsNotLimitedByIt' => [
+                'code' => '<?php
+                    final class A {
+                        public static function m(int &$x): void {
+                            $x = 1;
+                        }
+                    }
+
+                    final class B {
+                        public static function m(int|string &$x): never {
+                            $x = "a";
+                            exit;
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<B> $c */
+                    function f(string $c): string {
+                        $x = 1;
+                        $c::m($x);
+                        $x = "b";
+                        return $x;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:25 - Variable $x is limited to values of type int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'pdoStatementLobStreamContentsCanBeFalse' => [
                 'code' => '<?php
                     function read(\PDOStatement $stmt): string {
