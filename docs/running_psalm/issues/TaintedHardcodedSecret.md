@@ -10,6 +10,10 @@ IV of `openssl_encrypt()`, the nonce of `sodium_crypto_aead_xchacha20poly1305_ie
 IV or a nonce written in the code is the same for every message, which leaks what the messages have in common, or with a
 stream cipher or GCM all of them.
 
+The IV or nonce given to a decryption (`openssl_decrypt()`, `sodium_crypto_secretbox_open()`,
+`sodium_crypto_aead_*_decrypt()`, `sodium_crypto_box_open()`) isn't reported: it comes with the message, often sliced from
+it, and one written in the code is reported where the message was encrypted. The key of a decryption is.
+
 ```php
 <?php // --taint-analysis
 
