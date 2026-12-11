@@ -3823,7 +3823,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'callOfAMethodWithThisAsAMemberGivesBackThisAsAMember' => [
@@ -3886,7 +3886,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'thisMemberNextToATemplateIsNotEnforced' => [
@@ -10494,7 +10494,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - The declared return type \'?$this\' for Finder::other requires returning $this, but this may return another object',
-                'error_levels' => [],
+                'error_levels' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'thisMemberNextToATemplateBoundToAScalarMustReturnThis' => [

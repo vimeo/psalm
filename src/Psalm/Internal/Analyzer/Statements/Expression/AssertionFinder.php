@@ -4294,11 +4294,14 @@ final class AssertionFinder
         $pattern = $pattern_type->getSingleStringLiteral()->value;
         $removed_taints = PatternCharacters::getTaintsRemoved($pattern)
             | PatternCharacters::getTaintsRemovedByStart($pattern);
+        $whole_removed_taints = PatternCharacters::getTaintsRemovedWhileWhole($pattern) & ~$removed_taints;
         $subject_var_id = self::getStringFormVarId($subject_arg->value, $this_class_name, $source);
 
         $assertions = [];
-        if ($removed_taints !== 0 && $subject_var_id !== null) {
-            $assertions[$subject_var_id] = [[new MatchesPattern($removed_taints, $negated)]];
+        if (($removed_taints !== 0 || $whole_removed_taints !== 0) && $subject_var_id !== null) {
+            $assertions[$subject_var_id] = [[
+                new MatchesPattern($removed_taints, $negated, null, $whole_removed_taints),
+            ]];
         }
 
         // the host of a URL matching a list of hosts

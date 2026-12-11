@@ -161,16 +161,6 @@ final class ArrayAssignmentAnalyzer
         $child_stmts[] = $root_array_expr;
         $root_array_expr = $root_array_expr->var;
 
-        // reading a variable that is possibly undefined reports it and leaves its type defined
-        $root_id_before = ExpressionIdentifier::getVarId(
-            $root_array_expr,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-        $root_was_possibly_undefined = $root_id_before !== null
-            && ($context->vars_in_scope[$root_id_before]->possibly_undefined ?? false)
-            && !$context->vars_in_scope[$root_id_before]->possibly_undefined_from_try;
-
         ExpressionAnalyzer::analyze(
             $statements_analyzer,
             $root_array_expr,
@@ -204,6 +194,8 @@ final class ArrayAssignmentAnalyzer
         $offset_already_existed = false;
 
         $root_is_from_type_variable = $root_type->isFromTypeVariable();
+
+        self::forgetWritesUnderAnUnknownItem($statements_analyzer, $context, $child_stmts);
 
         self::analyzeNestedArrayAssignment(
             $statements_analyzer,
@@ -244,21 +236,20 @@ final class ArrayAssignmentAnalyzer
                 $root_type,
                 $current_type,
                 $key_values,
-                $root_was_possibly_undefined,
             );
         } elseif (!$root_is_string) {
-            $new_child_type = self::updateArrayAssignmentChildType(
+            $new_child_type = self::writeUnderAComputedKey(
                 $statements_analyzer,
                 $codebase,
                 $current_dim,
                 $context,
                 $current_type,
                 $root_type,
+                $child_stmts,
                 $offset_already_existed,
                 $parent_var_id,
                 $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch,
             );
-            $new_child_type = self::withoutDisjointShapesOfAWrite($new_child_type, $root_type, $current_type);
         } else {
             $new_child_type = $root_type;
         }
@@ -581,6 +572,105 @@ final class ArrayAssignmentAnalyzer
         }
 
         return $item_cannot_be ? [$root_type, $item_types] : null;
+    }
+
+    /**
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     */
+    private static function forgetWritesUnderAnUnknownItem(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $child_stmts,
+    ): void {
+        foreach ($child_stmts as $child_stmt) {
+            $item_var_id = ExpressionIdentifier::getExtendedVarId(
+                $child_stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($item_var_id !== null
+                && (!isset($context->vars_in_scope[$item_var_id])
+                    || $context->vars_in_scope[$item_var_id]->possibly_undefined)
+            ) {
+                unset($context->arrays_before_item_writes[$item_var_id]);
+            }
+        }
+    }
+
+    /**
+     * A write under the key of an item already written changes that item, and leaves the other items as they were
+     * before the first write: they are not overwritten again
+     *
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     */
+    private static function writeUnderAComputedKey(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        ?PhpParser\Node\Expr $current_dim,
+        Context $context,
+        Union $current_type,
+        Union $root_type,
+        array $child_stmts,
+        bool $offset_already_existed,
+        ?string $parent_var_id,
+        bool $is_nested_write,
+    ): Union {
+        $item_var_id = ExpressionIdentifier::getExtendedVarId(
+            $child_stmts[count($child_stmts) - 1],
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $root_type);
+        $array_type = $array_before_item_writes ?? $root_type;
+
+        $new_child_type = self::updateArrayAssignmentChildType(
+            $statements_analyzer,
+            $codebase,
+            $current_dim,
+            $context,
+            $current_type,
+            $array_type,
+            $offset_already_existed,
+            $parent_var_id,
+            $array_before_item_writes === null && $is_nested_write,
+        );
+        $new_child_type = self::withoutDisjointShapesOfAWrite($new_child_type, $array_type, $current_type);
+
+        self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_type, $new_child_type);
+
+        return $new_child_type;
+    }
+
+    /**
+     * The array before the first write under the key of an item, while the item was written under it since and the
+     * array has the type the last write gave it, with what was written since
+     *
+     * @psalm-mutation-free
+     */
+    private static function getArrayBeforeItemWrites(Context $context, ?string $item_var_id, Union $array_type): ?Union
+    {
+        if ($item_var_id === null || !isset($context->arrays_before_item_writes[$item_var_id])) {
+            return null;
+        }
+
+        [$array_before_item_writes, $array_type_id] = $context->arrays_before_item_writes[$item_var_id];
+
+        return $array_type_id === $array_type->getId()
+            ? $array_before_item_writes->addParentNodes($array_type->parent_nodes)
+            : null;
+    }
+
+    private static function rememberArrayBeforeItemWrites(
+        Context $context,
+        ?string $item_var_id,
+        Union $array_before_item_writes,
+        Union $array_type,
+    ): void {
+        if ($item_var_id !== null) {
+            $context->arrays_before_item_writes[$item_var_id] = [$array_before_item_writes, $array_type->getId()];
+        }
     }
 
     /**
@@ -1092,15 +1182,12 @@ final class ArrayAssignmentAnalyzer
 
     /**
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
-     * @param bool $created_if_undefined whether the array is a variable that may not be defined, which the write
-     *     then creates holding only the assigned offset
      */
     private static function updateTypeWithKeyValues(
         Codebase $codebase,
         Union $child_stmt_type,
         Union $current_type,
         array $key_values,
-        bool $created_if_undefined = false,
     ): Union {
         foreach ($key_values as $key_value) {
             // the key written may be another one, and so may be what is there
@@ -1121,8 +1208,7 @@ final class ArrayAssignmentAnalyzer
         $has_matching_string = false;
 
         $changed = false;
-        // an array that is not defined becomes an array holding only the assigned offset, like a null one
-        $had_null = $created_if_undefined && $child_stmt_type->hasArray();
+        $had_null = false;
         $types = [];
         foreach ($child_stmt_type->getAtomicTypes() as $type) {
             $old_type = $type;
@@ -2564,11 +2650,17 @@ final class ArrayAssignmentAnalyzer
                     ]);
                 }
 
+                $item_var_id = $root_var_id !== null && $current_dim
+                    ? $root_var_id . implode('', $var_id_additions)
+                    : null;
+                $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $child_stmt_type);
+                $array_type = $array_before_item_writes ?? $child_stmt_type;
+
                 $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
                 $child_shape = $current_dim && !$written_key_type
                     ? null
                     : self::writeUnknownKeyOfTheRootShape(
-                        $child_stmt_type,
+                        $array_type,
                         $written_key_type
                             ? ($written_key_type->hasMixed()
                                 ? Type::getArrayKey()
@@ -2581,18 +2673,20 @@ final class ArrayAssignmentAnalyzer
                     );
 
                 $new_child_type = $child_shape
-                    ? $child_stmt_type->setTypes([$child_shape])
+                    ? $array_type->setTypes([$child_shape])
                     // the deepest array holds the written value, as the root of a write that is not nested does
                     : self::withoutDisjointShapesOfAWrite(
                         Type::combineArrayWithWrite(
-                            $child_stmt_type,
+                            $array_type,
                             $array_assignment_type,
                             $codebase,
-                            $previous_child_stmt !== null,
+                            $array_before_item_writes === null && $previous_child_stmt !== null,
                         ),
-                        $child_stmt_type,
+                        $array_type,
                         $array_assignment_type,
                     );
+
+                self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_type, $new_child_type);
             }
             if ($new_child_type->hasNull() || $new_child_type->possibly_undefined) {
                 $new_child_type = $new_child_type->getBuilder();
@@ -2708,8 +2802,9 @@ final class ArrayAssignmentAnalyzer
         array $written_offsets,
     ): void {
         $key_types = [];
+        $vars_in_scope = $context->vars_in_scope;
 
-        foreach ($context->vars_in_scope as $var_id => $_) {
+        foreach ($vars_in_scope as $var_id => $_) {
             if (!str_starts_with($var_id, $root_var_id . '[')) {
                 continue;
             }
@@ -2720,6 +2815,26 @@ final class ArrayAssignmentAnalyzer
 
             foreach ($written_offsets as $written_offset) {
                 if ($written_offset === null) {
+                    $key = self::getKeyAt($var_id, $position);
+
+                    if ($key !== null) {
+                        $offset_type = $vars_in_scope[substr($var_id, 0, $position + strlen($key))] ?? null;
+                        $key_types[$key] ??= self::getArrayKeysOfOffsetType(
+                            self::getTypeOfOffset($context, substr($key, 1, -1)),
+                        );
+
+                        // the appended int key may be an offset that !isset() left possibly undefined: its null is
+                        // not a value
+                        if ($offset_type?->isNull() === true
+                            && $offset_type->possibly_undefined
+                            && $key_types[$key]->hasInt()
+                        ) {
+                            $is_written_path = false;
+
+                            break;
+                        }
+                    }
+
                     if ($is_written_path || $position < strlen($var_id)) {
                         continue 2;
                     }
