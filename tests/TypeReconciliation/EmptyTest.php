@@ -1627,6 +1627,41 @@ final class EmptyTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'emptyArrayComparedToANonEmptyShapeWithAClassConstantIsImpossible' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = 1;
+
+                        /** @param non-empty-array{a?: int, b?: self::FOO} $x */
+                        public function f(array $x): void {
+                            if ($x === []) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - non-empty-array{a?: int, b?: 1} does not contain an empty array',
+            ],
+            'emptyArrayComparedToANonEmptyShapeWithStaticIsImpossible' => [
+                'code' => '<?php
+                    class A {
+                        /** @return non-empty-array{a?: static, b?: int} */
+                        public function f(): array {
+                            return ["b" => 1];
+                        }
+                    }
+
+                    function g(A $a): void {
+                        $x = $a->f();
+                        if ($x === []) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29 - non-empty-array{a?: A, b?: int} does not contain an empty array',
+            ],
+            'emptyArrayComparedToAShapeOrNonEmptyArrayOfAKeyInItsMixedFallbackIsImpossible' => [
+                'code' => '<?php
+                    /** @param array{c: string, ...<string, mixed>}|non-empty-array<"a", int> $x */
+                    function f(array $x): void {
+                        if ($x === []) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - non-empty-array{a?: int|mixed, c?: string, ...<string, mixed>} does not contain an empty array',
+            ],
             'emptyOnDefinedBool' => [
                 'code' => '<?php
                     function f(bool $c): bool {

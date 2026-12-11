@@ -2514,6 +2514,7 @@ final class TemplateStandinTypeReplacer
         );
         // make() only gives a TArray for a lone `never`, which has no `static` to replace
         assert($replaced instanceof TKeyedArray);
+        $replaced = $replaced->keepFlagsOf($shape);
         $replace_shape = static fn(TKeyedArray $member): TKeyedArray => self::replaceStaticInShape($member, $object);
 
         if ($shape->disjoint_shapes !== null) {
