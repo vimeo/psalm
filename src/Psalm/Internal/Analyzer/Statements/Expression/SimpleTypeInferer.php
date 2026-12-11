@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use PhpParser;
 use Psalm\Aliases;
 use Psalm\Codebase;
+use Psalm\Context;
 use Psalm\Exception\CircularReferenceException;
 use Psalm\FileSource;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -49,6 +50,29 @@ use const PHP_INT_MAX;
  */
 final class SimpleTypeInferer
 {
+    /**
+     * The type {@see self::infer()} gives $stmt or, if none, the type of the constant $stmt fetches
+     */
+    public static function inferWithConstFallback(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        ?Context $context,
+    ): ?Union {
+        $type = self::infer(
+            $statements_analyzer->getCodebase(),
+            $statements_analyzer->node_data,
+            $stmt,
+            $statements_analyzer->getAliases(),
+            $statements_analyzer,
+        );
+
+        if ($type === null && $stmt instanceof PhpParser\Node\Expr\ConstFetch) {
+            $type = ConstFetchAnalyzer::getConstType($statements_analyzer, $stmt->name->toString(), true, $context);
+        }
+
+        return $type;
+    }
+
     /**
      * @param   ?array<string, ClassConstantStorage> $existing_class_constants
      */
