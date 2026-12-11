@@ -2682,9 +2682,27 @@ final class MethodCallTest extends TestCase
                         if (method_exists($handler, "boot")) {
                             /** @psalm-check-type-exact $handler = class-string */;
                         }
+                    }
+
+                    /** @param int|string $handler */
+                    function ofIntOrString($handler): void {
+                        if (method_exists($handler, "boot")) {
+                            /** @psalm-check-type-exact $handler = class-string */;
+                        }
+                    }
+
+                    function ofString(string $handler): void {
+                        if (method_exists($handler, "boot")) {
+                            /** @psalm-check-type-exact $handler = class-string */;
+                        }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedArgument', 'MixedArgumentTypeCoercion', 'ArgumentTypeCoercion'],
+                'ignored_issues' => [
+                    'MixedArgument',
+                    'MixedArgumentTypeCoercion',
+                    'ArgumentTypeCoercion',
+                    'PossiblyInvalidArgument',
+                ],
             ],
             'negatedMethodExistsOfABuiltinClassKeepsTheBranchPossible' => [
                 'code' => '<?php
@@ -5165,6 +5183,15 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'methodExistsOfAFalsyScalarIsImpossible' => [
+                'code' => '<?php
+                    /** @param scalar $x */
+                    function f($x): void {
+                        if (!$x && method_exists($x, "boot")) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_levels' => ['InvalidArgument'],
+            ],
             'pdoStatementLobStreamContentsCanBeFalse' => [
                 'code' => '<?php
                     function read(\PDOStatement $stmt): string {
