@@ -863,7 +863,7 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'assertions' => [
-                    '$b' => 'null|stdClass',
+                    '$b' => 'stdClass',
                 ],
                 'ignored_issues' => ['RedundantCondition'],
             ],

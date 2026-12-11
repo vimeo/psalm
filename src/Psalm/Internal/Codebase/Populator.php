@@ -21,6 +21,7 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
+use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Issue\CircularReference;
@@ -62,6 +63,7 @@ use function explode;
 use function in_array;
 use function key;
 use function reset;
+use function serialize;
 use function str_starts_with;
 use function strpos;
 use function strtolower;
@@ -202,8 +204,81 @@ final class Populator
 
         $this->progress->debug('FileStorage is populated' . "\n");
 
+        Perf\Collector::step('populate.share_types');
+
+        $this->shareEqualTypes();
+
         ClassLikeStorageProvider::populated();
         FileStorageProvider::populated();
+    }
+
+    /**
+     * Types are immutable, and most declared ones repeat (`string`, `?array`, `list<int>`), so the populated
+     * methods, functions and properties share one instance per type instead of one per declaration
+     */
+    private function shareEqualTypes(): void
+    {
+        $types = [];
+
+        foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+            foreach ($class_storage->methods as $method_storage) {
+                self::shareFunctionLikeTypes($method_storage, $types);
+
+                if ($method_storage->own_signature !== null) {
+                    self::shareFunctionLikeTypes($method_storage->own_signature, $types);
+                }
+            }
+
+            foreach ($class_storage->properties as $property_storage) {
+                $property_storage->type = self::shareType($property_storage->type, $types);
+                $property_storage->signature_type = self::shareType($property_storage->signature_type, $types);
+            }
+        }
+
+        foreach ($this->file_storage_provider->getNew() as $file_storage) {
+            foreach ($file_storage->functions as $function_storage) {
+                self::shareFunctionLikeTypes($function_storage, $types);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, Union> $types
+     */
+    private static function shareFunctionLikeTypes(FunctionLikeStorage $storage, array &$types): void
+    {
+        foreach ($storage->params as $param) {
+            $param->type = self::shareType($param->type, $types);
+            $param->signature_type = self::shareType($param->signature_type, $types);
+
+            if ($param->default_type instanceof Union) {
+                $param->default_type = self::shareType($param->default_type, $types);
+            }
+        }
+
+        $storage->return_type = self::shareType($storage->return_type, $types);
+        $storage->signature_return_type = self::shareType($storage->signature_return_type, $types);
+    }
+
+    /**
+     * @param array<string, Union> $types
+     */
+    private static function shareType(?Union $type, array &$types): ?Union
+    {
+        if ($type === null) {
+            return null;
+        }
+
+        // TypeChecker remembers on the type that it checked it without an issue, while a class name is checked again
+        // at each place: its casing next to the file's `use` imports, its deprecation, the uses it records
+        $classlike_visitor = new ContainsClassLikeVisitor();
+        $classlike_visitor->traverseArray($type->getAtomicTypes());
+
+        if ($classlike_visitor->matches()) {
+            return $type;
+        }
+
+        return $types[serialize($type)] ??= $type;
     }
 
     /**
