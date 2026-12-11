@@ -130,6 +130,37 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'genericObjectAGenericAtomOfTheUnionDoesNotTakeBindsTheBareTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $val */
+                        public function __construct(public $val) {}
+                    }
+
+                    /**
+                     * @template TFinal
+                     * @param Box<array<TFinal>>|TFinal $v
+                     * @return TFinal
+                     */
+                    function unboxArr($v) {
+                        throw new Exception();
+                    }
+
+                    /** @param Box<int> $boxInt */
+                    function f(Box $boxInt): Box {
+                        return unboxArr($boxInt);
+                    }
+
+                    /** @var Box<int> $box_int */
+                    $box_int = new Box(1);
+                    $a = unboxArr($box_int);',
+                'assertions' => [
+                    '$a===' => 'Box<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'genericObjectForAClassTemplateBoundByAGenericAndItsBareTemplateBindsTheGeneric' => [
                 'code' => '<?php
                     /** @template T */
