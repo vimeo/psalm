@@ -9669,6 +9669,28 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:33 - Instance property A::$zz is not defined',
             ],
+            'issetDoesNotGuardTheAssignmentOnceAClosureThatPassesTheObjectToAFunctionIsCalled' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function forget(B $b): void {
+                        /** @psalm-suppress UndefinedPropertyFetch */
+                        unset($b->zz);
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            $reset = function () use ($b): void {
+                                forget($b);
+                            };
+                            $reset();
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - Instance property B::$zz is not defined',
+            ],
             'issetDoesNotGuardTheAssignmentOnceTheObjectIsPassedToAFunctionThatUnsetsTheProperty' => [
                 'code' => '<?php
                     final class B {

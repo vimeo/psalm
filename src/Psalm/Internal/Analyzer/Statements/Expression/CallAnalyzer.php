@@ -462,6 +462,13 @@ abstract class CallAnalyzer
                 continue;
             }
 
+            if (($storage->capabilities & Capabilities::WRITE_PROPS) !== 0) {
+                foreach ($storage->captured_vars as $var_name => $_) {
+                    // the closure may unset a property of the object, itself or through what it passes it to
+                    $context->forgetFoundProperty('$' . $var_name . '->{}');
+                }
+            }
+
             $written = ParamPropertyMutationResolver::getCapturedPropertyMutations(
                 $statements_analyzer,
                 $storage,
