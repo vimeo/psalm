@@ -2763,6 +2763,31 @@ final class StubTest extends DeferredAnalyzerTestCase
         self::assertSame('non-empty-string', $context->vars_in_scope['$text']->getId());
     }
 
+    public function testPreloadedStubWithAnUnknownPsalmAnnotationReportsIt(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/preloaded_unknown_psalm_annotation.phpstub" preloadClasses="true" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+
+        // reported like the other docblock issues of stubs, instead of crashing the search for overriding classes
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/InvalidDocblock.*Unrecognised annotation @psalm-retrun/');
+
+        $codebase->config->visitPreloadedStubFiles($codebase);
+    }
+
     public function testPreloadedStubOverridingMissingClass(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

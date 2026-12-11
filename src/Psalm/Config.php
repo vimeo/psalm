@@ -3308,15 +3308,15 @@ final class Config
 
         // what a preloaded stub overrides is scanned first, as it is before the other stubs: the original isn't scanned
         // once the stub declared it
-        $overridden = [];
+        $overridden = false;
         foreach ($this->preloaded_stub_files as $file_path) {
             foreach (self::getOverridingClassLikes($file_path) as $fq_classlike_name) {
                 $codebase->scanner->queueClassLikeForScanning($fq_classlike_name, false, false);
-                $overridden[] = $fq_classlike_name;
+                $overridden = true;
             }
         }
 
-        if ($overridden !== []) {
+        if ($overridden) {
             $codebase->scanFiles(1, 'scan.stubs');
         }
 
@@ -3656,7 +3656,8 @@ final class Config
                 $doc_comment = $node->getDocComment();
 
                 if ($doc_comment !== null
-                    && isset(DocComment::parsePreservingLength($doc_comment)->tags['psalm-stub-override'])
+                    // an unknown `@psalm-` tag is reported when the stub is scanned
+                    && isset(DocComment::parsePreservingLength($doc_comment, true)->tags['psalm-stub-override'])
                 ) {
                     $classlikes[] = $classlike->namespacedName->toString();
                     break;
