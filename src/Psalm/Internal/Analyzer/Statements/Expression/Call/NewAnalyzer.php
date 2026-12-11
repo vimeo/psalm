@@ -151,6 +151,43 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
+     * The template, and each parent template the class gives it to (`@extends Parent<T, T>`), by the class that
+     * declares it: `[class, template]`
+     *
+     * @param array<string, array<string, Union>>|null $template_extended_params
+     * @return non-empty-list<array{string, string}>
+     * @psalm-pure
+     */
+    private static function getTemplatesGivenTo(
+        string $fq_class_name,
+        string $template_name,
+        ?array $template_extended_params,
+    ): array {
+        $templates = [[$fq_class_name, $template_name]];
+
+        foreach ($template_extended_params ?? [] as $extended_class_name => $type_map) {
+            foreach ($type_map as $extended_template_name => $extended_type) {
+                foreach ($extended_type->getAtomicTypes() as $atomic_type) {
+                    if ($atomic_type instanceof TTemplateParam
+                        && $atomic_type->param_name === $template_name
+                        && $atomic_type->defining_class === $fq_class_name
+                    ) {
+                        $templates = [...$templates, ...self::getTemplatesGivenTo(
+                            $extended_class_name,
+                            $extended_template_name,
+                            $template_extended_params,
+                        )];
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $templates;
+    }
+
+    /**
      * The bounds the constructor arguments put on the template and on each parent template the class gives it to
      * (`@extends Parent<T, T>`), which an inherited constructor binds.
      *
@@ -166,27 +203,13 @@ final class NewAnalyzer extends CallAnalyzer
         ?array $template_extended_params,
         array $bounds,
     ): array {
-        $found_bounds = isset($bounds[$template_name][$fq_class_name])
-            ? [$bounds[$template_name][$fq_class_name]]
-            : [];
+        $found_bounds = [];
 
-        foreach ($template_extended_params ?? [] as $extended_class_name => $type_map) {
-            foreach ($type_map as $extended_template_name => $extended_type) {
-                foreach ($extended_type->getAtomicTypes() as $atomic_type) {
-                    if ($atomic_type instanceof TTemplateParam
-                        && $atomic_type->param_name === $template_name
-                        && $atomic_type->defining_class === $fq_class_name
-                    ) {
-                        $found_bounds = [...$found_bounds, ...self::getTemplateBounds(
-                            $extended_class_name,
-                            $extended_template_name,
-                            $template_extended_params,
-                            $bounds,
-                        )];
+        $templates = self::getTemplatesGivenTo($fq_class_name, $template_name, $template_extended_params);
 
-                        break;
-                    }
-                }
+        foreach ($templates as [$class, $name]) {
+            if (isset($bounds[$name][$class])) {
+                $found_bounds[] = $bounds[$name][$class];
             }
         }
 
@@ -2096,15 +2119,16 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * Whether the constructor binds the given template through a `class-string<T>`
+     * Whether the constructor binds one of the given templates through a `class-string<T>`
      * (`T::class`) parameter position, which names the template's type exactly
      * rather than providing a value of it.
      *
+     * @param list<array{string, string}> $templates `[class, template]`, see getTemplatesGivenTo()
      * @psalm-mutation-free
      */
     private static function templateBoundThroughClassString(
         MethodStorage $method_storage,
-        string $template_name,
+        array $templates,
     ): bool {
         foreach ($method_storage->params as $constructor_param) {
             if (!$constructor_param->type) {
@@ -2113,7 +2137,7 @@ final class NewAnalyzer extends CallAnalyzer
 
             foreach ($constructor_param->type->getAtomicTypes() as $param_atomic_type) {
                 if ($param_atomic_type instanceof TTemplateParamClass
-                    && $param_atomic_type->param_name === $template_name
+                    && in_array([$param_atomic_type->defining_class, $param_atomic_type->param_name], $templates, true)
                 ) {
                     return true;
                 }
@@ -2597,7 +2621,14 @@ final class NewAnalyzer extends CallAnalyzer
                         $template_result->upper_bounds[$template_name][$fq_class_name] ?? null,
                         $constraint,
                         $method_storage
-                            && self::templateBoundThroughClassString($method_storage, $template_name),
+                            && self::templateBoundThroughClassString(
+                                $method_storage,
+                                self::getTemplatesGivenTo(
+                                    $fq_class_name,
+                                    $template_name,
+                                    $storage->template_extended_params,
+                                ),
+                            ),
                     );
                 }
             } elseif (self::isGivenToBoundParentTemplate(
@@ -2653,7 +2684,14 @@ final class NewAnalyzer extends CallAnalyzer
                             $codebase,
                         ),
                         $method_storage !== null
-                            && self::templateBoundThroughClassString($method_storage, $template_name),
+                            && self::templateBoundThroughClassString(
+                                $method_storage,
+                                self::getTemplatesGivenTo(
+                                    $fq_class_name,
+                                    $template_name,
+                                    $storage->template_extended_params,
+                                ),
+                            ),
                     );
                 }
             } else {
