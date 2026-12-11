@@ -5713,6 +5713,58 @@ final class TaintTest extends TestCase
                     }
                     exec("gzip -" . (string) $level . " /tmp/backup.tar");',
             ],
+            'hostNameMatchingAPatternInTheHostAndThePathOfAUrl' => [
+                'code' => '<?php
+                    $host = (string) $_GET["host"];
+                    if (preg_match("~^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$~D", $host) !== 1) {
+                        exit;
+                    }
+                    $url = "https://api.example.com/sites/" . $host . "/stats";
+                    file_get_contents($url);',
+            ],
+            'fileNameMatchingAPatternInThePathOfAUrl' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (!preg_match("/^[a-z0-9_]+(\\.[a-z0-9_]+)*$/D", $name)) {
+                        exit;
+                    }
+                    file_get_contents("https://cdn.example.com/files/" . $name);',
+            ],
+            'valueMatchingAPatternTrimmedOfOtherCharactersInThePathOfAUrl' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (!preg_match("/^[a-z0-9_]+(\\.[a-z0-9_]+)*$/D", $name)) {
+                        exit;
+                    }
+                    file_get_contents("https://cdn.example.com/files/" . ltrim("/" . $name, "/"));
+                    file_get_contents("https://cdn.example.com/files/" . rtrim($name . "/", "/="));',
+            ],
+            'valueMatchingAPatternTrimmedOfWhitespaceInThePathOfAUrl' => [
+                'code' => '<?php
+                    $host = (string) $_GET["host"];
+                    if (preg_match("~^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$~D", $host) !== 1) {
+                        exit;
+                    }
+                    file_get_contents("https://api.example.com/sites/" . rtrim($host) . "/stats");
+                    file_get_contents("https://api.example.com/sites/" . chop($host) . "/stats");',
+            ],
+            'urlTrimmedOfWhitespaceAtTheEndKeepsAValueInItsQuery' => [
+                'code' => '<?php
+                    file_get_contents(rtrim("https://api.example.com/sites/?q=" . urlencode((string) $_GET["q"])));',
+            ],
+            'base64InThePathOfAUrl' => [
+                'code' => '<?php
+                    $data = (string) $_GET["data"];
+                    file_get_contents("https://cdn.example.com/files/" . rawurlencode(base64_encode($data)));',
+            ],
+            'valueMatchingAPatternFormattedWithoutAPrecisionInThePathOfAUrl' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (!preg_match("/^[a-z0-9_]+(\\.[a-z0-9_]+)*$/D", $name)) {
+                        exit;
+                    }
+                    file_get_contents(sprintf("https://cdn.example.com/%%/%1\\$s/%2\\$\'*10s", $name, "meta"));',
+            ],
             'valueMatchingAPatternIsValidatedWhenReadBackFromTheSession' => [
                 'code' => '<?php
                     function remember(): void {
@@ -17385,6 +17437,90 @@ final class TaintTest extends TestCase
                     }
                     (new DOMXPath(new DOMDocument()))->query("//user[@id=" . $id . "]");',
                 'error_message' => 'TaintedXpath',
+            ],
+            'patternAllowingOnlyDotsKeepsTheUrlPathTaint' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (!preg_match("/^[a-z]*\\.*$/D", $name)) {
+                        exit;
+                    }
+                    file_get_contents("https://cdn.example.com/files/" . $name . "/meta");',
+                'error_message' => 'TaintedUrlPath',
+            ],
+            'patternWhoseOnlyLetterIsInAGroupKeepsTheUrlPathTaint' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (!preg_match("/^(?:a|)\\.+$/D", $name)) {
+                        exit;
+                    }
+                    file_get_contents("https://cdn.example.com/files/" . $name . "/meta");',
+                'error_message' => 'TaintedUrlPath',
+            ],
+            'partOfAHostNameMatchingAPatternCutOutOfItKeepsTheUrlPathTaint' => [
+                'code' => '<?php
+                    $host = (string) $_GET["host"];
+                    if (preg_match("~^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$~D", $host) !== 1) {
+                        exit;
+                    }
+                    file_get_contents("https://api.example.com/sites/" . substr($host, 2) . "/stats");',
+                'error_message' => 'TaintedUrlPath',
+            ],
+            'endOfAValueMatchingAPatternTrimmedOffKeepsTheUrlPathTaint' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (!preg_match("/^\\.+[a-z]$/D", $name)) {
+                        exit;
+                    }
+                    file_get_contents("https://cdn.example.com/files/" . rtrim($name, "a..z") . "/meta");',
+                'error_message' => 'TaintedUrlPath',
+            ],
+            'valueMatchingAPatternFormattedWithAPrecisionKeepsTheUrlPathTaint' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (!preg_match("/^\\.+[a-z]$/D", $name)) {
+                        exit;
+                    }
+                    file_get_contents(sprintf("https://cdn.example.com/files/%.2s/meta", $name));',
+                'error_message' => 'TaintedUrlPath',
+            ],
+            'patternWhoseOnlyOtherCharacterIsATabKeepsTheUrlPathTaint' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (!preg_match("/^\\.\\.[\\t]$/D", $name)) {
+                        exit;
+                    }
+                    file_get_contents("https://cdn.example.com/files/" . $name . "/meta");',
+                'error_message' => 'TaintedUrlPath',
+            ],
+            'startOfAValueMatchingAPatternTrimmedOffKeepsTheUrlPathTaint' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (!preg_match("/^[a-z]\\.+$/D", $name)) {
+                        exit;
+                    }
+                    file_get_contents("https://cdn.example.com/files/" . ltrim($name, "a..z") . "/meta");',
+                'error_message' => 'TaintedUrlPath',
+            ],
+            'valueMatchingAPatternFormattedWithAPrecisionAfterAPaddingCharacterKeepsTheUrlPathTaint' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (!preg_match("/^\\.+[a-z]$/D", $name)) {
+                        exit;
+                    }
+                    file_get_contents(sprintf("https://cdn.example.com/files/%\'a.2s/meta", $name));',
+                'error_message' => 'TaintedUrlPath',
+            ],
+            'valueMatchingAPatternFormattedWithAFormatNotKnownKeepsTheUrlPathTaint' => [
+                'code' => '<?php
+                    function getFormat(): string {
+                        return "%.2s";
+                    }
+                    $name = (string) $_GET["name"];
+                    if (!preg_match("/^\\.+[a-z]$/D", $name)) {
+                        exit;
+                    }
+                    file_get_contents(sprintf("https://cdn.example.com/files/" . getFormat() . "/meta", $name));',
+                'error_message' => 'TaintedUrlPath',
             ],
             'patternAllowingSpacesKeepsTheShellTaint' => [
                 'code' => '<?php
