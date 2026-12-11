@@ -1212,6 +1212,53 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'weakMapCreatedInAWeakMapOfTypedWeakMaps' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var ?WeakMap<stdClass, WeakMap<stdClass, array{expansions: array<string, int>}|false>> */
+                        private static ?WeakMap $memo = null;
+
+                        public static function get(stdClass $outer, stdClass $inner): int {
+                            self::$memo ??= new WeakMap();
+                            $by_inner = self::$memo[$outer] ??= new WeakMap();
+
+                            $entry = $by_inner[$inner] ?? null;
+
+                            if ($entry === null) {
+                                $entry = ["expansions" => []];
+                                $by_inner[$inner] = $entry;
+                            }
+
+                            if ($entry === false) {
+                                return 0;
+                            }
+
+                            $entry["expansions"]["k"] = 1;
+                            $by_inner[$inner] = $entry;
+
+                            return $entry["expansions"]["k"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'weakMapPassedInAnArrayObjectOfTypedWeakMaps' => [
+                'code' => '<?php
+                    /** @param ArrayObject<int, WeakMap<stdClass, int>> $maps */
+                    function takesMaps(ArrayObject $maps): void {}
+
+                    function lookUp(stdClass $key): int {
+                        $map = new WeakMap();
+                        $maps = new ArrayObject([$map]);
+                        takesMaps($maps);
+
+                        return ($map[$key] ?? 0) + 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertyFetchOnTypeVariableIteratorElement' => [
                 // reading an element out of a `list<TValue>` return yields a
                 // bare type variable; used as a property-fetch receiver it must
