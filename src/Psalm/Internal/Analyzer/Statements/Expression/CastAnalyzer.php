@@ -1099,7 +1099,9 @@ final class CastAnalyzer
             );
         }
 
-        if ($escaped_taints !== null && $to_string_atomics + $escaping_atomics + $empty_atomics === $converted_atomics) {
+        if ($escaped_taints !== null
+            && $to_string_atomics + $escaping_atomics + $empty_atomics === $converted_atomics
+        ) {
             return array_merge(
                 $to_string_parent_nodes,
                 self::getEscapedObjectParentNodes($statements_analyzer, $expr, $type->parent_nodes, $escaped_taints),
