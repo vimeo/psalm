@@ -2891,7 +2891,8 @@ final class ArrayAssignmentAnalyzer
 
         $length = strlen($var_id);
 
-        // most keys are a literal, a variable or a quoted string without an escape: no need to walk them
+        // most keys are a literal, a variable or a quoted string without an escape: no need to walk them as the loop
+        // below does, which reads the same syntax
         if (substr($var_id, $position + 1, 1) === "'") {
             $end = $position + 2 + strcspn($var_id, "'\\", $position + 2);
 
