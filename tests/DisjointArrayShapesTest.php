@@ -2594,7 +2594,20 @@ final class DisjointArrayShapesTest extends TestCase
                     function takes(array $x): void {}
 
                     takes(["type" => "a", "a" => 1, "c" => true]);',
-                'error_message' => 'with additional array shape fields (c) was provided',
+                'error_message' => 'c: true, type: \'a\'} provided' . "\n" . '  extra key \'c',
+            ],
+            'argumentWithAValueEveryShapeRejectsIsBlamedOnIt' => [
+                'code' => '<?php
+                    /** @param array{kind: "a", a: int, n: int}|array{kind: "b", n: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{kind: "b", a?: int, n: string, extra: int} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+                'error_message' => 'provided' . "\n"
+                    . '  offset \'n\' expects int, string provided' . "\n"
+                    . '  extra key \'extra',
             ],
             'shapeFittingTheShapesItsOptionalKeyPicksByACastStillNeedsTheCast' => [
                 'code' => '<?php
@@ -2623,6 +2636,17 @@ final class DisjointArrayShapesTest extends TestCase
                         takes(["url" => $url, "label" => $label, "page" => $page, "active" => false]);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'argumentWithANestedKeyNamedLikeAKeyOfTheShapeIsACoercion' => [
+                'code' => '<?php
+                    /** @param array{a: array{x: int}, y: int}|array{b: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: array{x: int, y?: int}, y: int} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'returnMixingTheKeysOfTwoShapesIsNotAccepted' => [
                 'code' => '<?php
