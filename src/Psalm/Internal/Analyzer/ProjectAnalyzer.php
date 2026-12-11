@@ -58,7 +58,6 @@ use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
-use ReflectionProperty;
 use UnexpectedValueException;
 
 use function array_combine;
@@ -820,10 +819,7 @@ final class ProjectAnalyzer
                 continue;
             }
 
-            $source_class_constants = $this->codebase->classlikes->getConstantsForClass(
-                $source_parts[0],
-                ReflectionProperty::IS_PRIVATE,
-            );
+            $source_class_constants = $this->codebase->classlikes->getConstantsForClass($source_parts[0]);
 
             if (isset($source_class_constants[$source_parts[1]])) {
                 $source_storage = $this->codebase->classlike_storage_provider->get($source_parts[0]);
@@ -861,7 +857,6 @@ final class ProjectAnalyzer
 
                 $destination_class_constants = $this->codebase->classlikes->getConstantsForClass(
                     $destination_parts[0],
-                    ReflectionProperty::IS_PRIVATE,
                 );
 
                 if (isset($destination_class_constants[$destination_parts[1]])) {

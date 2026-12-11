@@ -683,6 +683,77 @@ final class TypeCombinationTest extends TestCase
     public static function providerTestValidTypeCombination(): iterable
     {
         return [
+            'shapeAndNonEmptyArrayOfLiteralKeys' => [
+                'non-empty-array{a?: int|string, b?: int}',
+                [
+                    'array{a: string}',
+                    'non-empty-array<"a"|"b", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfOtherLiteralKeys' => [
+                'non-empty-array{a?: int, b?: int, c?: string}',
+                [
+                    'array{c: string}',
+                    'non-empty-array<"a"|"b", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfClassStringKeys' => [
+                'non-empty-array{Exception::class?: int, b?: int, x?: int}',
+                [
+                    'array{x: int}',
+                    'non-empty-array<Exception::class|"b", int>',
+                ],
+            ],
+            'shapeWithAStringKeyAndNonEmptyArrayOfThatKeyAsAClassString' => [
+                'non-empty-array{Exception?: int|string, b?: int}',
+                [
+                    'array{Exception: string}',
+                    'non-empty-array<Exception::class|"b", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfItsOnlyKey' => [
+                'array{a: int|string}',
+                [
+                    'array{a: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'shapeWithAnOptionalKeyAndNonEmptyArrayOfThatKey' => [
+                'non-empty-array{a?: int|string, c?: string}',
+                [
+                    'array{a?: string, c: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfAnotherSingleLiteralKey' => [
+                'non-empty-array{a?: int, c?: string}',
+                [
+                    'array{c: string}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'unsealedShapeAndNonEmptyArrayOfAKeyInItsFallback' => [
+                'non-empty-array{a?: float|int, c?: string, ...<string, float>}',
+                [
+                    'array{c: string, ...<string, float>}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'twoShapesAndNonEmptyArrayOfALiteralKey' => [
+                'non-empty-array{a?: int|string, b?: float}',
+                [
+                    'array{a: string}',
+                    'array{b: float}',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
+            'listAndNonEmptyArrayOfALiteralKey' => [
+                'non-empty-array{0?: string, a?: int, ...<int<0, max>, string>}',
+                [
+                    'non-empty-list<string>',
+                    'non-empty-array<"a", int>',
+                ],
+            ],
             'numericStringAndNonEmptyLiteralString' => [
                 'non-empty-string',
                 [

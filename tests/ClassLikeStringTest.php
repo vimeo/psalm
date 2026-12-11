@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
@@ -520,6 +521,148 @@ final class ClassLikeStringTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    /**
+     * @param array<string, string> $expected_types
+     */
+    #[DataProvider('providerClassNameBeyondMaxStringLength')]
+    public function testClassNameBeyondMaxStringLength(string $code, array $expected_types): void
+    {
+        $this->testConfig->max_string_length = 20;
+
+        $this->addFile('somefile.php', $code);
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+
+        $actual_types = [];
+        foreach ($expected_types as $var_id => $_) {
+            $actual_types[$var_id] = $context->vars_in_scope[$var_id]->getId();
+        }
+
+        $this->assertSame($expected_types, $actual_types);
+    }
+
+    /**
+     * @return iterable<string, array{code: string, expected_types: array<string, string>}>
+     * @psalm-pure
+     */
+    public static function providerClassNameBeyondMaxStringLength(): iterable
+    {
+        return [
+            'shapeKeyComparedWithGenericArray' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    /** @param array{VeryLongClassNameForTesting::class: int} $x */
+                    function takes($x): int {
+                        return count($x);
+                    }
+
+                    $a = takes([VeryLongClassNameForTesting::class => 1]);',
+                'expected_types' => [
+                    '$a' => 'int',
+                ],
+            ],
+            'classConstFetch' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    $a = VeryLongClassNameForTesting::class;
+                    $b = new $a;
+                    $c = $a . "Suffix";',
+                'expected_types' => [
+                    '$a' => 'App\VeryLongClassNameForTesting::class',
+                    '$b' => 'App\VeryLongClassNameForTesting',
+                    '$c' => 'non-empty-literal-string',
+                ],
+            ],
+            'docblockType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    /** @return VeryLongClassNameForTesting::class */
+                    function name(): string {
+                        return VeryLongClassNameForTesting::class;
+                    }
+
+                    $a = name();',
+                'expected_types' => [
+                    '$a' => 'App\VeryLongClassNameForTesting::class',
+                ],
+            ],
+            'keysOfShape' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    /** @return array{VeryLongClassNameForTesting::class: int} */
+                    function shape(): array {
+                        return [VeryLongClassNameForTesting::class => 1];
+                    }
+
+                    $a = array_keys(shape());
+                    $b = array_flip(shape());
+                    $c = array_key_first(shape());
+                    foreach (shape() as $d => $_) {}',
+                'expected_types' => [
+                    '$a' => 'non-empty-list<App\VeryLongClassNameForTesting::class>',
+                    '$b' => 'non-empty-array<int, App\VeryLongClassNameForTesting::class>',
+                    '$c' => 'App\VeryLongClassNameForTesting::class',
+                    '$d' => 'App\VeryLongClassNameForTesting::class',
+                ],
+            ],
+            'shapeCombinedWithGenericArray' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    /** @return array{VeryLongClassNameForTesting::class: int} */
+                    function shape(): array {
+                        return [VeryLongClassNameForTesting::class => 1];
+                    }
+
+                    /** @return array<string, int> */
+                    function generic(): array {
+                        return [];
+                    }
+
+                    $a = rand(0, 1) ? shape() : generic();',
+                'expected_types' => [
+                    '$a' => 'array<string, int>',
+                ],
+            ],
+            'classConstantArrayKey' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {
+                        public const MAP = [self::class => 1];
+                    }
+
+                    $a = VeryLongClassNameForTesting::MAP;',
+                'expected_types' => [
+                    '$a' => "array{'App\\\\VeryLongClassNameForTesting'::class: 1}",
+                ],
+            ],
+            'longLiteralStringIsStillWidened' => [
+                'code' => '<?php
+                    $a = "a string that is not the name of a class";',
+                'expected_types' => [
+                    '$a' => 'non-falsy-string',
+                ],
+            ],
+        ];
     }
 
     /**
