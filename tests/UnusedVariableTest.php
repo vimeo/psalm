@@ -899,6 +899,22 @@ final class UnusedVariableTest extends TestCase
                     }
                     echo $a[0];',
             ],
+            'offsetBoundToAnOffsetInALoopWithAContinue' => [
+                'code' => '<?php
+                    function f(array $items, array $a, array $b, bool $c, bool $d): array {
+                        foreach ($items as $_) {
+                            echo $c && $d ? "c and d" : "";
+
+                            if ($c) {
+                                continue;
+                            }
+
+                            $a[0] = &$b[0];
+                        }
+
+                        return [$a, $b];
+                    }',
+            ],
             'foreachVarSetInValue' => [
                 'code' => '<?php
                     /** @param string[] $arr */
