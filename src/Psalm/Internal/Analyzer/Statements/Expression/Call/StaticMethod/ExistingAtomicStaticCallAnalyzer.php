@@ -115,29 +115,32 @@ final class ExistingAtomicStaticCallAnalyzer
             $class_storage,
         );
 
-        // a static call naming a generic class from outside it binds no template of the class: the arguments do,
-        // as those of its constructor, and what the class gives is used only for the templates they leave unbound
+        // a static call naming a generic class, inside it too, binds no template of the class: the arguments do, as
+        // those of its constructor, and what the class gives is used only for the templates they leave unbound
         $class_template_fallbacks = [];
         $class_template_types = [];
         $class_lower_bounds = $found_generic_params ?: [];
 
         if ($class_lower_bounds
-            && $stmt->class instanceof PhpParser\Node\Name
-            && !in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
-            && $fq_class_name !== $context->self
+            && self::namesTheClass($stmt)
             && $lhs_type_part::class === TNamedObject::class
             && !$stmt->isFirstClassCallable()
         ) {
             foreach ($class_storage->template_types ?? [] as $template_name => $type_map) {
-                if (isset($type_map[$fq_class_name], $class_lower_bounds[$template_name][$fq_class_name])) {
-                    $class_template_fallbacks[$template_name] = $class_lower_bounds[$template_name][$fq_class_name];
-                    unset($class_lower_bounds[$template_name][$fq_class_name]);
-                    $class_template_types[$template_name][$fq_class_name] = $type_map[$fq_class_name];
+                if (isset($type_map[$class_storage->name], $class_lower_bounds[$template_name][$class_storage->name])) {
+                    $class_template_fallbacks[$template_name]
+                        = $class_lower_bounds[$template_name][$class_storage->name];
+                    unset($class_lower_bounds[$template_name][$class_storage->name]);
+                    $class_template_types[$template_name][$class_storage->name] = $type_map[$class_storage->name];
                 }
             }
         }
 
         $template_result = new TemplateResult($class_template_types, $class_lower_bounds);
+
+        if ($class_template_types) {
+            $template_result->constructed_class = $class_storage->name;
+        }
 
         if ($inferred_template_result) {
             $template_result->lower_bounds += array_diff_key(
@@ -288,7 +291,7 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         foreach ($class_template_fallbacks as $template_name => $fallback) {
-            $template_result->lower_bounds[$template_name][$fq_class_name] ??= [new TemplateBound($fallback)];
+            $template_result->lower_bounds[$template_name][$class_storage->name] ??= [new TemplateBound($fallback)];
         }
 
         if (!$args_checked) {
@@ -883,6 +886,18 @@ final class ExistingAtomicStaticCallAnalyzer
     }
 
     /**
+     * Whether a static call names its class, which forwards no late static binding: `Box::of()`, not `self::of()`,
+     * `static::of()` or `parent::of()`
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function namesTheClass(StaticCall $stmt): bool
+    {
+        return $stmt->class instanceof PhpParser\Node\Name
+            && !in_array(strtolower($stmt->class->name), ['self', 'static', 'parent'], true);
+    }
+
+    /**
      * The class templates of the method $stmt calls, bound to what the class it is called on and, for `parent::`,
      * the class it is called from extend them with
      *
@@ -903,11 +918,11 @@ final class ExistingAtomicStaticCallAnalyzer
             $class_storage,
             $method_id->method_name,
             $lhs_type_part,
-            $method_id->fq_class_name === $context->self,
+            $method_id->fq_class_name === $context->self && !self::namesTheClass($stmt),
         );
 
-        // inside the class its templates are bound to themselves, whatever the class the call names
-        if ($method_id->fq_class_name === $context->self) {
+        // inside the class, a call through `self::` or `static::` binds its templates to themselves
+        if ($method_id->fq_class_name === $context->self && !self::namesTheClass($stmt)) {
             foreach ($class_storage->template_types ?? [] as $template_name => $type_map) {
                 $found_generic_params ??= [];
 

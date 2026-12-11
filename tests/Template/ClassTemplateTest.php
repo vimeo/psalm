@@ -3591,10 +3591,49 @@ final class ClassTemplateTest extends TestCase
 
                         /** @return T */
                         public static function fromStatic() { return static::id(static::make()); }
-
-                        /** @return T */
-                        public static function fromName() { return Box::make(); }
                     }',
+            ],
+            'staticCallNamingTheClassInsideItInfersItsTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public $v) {}
+
+                        /**
+                         * @param T $v
+                         * @return self<T>
+                         */
+                        public static function of($v): self { return new self($v); }
+
+                        /**
+                         * @template U
+                         * @param callable(T): U $f
+                         * @return self<U>
+                         */
+                        public function map(callable $f): self {
+                            return Box::of($f($this->v));
+                        }
+
+                        /** @return self<string> */
+                        public function label(): self {
+                            return Box::of("label");
+                        }
+
+                        /** @return self<int> */
+                        public function five(): self {
+                            return box::of(5);
+                        }
+                    }
+
+                    $labelled = (new Box(1))->label();
+                    $mapped = (new Box(1))->map(fn(int $i): string => str_repeat("a", $i));',
+                'assertions' => [
+                    '$labelled===' => 'Box<string>',
+                    '$mapped===' => 'Box<non-empty-string>',
+                ],
+                'ignored_issues' => ['InvalidClass'],
+                'php_version' => '8.0',
             ],
             'staticPropertyNamingAClassTemplateTakesTheBoundOfTheTemplate' => [
                 'code' => '<?php
