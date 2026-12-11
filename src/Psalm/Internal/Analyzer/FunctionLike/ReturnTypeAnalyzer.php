@@ -1352,7 +1352,10 @@ final class ReturnTypeAnalyzer
             false,
             false,
             $union_comparison_result,
-        ) || $union_comparison_result->type_coerced_from_mixed;
+        ) || ($union_comparison_result->type_coerced_from_mixed
+            // a function that may not return a value can't return a mixed one
+            && !$signature_type->isVoid()
+            && !$signature_type->isNever());
     }
 
     /**
