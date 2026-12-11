@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
@@ -29,7 +30,7 @@ final class DateReturnTypeProvider implements FunctionReturnTypeProviderInterfac
     #[Override]
     public static function getFunctionIds(): array
     {
-        return ['date', 'gmdate'];
+        return ['date', 'gmdate', 'date_format'];
     }
 
     #[Override]
@@ -41,6 +42,15 @@ final class DateReturnTypeProvider implements FunctionReturnTypeProviderInterfac
         }
 
         $call_args = $event->getCallArgs();
+
+        if ($event->getFunctionId() === 'date_format') {
+            return isset($call_args[1])
+                ? DateTimeFormatReturnTypeProvider::getFormattedType(
+                    $source->node_data->getType($call_args[1]->value),
+                    InternalCallMapHandler::getCallablesFromCallMap('date_format')[0]->return_type ?? null,
+                )
+                : null;
+        }
 
         $format_type = Type::getString();
         if (isset($call_args[0])) {

@@ -1061,6 +1061,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\ReturnTypeProvider\CountReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\DateCreateReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\DateReturnTypeProvider::class,
+        \Psalm\Internal\Provider\ReturnTypeProvider\DateTimeFormatReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\DateTimeModifyReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\DirnameReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\DomNodeAppendChild::class,
