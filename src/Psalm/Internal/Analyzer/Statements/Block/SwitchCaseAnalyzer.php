@@ -25,9 +25,11 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ConditionCloningVisitor;
 use Psalm\Internal\Scope\CaseScope;
 use Psalm\Internal\Scope\SwitchScope;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Issue\ContinueOutsideLoop;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ParadoxicalCondition;
+use Psalm\Issue\RedundantCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
 use Psalm\Node\Expr\BinaryOp\VirtualEqual;
@@ -46,16 +48,12 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
-use Psalm\Type\Atomic\TEnumCase;
-use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
-use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 
 use function array_diff_key;
@@ -292,6 +290,29 @@ final class SwitchCaseAnalyzer
             }
         }
 
+        $label_key = null;
+        $repeats_fall_through_label = false;
+
+        if ($case->cond && $case_equality_expr !== $case->cond) {
+            $label_type = $statements_analyzer->node_data->getType($case->cond);
+            $label_atomic_type = $label_type && $label_type->isSingleAtomic() ? $label_type->getSingleAtomic() : null;
+            $label_key = $label_atomic_type ? self::getLiteralKey($label_atomic_type) : null;
+
+            // a label repeated among the cases falling through to this one adds nothing to their condition
+            if ($label_atomic_type && $label_key !== null && isset($switch_scope->fall_through_labels[$label_key])) {
+                $repeats_fall_through_label = true;
+
+                IssueBuffer::maybeAdd(
+                    new RedundantCondition(
+                        'Case ' . $label_atomic_type->getId() . ' repeats a case that falls through to it',
+                        new CodeLocation($statements_analyzer->getSource(), $case->cond),
+                        'case ' . $label_atomic_type->getId(),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+        }
+
         $continue_case_equality_expr = false;
 
         if ($case->stmts) {
@@ -302,11 +323,15 @@ final class SwitchCaseAnalyzer
         }
 
         if (!$has_leaving_statements && !$is_last) {
+            if ($label_key !== null) {
+                $switch_scope->fall_through_labels[$label_key] = true;
+            }
+
             self::addFallThroughCase(
                 $statements_analyzer,
                 $switch_scope,
                 $case,
-                $case_equality_expr,
+                $repeats_fall_through_label ? $switch_scope->leftover_case_equality_expr : $case_equality_expr,
                 $case_stmts,
                 $continue_case_equality_expr,
                 $context,
@@ -320,7 +345,16 @@ final class SwitchCaseAnalyzer
 
         $last_label_expr = $case_equality_expr;
 
-        if ($switch_scope->leftover_case_equality_expr) {
+        if ($repeats_fall_through_label) {
+            $case_equality_expr = $switch_scope->leftover_case_equality_expr;
+            $fall_through_stmt = $case_stmts[0] ?? null;
+
+            // the statements of the cases falling through to this one run whenever it does
+            if ($fall_through_stmt instanceof VirtualIf && $fall_through_stmt->getAttribute('switchFallthrough')) {
+                $case_stmts = [...$fall_through_stmt->stmts, ...array_slice($case_stmts, 1)];
+                $switch_scope->leftover_statements = [];
+            }
+        } elseif ($switch_scope->leftover_case_equality_expr) {
             $case_or_default_equality_expr = $case_equality_expr;
 
             if (!$case_or_default_equality_expr) {
@@ -367,6 +401,7 @@ final class SwitchCaseAnalyzer
 
         $switch_scope->leftover_statements = [];
         $switch_scope->leftover_case_equality_expr = null;
+        $switch_scope->fall_through_labels = [];
 
         self::addCaseClauses(
             $statements_analyzer,
@@ -642,14 +677,7 @@ final class SwitchCaseAnalyzer
         }
 
         foreach ($type->getAtomicTypes() as $atomic) {
-            if (!$atomic instanceof TLiteralString
-                && !$atomic instanceof TLiteralInt
-                && !$atomic instanceof TLiteralFloat
-                && !$atomic instanceof TTrue
-                && !$atomic instanceof TFalse
-                && !$atomic instanceof TNull
-                && !$atomic instanceof TEnumCase
-            ) {
+            if (!AtomicKind::isSingleValue($atomic)) {
                 return false;
             }
         }
@@ -879,7 +907,10 @@ final class SwitchCaseAnalyzer
         bool $continue_case_equality_expr,
         Context $context,
     ): void {
-        if ($case->cond && $case_equality_expr) {
+        $repeats_label = $case_equality_expr !== null
+            && $case_equality_expr === $switch_scope->leftover_case_equality_expr;
+
+        if ($case->cond && $case_equality_expr && !$repeats_label) {
             self::addFallThroughNegation($statements_analyzer, $switch_scope, $case_equality_expr, $context);
         }
 
@@ -887,7 +918,7 @@ final class SwitchCaseAnalyzer
             $case_equality_expr = self::getDefaultCaseCondition($case);
         }
 
-        $switch_scope->leftover_case_equality_expr = $switch_scope->leftover_case_equality_expr
+        $switch_scope->leftover_case_equality_expr = $switch_scope->leftover_case_equality_expr && !$repeats_label
             ? new VirtualBooleanOr(
                 $switch_scope->leftover_case_equality_expr,
                 $case_equality_expr,
@@ -1158,7 +1189,9 @@ final class SwitchCaseAnalyzer
         bool $reaches_its_end,
     ): void {
         foreach ($original_context->vars_in_scope as $var_id => $type) {
-            if ((!str_contains($var_id, '[') && !str_contains($var_id, '->'))
+            if ((!str_contains($var_id, '[')
+                    && !str_contains($var_id, '->')
+                    && !ExpressionIdentifier::isFunctionCallId($var_id))
                 || isset($switch_scope->forgotten_vars[$var_id])
             ) {
                 continue;
@@ -1290,10 +1323,11 @@ final class SwitchCaseAnalyzer
                 }
             }
 
-            $context_new_vars = array_diff_key($case_context->vars_in_scope, $context->vars_in_scope);
-
             if ($switch_scope->new_vars_in_scope === null) {
-                $switch_scope->new_vars_in_scope = $context_new_vars;
+                $switch_scope->new_vars_in_scope = array_diff_key(
+                    $case_context->vars_in_scope,
+                    $context->vars_in_scope,
+                );
                 $switch_scope->new_vars_possibly_in_scope = array_diff_key(
                     $case_context->vars_possibly_in_scope,
                     $context->vars_possibly_in_scope,

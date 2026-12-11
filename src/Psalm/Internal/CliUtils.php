@@ -890,6 +890,14 @@ final class CliUtils
         file_put_contents($config_file, $amended_config_file_contents);
     }
 
+    public static function rejectSeveralConfigs(array $options): void
+    {
+        if (isset($options['c']) && is_array($options['c'])) {
+            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
+            exit(1);
+        }
+    }
+
     public static function getPathToConfig(array $options): ?string
     {
         $path_to_config = isset($options['c']) && is_string($options['c']) ? realpath($options['c']) : null;
@@ -1016,13 +1024,18 @@ final class CliUtils
         $report_options->use_color = self::useColor($options, true);
         $report_options->in_ci = $in_ci;
 
+        $threads = Psalm::getThreads($options, $config, false);
+        $scan_threads = Psalm::getThreads($options, $config, true);
+
+        Preloader::preload($threads, $scan_threads);
+
         $project_analyzer = new ProjectAnalyzer(
             $config,
             $providers,
             $report_options,
             [],
-            Psalm::getThreads($options, $config, false),
-            Psalm::getThreads($options, $config, true),
+            $threads,
+            $scan_threads,
             self::getAlterProgress($options, $in_ci),
         );
 

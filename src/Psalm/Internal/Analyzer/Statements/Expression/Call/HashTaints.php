@@ -167,16 +167,8 @@ final class HashTaints
      */
     private static function getArgType(StatementsAnalyzer $statements_analyzer, array $args, array $param): ?Union
     {
-        foreach ($args as $i => $arg) {
-            if ($arg->unpack) {
-                return null;
-            }
+        $arg = ArgumentsAnalyzer::getArgByPositionOrName($args, $param[0], $param[1]);
 
-            if ($arg->name !== null ? $arg->name->name === $param[1] : $i === $param[0]) {
-                return $statements_analyzer->node_data->getType($arg->value);
-            }
-        }
-
-        return null;
+        return $arg ? $statements_analyzer->node_data->getType($arg->value) : null;
     }
 }
