@@ -464,6 +464,67 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testParamsOfAFunctionWhoseAnalysisStoppedAtAMissingClassAreNotReportedUnused(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function pm_form_page(bool $replyto, string $userid): void {
+                    if ($replyto) {
+                        $userid = "a";
+                        User::lookup_id($userid);
+                    } elseif ($userid) {
+                        User::lookup_id($userid);
+                    }
+                }
+
+                function unused(int $unused): void {
+                    echo 1;
+                }
+
+                final class C {
+                    private function stops(int $first, int $second): void {
+                        if ($first) {
+                            Missing::call();
+                        }
+
+                        echo $second;
+                    }
+
+                    public function run(): void {
+                        $this->stops(1, 2);
+
+                        $closure = function (int $first, int $second): void {
+                            if ($first) {
+                                Missing::call();
+                            }
+
+                            echo $second;
+                        };
+                        $closure(1, 2);
+                    }
+                }
+
+                (new C())->run();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from;
+        }
+
+        $this->assertSame(
+            ['UndefinedClass 5', 'UnusedParam 11', 'UndefinedClass 18', 'UndefinedClass 29'],
+            $issues,
+        );
+    }
+
     public function testTheArgumentsOfACallOfAMissingClassAreNotAnalysedWhenItsIssueIsSuppressed(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;

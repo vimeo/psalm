@@ -795,10 +795,6 @@ final class ExpressionAnalyzer
             )
         ) {
             foreach ($new_issues as $offset => $issue_type) {
-                if ($issue_type === 'InaccessibleMethod') {
-                    continue;
-                }
-
                 IssueBuffer::addUnusedSuppression(
                     $statements_analyzer->getFilePath(),
                     $offset,
