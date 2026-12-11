@@ -2212,8 +2212,14 @@ final class TypeCombiner
                     && $combination->value_types['string'] instanceof TNonFalsyString
                     && $type->value
                 ) {
-                    // a literal isn't known to be one of the strings of a narrower type, such as a callable-string
-                    if ($combination->value_types['string']::class !== TNonFalsyString::class) {
+                    if ($combination->value_types['string'] instanceof TCallableString
+                        && count($literals) < $literal_limit
+                    ) {
+                        // a literal may name a function, so it stays beside the callable-string
+                        $combination->strings = $literals;
+                        $combination->strings[$type_key] = $type;
+                    } elseif ($combination->value_types['string']::class !== TNonFalsyString::class) {
+                        // a literal isn't known to be one of the strings of a narrower type
                         $combination->value_types['string'] = self::combineRefinedStrings(
                             $combination->value_types['string'],
                             $type,
@@ -2323,8 +2329,10 @@ final class TypeCombiner
                         } elseif ($has_falsy_string) {
                             $combination->value_types['string'] = new TNonEmptyString();
                         } elseif ($type instanceof TCallableString) {
-                            // the literals aren't known to be callable
-                            $combination->value_types['string'] = new TNonFalsyString();
+                            $combination->value_types['string'] = $type;
+
+                            // the literals may name functions, so they stay beside the callable-string
+                            return;
                         } else {
                             $combination->value_types['string'] = $type;
                         }
