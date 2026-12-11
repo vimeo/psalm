@@ -3719,6 +3719,40 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testStubTraitConstantBeforePhp82(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/native_types_of_later_php_versions.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+            '8.1',
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function limit(): int {
+                    return \\Lib\\Box::LIMIT;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testNativeObjectTypeOfAProjectFileBeforePhp72IsStillAClass(): void
     {
         $this->expectException(CodeException::class);

@@ -8,6 +8,16 @@ function countAll(iterable $items): int {}
 
 function fail(string $message): never {}
 
+trait HasLimit
+{
+    public const LIMIT = 10;
+}
+
+final class Box
+{
+    use HasLimit;
+}
+
 class Registry
 {
     public object $last;
