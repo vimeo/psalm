@@ -611,6 +611,23 @@ final class ConcatAnalyzer
     }
 
     /**
+     * Whether a value of the type may be a template whose bound, read through the templates it names, isn't a string
+     * or a type that converts to one: neither a concatenation nor an interpolation can tell what it gives
+     *
+     * @psalm-pure
+     */
+    public static function hasNonStringTemplateParam(Union $type): bool
+    {
+        foreach (self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes())) as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam && !$atomic_type->as->isString()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The types of an operand, where a template that a class bounds is read as its bound and the classes it is
      * intersected with (`T of Stringable`, `T&Stringable`): such a value concatenates through __toString()
      *

@@ -31,7 +31,6 @@ use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TString;
-use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function count;
@@ -301,18 +300,16 @@ final class EncapsulatedStringAnalyzer
             return;
         }
 
-        foreach ($part_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam && $atomic_type->as->hasMixed()) {
-                IssueBuffer::maybeAdd(
-                    new MixedOperand(
-                        'Interpolated value cannot be a non-string template param',
-                        new CodeLocation($statements_analyzer->getSource(), $part),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
+        $statements_analyzer->countMixed($context, false);
 
-                return;
-            }
+        if (ConcatAnalyzer::hasNonStringTemplateParam($part_type)) {
+            IssueBuffer::maybeAdd(
+                new MixedOperand(
+                    'Interpolated value cannot be a non-string template param',
+                    new CodeLocation($statements_analyzer->getSource(), $part),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
         }
     }
 

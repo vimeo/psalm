@@ -1781,6 +1781,23 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'interpolatedTemplatesBoundByTypesThatConvertToStrings' => [
+                'code' => '<?php
+                    /**
+                     * @template TInt of int
+                     * @template TStringable of Stringable
+                     * @template T of TInt
+                     * @param TInt $i
+                     * @param TStringable $s
+                     * @param T $t
+                     */
+                    function show($i, $s, $t): string {
+                        return "{$i} {$s} {$t}";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'interpolatedStringWithAnIntIsNotALiteralUnion' => [
                 'code' => '<?php
                     /** @var "a"|"b" $lit */
@@ -4640,6 +4657,18 @@ final class BinaryOperationTest extends TestCase
                         return "value: $value";
                     }',
                 'error_message' => 'Interpolated value cannot be a non-string template param',
+            ],
+            'interpolatedTemplateBoundByATemplateWithoutABound' => [
+                'code' => '<?php
+                    /**
+                     * @template U
+                     * @template T of U
+                     * @param T $t
+                     */
+                    function show($t): string {
+                        return "a{$t}";
+                    }',
+                'error_message' => 'MixedOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:35 - Interpolated value cannot be a non-string template param',
             ],
             'concatOfAnArrayAndAMixed' => [
                 'code' => '<?php
