@@ -44,25 +44,6 @@
                             }
                         },
                         {
-                            "id": "TaintedShell",
-                            "name": "TaintedShell",
-                            "shortDescription": {
-                                "text": "TaintedShell"
-                            },
-                            "properties": {
-                                "tags": [
-                                    "security",
-                                    "external\/cwe\/cwe-078"
-                                ],
-                                "security-severity": "9.8"
-                            },
-                            "helpUri": "https:\/\/psalm.dev\/246",
-                            "help": {
-                                "markdown": "# TaintedShell\n\nThis is a **security issue**, reported by [security analysis](https:\/\/psalm.dev\/docs\/security_analysis\/): it flags a potential vulnerability.\n\nEmitted when user-controlled input can be passed into an `exec` call or similar.\n\n## Risk\n\nUser input that reaches a shell command lets an attacker run commands with the rights of the PHP process.\n\n## Example\n\n```php\n<?php\n\n$command = $_GET[\"command\"];\n\nrunCode($command);\n\nfunction runCode(string $command) {\n    exec($command);\n}\n```\n\n## Mitigations\n\n- Avoid the shell: use the PHP function that does the job.\n- Pass each argument through `escapeshellarg()` (and the command through `escapeshellcmd()`), or pass the arguments as an array to `proc_open()`.\n- Check input against an allowlist.\n\n## Further resources\n\n- [OWASP Wiki for Command Injection](https:\/\/owasp.org\/www-community\/attacks\/Command_Injection)\n- [OS Command Injection Defense Cheat Sheet](https:\/\/cheatsheetseries.owasp.org\/cheatsheets\/OS_Command_Injection_Defense_Cheat_Sheet.html)\n- [CWE-78](https:\/\/cwe.mitre.org\/data\/definitions\/78.html)\n",
-                                "text": "# TaintedShell\n\nThis is a **security issue**, reported by [security analysis](https:\/\/psalm.dev\/docs\/security_analysis\/): it flags a potential vulnerability.\n\nEmitted when user-controlled input can be passed into an `exec` call or similar.\n\n## Risk\n\nUser input that reaches a shell command lets an attacker run commands with the rights of the PHP process.\n\n## Example\n\n```php\n<?php\n\n$command = $_GET[\"command\"];\n\nrunCode($command);\n\nfunction runCode(string $command) {\n    exec($command);\n}\n```\n\n## Mitigations\n\n- Avoid the shell: use the PHP function that does the job.\n- Pass each argument through `escapeshellarg()` (and the command through `escapeshellcmd()`), or pass the arguments as an array to `proc_open()`.\n- Check input against an allowlist.\n\n## Further resources\n\n- [OWASP Wiki for Command Injection](https:\/\/owasp.org\/www-community\/attacks\/Command_Injection)\n- [OS Command Injection Defense Cheat Sheet](https:\/\/cheatsheetseries.owasp.org\/cheatsheets\/OS_Command_Injection_Defense_Cheat_Sheet.html)\n- [CWE-78](https:\/\/cwe.mitre.org\/data\/definitions\/78.html)\n"
-                            }
-                        },
-                        {
                             "id": "TaintedHtml",
                             "name": "TaintedHtml",
                             "shortDescription": {
@@ -98,6 +79,25 @@
                             "help": {
                                 "markdown": "# TaintedTextWithQuotes\n\nThis is a **security issue**, reported by [security analysis](https:\/\/psalm.dev\/docs\/security_analysis\/): it flags a potential vulnerability.\n\nEmitted when user-controlled input that can contain quotation marks can be passed into an `echo` statement.\n\n## Risk\n\nThis could lead to a potential Cross Site Scripting (XSS) vulnerability. Using an XSS vulnerability, an attacker could inject malicious JavaScript and execute any action JavaScript could do. Examples include:\n\n- Stealing authentication material (e.g. cookies, JWT tokens)\n- Exfiltrate sensitive information by reading the DOM\n- Keylog entries on the website (e.g. fake login form)\n\nWhether this is exploitable or not depends on a few conditions:\n\n- Is an executable mimetype set? (e.g. `text\/html`)\n- Is the content served inline or as attachment? (`Content-Disposition`)\n- Is the output properly sanitized? (e.g. stripping all HTML tags or having an allowlist of allowed characters)\n\n## Example\n\n```php\n<?php\n$param = strip_tags($_GET['param']);\n?>\n\n<script>\n    console.log('<?=$param?>')\n<\/script>\n```\n\nPassing `');alert('injection');\/\/` as a `GET` param here would cause the `alert` to trigger.\n\n## Mitigations\n\n- Sanitize user input by using functions such as `htmlentities` with the `ENT_QUOTES` flag or use an allowlist.\n- Set all cookies to `HTTPOnly`.\n- Consider using Content Security Policy (CSP), to limit the risk of XSS vulnerabilities.\n- If user input itself is HTML, see [Your own escaping functions](..\/..\/security_analysis\/index.md#your-own-escaping-functions)\n\n## Further resources\n\n- [OWASP Wiki for Cross Site Scripting (XSS)](https:\/\/owasp.org\/www-community\/attacks\/xss\/)\n- [Content-Security-Policy - Web Fundamentals](https:\/\/developers.google.com\/web\/fundamentals\/security\/csp)\n- [CWE-79](https:\/\/cwe.mitre.org\/data\/definitions\/79.html)\n",
                                 "text": "# TaintedTextWithQuotes\n\nThis is a **security issue**, reported by [security analysis](https:\/\/psalm.dev\/docs\/security_analysis\/): it flags a potential vulnerability.\n\nEmitted when user-controlled input that can contain quotation marks can be passed into an `echo` statement.\n\n## Risk\n\nThis could lead to a potential Cross Site Scripting (XSS) vulnerability. Using an XSS vulnerability, an attacker could inject malicious JavaScript and execute any action JavaScript could do. Examples include:\n\n- Stealing authentication material (e.g. cookies, JWT tokens)\n- Exfiltrate sensitive information by reading the DOM\n- Keylog entries on the website (e.g. fake login form)\n\nWhether this is exploitable or not depends on a few conditions:\n\n- Is an executable mimetype set? (e.g. `text\/html`)\n- Is the content served inline or as attachment? (`Content-Disposition`)\n- Is the output properly sanitized? (e.g. stripping all HTML tags or having an allowlist of allowed characters)\n\n## Example\n\n```php\n<?php\n$param = strip_tags($_GET['param']);\n?>\n\n<script>\n    console.log('<?=$param?>')\n<\/script>\n```\n\nPassing `');alert('injection');\/\/` as a `GET` param here would cause the `alert` to trigger.\n\n## Mitigations\n\n- Sanitize user input by using functions such as `htmlentities` with the `ENT_QUOTES` flag or use an allowlist.\n- Set all cookies to `HTTPOnly`.\n- Consider using Content Security Policy (CSP), to limit the risk of XSS vulnerabilities.\n- If user input itself is HTML, see [Your own escaping functions](..\/..\/security_analysis\/index.md#your-own-escaping-functions)\n\n## Further resources\n\n- [OWASP Wiki for Cross Site Scripting (XSS)](https:\/\/owasp.org\/www-community\/attacks\/xss\/)\n- [Content-Security-Policy - Web Fundamentals](https:\/\/developers.google.com\/web\/fundamentals\/security\/csp)\n- [CWE-79](https:\/\/cwe.mitre.org\/data\/definitions\/79.html)\n"
+                            }
+                        },
+                        {
+                            "id": "TaintedShell",
+                            "name": "TaintedShell",
+                            "shortDescription": {
+                                "text": "TaintedShell"
+                            },
+                            "properties": {
+                                "tags": [
+                                    "security",
+                                    "external\/cwe\/cwe-078"
+                                ],
+                                "security-severity": "9.8"
+                            },
+                            "helpUri": "https:\/\/psalm.dev\/246",
+                            "help": {
+                                "markdown": "# TaintedShell\n\nThis is a **security issue**, reported by [security analysis](https:\/\/psalm.dev\/docs\/security_analysis\/): it flags a potential vulnerability.\n\nEmitted when user-controlled input can be passed into an `exec` call or similar.\n\n## Risk\n\nUser input that reaches a shell command lets an attacker run commands with the rights of the PHP process.\n\n## Example\n\n```php\n<?php\n\n$command = $_GET[\"command\"];\n\nrunCode($command);\n\nfunction runCode(string $command) {\n    exec($command);\n}\n```\n\n## Mitigations\n\n- Avoid the shell: use the PHP function that does the job.\n- Pass each argument through `escapeshellarg()` (and the command through `escapeshellcmd()`), or pass the arguments as an array to `proc_open()`.\n- Check input against an allowlist.\n\n## Further resources\n\n- [OWASP Wiki for Command Injection](https:\/\/owasp.org\/www-community\/attacks\/Command_Injection)\n- [OS Command Injection Defense Cheat Sheet](https:\/\/cheatsheetseries.owasp.org\/cheatsheets\/OS_Command_Injection_Defense_Cheat_Sheet.html)\n- [CWE-78](https:\/\/cwe.mitre.org\/data\/definitions\/78.html)\n",
+                                "text": "# TaintedShell\n\nThis is a **security issue**, reported by [security analysis](https:\/\/psalm.dev\/docs\/security_analysis\/): it flags a potential vulnerability.\n\nEmitted when user-controlled input can be passed into an `exec` call or similar.\n\n## Risk\n\nUser input that reaches a shell command lets an attacker run commands with the rights of the PHP process.\n\n## Example\n\n```php\n<?php\n\n$command = $_GET[\"command\"];\n\nrunCode($command);\n\nfunction runCode(string $command) {\n    exec($command);\n}\n```\n\n## Mitigations\n\n- Avoid the shell: use the PHP function that does the job.\n- Pass each argument through `escapeshellarg()` (and the command through `escapeshellcmd()`), or pass the arguments as an array to `proc_open()`.\n- Check input against an allowlist.\n\n## Further resources\n\n- [OWASP Wiki for Command Injection](https:\/\/owasp.org\/www-community\/attacks\/Command_Injection)\n- [OS Command Injection Defense Cheat Sheet](https:\/\/cheatsheetseries.owasp.org\/cheatsheets\/OS_Command_Injection_Defense_Cheat_Sheet.html)\n- [CWE-78](https:\/\/cwe.mitre.org\/data\/definitions\/78.html)\n"
                             }
                         }
                     ]
@@ -147,207 +147,6 @@
                                     "endColumn": 26
                                 }
                             }
-                        }
-                    ]
-                },
-                {
-                    "ruleId": "TaintedShell",
-                    "message": {
-                        "text": "Detected tainted shell code"
-                    },
-                    "level": "error",
-                    "rank": 98,
-                    "locations": [
-                        {
-                            "physicalLocation": {
-                                "artifactLocation": {
-                                    "uri": "taintflow-test\/vulnerable.php"
-                                },
-                                "region": {
-                                    "startLine": 12,
-                                    "endLine": 12,
-                                    "startColumn": 1,
-                                    "endColumn": 26
-                                }
-                            }
-                        }
-                    ],
-                    "codeFlows": [
-                        {
-                            "message": {
-                                "text": "Tracing the path from user input to insecure usage"
-                            },
-                            "threadFlows": [
-                                {
-                                    "locations": [
-                                        {
-                                            "location": {
-                                                "physicalLocation": {
-                                                    "artifactLocation": {
-                                                        "uri": "taintflow-test\/vulnerable.php"
-                                                    },
-                                                    "region": {
-                                                        "startLine": 10,
-                                                        "endLine": 10,
-                                                        "startColumn": 56,
-                                                        "endColumn": 62
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        {
-                                            "location": {
-                                                "physicalLocation": {
-                                                    "artifactLocation": {
-                                                        "uri": "taintflow-test\/vulnerable.php"
-                                                    },
-                                                    "region": {
-                                                        "startLine": 10,
-                                                        "endLine": 10,
-                                                        "startColumn": 56,
-                                                        "endColumn": 62
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        {
-                                            "location": {
-                                                "physicalLocation": {
-                                                    "artifactLocation": {
-                                                        "uri": "taintflow-test\/vulnerable.php"
-                                                    },
-                                                    "region": {
-                                                        "startLine": 10,
-                                                        "endLine": 10,
-                                                        "startColumn": 56,
-                                                        "endColumn": 75
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        {
-                                            "location": {
-                                                "physicalLocation": {
-                                                    "artifactLocation": {
-                                                        "uri": "taintflow-test\/vulnerable.php"
-                                                    },
-                                                    "region": {
-                                                        "startLine": 10,
-                                                        "endLine": 10,
-                                                        "startColumn": 56,
-                                                        "endColumn": 75
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        {
-                                            "location": {
-                                                "physicalLocation": {
-                                                    "artifactLocation": {
-                                                        "uri": "taintflow-test\/vulnerable.php"
-                                                    },
-                                                    "region": {
-                                                        "startLine": 10,
-                                                        "endLine": 10,
-                                                        "startColumn": 46,
-                                                        "endColumn": 76
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        {
-                                            "location": {
-                                                "physicalLocation": {
-                                                    "artifactLocation": {
-                                                        "uri": "taintflow-test\/vulnerable.php"
-                                                    },
-                                                    "region": {
-                                                        "startLine": 6,
-                                                        "endLine": 6,
-                                                        "startColumn": 43,
-                                                        "endColumn": 49
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        {
-                                            "location": {
-                                                "physicalLocation": {
-                                                    "artifactLocation": {
-                                                        "uri": "taintflow-test\/vulnerable.php"
-                                                    },
-                                                    "region": {
-                                                        "startLine": 6,
-                                                        "endLine": 6,
-                                                        "startColumn": 50,
-                                                        "endColumn": 56
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        {
-                                            "location": {
-                                                "physicalLocation": {
-                                                    "artifactLocation": {
-                                                        "uri": "taintflow-test\/vulnerable.php"
-                                                    },
-                                                    "region": {
-                                                        "startLine": 7,
-                                                        "endLine": 7,
-                                                        "startColumn": 12,
-                                                        "endColumn": 28
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        {
-                                            "location": {
-                                                "physicalLocation": {
-                                                    "artifactLocation": {
-                                                        "uri": "taintflow-test\/vulnerable.php"
-                                                    },
-                                                    "region": {
-                                                        "startLine": 6,
-                                                        "endLine": 6,
-                                                        "startColumn": 59,
-                                                        "endColumn": 65
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        {
-                                            "location": {
-                                                "physicalLocation": {
-                                                    "artifactLocation": {
-                                                        "uri": "taintflow-test\/vulnerable.php"
-                                                    },
-                                                    "region": {
-                                                        "startLine": 10,
-                                                        "endLine": 10,
-                                                        "startColumn": 1,
-                                                        "endColumn": 14
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        {
-                                            "location": {
-                                                "physicalLocation": {
-                                                    "artifactLocation": {
-                                                        "uri": "taintflow-test\/vulnerable.php"
-                                                    },
-                                                    "region": {
-                                                        "startLine": 12,
-                                                        "endLine": 12,
-                                                        "startColumn": 12,
-                                                        "endColumn": 25
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    ]
-                                }
-                            ]
                         }
                     ]
                 },
@@ -773,6 +572,207 @@
                                                         "endLine": 14,
                                                         "startColumn": 6,
                                                         "endColumn": 59
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "ruleId": "TaintedShell",
+                    "message": {
+                        "text": "Detected tainted shell code"
+                    },
+                    "level": "error",
+                    "rank": 98,
+                    "locations": [
+                        {
+                            "physicalLocation": {
+                                "artifactLocation": {
+                                    "uri": "taintflow-test\/vulnerable.php"
+                                },
+                                "region": {
+                                    "startLine": 12,
+                                    "endLine": 12,
+                                    "startColumn": 1,
+                                    "endColumn": 26
+                                }
+                            }
+                        }
+                    ],
+                    "codeFlows": [
+                        {
+                            "message": {
+                                "text": "Tracing the path from user input to insecure usage"
+                            },
+                            "threadFlows": [
+                                {
+                                    "locations": [
+                                        {
+                                            "location": {
+                                                "physicalLocation": {
+                                                    "artifactLocation": {
+                                                        "uri": "taintflow-test\/vulnerable.php"
+                                                    },
+                                                    "region": {
+                                                        "startLine": 10,
+                                                        "endLine": 10,
+                                                        "startColumn": 56,
+                                                        "endColumn": 62
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "location": {
+                                                "physicalLocation": {
+                                                    "artifactLocation": {
+                                                        "uri": "taintflow-test\/vulnerable.php"
+                                                    },
+                                                    "region": {
+                                                        "startLine": 10,
+                                                        "endLine": 10,
+                                                        "startColumn": 56,
+                                                        "endColumn": 62
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "location": {
+                                                "physicalLocation": {
+                                                    "artifactLocation": {
+                                                        "uri": "taintflow-test\/vulnerable.php"
+                                                    },
+                                                    "region": {
+                                                        "startLine": 10,
+                                                        "endLine": 10,
+                                                        "startColumn": 56,
+                                                        "endColumn": 75
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "location": {
+                                                "physicalLocation": {
+                                                    "artifactLocation": {
+                                                        "uri": "taintflow-test\/vulnerable.php"
+                                                    },
+                                                    "region": {
+                                                        "startLine": 10,
+                                                        "endLine": 10,
+                                                        "startColumn": 56,
+                                                        "endColumn": 75
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "location": {
+                                                "physicalLocation": {
+                                                    "artifactLocation": {
+                                                        "uri": "taintflow-test\/vulnerable.php"
+                                                    },
+                                                    "region": {
+                                                        "startLine": 10,
+                                                        "endLine": 10,
+                                                        "startColumn": 46,
+                                                        "endColumn": 76
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "location": {
+                                                "physicalLocation": {
+                                                    "artifactLocation": {
+                                                        "uri": "taintflow-test\/vulnerable.php"
+                                                    },
+                                                    "region": {
+                                                        "startLine": 6,
+                                                        "endLine": 6,
+                                                        "startColumn": 43,
+                                                        "endColumn": 49
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "location": {
+                                                "physicalLocation": {
+                                                    "artifactLocation": {
+                                                        "uri": "taintflow-test\/vulnerable.php"
+                                                    },
+                                                    "region": {
+                                                        "startLine": 6,
+                                                        "endLine": 6,
+                                                        "startColumn": 50,
+                                                        "endColumn": 56
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "location": {
+                                                "physicalLocation": {
+                                                    "artifactLocation": {
+                                                        "uri": "taintflow-test\/vulnerable.php"
+                                                    },
+                                                    "region": {
+                                                        "startLine": 7,
+                                                        "endLine": 7,
+                                                        "startColumn": 12,
+                                                        "endColumn": 28
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "location": {
+                                                "physicalLocation": {
+                                                    "artifactLocation": {
+                                                        "uri": "taintflow-test\/vulnerable.php"
+                                                    },
+                                                    "region": {
+                                                        "startLine": 6,
+                                                        "endLine": 6,
+                                                        "startColumn": 59,
+                                                        "endColumn": 65
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "location": {
+                                                "physicalLocation": {
+                                                    "artifactLocation": {
+                                                        "uri": "taintflow-test\/vulnerable.php"
+                                                    },
+                                                    "region": {
+                                                        "startLine": 10,
+                                                        "endLine": 10,
+                                                        "startColumn": 1,
+                                                        "endColumn": 14
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "location": {
+                                                "physicalLocation": {
+                                                    "artifactLocation": {
+                                                        "uri": "taintflow-test\/vulnerable.php"
+                                                    },
+                                                    "region": {
+                                                        "startLine": 12,
+                                                        "endLine": 12,
+                                                        "startColumn": 12,
+                                                        "endColumn": 25
                                                     }
                                                 }
                                             }
