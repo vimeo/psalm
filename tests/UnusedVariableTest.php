@@ -115,6 +115,26 @@ final class UnusedVariableTest extends TestCase
                         return $c();
                     }',
             ],
+            'assignmentAfterAClosureReadingTheVariableByReferenceInAnOperationIsUsed' => [
+                'code' => '<?php
+                    function f(): string {
+                        $s = "";
+                        $l = [];
+                        $k = 0;
+                        $c = function () use (&$s, &$l, &$k): string {
+                            $s .= "x";
+                            $l[] = 1;
+                            $get = fn(): int => $k;
+
+                            return $s . count($l) . $get();
+                        };
+                        $s = "y";
+                        $l = [2];
+                        $k = 4;
+
+                        return $c();
+                    }',
+            ],
             'operandsOfAXorOfNonBoolsAreUsed' => [
                 'code' => '<?php
                     function exactlyOne(?string $email, ?string $phone): bool {
@@ -3905,6 +3925,18 @@ final class UnusedVariableTest extends TestCase
                         return $c();
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'assignmentAfterAClosureOnlyWritingTheVariableByReferenceIsUnused' => [
+                'code' => '<?php
+                    function f(): void {
+                        $n = 0;
+                        $c = function () use (&$n): void {
+                            $n = 1;
+                        };
+                        $c();
+                        $n = 3;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
             ],
             'assignmentBeforeABreakInTheElseNeverReadIsUnused' => [
                 'code' => '<?php

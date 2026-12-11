@@ -4040,7 +4040,7 @@ final class AssignmentAnalyzer
                     && $assign_value_type->parent_nodes
                 ) {
                     // a closure capturing the variable by reference reads what is assigned to it later
-                    if ($statements_analyzer->isCapturedByReference($var_id)) {
+                    if ($statements_analyzer->isReadThroughReference($var_id)) {
                         $graph->addPath(
                             DataFlowNode::getForAssignment(
                                 $var_id,

@@ -991,6 +991,27 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
+     * Whether the closure may read the variable: it uses it other than as the target of an assignment
+     */
+    private static function mayReadVariable(PhpParser\Node\Expr\Closure $stmt, string $name): bool
+    {
+        $node_finder = new PhpParser\NodeFinder();
+        $assigned = [];
+
+        foreach ($node_finder->findInstanceOf($stmt->stmts, PhpParser\Node\Expr\Assign::class) as $assign) {
+            $assigned[spl_object_id($assign->var)] = true;
+        }
+
+        foreach ($node_finder->findInstanceOf($stmt->stmts, PhpParser\Node\Expr\Variable::class) as $variable) {
+            if ($variable->name === $name && !isset($assigned[spl_object_id($variable)])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @return  false|null
      */
     private static function analyzeClosureUses(
@@ -1028,7 +1049,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
 
             if ($use->byRef) {
-                $statements_analyzer->markCapturedByReference($use_var_id);
+                $statements_analyzer->markCapturedByReference(
+                    $use_var_id,
+                    self::mayReadVariable($stmt, $use->var->name),
+                );
             }
 
             // capturing by reference defines the variable (as null) in the enclosing scope
