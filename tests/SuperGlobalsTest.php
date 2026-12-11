@@ -419,9 +419,17 @@ final class SuperGlobalsTest extends TestCase
                     }
                     extract($GLOBALS);
                 }
+
+                function g(): void {
+                    Extract($GLOBALS);
+                }
+
+                function h(): void {
+                    Array_Multisort($GLOBALS);
+                }
             ',
             'assertions' => [],
-            'ignored_issues' => ['MixedArrayAssignment'],
+            'ignored_issues' => ['MixedArrayAssignment', 'WrongCaseFunction'],
             'php_version' => '8.1',
         ];
     }

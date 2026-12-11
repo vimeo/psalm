@@ -199,7 +199,7 @@ final class ArgumentsAnalyzer
 
         if ($statements_analyzer->getCodebase()->analysis_php_version_id >= 8_01_00
             && AssignmentAnalyzer::isGlobals($arg_value)
-            && !isset(self::PREFER_REF_FUNCTIONS[$method_id ?? ''])
+            && !isset(self::PREFER_REF_FUNCTIONS[strtolower((string) $method_id)])
         ) {
             IssueBuffer::maybeAdd(
                 new InvalidPassByReference(
