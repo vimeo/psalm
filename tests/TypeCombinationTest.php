@@ -670,6 +670,24 @@ final class TypeCombinationTest extends TestCase
                         return $x[1];
                     }',
             ],
+            'literalNamingAFunctionCombinedWithACallableStringIsCallable' => [
+                'code' => '<?php
+                    /**
+                     * @param callable-string $f
+                     * @return callable-string
+                     */
+                    function after(bool $c, string $f): string {
+                        return $c ? $f : "strlen";
+                    }
+
+                    /**
+                     * @param callable-string $f
+                     * @return callable-string
+                     */
+                    function before(bool $c, string $f): string {
+                        return $c ? "strlen" : $f;
+                    }',
+            ],
             'nonemptyliteralstring' => [
                 'code' => '<?php
                     /** @var non-empty-literal-string */
@@ -717,14 +735,14 @@ final class TypeCombinationTest extends TestCase
                 ],
             ],
             'callableStringAndLiteral' => [
-                'non-falsy-string',
+                "'no_such_function'|callable-string",
                 [
                     'callable-string',
                     '"no_such_function"',
                 ],
             ],
             'literalAndCallableString' => [
-                'non-falsy-string',
+                "'no_such_function'|callable-string",
                 [
                     '"no_such_function"',
                     'callable-string',
