@@ -1635,14 +1635,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 ];
 
                 $fake_call_attributes = $fake_constructor_attributes
-                    + [
-                        self::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE => true,
-                        'comments' => [new PhpParser\Comment\Doc(
-                            '/** @psalm-suppress InaccessibleMethod */',
-                            $class->extends->getLine(),
-                            (int) $class->extends->getAttribute('startFilePos'),
-                        )],
-                    ];
+                    + [self::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE => true];
 
                 // The declaring class can be a trait, which isn't an ancestor of this class.
                 $fake_constructor_stmts = [

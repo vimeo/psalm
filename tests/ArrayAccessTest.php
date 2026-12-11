@@ -5234,6 +5234,19 @@ final class ArrayAccessTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'keyOfAShapeOrANonEmptyArrayOfLiteralKeysMayBeMissing' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: string} $shape
+                     * @param non-empty-array<"a"|"b", int> $map
+                     */
+                    function f(array $shape, array $map, bool $c): int {
+                        $z = $c ? $shape : $map;
+
+                        return $z["b"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
             'templateWithoutABoundAsAnArrayOffset' => [ // #11477
                 'code' => '<?php
                     /**

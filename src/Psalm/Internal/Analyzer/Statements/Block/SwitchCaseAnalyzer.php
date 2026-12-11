@@ -25,6 +25,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ConditionCloningVisitor;
 use Psalm\Internal\Scope\CaseScope;
 use Psalm\Internal\Scope\SwitchScope;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Issue\ContinueOutsideLoop;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ParadoxicalCondition;
@@ -46,16 +47,12 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
-use Psalm\Type\Atomic\TEnumCase;
-use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
-use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 
 use function array_diff_key;
@@ -642,14 +639,7 @@ final class SwitchCaseAnalyzer
         }
 
         foreach ($type->getAtomicTypes() as $atomic) {
-            if (!$atomic instanceof TLiteralString
-                && !$atomic instanceof TLiteralInt
-                && !$atomic instanceof TLiteralFloat
-                && !$atomic instanceof TTrue
-                && !$atomic instanceof TFalse
-                && !$atomic instanceof TNull
-                && !$atomic instanceof TEnumCase
-            ) {
+            if (!AtomicKind::isSingleValue($atomic)) {
                 return false;
             }
         }

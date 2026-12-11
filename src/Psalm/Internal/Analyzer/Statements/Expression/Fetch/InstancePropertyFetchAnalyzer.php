@@ -21,8 +21,6 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
-use Psalm\Issue\ImpurePropertyAssignment;
-use Psalm\Issue\ImpurePropertyFetch;
 use Psalm\Issue\InvalidPropertyFetch;
 use Psalm\Issue\MixedPropertyFetch;
 use Psalm\Issue\NullPropertyFetch;
@@ -30,7 +28,6 @@ use Psalm\Issue\PossiblyInvalidPropertyFetch;
 use Psalm\Issue\PossiblyNullPropertyFetch;
 use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
-use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
@@ -813,27 +810,15 @@ final class InstancePropertyFetchAnalyzer
                         }
                     }
 
-                    if (!AtomicPropertyFetchAnalyzer::isFreeToAccess($statements_analyzer, $stmt, $class_storage)) {
-                        if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, $stmt_type)) {
-                            $statements_analyzer->signalMutation(
-                                $stmt_var_id === '$this'
-                                    ? Capabilities::WRITE_THIS_PROPS
-                                    : Capabilities::WRITE_PROPS,
-                                $context,
-                                'unsetting a property on a mutable object',
-                                ImpurePropertyAssignment::class,
-                                $stmt,
-                            );
-                        } else {
-                            $statements_analyzer->signalMutation(
-                                Capabilities::READ_PROPS,
-                                $context,
-                                'accessing a property on a mutable object',
-                                ImpurePropertyFetch::class,
-                                $stmt,
-                            );
-                        }
-                    }
+                    AtomicPropertyFetchAnalyzer::signalFetchMutation(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $stmt_var_id,
+                        $stmt_type,
+                        $class_storage,
+                        false,
+                    );
                 }
             }
         }
