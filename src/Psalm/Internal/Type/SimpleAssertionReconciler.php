@@ -1191,6 +1191,36 @@ final class SimpleAssertionReconciler extends Reconciler
                     $redundant = false;
                 }
                 $object_types[] = $type;
+            } elseif ($type instanceof TCallableObject) {
+                // an object that is callable stays callable
+                $extra_types = $type->extra_types;
+                $match_found = false;
+
+                foreach ($type->extra_types as $k => $extra_type) {
+                    if ($extra_type instanceof TObjectWithProperties) {
+                        $match_found = true;
+
+                        if (!isset($extra_type->methods[strtolower($method_name)])) {
+                            unset($extra_types[$k]);
+                            $extra_type = $extra_type->setMethods(array_merge($extra_type->methods, [
+                                strtolower($method_name) => 'object::' . $method_name,
+                            ]));
+                            $extra_types[$extra_type->getKey()] = $extra_type;
+                            $redundant = false;
+                        }
+                    }
+                }
+
+                if (!$match_found) {
+                    $extra_type = new TObjectWithProperties(
+                        [],
+                        [strtolower($method_name) => 'object::' . $method_name],
+                    );
+                    $extra_types[$extra_type->getKey()] = $extra_type;
+                    $redundant = false;
+                }
+
+                $object_types[] = $type->setIntersectionTypes($extra_types);
             } elseif ($type instanceof TObject || $type instanceof TMixed) {
                 $object_types[] = new TObjectWithProperties(
                     [],
