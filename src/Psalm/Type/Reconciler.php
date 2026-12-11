@@ -2207,6 +2207,8 @@ class Reconciler
 
                     $lookup_key = $lookup_keys[0];
 
+                    $array_may_be_unset = $existing_keys[$base_key]->possibly_undefined;
+
                     $atomic_types = AtomicParts::splitIterables(
                         $existing_keys[$base_key]->getAtomicTypes(),
                         $codebase,
@@ -2423,11 +2425,24 @@ class Reconciler
                     if ($is_root) {
                         // the assertions of the offset have removed null and whatever else cannot have the offset
                         // from the array by now: what counts is the type it had before
-                        $offset_is_set = isset($types_before_reconciling[$base_key])
-                            && self::hasOffsetThatIsAlwaysSet($types_before_reconciling[$base_key], $array_key);
+                        $offset_is_set = isset($types_before_reconciling[$base_key]);
+
+                        // for empty(), a key variable that holds literals is one of those keys
+                        foreach ($has_empty ? $lookup_keys : [$array_key] as $root_key) {
+                            $offset_is_set = $offset_is_set
+                                && self::hasOffsetThatIsAlwaysSet($types_before_reconciling[$base_key], $root_key);
+                        }
                     }
 
                     $all_offsets_are_set = $all_offsets_are_set && $offset_is_set;
+
+                    // empty() is true for an offset of an array that is not there, whatever the array holds
+                    if ($has_empty
+                        && isset($existing_keys[$new_base_key])
+                        && ($array_may_be_unset || ($new_base_key !== $key && !$offset_is_set))
+                    ) {
+                        $existing_keys[$new_base_key] = $existing_keys[$new_base_key]->setPossiblyUndefined(true);
+                    }
                 } else {
                     // it is not known where the type of the offset comes from
                     $all_offsets_are_set = false;
