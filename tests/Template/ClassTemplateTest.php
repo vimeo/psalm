@@ -90,6 +90,31 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'argumentOfATemplateTypeKeepsItWhenGivenToAParameterOfItsGenericBound' => [
+                'code' => '<?php
+                    /** @template TItem */
+                    final class Box {
+                        /** @var list<TItem> */
+                        public array $items = [];
+                    }
+
+                    /** @param Box<int> $box */
+                    function countItems(Box $box): int {
+                        return count($box->items);
+                    }
+
+                    /** @template T of Box<int> */
+                    final class Applier {
+                        /**
+                         * @param T $box
+                         * @return T
+                         */
+                        public function apply(Box $box): Box {
+                            countItems($box);
+                            return $box;
+                        }
+                    }',
+            ],
             'classStringOfTheTemplateGivenToAnotherInstanceOfTheSameTypeArgument' => [
                 'code' => '<?php
                     /** @template T of object */
