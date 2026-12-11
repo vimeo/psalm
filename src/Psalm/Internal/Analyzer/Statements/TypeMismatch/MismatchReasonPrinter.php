@@ -20,8 +20,8 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Union;
 
 use function array_key_first;
-use function array_keys;
 use function array_slice;
+use function array_values;
 use function count;
 use function implode;
 use function is_int;
@@ -177,7 +177,11 @@ final class MismatchReasonPrinter
         $leaves = [];
         self::flatten($reasons, [], $leaves);
 
-        /** @var list<array{MismatchReason, non-empty-array<string, true>}> the first reason of each line, its paths */
+        /**
+         * @var list<array{MismatchReason, non-empty-array<string, string>}> the first reason of each line, and its
+         *                                                                   paths: PHP makes a key such as `0` an int,
+         *                                                                   so the paths printed are the values
+         */
         $groups = [];
         /** @var array<string, int> the group of each line, by the line without its keys */
         $groups_by_line = [];
@@ -203,7 +207,7 @@ final class MismatchReasonPrinter
 
             if (!isset($groups_by_line[$line_key])) {
                 $groups_by_line[$line_key] = count($groups);
-                $groups[] = [$reason, [$path => true]];
+                $groups[] = [$reason, [$path => $path]];
 
                 continue;
             }
@@ -216,7 +220,7 @@ final class MismatchReasonPrinter
             }
 
             // a variadic param fails the same way for each argument passed to it
-            $groups[$i][1][$path] = true;
+            $groups[$i][1][$path] = $path;
         }
 
         $lines = [];
@@ -226,8 +230,8 @@ final class MismatchReasonPrinter
             foreach ($groups as [$reason, $paths]) {
                 if ($reason->kind === $kind) {
                     $lines[] = self::isOffset($reason->part)
-                        ? self::getLine($reason, array_keys($paths))
-                        : self::getPartLine($reason, array_key_first($paths));
+                        ? self::getLine($reason, array_values($paths))
+                        : self::getPartLine($reason, $paths[array_key_first($paths)]);
                     $names_each_key = $names_each_key && count($paths) <= self::MAX_KEYS_PER_LINE;
                 }
             }
