@@ -66,6 +66,24 @@ final class UnsuppressibleIssuesTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testTaintedInputSuppressionThatCantStopTaintTrackingIsReportedUnused(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('UnusedPsalmSuppress');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @psalm-suppress TaintedInput */
+                echo "hello";',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     /**
      * @psalm-pure
      */

@@ -664,6 +664,40 @@ final class GeneratorTest extends TestCase
                       var_export($value);
                     }',
             ],
+            'yieldOfANestedClosureDoesNotMakeTheOuterOneAGenerator' => [
+                'code' => '<?php
+                    $outer = function () {
+                        $inner = function () {
+                            yield 1;
+                        };
+                        return 5;
+                    };
+                    $r = $outer();
+
+                    $arrow = fn() => yield 1;
+                    $g = $arrow();',
+                'assertions' => [
+                    '$r===' => '5',
+                    '$g===' => 'Generator[pure]<int, 1, mixed, 1>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'generatorMethodOfATrait' => [
+                'code' => '<?php
+                    trait T {
+                        /** @return Generator<int, int|bool, mixed, void> */
+                        public function gen(bool $b): Generator {
+                            if (rand(0, 1)) {
+                                yield 1;
+                            } elseif (yield $b) {
+                                return;
+                            }
+                        }
+                    }
+                    final class A {
+                        use T;
+                    }',
+            ],
             'generatorVoidReturn' => [
                 'code' => '<?php
                     /**

@@ -127,7 +127,7 @@ class TNamedObject extends Atomic
     public function getKey(bool $include_extra = true): string
     {
         if ($include_extra && $this->extra_types) {
-            return $this->value . '&' . implode('&', $this->extra_types);
+            return $this->value . '&' . $this->getIntersectionTypesKey();
         }
 
         return $this->value;
