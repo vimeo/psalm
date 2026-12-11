@@ -27,7 +27,6 @@ use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Type;
 use Psalm\Type\Union;
 
-use function array_filter;
 use function array_shift;
 use function count;
 use function implode;
@@ -236,14 +235,8 @@ final class PseudoMethodParser
                     );
                 }
 
-                // an import named like a template of the class stays the imported class here
-                $aliased_classes = array_filter(
-                    $aliases->uses_flipped,
-                    static fn(string $alias): bool => !isset($param_template_map[$alias]),
-                );
-
-                $docblock_lines[] = '@return '
-                    . $return_type->toNamespacedString($aliases->namespace, $aliased_classes, null, false);
+                // written in full, so that no template of the class nor an import takes a class's name
+                $docblock_lines[] = '@return ' . $return_type->toNamespacedString('\\', [], null, false);
             }
 
             $method_tree = $method_tree->children[0];
