@@ -2576,7 +2576,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                                 $function_param->type_location,
                             ),
                             $storage->suppressed_issues,
-                            true,
                         );
                     }
                 }

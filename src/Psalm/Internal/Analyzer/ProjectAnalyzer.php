@@ -1684,6 +1684,14 @@ final class ProjectAnalyzer
     }
 
     /**
+     * @psalm-pure
+     */
+    public static function canFixIssue(CodeIssue $issue): bool
+    {
+        return in_array($issue::class, self::SUPPORTED_ISSUES_TO_FIX, true);
+    }
+
+    /**
      * @return array<int, string>
      * @psalm-pure
      */

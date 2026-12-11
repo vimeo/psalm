@@ -200,6 +200,9 @@ final class IssueBuffer
             self::$raised_issue_keys[] = $raised_issue_keys;
         }
 
+        // only an issue psalter has a fix for can be fixable, whatever the caller says
+        $is_fixable = $is_fixable && ProjectAnalyzer::canFixIssue($e);
+
         $config = Config::getInstance();
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
