@@ -641,11 +641,7 @@ final class ClassLikes
      */
     public function interfaceExtends(string $interface_name, string $possible_parent): bool
     {
-        $interface_name = $this->getUnAliasedName($interface_name);
-
-        // an undefined class extends nothing
-        return $this->classlike_storage_provider->has($interface_name)
-            && isset($this->getParentInterfaces($interface_name)[strtolower($possible_parent)]);
+        return isset($this->getParentInterfaces($interface_name)[strtolower($possible_parent)]);
     }
 
     /**
