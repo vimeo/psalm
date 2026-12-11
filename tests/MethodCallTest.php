@@ -1232,6 +1232,37 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'aVariablePassedByReferenceToTwoTargetsIsLimitedToWhatEitherAllows' => [
+                'code' => '<?php
+                    final class A {
+                        public function m(int &$x): void {
+                            $x = 1;
+                        }
+                    }
+
+                    final class B {
+                        public function m(int|string &$x): void {
+                            $x = "a";
+                        }
+                    }
+
+                    function aFirst(A|B $o): string {
+                        $x = 1;
+                        $o->m($x);
+                        $x = "b";
+                        return $x;
+                    }
+
+                    function bFirst(B|A $o): string {
+                        $x = 1;
+                        $o->m($x);
+                        $x = "b";
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callOnAnIntersectionInAConstructorInitializesWhatTheCalleeDoes' => [
                 'code' => '<?php
                     interface Resets {
@@ -6297,6 +6328,30 @@ final class MethodCallTest extends TestCase
 
                     (random_int(0, 1) ? A::class : B::class)::f(null);',
                 'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'aVariablePassedByReferenceToTwoTargetsIsLimitedToTheTypesOfBoth' => [
+                'code' => '<?php
+                    final class A {
+                        public function m(int &$x): void {
+                            $x = 1;
+                        }
+                    }
+
+                    final class B {
+                        public function m(int|string &$x): void {
+                            $x = "a";
+                        }
+                    }
+
+                    function aFirst(A|B $o): float {
+                        $x = 1;
+                        $o->m($x);
+                        $x = 2.5;
+                        return $x;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:25 - Variable $x is limited to values of type int|string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
