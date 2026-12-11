@@ -394,7 +394,7 @@ final class TemplateStandinTypeReplacer
         TTemplateParam $template,
         array $union_atomic_types,
     ): ?Union {
-        $generic_classes = [];
+        $generic_atomic_types = [];
 
         foreach ($union_atomic_types as $union_atomic_type) {
             if (!$union_atomic_type instanceof TGenericObject) {
@@ -404,17 +404,40 @@ final class TemplateStandinTypeReplacer
             $template_collector = new TemplateTypeCollector();
             $template_collector->traverseArray($union_atomic_type->type_params);
 
-            foreach ($template_collector->getTemplateTypes() as $held_template) {
-                if ($held_template->param_name === $template->param_name
-                    && $held_template->defining_class === $template->defining_class
-                ) {
-                    $generic_classes[] = $union_atomic_type->value;
-                    break;
-                }
+            $held_templates = $template_collector->getTemplateTypes();
+
+            if (!array_any(
+                $held_templates,
+                static fn(TTemplateParam $held_template): bool => $held_template->param_name === $template->param_name
+                    && $held_template->defining_class === $template->defining_class,
+            )) {
+                continue;
             }
+
+            // the atom as it takes any type of the bounds of its templates: an invariant param holding one takes
+            // any type within the bound, as it does for the template
+            $bounds = [];
+            foreach ($held_templates as $held_template) {
+                $bounds[$held_template->param_name][$held_template->defining_class] = $held_template->as;
+            }
+
+            $generic_atomic_types[] = $union_atomic_type->setTypeParams(array_map(
+                static function (Union $type_param) use ($bounds, $codebase): Union {
+                    $bound_type_param = TemplateInferredTypeReplacer::replace(
+                        $type_param,
+                        new TemplateResult([], $bounds),
+                        $codebase,
+                    );
+
+                    return $type_param->hasTemplate()
+                        ? $bound_type_param->setProperties(['had_template' => true])
+                        : $bound_type_param;
+                },
+                $union_atomic_type->type_params,
+            ));
         }
 
-        if (!$generic_classes) {
+        if (!$generic_atomic_types) {
             return $input_type;
         }
 
@@ -425,11 +448,9 @@ final class TemplateStandinTypeReplacer
                 continue;
             }
 
-            foreach ($generic_classes as $generic_class) {
-                if (strtolower($input_atomic_type->value) === strtolower($generic_class)
-                    || ($codebase->classOrInterfaceExists($input_atomic_type->value)
-                        && $codebase->classExtendsOrImplements($input_atomic_type->value, $generic_class))
-                ) {
+            // only an object the generic atom takes: `Box<int>` is a candidate for the bare `T` of `Box<array<T>>|T`
+            foreach ($generic_atomic_types as $generic_atomic_type) {
+                if (AtomicTypeComparator::isContainedBy($codebase, $input_atomic_type, $generic_atomic_type)) {
                     $builder->removeType($input_key);
                     break;
                 }
