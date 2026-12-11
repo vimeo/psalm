@@ -20,6 +20,7 @@ use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileSource;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\EventDispatcher;
 use Psalm\Internal\PhpVisitor\Reflector\ClassLikeNodeScanner;
@@ -657,14 +658,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
         }
 
-        if ($node instanceof PhpParser\Node\Expr\Assign
-            || $node instanceof PhpParser\Node\Expr\AssignOp
-            || $node instanceof PhpParser\Node\Expr\AssignRef
-            || $node instanceof PhpParser\Node\Expr\PreInc
-            || $node instanceof PhpParser\Node\Expr\PreDec
-            || $node instanceof PhpParser\Node\Expr\PostInc
-            || $node instanceof PhpParser\Node\Expr\PostDec
-        ) {
+        if (ExpressionIdentifier::isVarWrite($node)) {
             $this->recordThisPropertyMutation($node->var);
             $this->recordStaticPropertyMutation($node->var);
         }

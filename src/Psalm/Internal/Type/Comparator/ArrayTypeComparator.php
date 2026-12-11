@@ -73,12 +73,12 @@ final class ArrayTypeComparator
             }
 
             if ($all_string_int_literals && $properties) {
-                $input_type_part = TKeyedArray::make($properties);
-                assert($input_type_part instanceof TKeyedArray);
+                $shape = TKeyedArray::make($properties);
+                assert($shape instanceof TKeyedArray);
 
                 return KeyedArrayComparator::isContainedBy(
                     $codebase,
-                    $input_type_part,
+                    $input_type_part instanceof TNonEmptyArray ? $shape->setNonEmpty() : $shape,
                     $container_type_part,
                     $allow_interface_equality,
                     $atomic_comparison_result,

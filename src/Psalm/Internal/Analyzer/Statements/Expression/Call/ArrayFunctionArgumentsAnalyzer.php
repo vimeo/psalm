@@ -14,10 +14,13 @@ use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -40,10 +43,8 @@ use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Type;
 use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
-use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -51,9 +52,6 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
-use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TObject;
-use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -216,13 +214,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     $atomic->is_list,
                     $atomic->from_docblock,
                 );
-            } elseif ($atomic instanceof Scalar
-                || $atomic instanceof TObject
-                || $atomic instanceof TNamedObject
-                || $atomic instanceof TNull
-                || $atomic instanceof TResource
-                || $atomic instanceof TClosedResource
-            ) {
+            } elseif (AtomicKind::isNeverArray($atomic)) {
                 $types = [...$types, ...array_values($value_out_type->getAtomicTypes())];
             } else {
                 // An unresolved value may contain arrays that the recursive walk would descend into.
@@ -336,6 +328,89 @@ final class ArrayFunctionArgumentsAnalyzer
                 $closure_arg_type->getBuilder()->setTypes($new)->freeze(),
             );
         }
+    }
+
+    /**
+     * Returns the list after one argument of array_push() is appended to it, null when it stays empty
+     */
+    private static function appendToList(
+        TKeyedArray|TArray|null $list,
+        Union $arg_type,
+        bool $unpack,
+    ): TKeyedArray|TArray|null {
+        $properties = $list instanceof TKeyedArray ? $list->properties : [];
+        $fallback_type = $list instanceof TKeyedArray ? $list->fallback_params[1] ?? null : null;
+
+        if ($unpack) {
+            $value_types = [];
+
+            foreach ($arg_type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof TKeyedArray) {
+                    $atomic_type = $atomic_type->getGenericArrayType();
+                }
+
+                $value_types[] = $atomic_type instanceof TArray ? $atomic_type->type_params[1] : Type::getMixed();
+            }
+
+            $value_type = $value_types[0];
+
+            foreach ($value_types as $other_value_type) {
+                $value_type = Type::combineUnionTypes($value_type, $other_value_type);
+            }
+
+            if ($value_type->isNever()) {
+                return $list;
+            }
+        } else {
+            $value_type = $arg_type;
+        }
+
+        // the first offset an added value can have: the one after the items the list surely has
+        $offset = 0;
+
+        while (isset($properties[$offset]) && !$properties[$offset]->possibly_undefined) {
+            $offset++;
+        }
+
+        // a single value always fills that offset, unpacked values may be none at all
+        if (!$unpack) {
+            $previous_type = $properties[$offset] ?? $fallback_type;
+            $properties[$offset] = ($previous_type
+                ? Type::combineUnionTypes($previous_type, $value_type)
+                : $value_type
+            )->setPossiblyUndefined(false);
+        }
+
+        // it can also land on any later offset
+        for ($i = $unpack ? $offset : $offset + 1; isset($properties[$i]); $i++) {
+            $properties[$i] = Type::combineUnionTypes($properties[$i], $value_type)->setPossiblyUndefined(true);
+        }
+
+        // an optional item before it may be missing, which moves the value one offset further than the known items
+        if (!$unpack && $list instanceof TKeyedArray && $offset < count($list->properties)) {
+            // an unpacked value may already be at the new offset
+            $properties[count($list->properties)] = ($fallback_type
+                ? Type::combineUnionTypes($fallback_type, $value_type)
+                : $value_type
+            )->setPossiblyUndefined(true);
+        }
+
+        if ($unpack || $fallback_type) {
+            $fallback_type = $fallback_type
+                ? Type::combineUnionTypes($fallback_type, $value_type)
+                : $value_type;
+        }
+
+        if (!$properties) {
+            return $fallback_type ? Type::getListAtomic($fallback_type) : null;
+        }
+
+        return TKeyedArray::make(
+            $properties,
+            null,
+            $fallback_type ? [Type::getListKey(), $fallback_type] : null,
+            true,
+        );
     }
 
     /**
@@ -457,6 +532,22 @@ final class ArrayFunctionArgumentsAnalyzer
                     return false;
                 }
 
+                // array_push() adds at the end of a list, so the items it already has keep their offsets
+                if ($method_id === 'array_push' && ($objectlike_list || $is_empty_array)) {
+                    $objectlike_list = self::appendToList(
+                        $objectlike_list,
+                        $statements_analyzer->node_data->getType($arg->value) ?? Type::getMixed(),
+                        $arg->unpack,
+                    );
+                    $is_empty_array = !$objectlike_list;
+
+                    if ($objectlike_list) {
+                        $by_ref_type = new Union([$objectlike_list]);
+                    }
+
+                    continue;
+                }
+
                 if ($method_id === 'array_unshift' && $nb_args === 2 && !$unpacked_args) {
                     $new_offset_type = Type::getInt(false, 0);
                 } else {
@@ -516,7 +607,7 @@ final class ArrayFunctionArgumentsAnalyzer
                         $arg_value_type,
                     );
                 } else {
-                    if ($objectlike_list) {
+                    if ($objectlike_list instanceof TKeyedArray) {
                         $prepended_types[] = $arg_value_type ?? Type::getMixed();
 
                         $by_ref_type = new Union([$objectlike_list->setProperties(
@@ -534,7 +625,7 @@ final class ArrayFunctionArgumentsAnalyzer
                                     new TNonEmptyArray(
                                         [
                                             $new_offset_type,
-                                            $arg_value_type,
+                                            $arg_value_type ?? Type::getMixed(),
                                         ],
                                     ),
                                 ],
@@ -1450,13 +1541,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
                         $key_types = [...$key_types, ...$nested_types[0]];
                         $value_types = [...$value_types, ...$nested_types[1]];
-                    } elseif ($value_atomic instanceof Scalar
-                        || $value_atomic instanceof TObject
-                        || $value_atomic instanceof TNamedObject
-                        || $value_atomic instanceof TNull
-                        || $value_atomic instanceof TResource
-                        || $value_atomic instanceof TClosedResource
-                    ) {
+                    } elseif (AtomicKind::isNeverArray($value_atomic)) {
                         $value_types[] = $value_atomic;
                         $passes_key = true;
                     } else {
@@ -1529,76 +1614,60 @@ final class ArrayFunctionArgumentsAnalyzer
             $union_comparison_results,
         );
 
+        if ($type_match_found && !$union_comparison_results->type_coerced) {
+            return;
+        }
+
+        $parameter = 'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
+            . ' expects ' . $closure_param_type->getId();
+        $explanation = MismatchReasonPrinter::explain(
+            $codebase,
+            $input_type,
+            $closure_param_type,
+            $input_type->ignore_nullable_issues,
+            $input_type->ignore_falsable_issues,
+        );
+        $location = new CodeLocation($statements_analyzer->getSource(), $closure_arg);
+
         if ($union_comparison_results->type_coerced) {
-            if ($union_comparison_results->type_coerced_from_mixed) {
-                IssueBuffer::maybeAdd(
-                    new MixedArgumentTypeCoercion(
-                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
-                            . ' expects ' . $closure_param_type->getId()
-                            . ', but parent type ' . $input_type->getId() . ' provided',
-                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new ArgumentTypeCoercion(
-                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
-                            . ' expects ' . $closure_param_type->getId()
-                            . ', but parent type ' . $input_type->getId() . ' provided',
-                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-        }
-
-        if (!$union_comparison_results->type_coerced && !$type_match_found) {
-            $can_fit = UnionTypeComparator::canBeContainedBy(
-                $codebase,
-                $input_type,
-                $closure_param_type,
-                true,
-                true,
-                coerced_parts_match: true,
+            $before = $parameter . ', but parent type ';
+            $message = $before . $input_type->getId() . ' provided' . $explanation->lines;
+            $issue = $union_comparison_results->type_coerced_from_mixed
+                ? new MixedArgumentTypeCoercion($message, $location, $method_id)
+                : new ArgumentTypeCoercion($message, $location, $method_id);
+        } elseif ($union_comparison_results->scalar_type_match_found) {
+            $before = $parameter . ', but ';
+            $issue = new InvalidScalarArgument(
+                $before . $input_type->getId() . ' provided' . $explanation->lines,
+                $location,
+                $method_id,
             );
-
-            if ($union_comparison_results->scalar_type_match_found) {
-                IssueBuffer::maybeAdd(
-                    new InvalidScalarArgument(
-                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
-                            . ' expects ' . $closure_param_type->getId() . ', but ' . $input_type->getId()
-                            . ' provided',
-                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } elseif ($can_fit) {
-                IssueBuffer::maybeAdd(
-                    new PossiblyInvalidArgument(
-                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
-                            . ' expects ' . $closure_param_type->getId() . ', but possibly different type '
-                            . $input_type->getId() . ' provided',
-                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new InvalidArgument(
-                        'Parameter ' . ($param_offset + 1) . ' of closure passed to function ' . $method_id
-                            . ' expects ' . $closure_param_type->getId() . ', but ' . $input_type->getId()
-                            . ' provided',
-                        new CodeLocation($statements_analyzer->getSource(), $closure_arg),
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
+        } elseif (UnionTypeComparator::canBeContainedBy(
+            $codebase,
+            $input_type,
+            $closure_param_type,
+            true,
+            true,
+            coerced_parts_match: true,
+        )) {
+            $before = $parameter . ', but possibly different type ';
+            $issue = new PossiblyInvalidArgument(
+                $before . $input_type->getId() . ' provided' . $explanation->lines,
+                $location,
+                $method_id,
+            );
+        } else {
+            $before = $parameter . ', but ';
+            $issue = new InvalidArgument(
+                $before . $input_type->getId() . ' provided' . $explanation->lines,
+                $location,
+                $method_id,
+            );
         }
+
+        IssueBuffer::maybeAdd(
+            TypeMismatchReporter::explained($issue, $explanation, $before, ' provided'),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 }
