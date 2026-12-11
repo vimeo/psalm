@@ -1741,7 +1741,9 @@ final class AtomicTypeComparator
             $atomic_comparison_result->type_coerced_from_mixed = $some_failure_from_mixed;
 
             // the array may be meant for this iterable, whose keys and values are no keys of shapes
-            if ($atomic_comparison_result->recordsKeysOnly()) {
+            if ($atomic_comparison_result->mismatch_reasons !== null
+                && $atomic_comparison_result->recordsKeysOnly()
+            ) {
                 $atomic_comparison_result->mismatch_reasons = null;
             }
         }
