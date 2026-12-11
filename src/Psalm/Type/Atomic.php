@@ -362,6 +362,9 @@ abstract class Atomic implements TypeNode, Stringable
             case 'resource':
                 return $analysis_php_version_id !== null ? new TNamedObject($value) : new TResource();
 
+            case 'open-resource':
+                return new TResource();
+
             case 'resource (closed)':
             case 'closed-resource':
                 return new TClosedResource();

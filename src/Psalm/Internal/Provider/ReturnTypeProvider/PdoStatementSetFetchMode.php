@@ -34,13 +34,14 @@ final class PdoStatementSetFetchMode implements MethodParamsProviderInterface
     {
         $statements_source = $event->getStatementsSource();
         $method_name_lowercase = $event->getMethodNameLowercase();
-        $context = $event->getContext();
-        $call_args = $event->getCallArgs();
         if (!$statements_source instanceof StatementsAnalyzer) {
             return null;
         }
 
         if ($method_name_lowercase === 'setfetchmode') {
+            $context = $event->getContext();
+            $call_args = $event->getCallArgs();
+
             if (!$context
                 || !$call_args
                 || ExpressionAnalyzer::analyze(
