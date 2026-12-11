@@ -381,17 +381,19 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $handed_back_type,
         );
 
-        if (($method_storage?->has_yield
-                || ($method_storage?->returns_fresh
-                    // not when the call hands back another object for the returned `static`
-                    && ($handed_back_type === null
-                        || $method_storage->return_type === null
-                        || MethodCallReturnTypeFetcher::expandHandedBack(
-                            $codebase,
-                            $method_storage->return_type,
-                            $handed_back_type,
-                            $fq_class_name,
-                        ) === $method_storage->return_type)))
+        // whether the call returns the object the class hands back for a returned `static`, which isn't fresh
+        $returns_handed_back = false;
+
+        if ($handed_back_type !== null) {
+            foreach ($return_type_candidate->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type->getKey(false) === $handed_back_type->getKey(false)) {
+                    $returns_handed_back = true;
+                    break;
+                }
+            }
+        }
+
+        if (($method_storage?->has_yield || ($method_storage?->returns_fresh && !$returns_handed_back))
             && !$is_first_class_callable
         ) {
             // a generator method always returns a new generator, and `@psalm-return-fresh` a new object: nothing

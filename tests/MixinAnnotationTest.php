@@ -5097,6 +5097,79 @@ final class MixinAnnotationTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
+            'freshResultOfAMixinMethodIsNotTheObjectTheClassHandsBackForAResolvedConditionalStatic' => [
+                'code' => '<?php
+                    final class Payload
+                    {
+                        public int $value = 0;
+                    }
+
+                    class Mx
+                    {
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-return-fresh
+                         * @return ($wrap is true ? static : Payload)
+                         */
+                        public function make(bool $wrap): static|Payload
+                        {
+                            return $wrap ? clone $this : new Payload();
+                        }
+                    }
+
+                    /**
+                     * @mixin Mx
+                     * @psalm-consistent-constructor
+                     */
+                    class Host
+                    {
+                        public static ?Host $cached = null;
+
+                        public int $count = 0;
+
+                        /**
+                         * @psalm-capabilities read-globals
+                         * @param list<mixed> $args
+                         */
+                        public static function __callStatic(string $name, array $args): static
+                        {
+                            $cached = static::$cached;
+
+                            if (!$cached instanceof static) {
+                                throw new LogicException();
+                            }
+
+                            return $cached;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function change(): void
+                        {
+                            $this->count++;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-globals */
+                    function makeFresh(): Payload
+                    {
+                        $payload = Host::make(false);
+                        $payload->value = 1;
+
+                        return $payload;
+                    }
+
+                    /** @psalm-capabilities read-globals */
+                    function changeCached(): Host
+                    {
+                        $host = Host::make(true);
+                        $host->change();
+
+                        return $host;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'undefinedMixinClass' => [
                 'code' => '<?php
                     /** @mixin B */
