@@ -168,6 +168,41 @@ final class UnusedVariableTest extends TestCase
                         return $c();
                     }',
             ],
+            'assignmentAfterAClosureReadingTheVariableByReferenceInANestedScopeThatSeesItIsUsed' => [
+                'code' => '<?php
+                    function viaArrowFunction(): int {
+                        $n = 0;
+                        $c = function () use (&$n): int {
+                            $f = fn(): int => $n;
+                            return $f();
+                        };
+                        $n = 5;
+                        return $c();
+                    }
+
+                    function viaNestedClosureUse(): int {
+                        $n = 0;
+                        $c = function () use (&$n): int {
+                            $g = function () use ($n): int {
+                                return $n;
+                            };
+                            return $g();
+                        };
+                        $n = 5;
+                        return $c();
+                    }
+
+                    /** @param array<int, int> $a */
+                    function viaDestructuringOffset(array $a): array {
+                        $n = 0;
+                        $c = function () use (&$n, $a): array {
+                            [$a[$n]] = [1];
+                            return $a;
+                        };
+                        $n = 5;
+                        return $c();
+                    }',
+            ],
             'operandsOfAXorOfNonBoolsAreUsed' => [
                 'code' => '<?php
                     function exactlyOne(?string $email, ?string $phone): bool {
@@ -3970,6 +4005,35 @@ final class UnusedVariableTest extends TestCase
                         $n = 3;
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'assignmentAfterAClosureOnlyDestructuringIntoTheVariableByReferenceIsUnused' => [
+                'code' => '<?php
+                    function f(): void {
+                        $n = 0;
+                        $c = function () use (&$n): void {
+                            [$n] = [1];
+                        };
+                        $c();
+                        $n = 3;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'assignmentAfterAClosureWhoseNestedFunctionReadsItsOwnVariableIsUnused' => [
+                'code' => '<?php
+                    function f(): void {
+                        $n = 0;
+                        $c = function () use (&$n): void {
+                            $n = 1;
+                            $g = function (): int {
+                                $n = 2;
+                                return $n;
+                            };
+                            echo $g();
+                        };
+                        $c();
+                        $n = 3;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25',
             ],
             'assignmentAfterAClosureReadingAnotherVariableByItsNameIsUnused' => [
                 'code' => '<?php
