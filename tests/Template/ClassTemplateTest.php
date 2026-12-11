@@ -133,8 +133,7 @@ final class ClassTemplateTest extends TestCase
                          */
                         public function map(callable $ab): Box {
                             $boxOfB = new Box($ab($this->a));
-                            $boxOfA = $boxOfB->map(fn(mixed $_): mixed => $this->a);
-                            /** @var Box<B> */
+                            $this->takeBoxOfA($boxOfB->map(fn(mixed $_): mixed => $this->a));
                             return $boxOfB;
                         }
 
@@ -146,10 +145,57 @@ final class ClassTemplateTest extends TestCase
                         public function tap(callable $ab): Box {
                             return $this->map($ab)->map(fn(mixed $_): mixed => $this->a);
                         }
+
+                        /** @param Box<A> $box */
+                        private function takeBoxOfA(Box $box): void {}
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['UnusedVariable'],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'methodOfTheSameClassGivenACallableReturningTheClassTemplateKeepsIt' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     */
+                    final class Box
+                    {
+                        /**
+                         * @template B
+                         *
+                         * @param callable(A): B $ab
+                         * @return Box<A>
+                         */
+                        public function tap(callable $ab): Box
+                        {
+                            $boxB = $this->map($ab);
+
+                            $boxA = $boxB->map($this->toA());
+
+                            return $boxA;
+                        }
+
+                        /**
+                         * @template B
+                         *
+                         * @param callable(A): B $ab
+                         * @return Box<B>
+                         */
+                        public function map(callable $ab): Box
+                        {
+                            throw new RuntimeException("???");
+                        }
+
+                        /**
+                         * @return callable(): A
+                         */
+                        public function toA(): callable
+                        {
+                            throw new RuntimeException("???");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument'],
             ],
             'methodCalledWithAClosureOutsideTheClassStillTakesTheReceiversTemplate' => [
                 'code' => '<?php
