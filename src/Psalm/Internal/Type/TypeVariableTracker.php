@@ -211,6 +211,10 @@ final class TypeVariableTracker
     {
         $resolved = self::doResolveTypeVariables($type, $codebase, []);
 
+        if (LeafTypes::isLeafUnion($resolved)) {
+            return $resolved;
+        }
+
         // A variable minted for an empty construction stands for `never`
         // wherever it is nested as well: a `list<T>` read off an empty
         // collection is an empty list, and the surrounding analysis can

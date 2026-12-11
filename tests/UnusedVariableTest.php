@@ -92,6 +92,15 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'operandsOfAXorOfNonBoolsAreUsed' => [
+                'code' => '<?php
+                    function exactlyOne(?string $email, ?string $phone): bool {
+                        $one = ($email xor $phone);
+                        return $one;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
+            ],
             'varAnnotationOnForeachInsideAnotherLoopIsNotUnnecessary' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */
@@ -890,6 +899,22 @@ final class UnusedVariableTest extends TestCase
                     }
                     echo $a[0];',
             ],
+            'offsetBoundToAnOffsetInALoopWithAContinue' => [
+                'code' => '<?php
+                    function f(array $items, array $a, array $b, bool $c, bool $d): array {
+                        foreach ($items as $_) {
+                            echo $c && $d ? "c and d" : "";
+
+                            if ($c) {
+                                continue;
+                            }
+
+                            $a[0] = &$b[0];
+                        }
+
+                        return [$a, $b];
+                    }',
+            ],
             'foreachVarSetInValue' => [
                 'code' => '<?php
                     /** @param string[] $arr */
@@ -917,6 +942,14 @@ final class UnusedVariableTest extends TestCase
                         if (rand(0, 1)) {
                             echo $a;
                         }
+                    }',
+            ],
+            'paramUsedInAnArrayUnionOfItsItem' => [
+                'code' => '<?php
+                    /** @param array{db: array{host: string}} $config */
+                    function port(array $config): int {
+                        $db = $config["db"] + ["port" => 3306];
+                        return $db["port"];
                     }',
             ],
             'dummyByRefVar' => [
@@ -1459,6 +1492,17 @@ final class UnusedVariableTest extends TestCase
 
                     echo $a;
                     echo $b;',
+            ],
+            'variableKeyOfADestructuringIsUsed' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int} $arr */
+                    function f(array $arr): int {
+                        $ak = "a";
+                        $bk = "b";
+                        [$ak => $a, $bk => $b] = $arr;
+
+                        return $a + $b;
+                    }',
             ],
             'arrayVarAssignmentInFunctionAndReturned' => [
                 'code' => '<?php
@@ -3784,6 +3828,41 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
             ],
+            'valueOfAChainedAssignmentToANonVariableTargetIsUsed' => [
+                'code' => '<?php
+                    final class O {
+                        public int $p = 0;
+                        public int $q = 0;
+                        public static int $s = 0;
+                        public static int $t = 0;
+                    }
+
+                    function a(O $o, O $o2): void {
+                        $x = 1;
+                        $o->p = $o2->q = $x;
+                    }
+
+                    function b(): void {
+                        $x = 1;
+                        O::$s = O::$t = $x;
+                    }
+
+                    function c(O $o): void {
+                        $x = 1;
+                        $o->p = $o->q = $x + 1;
+                    }
+
+                    function d(): void {
+                        $x = 1;
+                        $_SESSION["a"] = $_SESSION["b"] = $x;
+                    }
+
+                    function e(O $o): void {
+                        $x = 1;
+                        $arr = [];
+                        $o->p = $arr["a"] = $x;
+                    }',
+            ],
         ];
     }
 
@@ -3923,6 +4002,16 @@ final class UnusedVariableTest extends TestCase
                         return $a;
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'keyOfAnIncrementedArrayItemIsIncrementedOnce' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): array {
+                        $i = 0;
+                        $a[$i++]++;
+                        return $a;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:28',
             ],
             'counterChangedInTheSecondPassOfALoopButNeverReadIsStillUnused' => [
                 'code' => '<?php
@@ -4379,6 +4468,19 @@ final class UnusedVariableTest extends TestCase
                         $a = 5;
                     }',
                 'error_message' => 'UnusedVariable',
+            ],
+            'doWhileOverwrittenBeforeContinueWithoutReference' => [
+                'code' => '<?php
+                    $a = 5;
+                    do {
+                        $a = rand(0, 1);
+                        if ($a) {
+                            continue;
+                        }
+                        echo "";
+                    } while (rand(0, 1));
+                    echo $a;',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',
             ],
             'loopAssignmentAfterReferenceWithBreak' => [
                 'code' => '<?php
@@ -5148,6 +5250,15 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
+            ],
+            'variablesAChainedAssignmentAssignsAreUnusedWhenNeverRead' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = 1;
+                        $a = $b = $x;
+                        echo $b;
+                    }',
+                'error_message' => 'UnusedVariable',
             ],
         ];
     }

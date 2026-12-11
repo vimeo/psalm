@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Internal\FileManipulation;
 
 use PhpParser\Node\Stmt\Property;
-use Psalm\DocComment;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\Scanner\ParsedDocblock;
 
 use function array_shift;
 use function ltrim;
@@ -71,7 +69,7 @@ final class PropertyDocblockManipulator
     private function __construct(
         ProjectAnalyzer $project_analyzer,
         private readonly Property $stmt,
-        string $file_path,
+        private readonly string $file_path,
     ) {
         $docblock = $stmt->getDocComment();
         $this->docblock_start = $docblock ? $docblock->getStartFilePos() : (int)$stmt->getAttribute('startFilePos');
@@ -145,12 +143,7 @@ final class PropertyDocblockManipulator
     private function getDocblock(): string
     {
         $docblock = $this->stmt->getDocComment();
-
-        if ($docblock) {
-            $parsed_docblock = DocComment::parsePreservingLength($docblock);
-        } else {
-            $parsed_docblock = new ParsedDocblock('', []);
-        }
+        $parsed_docblock = LegacySyntaxFixes::parse($docblock, $this->file_path);
 
         $modified_docblock = false;
 
