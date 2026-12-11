@@ -1805,27 +1805,86 @@ final class TaintFlowGraph extends DataFlowGraph
             count($this->specializations),
         );
 
-        $resolution = new TaintFlowResolution(
-            $this,
-            $this->forward_edges,
-            $this->nodes,
-            $this->sources,
-            $this->sinks,
-            $this->specializations,
-            $this->specialized_calls,
-            $this->despecialized_calls,
-            $this->impure_functions,
-            $this->shared_state,
-            $this->table,
-            Config::getInstance(),
-            $project_analyzer,
-            $codebase,
-        );
+        // Each string written in the code is a source of HARDCODED_SECRET, which only the few sinks of keys take (see
+        // HardcodedSecrets). Those flows are resolved on their own, before the others: else they would reach the
+        // states the others share, changing how they converge, and walk the whole graph in the contexts of their
+        // calls. Their sources are many, mostly with array keys of their own: their resolution forgets the open
+        // assignments of the flows, as one past FORGETTING_STATES does (see TaintFlowResolution::reach()), which only
+        // lets them on through more fetches. One resolution is gone when the next starts, and the second doesn't
+        // keep the paths of the sources only the first takes.
+        $sources = [TaintKind::HARDCODED_SECRET => [], ~TaintKind::HARDCODED_SECRET => []];
+        $sinks = $sources;
+        $hardcoded_only = [];
+
+        foreach ($this->sources as $id => $row) {
+            $taints = $this->table->getTaints($row);
+
+            if (($taints & ~TaintKind::HARDCODED_SECRET) !== 0) {
+                $sources[~TaintKind::HARDCODED_SECRET][$id] = $row;
+            }
+
+            // most strings written in the code go nowhere
+            if (($taints & TaintKind::HARDCODED_SECRET) !== 0 && isset($this->forward_edges[$id])) {
+                $sources[TaintKind::HARDCODED_SECRET][$id] = $row;
+
+                if ($taints === TaintKind::HARDCODED_SECRET) {
+                    $hardcoded_only[$id] = true;
+                }
+            }
+        }
+
+        foreach ($this->sinks as $id => $row) {
+            $taints = $this->table->getTaints($row);
+
+            if (($taints & TaintKind::HARDCODED_SECRET) !== 0) {
+                $sinks[TaintKind::HARDCODED_SECRET][$id] = $row;
+            }
+
+            if ($taints !== TaintKind::HARDCODED_SECRET) {
+                $sinks[~TaintKind::HARDCODED_SECRET][$id] = $row;
+            }
+        }
 
         $this->sinks = [];
         $this->sources = [];
 
-        $resolution->resolve($progress);
+        foreach ([TaintKind::HARDCODED_SECRET, ~TaintKind::HARDCODED_SECRET] as $followed_taints) {
+            $followed_sources = $sources[$followed_taints];
+            $sources[$followed_taints] = [];
+
+            if ($followed_sources !== [] && $sinks[$followed_taints] !== []) {
+                $resolution = new TaintFlowResolution(
+                    $this,
+                    $this->forward_edges,
+                    $this->nodes,
+                    $followed_sources,
+                    $sinks[$followed_taints],
+                    $this->specializations,
+                    $this->specialized_calls,
+                    $this->despecialized_calls,
+                    $this->impure_functions,
+                    $this->shared_state,
+                    $this->table,
+                    Config::getInstance(),
+                    $project_analyzer,
+                    $codebase,
+                    $followed_taints,
+                    $followed_taints === TaintKind::HARDCODED_SECRET,
+                );
+                $sinks[$followed_taints] = [];
+
+                $resolution->resolve($progress);
+                unset($resolution);
+            }
+
+            unset($followed_sources);
+
+            foreach ($hardcoded_only as $id => $_) {
+                unset($this->forward_edges[$id]);
+            }
+
+            $hardcoded_only = [];
+        }
 
         $this->reportTimingComparisons();
 

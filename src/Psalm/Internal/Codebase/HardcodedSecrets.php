@@ -27,8 +27,8 @@ use function str_starts_with;
  * A string starting with `file://` is the path of the file openssl reads a key from, not a key: it isn't a source, and
  * what follows it isn't written in the code (see removedAfter()).
  *
- * The literals are many, the sinks few: the resolution only follows these flows towards the sinks (see
- * TaintFlowResolution::computeHardcodedSecretReachable()).
+ * The literals are many, the sinks few: their flows are resolved on their own (see
+ * TaintFlowGraph::connectSinksAndSources()).
  *
  * @internal
  */

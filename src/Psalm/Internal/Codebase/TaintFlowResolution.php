@@ -313,14 +313,6 @@ final class TaintFlowResolution
     private array $taint_adding_reachable = [];
 
     /**
-     * The ids of the nodes from which a flow can reach a sink of HARDCODED_SECRET: each string written in the code is
-     * a source of it (see HardcodedSecrets), and elsewhere it can't report anything
-     *
-     * @var array<string, true>
-     */
-    private array $hardcoded_secret_reachable = [];
-
-    /**
      * File path => whether the flows from its nodes are not followed (see isWalkedFrom())
      *
      * @var array<string, bool>
@@ -1050,6 +1042,10 @@ final class TaintFlowResolution
      *                                              call leaves in a property or a global variable, another call can
      *                                              read
      * @param array<string, true> $shared_state see TaintFlowGraph::addSharedState()
+     * @param int $followed_taints the taints of the sources and sinks the resolution follows, and those the paths add
+     *                             (see TaintFlowGraph::connectSinksAndSources())
+     * @param bool $forgets_open_assignments whether the flows forget their open assignments at each node, as at a node
+     *                                       with FORGETTING_STATES states (see reach())
      * @psalm-capabilities read-props
      */
     public function __construct(
@@ -1067,6 +1063,8 @@ final class TaintFlowResolution
         private readonly Config $config,
         private readonly ProjectAnalyzer $project_analyzer,
         private readonly Codebase $codebase,
+        private readonly int $followed_taints,
+        private readonly bool $forgets_open_assignments,
     ) {
         // NO_OPEN_ASSIGNMENTS and CALL_OPEN_ASSIGNMENTS
         $this->internOpenAssignments([[], []], [self::NO_CALL, self::NO_CALL]);
@@ -1074,7 +1072,7 @@ final class TaintFlowResolution
 
         // a shadow isn't a taint a sink takes (see TaintShadows)
         foreach ($sinks as $id => $row) {
-            $this->sink_taints[$id] = $table->getTaints($row) & ~TaintShadows::INTERNAL;
+            $this->sink_taints[$id] = $table->getTaints($row) & ~TaintShadows::INTERNAL & $followed_taints;
         }
     }
 
@@ -1086,13 +1084,9 @@ final class TaintFlowResolution
         ksort($sources);
 
         foreach ($sources as $id => $source) {
-            $source_taints = $this->table->getTaints($source);
+            $source_taints = $this->table->getTaints($source) & $this->followed_taints;
 
-            if (!isset($sink_reachable[$id])
-                || $source_taints === 0
-                || (($source_taints & ~TaintKind::HARDCODED_SECRET) === 0
-                    && !isset($this->hardcoded_secret_reachable[$id]))
-            ) {
+            if (!isset($sink_reachable[$id]) || $source_taints === 0) {
                 continue;
             }
 
@@ -1139,7 +1133,6 @@ final class TaintFlowResolution
         $this->forward_edges = [];
         $this->observable_depths = [];
         $this->taint_adding_reachable = [];
-        $this->hardcoded_secret_reachable = [];
         $this->state_ids = [];
         $this->state_copies = [];
         $this->entry_ids = [];
@@ -1264,7 +1257,6 @@ final class TaintFlowResolution
 
         $this->computeObservableDepths($reverse);
         $this->computeTaintAddingReachable($reverse);
-        $this->computeHardcodedSecretReachable($reverse);
 
         return $sink_reachable;
     }
@@ -1464,7 +1456,7 @@ final class TaintFlowResolution
 
         foreach ($this->forward_edges as $from_id => $destinations) {
             foreach ($destinations as $path) {
-                if ($path->added_taints !== 0) {
+                if (($path->added_taints & $this->followed_taints) !== 0) {
                     $this->taint_adding_reachable[$from_id] = true;
                     $queue[] = $from_id;
 
@@ -1486,43 +1478,6 @@ final class TaintFlowResolution
             foreach ($this->specialization_links[$id] ?? [] as $linked_id => $_) {
                 if (!isset($this->taint_adding_reachable[$linked_id])) {
                     $this->taint_adding_reachable[$linked_id] = true;
-                    $queue[] = $linked_id;
-                }
-            }
-        }
-    }
-
-    /**
-     * The literals are many, the sinks of HARDCODED_SECRET few: the flows of the literals are only followed towards
-     * these sinks (see reach())
-     *
-     * @param array<string, string|list<string>> $reverse
-     * @psalm-external-mutation-free
-     */
-    private function computeHardcodedSecretReachable(array $reverse): void
-    {
-        $queue = [];
-
-        foreach ($this->sink_taints as $id => $taints) {
-            if (($taints & TaintKind::HARDCODED_SECRET) !== 0) {
-                $this->hardcoded_secret_reachable[$id] = true;
-                $queue[] = $id;
-            }
-        }
-
-        while ($queue) {
-            $id = array_pop($queue);
-
-            foreach ((array) ($reverse[$id] ?? []) as $from_id) {
-                if (!isset($this->hardcoded_secret_reachable[$from_id])) {
-                    $this->hardcoded_secret_reachable[$from_id] = true;
-                    $queue[] = $from_id;
-                }
-            }
-
-            foreach ($this->specialization_links[$id] ?? [] as $linked_id => $_) {
-                if (!isset($this->hardcoded_secret_reachable[$linked_id])) {
-                    $this->hardcoded_secret_reachable[$linked_id] = true;
                     $queue[] = $linked_id;
                 }
             }
@@ -2305,11 +2260,6 @@ final class TaintFlowResolution
         int $path_type,
         int $caller = -1,
     ): void {
-        if (!isset($this->hardcoded_secret_reachable[$node_id])) {
-            $kept &= ~TaintKind::HARDCODED_SECRET;
-            $added &= ~TaintKind::HARDCODED_SECRET;
-        }
-
         if ($kept === 0 && $added === 0 && !isset($this->taint_adding_reachable[$node_id])) {
             return;
         }
@@ -2323,7 +2273,9 @@ final class TaintFlowResolution
 
         $copied_position = $this->copied_position;
 
-        if (isset($this->state_ids[$node_id])
+        if ($this->forgets_open_assignments) {
+            $open_assignments = $this->forgetOpenAssignments($this->widenOpenAssignments($open_assignments));
+        } elseif (isset($this->state_ids[$node_id])
             && count($this->state_ids[$node_id]) >= self::WIDENING_STATES
         ) {
             $open_assignments = $this->widenOpenAssignments($open_assignments);
@@ -2611,7 +2563,7 @@ final class TaintFlowResolution
 
         foreach ($this->forward_edges[$from_id] as $to_id => $path) {
             $removed_taints = $path->removed_taints;
-            $path_added = $path->added_taints;
+            $path_added = $path->added_taints & $this->followed_taints;
 
             // A path adds the input taints (a decoder giving back what escapes removed) to a flow of input only: a
             // flow of secrets doesn't become user input. A source of input a plugin adds is a source of its own.
