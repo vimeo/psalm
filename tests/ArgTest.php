@@ -1243,6 +1243,30 @@ final class ArgTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
             ],
+            'arrayOfAWiderScalarReturnedAsAnIterableIsACoercion' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, int> $ints
+                     * @return iterable<int, positive-int>
+                     */
+                    function ids(array $ints): iterable {
+                        return $ints;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'arrayOfAWiderScalarAssignedToAnIterablePropertyIsACoercion' => [
+                'code' => '<?php
+                    final class Ids {
+                        /** @var iterable<int, positive-int> */
+                        public iterable $ids = [];
+
+                        /** @param array<int, int> $ints */
+                        public function set(array $ints): void {
+                            $this->ids = $ints;
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+            ],
             'arrayOfAnotherTypeForAnIterableIsInvalid' => [
                 'code' => '<?php
                     /** @param iterable<int, string> $strings */
