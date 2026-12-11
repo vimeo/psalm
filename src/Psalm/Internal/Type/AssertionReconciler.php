@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
+use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
@@ -65,6 +66,7 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -109,6 +111,7 @@ use function is_int;
 use function is_nan;
 use function is_numeric;
 use function is_string;
+use function ltrim;
 use function reset;
 use function rtrim;
 use function strtolower;
@@ -2435,6 +2438,16 @@ final class AssertionReconciler extends Reconciler
         ) {
             $any_scalar_type_match_found = true;
             return $type_1_atomic;
+        }
+
+        // the name of an existing class passes `class_exists()`; with a leading backslash it is still no `Foo::class`
+        if ($type_1_atomic::class === TLiteralString::class
+            && $type_2_atomic instanceof TClassString
+            && !$type_2_atomic instanceof TTemplateParamClass
+            && ClassLikeStringComparator::canLiteralNameBeClassString($codebase, $type_1_atomic, $type_2_atomic, false)
+            && !$codebase->classlike_storage_provider->get(ltrim($type_1_atomic->value, '\\'))->is_trait
+        ) {
+            return $type_1_atomic->value[0] === '\\' ? $type_1_atomic : new TLiteralClassString($type_1_atomic->value);
         }
 
         $atomic_comparison_results = new TypeComparisonResult();
