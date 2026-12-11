@@ -3228,6 +3228,13 @@ final class FunctionCallReturnTypeFetcher
             return 0;
         }
 
+        // browsers drop the tabs and line breaks in a URL themselves, and what a URL start fixes is read without them
+        // (see ConcatAnalyzer::getTaintsRemovedAfterUrlOrigin()): removing them keeps it. They may be in a value a
+        // pattern let through, though, which can be a `..` segment without them
+        if ($function_id === 'str_replace' && self::isLineBreakRemoval(array_values($args))) {
+            return TaintKind::SHADOW_URL_PATH;
+        }
+
         return isset(self::TEXT_PREPENDING_FLOWS[$function_id]) ? TaintShadows::BEFORE_VALUE : TaintShadows::ALL;
     }
 
@@ -3273,6 +3280,25 @@ final class FunctionCallReturnTypeFetcher
         return self::areLiteralStrings($args[0]->value, '/\A\s+\z/')
             && $args[1]->value instanceof PhpParser\Node\Scalar\String_
             && preg_match('/\A[A-Za-z0-9%+_-]+\z/', $args[1]->value->value) === 1;
+    }
+
+    /**
+     * Whether str_replace() only removes tabs and line breaks
+     *
+     * @param list<PhpParser\Node\Arg> $args the arguments given to str_replace()
+     * @psalm-mutation-free
+     */
+    private static function isLineBreakRemoval(array $args): bool
+    {
+        if (count($args) !== 3 || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack
+            || $arg->name !== null)
+        ) {
+            return false;
+        }
+
+        return self::areLiteralStrings($args[0]->value, '/\A[\t\n\r]+\z/')
+            && $args[1]->value instanceof PhpParser\Node\Scalar\String_
+            && $args[1]->value->value === '';
     }
 
     /**
