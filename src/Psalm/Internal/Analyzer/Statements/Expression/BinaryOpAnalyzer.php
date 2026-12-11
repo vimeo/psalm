@@ -137,6 +137,11 @@ final class BinaryOpAnalyzer
             return PipeAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
 
+        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
+            // a field's label before the value (see HardcodedSecrets::FIELD_LABEL), before its source is added
+            HardcodedSecrets::markFollowedLiteral($stmt->left);
+        }
+
         if ($stmt->left instanceof PhpParser\Node\Expr\BinaryOp) {
             if (self::analyze($statements_analyzer, $stmt->left, $context, $nesting + 1) === false) {
                 return false;

@@ -469,6 +469,7 @@ final class ExpressionAnalyzer
                 $stmt,
                 Type::getString($stmt->value),
                 HardcodedSecrets::getLiteralLabel($stmt->value),
+                HardcodedSecrets::isFollowedLiteral($stmt),
             ));
 
             return true;

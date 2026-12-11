@@ -2619,7 +2619,10 @@ final class FunctionCallReturnTypeFetcher
                 }
             }
 
-            $joined_removed_taints = self::getJoinedArgRemovedTaints($statements_analyzer, $function_storage, $args);
+            $joined_removed_taints = HardcodedSecrets::withRemovedFromMacData(
+                $function_id,
+                self::getJoinedArgRemovedTaints($statements_analyzer, $function_storage, $args),
+            );
             foreach ($joined_removed_taints as $key => $taints) {
                 $arg_removed_taints[$key] = ($arg_removed_taints[$key] ?? 0) | $taints;
             }

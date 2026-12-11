@@ -48,7 +48,11 @@ final class EncapsulatedStringAnalyzer
         Context $context,
     ): bool {
         // the literal parts that may be parts of secrets (see HardcodedSecrets)
-        $parent_nodes = HardcodedSecrets::addPartSources($statements_analyzer, $stmt);
+        $parent_nodes = HardcodedSecrets::addPartSources(
+            $statements_analyzer,
+            $stmt,
+            HardcodedSecrets::isFollowedLiteral($stmt),
+        );
 
         $non_empty = false;
         $has_never_part = false;
