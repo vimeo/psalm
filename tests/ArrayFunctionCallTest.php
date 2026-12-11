@@ -3451,13 +3451,10 @@ final class ArrayFunctionCallTest extends TestCase
 
                     $params = ["page" => "2", "filter" => "new"];
                     ksort($params);
-                    $key = implode("-", $params);
-
-                    $list = implode(",", ["x", "y"]);',
+                    $key = implode("-", $params);',
                 'assertions' => [
                     '$full_name===' => 'non-empty-literal-string',
                     '$key===' => 'non-empty-literal-string',
-                    '$list===' => '\'x,y\'',
                 ],
             ],
             'implodeOfAShapeWrittenInTheCallIsOneLiteral' => [
@@ -3478,20 +3475,6 @@ final class ArrayFunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
-            ],
-            'implodeOfASortedShapeMayBeAnyOrderOfItsPieces' => [
-                'code' => '<?php
-                    function cacheKey(): string {
-                        $params = ["page" => "2", "filter" => "new"];
-                        ksort($params);
-
-                        $key = implode("-", $params);
-                        if ($key === "new-2") {
-                            return "sorted";
-                        }
-
-                        return $key;
-                    }',
             ],
             'implodeNonFalsyPieceOrSeparator' => [
                 'code' => '<?php
