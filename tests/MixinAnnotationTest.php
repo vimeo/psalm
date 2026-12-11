@@ -1915,6 +1915,49 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticCallOnAClassStringInAnObjectContextGoesThroughCallStatic' => [
+                'code' => '<?php
+                    class Mx
+                    {
+                        /** @return $this */
+                        public function fluent(): static
+                        {
+                            return $this;
+                        }
+                    }
+
+                    /** @mixin Mx */
+                    class Host
+                    {
+                        /**
+                         * @param list<mixed> $args
+                         * @return $this|mixed
+                         */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            (new Mx())->$name(...$args);
+
+                            return $this;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return (new Mx())->$name(...$args);
+                        }
+
+                        // `$class` may name a subclass `$this` is no object of, whose __callStatic() PHP then calls
+                        /** @param class-string<Host> $class */
+                        public function viaClassString(string $class): void
+                        {
+                            $by_class_string = $class::fluent();
+                            /** @psalm-check-type-exact $by_class_string = Mx */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nearestMixinWinsForAStaticMethodOfNestedMixins' => [
                 'code' => '<?php
                     final class Deep

@@ -430,6 +430,118 @@ final class ErrorAfterUpdateTest extends TestCase
                 ],
                 'error_message' => 'InvalidArgument',
             ],
+            'invalidateCallerOfAStaticCallThroughAMixinWhenAParentGainsCall' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Mx.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            final class Mx {
+                                /** @return $this */
+                                public function fluent() : static {
+                                    return $this;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'ParentHost.php' => '<?php
+                            namespace Foo;
+
+                            /** @mixin Mx */
+                            class ParentHost {
+                                /**
+                                 * @psalm-api
+                                 * @param list<mixed> $args
+                                 * @return mixed
+                                 */
+                                public static function __callStatic(string $name, array $args) {
+                                    return (new Mx)->$name(...$args);
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Child.php' => '<?php
+                            namespace Foo;
+
+                            function takesMx(Mx $mx) : void { echo $mx::class; }
+
+                            final class Child extends ParentHost {
+                                /**
+                                 * @psalm-api
+                                 * @param list<mixed> $args
+                                 * @return $this|mixed
+                                 */
+                                public function __call(string $name, array $args) {
+                                    (new Mx)->$name(...$args);
+
+                                    return $this;
+                                }
+
+                                public function bar() : void {
+                                    takesMx(parent::fluent());
+                                }
+                            }
+
+                            (new Child())->bar();',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Mx.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            final class Mx {
+                                /** @return $this */
+                                public function fluent() : static {
+                                    return $this;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'ParentHost.php' => '<?php
+                            namespace Foo;
+
+                            /** @mixin Mx */
+                            class ParentHost {
+                                /**
+                                 * @psalm-api
+                                 * @param list<mixed> $args
+                                 * @return mixed
+                                 */
+                                public static function __callStatic(string $name, array $args) {
+                                    return (new Mx)->$name(...$args);
+                                }
+
+                                /**
+                                 * @psalm-api
+                                 * @param list<mixed> $args
+                                 * @return mixed
+                                 */
+                                public function __call(string $name, array $args) {
+                                    return (new Mx)->$name(...$args);
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Child.php' => '<?php
+                            namespace Foo;
+
+                            function takesMx(Mx $mx) : void { echo $mx::class; }
+
+                            final class Child extends ParentHost {
+                                /**
+                                 * @psalm-api
+                                 * @param list<mixed> $args
+                                 * @return $this|mixed
+                                 */
+                                public function __call(string $name, array $args) {
+                                    (new Mx)->$name(...$args);
+
+                                    return $this;
+                                }
+
+                                public function bar() : void {
+                                    takesMx(parent::fluent());
+                                }
+                            }
+
+                            (new Child())->bar();',
+                    ],
+                ],
+                'error_message' => 'InvalidArgument',
+            ],
             'invalidateAfterPropertyTypeChange' => [
                 'file_stages' => [
                     [

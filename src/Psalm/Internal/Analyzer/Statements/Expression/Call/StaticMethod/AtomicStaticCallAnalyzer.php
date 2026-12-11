@@ -481,12 +481,22 @@ final class AtomicStaticCallAnalyzer
             // type arguments (`Builder<static>`) for the class and asks the providers of the class and of the mixin,
             // through the mixin found here
             if ($mixin !== null) {
-                // for a static call of the class of `$this` or of one of its parents, PHP calls the __call() of `$this`
+                // PHP calls the __call() of `$this` when `$this` is an object of the class called, which a class name
+                // or `$this::` proves and a class-string doesn't; the call depends on that class having a __call()
                 $this_class = !$statements_analyzer->isStatic()
-                    && isset($class_storage->declaring_method_ids['__call'])
                     && $context->self !== null
+                    && ($stmt->class instanceof PhpParser\Node\Name
+                        || ($stmt->class instanceof PhpParser\Node\Expr\Variable && $stmt->class->name === 'this'))
                     && (strtolower($context->self) === strtolower($class_storage->name)
                         || $codebase->classExtends($context->self, $class_storage->name))
+                    && $codebase->methodExists(
+                        new MethodIdentifier($class_storage->name, '__call'),
+                        $context->calling_method_id,
+                        null,
+                        !$context->collect_initializations ? $statements_analyzer : null,
+                        $statements_analyzer->getFilePath(),
+                        false,
+                    )
                         ? $context->self
                         : null;
                 $this_var_type = $this_class !== null ? $context->vars_in_scope['$this'] ?? null : null;
