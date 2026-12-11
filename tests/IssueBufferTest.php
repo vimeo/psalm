@@ -226,6 +226,33 @@ final class IssueBufferTest extends TestCase
         );
     }
 
+    public function testAnIssuePsalterFixesOnlyWhenNamedStaysFixable(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(): void {
+                    throw new RuntimeException();
+                }',
+        );
+
+        $context = new Context();
+        $context->collect_exceptions = true;
+        $this->analyzeFile($file_path, $context, false);
+
+        $fixable = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $fixable[$issue->type] = $issue->is_fixable;
+        }
+
+        $this->assertSame(['MissingThrowsDocblock' => true], $fixable);
+    }
+
     public function testTheUnusedBaselineEntriesAreKeyedByTheirFile(): void
     {
         $entries = IssueBuffer::getUnusedBaselineEntries([

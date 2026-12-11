@@ -40,6 +40,7 @@ use Psalm\Issue\MissingParamType;
 use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\MissingReturnType;
 use Psalm\Issue\ParamNameMismatch;
+use Psalm\Issue\PluginIssue;
 use Psalm\Issue\PossiblyUndefinedGlobalVariable;
 use Psalm\Issue\PossiblyUndefinedVariable;
 use Psalm\Issue\PossiblyUnusedMethod;
@@ -1684,11 +1685,18 @@ final class ProjectAnalyzer
     }
 
     /**
+     * Whether psalter can fix the issue: a plugin knows whether it fixes its own
+     *
      * @psalm-pure
      */
     public static function canFixIssue(CodeIssue $issue): bool
     {
-        return in_array($issue::class, self::SUPPORTED_ISSUES_TO_FIX, true);
+        return $issue instanceof PluginIssue
+            || in_array(
+                $issue::getIssueType(),
+                [...self::getSupportedIssuesToFix(), ...self::NAMED_ISSUES_TO_FIX],
+                true,
+            );
     }
 
     /**
