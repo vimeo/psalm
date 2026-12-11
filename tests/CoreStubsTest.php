@@ -539,6 +539,51 @@ final class CoreStubsTest extends TestCase
                 '$e===' => 'non-empty-string',
             ],
         ];
+        yield 'strpos and stripos found with a needle that may be empty assert nothing of the haystack' => [
+            'code' => '<?php
+                function contains(string $haystack, string $needle): bool {
+                    if (strpos($haystack, $needle) !== false) {
+                        if ($haystack === "") {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                function containsCaseInsensitive(string $haystack, string $needle): bool {
+                    if (stripos($haystack, $needle) !== false) {
+                        if ($haystack === "") {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                function haystack(): string {
+                    return "";
+                }
+
+                /** @return non-empty-string */
+                function needle(): string {
+                    return "a";
+                }
+
+                $h = haystack();
+                $with_empty_needle = strpos($h, "") !== false ? $h : "-";
+                $with_non_empty_needle = strpos($h, needle()) !== false ? $h : "-";
+                $case_insensitive_with_empty_needle = stripos($h, "") !== false ? $h : "-";
+                $case_insensitive_with_non_empty_needle = stripos($h, needle()) !== false ? $h : "-";
+                $truthy_with_needle_that_may_be_empty = strpos($h, haystack()) ? $h : "-";
+            ',
+            'assertions' => [
+                '$with_empty_needle===' => 'string',
+                '$with_non_empty_needle===' => 'non-empty-string',
+                '$case_insensitive_with_empty_needle===' => 'string',
+                '$case_insensitive_with_non_empty_needle===' => 'non-empty-string',
+                '$truthy_with_needle_that_may_be_empty===' => 'string',
+            ],
+            'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+        ];
         yield 'long || chain of str_starts_with asserts non-empty-string' => [
             'code' => '<?php
                 /** @return non-empty-string */
@@ -788,6 +833,24 @@ final class CoreStubsTest extends TestCase
             $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/");
             $regex->setFlags(4);',
             'error_message' => 'InvalidArgument',
+        ];
+        yield 'strpos with an int haystack is an invalid scalar argument' => [
+            'code' => '<?php
+                function f(int $haystack): int|false {
+                    return strpos($haystack, "a");
+                }',
+            'error_message' => 'InvalidScalarArgument',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'stripos with a string offset is an invalid scalar argument' => [
+            'code' => '<?php
+                function f(string $haystack, string $offset): int|false {
+                    return stripos($haystack, "a", $offset);
+                }',
+            'error_message' => 'InvalidScalarArgument',
+            'error_levels' => [],
+            'php_version' => '8.0',
         ];
         yield 'json_decode invalid depth' => [
             'code' => '<?php
