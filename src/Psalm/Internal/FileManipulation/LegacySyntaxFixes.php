@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Internal\FileManipulation;
 
 use PhpParser\Comment\Doc;
+use Psalm\DocComment;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\IssueBuffer;
 
 use function krsort;
@@ -19,6 +21,16 @@ use function substr_replace;
  */
 final class LegacySyntaxFixes
 {
+    /**
+     * The docblock a manipulator rewrites, parsed with the fixes applied, or an empty one
+     */
+    public static function parse(?Doc $docblock, string $file_path): ParsedDocblock
+    {
+        return $docblock
+            ? DocComment::parsePreservingLength(self::apply($docblock, $file_path))
+            : new ParsedDocblock('', []);
+    }
+
     public static function apply(Doc $docblock, string $file_path): Doc
     {
         $project_analyzer = ProjectAnalyzer::getInstance();

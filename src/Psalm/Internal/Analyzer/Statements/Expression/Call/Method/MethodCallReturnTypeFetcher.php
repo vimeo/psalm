@@ -191,15 +191,11 @@ final class MethodCallReturnTypeFetcher
             }
         }
 
-        if ($method_name === 'getcode'
-            && $fq_class_name !== Exception::class
-            && $fq_class_name !== RuntimeException::class
-            && $fq_class_name !== PDOException::class
-            && (
-                $codebase->classImplements($fq_class_name, Throwable::class)
-                || $codebase->interfaceExtends($fq_class_name, Throwable::class)
-            )
-        ) {
+        // the code of an exception is an int, unless a provider of its class says otherwise: through a `@mixin`, also
+        // a provider of the mixin or of the class declaring the method
+        $get_code_is_an_int = $method_name === 'getcode' && self::hasIntCode($codebase, $fq_class_name);
+
+        if ($get_code_is_an_int && $premixin_method_id === $method_id) {
             return Type::getInt();
         }
 
@@ -225,6 +221,10 @@ final class MethodCallReturnTypeFetcher
                 $template_result,
                 $return_type_candidate,
             );
+        }
+
+        if ($get_code_is_an_int) {
+            return Type::getInt();
         }
 
         // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
@@ -352,6 +352,23 @@ final class MethodCallReturnTypeFetcher
             $template_result,
             $return_type_candidate,
         );
+    }
+
+    /**
+     * Whether the exceptions of a class have an int code: those of `Exception`, `RuntimeException` and
+     * `PDOException` themselves can have another
+     *
+     * @psalm-pure
+     */
+    private static function hasIntCode(Codebase $codebase, string $fq_class_name): bool
+    {
+        return $fq_class_name !== Exception::class
+            && $fq_class_name !== RuntimeException::class
+            && $fq_class_name !== PDOException::class
+            && (
+                $codebase->classImplements($fq_class_name, Throwable::class)
+                || $codebase->interfaceExtends($fq_class_name, Throwable::class)
+            );
     }
 
     /**
@@ -828,8 +845,6 @@ final class MethodCallReturnTypeFetcher
                 : ($var_id === null ? $statements_analyzer->node_data->getType($var_expr) : null);
 
             if ($method_storage->specialize_call && $receiver_type !== null) {
-                $parent_nodes = $receiver_type->parent_nodes;
-
                 $var_node = $var_id !== null
                     ? DataFlowNode::getForAssignment($var_id, new CodeLocation($statements_analyzer, $var_expr))
                     : null;
@@ -865,7 +880,7 @@ final class MethodCallReturnTypeFetcher
 
                     $taint_flow_graph->addNode($this_parent_node);
 
-                    foreach ($parent_nodes as $parent_node) {
+                    foreach ($receiver_type->parent_nodes as $parent_node) {
                         $taint_flow_graph->addPath(
                             $parent_node,
                             $this_parent_node,
