@@ -160,8 +160,6 @@ final class ClassLikes
         UnusedReturnValue::class,
     ];
 
-    public bool $analyzed_data_consolidated = false;
-
     /**
      * @var array<lowercase-string, bool>
      */
@@ -785,8 +783,6 @@ final class ClassLikes
 
     public function consolidateAnalyzedData(Methods $methods, ?Progress $progress, bool $find_unused_code): void
     {
-        $this->analyzed_data_consolidated = true;
-
         if ($progress === null) {
             $progress = new VoidProgress();
         }

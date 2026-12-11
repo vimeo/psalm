@@ -1047,7 +1047,7 @@ final class IssueBuffer
 
             if ($codebase->config->find_unused_baseline_entry) {
                 // a run of some files can't tell whether these issues are gone
-                if (!$codebase->classlikes->analyzed_data_consolidated) {
+                if (!$codebase->analyzer->analyzed_data_consolidated) {
                     foreach ($issue_baseline as $file_path => $_) {
                         foreach (ClassLikes::CONSOLIDATED_DATA_ISSUES as $issue_class) {
                             unset($issue_baseline[$file_path][$issue_class::getIssueType()]);

@@ -1188,13 +1188,16 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
         ));
         file_put_contents(self::$tmpDir . '/src/Service.php', "<?php\nclass Service\n{\n}\n");
-        file_put_contents(self::$tmpDir . '/src/Done.php', "<?php\nfinal class Done\n{\n}\n");
+        file_put_contents(
+            self::$tmpDir . '/src/Done.php',
+            "<?php\nfinal class Done\n{\n    public function f(): void\n    {\n        new Gone();\n    }\n}\n",
+        );
         file_put_contents(
             self::$tmpDir . '/baseline.xml',
             '<?xml version="1.0"?><files>'
                 . '<file src="src/Service.php"><ClassMustBeFinal><code>Service</code></ClassMustBeFinal></file>'
                 . '<file src="src/Done.php"><ClassMustBeFinal><code>Done</code></ClassMustBeFinal>'
-                . '<UndefinedClass><code>Gone</code></UndefinedClass></file>'
+                . '<UndefinedClass><code>Gone</code><code>Gone</code></UndefinedClass></file>'
                 . '</files>',
         );
 
@@ -1205,11 +1208,13 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $unused_baseline_entries = function (array $args): array {
             $process = $this->runPsalmInTheProject(['--no-cache', '--output-format=json', ...$args]);
 
-            /** @var list<array{type: string, message: string, file_name: string}> $issues */
+            /** @var list<array{type: string, severity: string, message: string, file_name: string}> $issues */
             $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
             $messages = [];
             foreach ($issues as $issue) {
-                if ($issue['type'] === 'UnusedBaselineEntry') {
+                if ($issue['type'] === 'UnusedBaselineEntry'
+                    || ($issue['type'] === 'UndefinedClass' && $issue['severity'] === 'error')
+                ) {
                     $messages[] = basename($issue['file_name']) . ': ' . $issue['message'];
                 }
             }
@@ -1220,6 +1225,10 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(
             ['Done.php: Baseline for issue "UndefinedClass" has 1 extra entry.'],
             $unused_baseline_entries(['src/Service.php', 'src/Done.php']),
+        );
+        $this->assertSame(
+            ['Done.php: Baseline for issue "UndefinedClass" has 1 extra entry.'],
+            $unused_baseline_entries(['src']),
         );
         $this->assertSame(
             [

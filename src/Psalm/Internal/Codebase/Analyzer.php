@@ -204,6 +204,8 @@ final class Analyzer
      */
     public array $mutable_classes = [];
 
+    public bool $analyzed_data_consolidated = false;
+
     /**
      * @psalm-mutation-free
      */
@@ -333,6 +335,7 @@ final class Analyzer
         Perf\Collector::step('unused_code');
 
         if ($consolidate_analyzed_data) {
+            $this->analyzed_data_consolidated = true;
             $project_analyzer->consolidateAnalyzedData();
         }
 
