@@ -2025,6 +2025,52 @@ final class TypeCombiner
         return [$class_string_types, $class_string_kinds];
     }
 
+    private static function scrapeClassStringProperties(TClassString $type, TypeCombination $combination): void
+    {
+        $kind_key = $type->as_type ? self::getClassStringBoundKey($type->as_type) : 'object';
+
+        // a plain class-string of the first class is wider than its intersections, which it absorbs
+        if ($type->as_type && isset($combination->class_string_types[$type->as_type->value])) {
+            $kind_key = $type->as_type->value;
+        }
+
+        // only non-plain kinds are recorded; an absent key is a plain class-string
+        if (!$type->is_interface && !$type->is_enum) {
+            if (isset($combination->class_string_kinds[$kind_key])) {
+                unset($combination->class_string_kinds[$kind_key]);
+            }
+        } elseif (isset($combination->class_string_kinds[$kind_key])) {
+            $existing_kind = $combination->class_string_kinds[$kind_key];
+            $is_interface = $existing_kind[0] && $type->is_interface;
+            $is_enum = $existing_kind[1] && $type->is_enum;
+
+            if ($is_interface || $is_enum) {
+                $combination->class_string_kinds[$kind_key] = [$is_interface, $is_enum];
+            } else {
+                unset($combination->class_string_kinds[$kind_key]);
+            }
+        } elseif (!isset($combination->class_string_types[$kind_key])) {
+            // not seen before (the key is added below), so nothing plain to preserve
+            $combination->class_string_kinds[$kind_key] = [$type->is_interface, $type->is_enum];
+        }
+
+        if (!$type->as_type) {
+            $combination->class_string_types['object'] = new TObject();
+        } elseif ($kind_key === $type->as_type->value) {
+            if (!isset($combination->class_string_types[$kind_key])) {
+                [$combination->class_string_types, $combination->class_string_kinds]
+                    = self::addPlainClassStringBound(
+                        $combination->class_string_types ?? [],
+                        $combination->class_string_kinds,
+                        $type->as_type,
+                    );
+            }
+        } else {
+            // intersections that differ in their other types are kept apart
+            $combination->class_string_types[$kind_key] = $type->as_type;
+        }
+    }
+
     private static function scrapeStringProperties(
         string $type_key,
         Atomic $type,
@@ -2065,48 +2111,7 @@ final class TypeCombiner
         if ($type instanceof TTemplateParamClass) {
             $combination->value_types[$type_key] = $type;
         } elseif ($type instanceof TClassString) {
-            $kind_key = $type->as_type ? self::getClassStringBoundKey($type->as_type) : 'object';
-
-            // a plain class-string of the first class is wider than its intersections, which it absorbs
-            if ($type->as_type && isset($combination->class_string_types[$type->as_type->value])) {
-                $kind_key = $type->as_type->value;
-            }
-
-            // only non-plain kinds are recorded; an absent key is a plain class-string
-            if (!$type->is_interface && !$type->is_enum) {
-                if (isset($combination->class_string_kinds[$kind_key])) {
-                    unset($combination->class_string_kinds[$kind_key]);
-                }
-            } elseif (isset($combination->class_string_kinds[$kind_key])) {
-                $existing_kind = $combination->class_string_kinds[$kind_key];
-                $is_interface = $existing_kind[0] && $type->is_interface;
-                $is_enum = $existing_kind[1] && $type->is_enum;
-
-                if ($is_interface || $is_enum) {
-                    $combination->class_string_kinds[$kind_key] = [$is_interface, $is_enum];
-                } else {
-                    unset($combination->class_string_kinds[$kind_key]);
-                }
-            } elseif (!isset($combination->class_string_types[$kind_key])) {
-                // not seen before (the key is added below), so nothing plain to preserve
-                $combination->class_string_kinds[$kind_key] = [$type->is_interface, $type->is_enum];
-            }
-
-            if (!$type->as_type) {
-                $combination->class_string_types['object'] = new TObject();
-            } elseif ($kind_key === $type->as_type->value) {
-                if (!isset($combination->class_string_types[$kind_key])) {
-                    [$combination->class_string_types, $combination->class_string_kinds]
-                        = self::addPlainClassStringBound(
-                            $combination->class_string_types ?? [],
-                            $combination->class_string_kinds,
-                            $type->as_type,
-                        );
-                }
-            } else {
-                // intersections that differ in their other types are kept apart
-                $combination->class_string_types[$kind_key] = $type->as_type;
-            }
+            self::scrapeClassStringProperties($type, $combination);
         } elseif ($type instanceof TLiteralString) {
             $string_type = $combination->value_types['string'] ?? null;
 
