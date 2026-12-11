@@ -1847,6 +1847,24 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType'],
             ],
+            'propertyExistsGuardsTheAssignmentAfterACallThatWritesNoProperty' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        /** @psalm-mutation-free */
+                        public function name(): string {
+                            return $this->a;
+                        }
+
+                        public function set(): void {
+                            if (property_exists($this, "zz")) {
+                                echo $this->name(), strlen($this->a);
+                                $this->zz = "x";
+                            }
+                        }
+                    }',
+            ],
             'notEmptyGuardsTheAssignmentOfAnUndeclaredProperty' => [
                 'code' => '<?php
                     class B {
@@ -9614,6 +9632,61 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29 - Instance property B::$zz is not defined',
+            ],
+            'propertyExistsDoesNotGuardTheAssignmentOnceAMethodThatUnsetsThePropertyIsCalled' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function reset(): void {
+                            /** @psalm-suppress UndefinedThisPropertyFetch */
+                            unset($this->zz);
+                        }
+
+                        public function set(): void {
+                            if (property_exists($this, "zz")) {
+                                $this->reset();
+                                $this->zz = "x";
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33 - Instance property A::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentOnceAClosureThatUnsetsThePropertyIsCalled' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+
+                        public function set(): void {
+                            if (isset($this->zz)) {
+                                $reset = function (): void {
+                                    unset($this->zz);
+                                };
+                                $reset();
+                                $this->zz = "x";
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:33 - Instance property A::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentOnceTheObjectIsPassedToAFunctionThatUnsetsTheProperty' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function forget(B $b): void {
+                        /** @psalm-suppress UndefinedPropertyFetch */
+                        unset($b->zz);
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            forget($b);
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Instance property B::$zz is not defined',
             ],
             'issetDoesNotGuardTheAssignmentOnceAPropertyOfAnyNameIsUnset' => [
                 'code' => '<?php

@@ -2075,6 +2075,7 @@ class Reconciler
 
         return true;
     }
+
     /**
      * Whether an isset() of the key shows that the object has a property its class doesn't declare: not when a
      * class the object can be of answers isset() itself with __isset()

@@ -1545,6 +1545,10 @@ final class Context
                 continue;
             }
 
+            if ($changed_var_id === '#unset *') {
+                return false;
+            }
+
             if (str_starts_with($changed_var_id, $unset_prefix)) {
                 $unset_name = substr($changed_var_id, strlen($unset_prefix));
 
@@ -2213,6 +2217,12 @@ final class Context
 
         if (!$forget_properties && !$forget_statics) {
             return;
+        }
+
+        if ($forget_properties) {
+            // what isset() or property_exists() found is the result of a call too: the callee may unset the property
+            $this->parent_remove_vars['#unset ' . ($object_var_id === null ? '*' : $object_var_id . '->{}')]
+                = ++self::$clause_removal_count;
         }
 
         $property_prefix = $object_var_id === null ? null : $object_var_id . '->';
