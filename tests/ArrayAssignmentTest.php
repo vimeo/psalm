@@ -2172,6 +2172,48 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAssignment', 'MixedArrayAccess', 'MissingParamType'],
             ],
+            'intKeyWrittenIntoAStringOrAnEmptyArrayAddsTheItemToTheArray' => [
+                'code' => '<?php
+                    /** @param \'abc\'|array{} $s */
+                    function literal($s): void {
+                        $s[0] = "x";
+                        /** @psalm-check-type-exact $s = \'xbc\'|array{0: \'x\'} */;
+                    }
+
+                    /** @param string|array{} $s */
+                    function anyString($s): void {
+                        $s[0] = "x";
+                        /** @psalm-check-type-exact $s = array{0: \'x\'}|string */;
+                    }
+
+                    /** @param array{k: \'abc\'|array{}} $a */
+                    function nested(array $a): void {
+                        $a["k"][0] = "x";
+                        /** @psalm-check-type-exact $a = array{k: \'xbc\'|array{0: \'x\'}} */;
+                    }
+
+                    /**
+                     * @template T of \'abc\'|array{}
+                     * @param T $s
+                     */
+                    function template($s): string {
+                        $s[0] = "x";
+                        return is_string($s) ? $s : $s[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'itemWrittenIntoAPossiblyUndefinedStringIsNoEmptyArray' => [
+                'code' => '<?php
+                    function f(): string {
+                        if (rand(0, 1)) {
+                            $s = "abc";
+                        }
+                        $s[0] = "x";
+                        return is_string($s) ? $s : $s[0];
+                    }',
+            ],
             'literalKeyAssignmentKeepsTheOtherLiteralOffsetsOfAnArrayOrArrayAccess' => [
                 'code' => '<?php
                     /** @param array|ArrayAccess $c */
