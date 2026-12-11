@@ -16,6 +16,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Internal\Type\StringRefinement;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -1276,23 +1277,7 @@ abstract class Type
             return $template_of;
         }
 
-        $narrowed_template = new Union([$template->replaceAs(new Union([new TArray(
-            $template_of instanceof TTemplateKeyOf ? [$narrowed_type, $value_type] : [$key_type, $narrowed_type],
-        )]))]);
-
-        return $template_of instanceof TTemplateKeyOf
-            ? new TTemplateKeyOf(
-                $template_of->param_name,
-                $template_of->defining_class,
-                $narrowed_template,
-                $template_of->from_docblock,
-            )
-            : new TTemplateValueOf(
-                $template_of->param_name,
-                $template_of->defining_class,
-                $narrowed_template,
-                $template_of->from_docblock,
-            );
+        return TemplateKeyOrValueOf::narrow($template_of, $template, $narrowed_type, $key_type, $value_type);
     }
 
     /**
@@ -1469,6 +1454,17 @@ abstract class Type
 
         if ($array_iterable_intersection !== null) {
             return $array_iterable_intersection;
+        }
+
+        if ($type_1_atomic instanceof TString
+            && $type_2_atomic instanceof TString
+            && StringRefinement::get($type_1_atomic) !== null
+            && StringRefinement::get($type_2_atomic) !== null
+        ) {
+            // e.g. literal-string and lowercase-string are literal-string, as Psalm has no type for both
+            return $type_2_atomic instanceof TNonspecificLiteralString
+                ? StringRefinement::intersectAsserted($type_2_atomic, $type_1_atomic)
+                : StringRefinement::intersectAsserted($type_1_atomic, $type_2_atomic);
         }
 
         if (($type_1_atomic instanceof TNonspecificLiteralString

@@ -69,6 +69,9 @@ final class CallableTypeComparator
         Atomic $container_type_part,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
+        // the params and the return type are compared into this result, which is not one created for them
+        $atomic_comparison_result = $atomic_comparison_result?->stopRecordingReasons();
+
         if ($container_type_part instanceof TClosure) {
             if ($input_type_part->isCallableType()
                 && !$input_type_part instanceof TCallable // it has stricter checks below
