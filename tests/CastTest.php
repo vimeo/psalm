@@ -703,6 +703,42 @@ final class CastTest extends TestCase
         );
     }
 
+    public function testAConversionOfAValueThatCantExistByAFunctionIsNoInvalidCast(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param positive-int $i */
+                function f(int $i): void {
+                    if ($i <= 0) {
+                        echo intval($i);
+                        echo floatval($i);
+                        echo strlen($i);
+                        echo implode(",", [$i]);
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+
+        self::assertSame(
+            [
+                'DocblockTypeContradiction 4:25',
+                'NoValue 7:37',
+            ],
+            $issues,
+        );
+    }
+
     /**
      * @psalm-pure
      */
