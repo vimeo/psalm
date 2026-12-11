@@ -1488,8 +1488,10 @@ final class ArrayAssignmentAnalyzer
     ): array {
         $code_use_graph = $statements_analyzer->getCodebase()->code_use_graph;
         $record_edges = $code_use_graph->record_edges;
+        $recorded_targets = $code_use_graph->recorded_targets;
         // writing the property doesn't use it
         $code_use_graph->record_edges = false;
+        $code_use_graph->recorded_targets = null;
 
         $read_expr = clone $expr;
         $statements_analyzer->node_data->startTrial();
@@ -1506,6 +1508,7 @@ final class ArrayAssignmentAnalyzer
             IssueBuffer::stopRecording();
             $statements_analyzer->node_data->rollbackTrial();
             $code_use_graph->record_edges = $record_edges;
+            $code_use_graph->recorded_targets = $recorded_targets;
         }
     }
 
