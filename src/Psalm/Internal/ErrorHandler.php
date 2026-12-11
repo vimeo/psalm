@@ -8,6 +8,7 @@ use Psalm\Internal\Crash\CrashReport;
 use RuntimeException;
 use Throwable;
 
+use function class_exists;
 use function error_reporting;
 use function fwrite;
 use function implode;
@@ -100,6 +101,12 @@ final class ErrorHandler
         set_exception_handler(static function (Throwable $throwable): never {
             if ($throwable instanceof FileChangedDuringRunException) {
                 fwrite(STDERR, PHP_EOL . $throwable->getMessage() . PHP_EOL);
+                exit(1);
+            }
+
+            // Psalm's autoloader comes after the project's, so a project autoloader that throws leaves no report
+            if (!class_exists(CrashReport::class)) {
+                fwrite(STDERR, PHP_EOL . 'Uncaught ' . $throwable->__toString() . PHP_EOL);
                 exit(1);
             }
 
