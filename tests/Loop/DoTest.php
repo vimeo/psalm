@@ -1005,6 +1005,96 @@ final class DoTest extends TestCase
                         return $z;
                     }',
             ],
+            'doWhileVarDefinedBeforeIsAssignedBeforeContinue' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): int {
+                        $v = "s";
+                        $i = 0;
+                        do {
+                            $v = $xs[$i] ?? 0;
+                            $i++;
+                            if ($v > 2) {
+                                continue;
+                            }
+                            echo $v;
+                        } while ($i < 10);
+
+                        return $v;
+                    }',
+            ],
+            'doWhileVarDefinedBeforeIsAssignedBeforeContinueAndAtTheEndOfTheBody' => [
+                'code' => '<?php
+                    $v = "s";
+                    do {
+                        if (rand(0, 1)) {
+                            $v = 1;
+                            continue;
+                        }
+                        $v = 2;
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$v===' => '1|2',
+                ],
+            ],
+            'doWhileVarDefinedBeforeIsAssignedBeforeContinue2OfANestedLoop' => [
+                'code' => '<?php
+                    $v = "s";
+                    do {
+                        $v = 1;
+                        foreach ([1, 2] as $_) {
+                            if (rand(0, 1)) {
+                                $v = 2;
+                                continue 2;
+                            }
+                        }
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$v===' => '1|2',
+                ],
+            ],
+            'doWhileVarDefinedBeforeIsAssignedBeforeContinueAndNarrowedByTheCondition' => [
+                'code' => '<?php
+                    $a = null;
+                    do {
+                        $a = rand(0, 1) ? ["k" => 1] : [];
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        echo "";
+                    } while (!isset($a["k"]));',
+                'assertions' => [
+                    '$a===' => 'array{k: 1}',
+                ],
+            ],
+            'doWhileReferenceToAVarDefinedBeforeIsAssignedBeforeContinue' => [
+                'code' => '<?php
+                    $v = "s";
+                    $r = &$v;
+                    do {
+                        $r = 1;
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        echo "";
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$v===' => '1',
+                ],
+            ],
+            'doWhileVarDefinedBeforeIsAssignedAfterContinue' => [
+                'code' => '<?php
+                    $v = "s";
+                    do {
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        $v = 1;
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$v===' => "'s'|1",
+                ],
+            ],
             'doWhilePropertyNotAssignedBeforeOneOfTheContinuesKeepsItsType' => [
                 'code' => '<?php
                     final class C {
