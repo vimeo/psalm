@@ -40,6 +40,20 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => ['RedundantFlag'],
                 'php_version' => '8.0',
             ],
+            'filterInputNullOnFailureWithADefaultIsUsedForAValueOfTheWrongShape' => [
+                'code' => '<?php
+                    $page = filter_input(
+                        INPUT_GET,
+                        "page",
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_NULL_ON_FAILURE],
+                    );',
+                'assertions' => [
+                    '$page===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'filterVarDefaultIsNotUsedForAValueOfTheWrongShape' => [
                 'code' => '<?php
                     /** @return array<string> */
@@ -84,6 +98,21 @@ final class FunctionCallTest extends TestCase
                         getEither(),
                         FILTER_VALIDATE_INT,
                         ["options" => ["default" => 1], "flags" => FILTER_FORCE_ARRAY],
+                    );
+                    $required_array_from_array = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_array_from_array_without_default = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_INT,
+                        FILTER_REQUIRE_ARRAY,
+                    );
+                    $required_array_from_either_null_on_failure = filter_var(
+                        getEither(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY | FILTER_NULL_ON_FAILURE],
                     );',
                 'assertions' => [
                     '$from_array===' => 'false',
@@ -94,11 +123,14 @@ final class FunctionCallTest extends TestCase
                     '$null_on_failure===' => 'null',
                     '$required_array_from_string===' => 'false',
                     '$required_array_from_nullable===' => 'false',
-                    '$required_array_from_either===' => '1|array<array-key, int>|false',
+                    '$required_array_from_either===' => 'array<array-key, int>|false',
                     '$required_scalar_from_array===' => 'false',
                     '$forced_array===' => 'array<array-key, int>',
+                    '$required_array_from_array===' => 'array<array-key, int>',
+                    '$required_array_from_array_without_default===' => 'array<array-key, false|int>',
+                    '$required_array_from_either_null_on_failure===' => 'array<array-key, int>|null',
                 ],
-                'ignored_issues' => ['RedundantFlag'],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'arrayIsListOfAnArrayKeyedByATemplateIsAListOfItsValues' => [
@@ -1101,7 +1133,7 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $special = string */
                         /** @psalm-check-type-exact $email = string */
                         /** @psalm-check-type-exact $number = ''|numeric-string */
-                        /** @psalm-check-type-exact $elements = array<array-key, string>|false */
+                        /** @psalm-check-type-exact $elements = array<array-key, string> */
                     }
                     PHP,
             ],
@@ -1576,10 +1608,10 @@ final class FunctionCallTest extends TestCase
                     '$floatLiteralUnknown===' => 'false|float',
                     '$anyFloat===' => 'false|float',
                     '$anyFloatWithDot===' => 'float',
-                    '$shape===' => 'array{a: float(1.5)}|false',
-                    '$filteredList===' => 'false|list<float(1.5)|float(2.5)>',
-                    '$filteredMap===' => 'array<string, float(1.5)>|false',
-                    '$filteredUnsealedList===' => 'false|list{float(1.5), ...<float(2.5)>}',
+                    '$shape===' => 'array{a: float(1.5)}',
+                    '$filteredList===' => 'list<float(1.5)|float(2.5)>',
+                    '$filteredMap===' => 'array<string, float(1.5)>',
+                    '$filteredUnsealedList===' => 'list{float(1.5), ...<float(2.5)>}',
                     '$unknownRange===' => 'false|float',
                     '$fromInput===' => 'false|float|null',
                 ],
@@ -7089,6 +7121,20 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'RedundantFlag',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'filterVarNullOnFailureWithADefaultIsRedundantForAValueOfTheRightShape' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function filter(string $s): int {
+                        return filter_var($s, FILTER_VALIDATE_INT, [
+                            'options' => ['default' => 1],
+                            'flags' => FILTER_NULL_ON_FAILURE,
+                        ]);
+                    }
+                    PHP,
+                'error_message' => 'RedundantFlag - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:12 - Redundant flag FILTER_NULL_ON_FAILURE when using the "default" option',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'filterVarNullOnFailureWithThrowOnFailureIsAValueError' => [
                 'code' => <<<'PHP'
