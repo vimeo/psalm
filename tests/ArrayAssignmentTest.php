@@ -4061,6 +4061,28 @@ final class ArrayAssignmentTest extends TestCase
                     '$afterNullable===' => 'array{a: 1, ...<array-key, int|mixed>}',
                 ],
                 'ignored_issues' => ['InvalidOperand'],
+                'php_version' => '8.1',
+            ],
+            'unpackOfKeysPhpDoesNotAcceptKeepsTheOthers' => [
+                'code' => '<?php
+                    /** @return iterable<int|false, string> */
+                    function intOrFalseKeys(): iterable { return []; }
+                    /** @return iterable<string|false, string> */
+                    function stringOrFalseKeys(): iterable { return []; }
+                    /** @return iterable<float|null, string> */
+                    function floatOrNullKeys(): iterable { return []; }
+
+                    $intKeys = [...intOrFalseKeys()];
+                    $stringKeys = [...stringOrFalseKeys()];
+                    $noKeys = [1, ...floatOrNullKeys()];
+                ',
+                'assertions' => [
+                    '$intKeys===' => 'list<string>',
+                    '$stringKeys===' => 'array<string, string>',
+                    '$noKeys===' => 'list{1}',
+                ],
+                'ignored_issues' => ['InvalidOperand'],
+                'php_version' => '8.1',
             ],
             'unpackOfStringKeysBeforePhp81KeepsOnlyItsIntegerKeys' => [
                 'code' => '<?php
@@ -4068,17 +4090,24 @@ final class ArrayAssignmentTest extends TestCase
                     function ints(): iterable { return []; }
                     /** @return iterable<string, string> */
                     function strings(): iterable { return []; }
+                    /** @return iterable<string|false, string> */
+                    function stringOrFalseKeys(): iterable { return []; }
+                    function rows(): iterable { return []; }
 
                     $keyed = [...["a" => 1, 5 => 2], "c"];
                     $iterable = ["x" => "ok", ...ints()];
                     $onlyStrings = ["x" => "ok", ...strings()];
+                    $invalidKeys = ["x" => "ok", ...stringOrFalseKeys()];
+                    $anyKeys = [...rows()];
                 ',
                 'assertions' => [
                     '$keyed===' => "list{2, 'c'}",
                     '$iterable===' => "array{x: 'ok', ...<int, int>}",
                     '$onlyStrings===' => "array{x: 'ok'}",
+                    '$invalidKeys===' => "array{x: 'ok'}",
+                    '$anyKeys===' => 'list<mixed>',
                 ],
-                'ignored_issues' => ['DuplicateArrayKey'],
+                'ignored_issues' => ['DuplicateArrayKey', 'InvalidOperand'],
                 'php_version' => '8.0',
             ],
             'checkTraversableUnpackTemplatesCorrectly' => [

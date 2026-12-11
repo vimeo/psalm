@@ -43,6 +43,7 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -1283,8 +1284,33 @@ final class ArrayAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
-                    $key_type = Type::getArrayKey();
-                } elseif ($key_type->hasString() && $codebase->analysis_php_version_id <= 8_00_00) {
+
+                    // a key of another type throws: a spread that completes gives the keys PHP accepts only
+                    $array_key_types = [];
+                    foreach ($key_type->getAtomicTypes() as $key_atomic_type) {
+                        if ($key_atomic_type instanceof TInt
+                            || $key_atomic_type instanceof TString
+                            || $key_atomic_type instanceof TArrayKey
+                        ) {
+                            $array_key_types[] = $key_atomic_type;
+                        } elseif ($key_atomic_type instanceof TMixed
+                            || $key_atomic_type instanceof TScalar
+                            || $key_atomic_type instanceof TTemplateParam
+                        ) {
+                            $array_key_types[] = new TArrayKey();
+                        }
+                    }
+
+                    if (!$array_key_types) {
+                        continue;
+                    }
+
+                    $key_type = TypeCombiner::combine($array_key_types, $codebase);
+
+                    $string_key_reported = true;
+                }
+
+                if ($key_type->hasString() && $codebase->analysis_php_version_id <= 8_00_00) {
                     if (!$string_key_reported) {
                         IssueBuffer::maybeAdd(
                             new DuplicateArrayKey(
