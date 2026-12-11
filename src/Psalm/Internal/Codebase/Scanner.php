@@ -602,12 +602,7 @@ final class Scanner
 
             Perf\Collector::poolStep('run_us');
 
-            // Wait for all tasks to complete and collect the results.
-            $forked_pool_data = $pool->runAll(new ShutdownScannerTask);
-
-            foreach ($forked_pool_data as $pool_data) {
-                $pool_data = $pool_data->await();
-
+            foreach ($pool->runAllThenKill(new ShutdownScannerTask) as $pool_data) {
                 Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
                 IssueBuffer::addIssues($pool_data['issues']);
@@ -649,8 +644,7 @@ final class Scanner
                 Perf\Collector::mergeDone();
             }
 
-            // the workers are reaped when the pool goes, and their CPU time is the pool's
-            unset($pool, $forked_pool_data, $pool_data);
+            unset($pool, $pool_data);
             Perf\Collector::poolEnd();
         } else {
             foreach ($files_to_scan as $file_path => $_) {

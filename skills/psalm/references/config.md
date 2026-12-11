@@ -54,6 +54,21 @@ anyway.
 `global $x` gives `$x` that type, whatever the file scope assigned to it; an inline `@var` or a `@global` tag of
 the function wins over it. At file scope, `$x` keeps the type it was assigned.
 
+## Forbidden functions and methods
+
+`<forbiddenFunctions>` reports each call of a listed function as `ForbiddenCode`. A method is written
+`Class::method`; it matches calls on that class and on subclasses that inherit the method, `new` for
+`Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. `message`
+replaces the default issue message. Calls Psalm cannot resolve to a declared method (`__call`, `call_user_func()`,
+`[$object, 'method']()`) are not reported.
+
+```xml
+<forbiddenFunctions>
+    <function name="dd" message="Remove debugging calls."/>
+    <function name="Some\Class::evil" message="Use Some\Thing\Else::good() instead."/>
+</forbiddenFunctions>
+```
+
 ## Notable attributes of `<psalm>`
 
 | Attribute | Default | Effect |
@@ -61,10 +76,12 @@ the function wins over it. At file scope, `$x` keeps the type it was assigned.
 | `errorLevel` | `2` | 1 strictest … 8 most lenient, see `docs/running_psalm/error_levels.md` |
 | `findUnusedCode` | `true` | `Unused*` / `PossiblyUnused*` issues |
 | `findUnusedBaselineEntry` | `true` | `UnusedBaselineEntry` for stale baseline entries |
+| `allowAddBaselineEntries` | `true` | `false` makes `--set-baseline` an error, so the baseline only shrinks with `--update-baseline` |
 | `runTaintAnalysis` | `true` | `SECURITY` findings |
 | `phpVersion` | from `composer.json` | target PHP version; `--php-version` overrides it |
 | `ensureOverrideAttribute` | `true` | `MissingOverrideAttribute` for overriding methods without `#[\Override]` |
-| `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal or a `count()` check on a list; past it, the remaining items get the generic type |
+| `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal, `array_fill()` with literal arguments or a `count()` check on a list; past it, the remaining items get the generic type. Also the most keys of a shape `array_merge()` / `array_replace()` return when they add no item under a new int key |
+| `maxDisjointShapes` | `8` | most array shapes a union keeps apart, so that a check of a tag key narrows it to one; past it, the shapes combine into one whose keys hold the types of all of them |
 | `hoistConstants` | `false` | constants count as defined from the start of their file: no `UndefinedConstant` for a use before the `const` |
 
 `issueHandlers` and baselines: [fixing.md](fixing.md).

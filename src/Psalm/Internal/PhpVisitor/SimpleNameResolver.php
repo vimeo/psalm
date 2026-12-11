@@ -241,6 +241,11 @@ final class SimpleNameResolver extends NodeVisitorAbstract
 
     private function resolveClassName(Name $name): Name
     {
+        // self, parent and static are keywords, whatever their case
+        if ($name->isUnqualified() && $name->isSpecialClassName()) {
+            $name = new Name($name->toLowerString(), $name->getAttributes());
+        }
+
         return $this->resolveName($name, Stmt\Use_::TYPE_NORMAL);
     }
 

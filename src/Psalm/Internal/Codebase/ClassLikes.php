@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use Generator;
 use InvalidArgumentException;
 use PhpParser;
 use PhpParser\Node\Stmt\ClassLike;
@@ -48,6 +49,7 @@ use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TEnumCase;
@@ -69,6 +71,7 @@ use function implode;
 use function in_array;
 use function is_array;
 use function ltrim;
+use function min;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
@@ -77,16 +80,24 @@ use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
+use function strpos;
 use function strrpos;
 use function strstr;
 use function strtolower;
 use function substr;
 use function token_get_all;
+use function trim;
 
 use const PHP_EOL;
+use const T_ATTRIBUTE;
 use const T_CLASS;
 use const T_COMMENT;
+use const T_CONST;
 use const T_DOC_COMMENT;
+use const T_FINAL;
+use const T_PRIVATE;
+use const T_PROTECTED;
+use const T_PUBLIC;
 use const T_READONLY;
 use const T_STRING;
 use const T_WHITESPACE;
@@ -351,24 +362,34 @@ final class ClassLikes
     }
 
     /**
-     * A class, interface or enum registered without storage exists, but is not referenced.
+     * Whether $fq_class_name is a classlike of one of $kinds. A class, interface or enum registered without storage
+     * exists, but is not referenced.
      *
-     * @param self::KIND_* $kind
+     * @param int-mask-of<self::KIND_*> $kinds
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function hasFullyQualifiedName(
         string $fq_class_name,
-        int $kind,
+        int $kinds,
         ?CodeLocation $location,
         ?Context $context,
     ): bool {
-        $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
+        $fq_class_name_lc = strtolower($fq_class_name);
 
-        if (!(($this->classlike_kinds_lc[$fq_class_name_lc] ?? 0) & $kind)) {
+        if (!($this->existing_classlikes_lc[$fq_class_name_lc] ?? false)) {
+            $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
+        }
+
+        if (!(($this->classlike_kinds_lc[$fq_class_name_lc] ?? 0) & $kinds)) {
             return false;
         }
 
-        if ($kind !== self::KIND_TRAIT && !$this->classlike_storage_provider->has($fq_class_name_lc)) {
+        // addReference() records nothing without a location or a context
+        if ($location === null && $context === null) {
+            return true;
+        }
+
+        if (($kinds & self::KIND_TRAIT) === 0 && !$this->classlike_storage_provider->has($fq_class_name_lc)) {
             return true;
         }
 
@@ -391,8 +412,7 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        return $this->classExists($fq_class_name, $location, $context)
-            || $this->interfaceExists($fq_class_name, $location, $context);
+        return $this->classOrOtherKindExists($fq_class_name, self::KIND_INTERFACE, $location, $context);
     }
 
     /**
@@ -405,9 +425,40 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        return $this->classExists($fq_class_name, $location, $context)
-            || $this->interfaceExists($fq_class_name, $location, $context)
-            || $this->enumExists($fq_class_name, $location, $context);
+        return $this->classOrOtherKindExists(
+            $fq_class_name,
+            self::KIND_INTERFACE | self::KIND_ENUM,
+            $location,
+            $context,
+        );
+    }
+
+    /**
+     * classExists() or the exists check of one of $other_kinds, in one lookup
+     *
+     * @param int-mask-of<self::KIND_INTERFACE|self::KIND_ENUM> $other_kinds
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function classOrOtherKindExists(
+        string $fq_class_name,
+        int $other_kinds,
+        ?CodeLocation $location,
+        ?Context $context,
+    ): bool {
+        if (isset(ClassLikeAnalyzer::SPECIAL_TYPES[$fq_class_name])) {
+            return false;
+        }
+
+        if ($fq_class_name === 'Generator') {
+            return true;
+        }
+
+        // classExists() rejects a special type only in the exact case, interfaceExists() and enumExists() in any case
+        $kinds = isset(ClassLikeAnalyzer::SPECIAL_TYPES[strtolower($fq_class_name)])
+            ? self::KIND_CLASS
+            : self::KIND_CLASS | $other_kinds;
+
+        return $this->hasFullyQualifiedName($fq_class_name, $kinds, $location, $context);
     }
 
     /**
@@ -727,6 +778,10 @@ final class ClassLikes
     /** @psalm-mutation-free */
     public function getUnAliasedName(string $alias_name): string
     {
+        if ($this->classlike_aliases_map === []) {
+            return $alias_name;
+        }
+
         $alias_name_lc = strtolower($alias_name);
         if ($this->existing_classlikes_lc[$alias_name_lc] ?? false) {
             return $alias_name;
@@ -1202,6 +1257,130 @@ final class ClassLikes
         );
     }
 
+    /**
+     * The lines of a member to move; only the member itself where code shares its first or last line
+     * (a class declared on one line).
+     *
+     * @param bool $is_constant whether $stmt_location is a constant item, which excludes `const` and the `;`
+     * @return array{0: int, 1: int}
+     */
+    private function getMovedMemberBounds(CodeLocation $stmt_location, bool $is_constant = false): array
+    {
+        [$start, $end] = $stmt_location->getSnippetBounds();
+        [$selection_start, $selection_end] = $stmt_location->getSelectionBounds();
+
+        $file_contents = ProjectAnalyzer::getInstance()
+            ->getCodebase()
+            ->getFileContents($stmt_location->file_path);
+
+        if ($is_constant) {
+            $selection_start = self::getConstantStatementStart($file_contents, $start, $selection_start);
+            $selection_end = self::getConstantStatementEnd($file_contents, $selection_end, $end);
+        }
+
+        // a docblock moves with its member
+        if ($stmt_location->docblock_start !== null) {
+            $selection_start = min($selection_start, $stmt_location->docblock_start);
+        }
+
+        $before = substr($file_contents, 0, $selection_start);
+        $line_start = (int) strrpos($before, "\n") + 1;
+
+        if (trim(substr($before, $line_start)) !== '') {
+            $start = $selection_start;
+        }
+
+        $line_end = strpos($file_contents, "\n", $selection_end);
+        $after = substr($file_contents, $selection_end, $line_end === false ? null : $line_end - $selection_end);
+
+        // a trailing comment moves with its member
+        if (trim($after) !== '' && !preg_match('~^\s*(?://[^\n]*|/\*.*\*/)\s*$~s', $after)) {
+            $end = $selection_end;
+        }
+
+        return [$start, $end];
+    }
+
+    /**
+     * The offset of the modifiers or `const` keyword before the constant at $item_start.
+     *
+     * @psalm-pure
+     */
+    private static function getConstantStatementStart(string $file_contents, int $line_start, int $item_start): int
+    {
+        $tokens = token_get_all('<?php ' . substr($file_contents, $line_start, $item_start - $line_start));
+        $offset = $line_start - 6;
+        $statement_start = $item_start;
+        $in_statement = false;
+
+        for ($i = count($tokens) - 1, $text_end = $item_start - $line_start + 6; $i >= 0; $i--) {
+            $token = $tokens[$i];
+            $text = is_array($token) ? $token[1] : $token;
+            $text_end -= strlen($text);
+
+            if ($in_statement && is_array($token) && $token[0] === T_DOC_COMMENT) {
+                $statement_start = $offset + $text_end;
+                break;
+            }
+
+            // an attribute group
+            if ($in_statement && $token === ']') {
+                for ($depth = 1; $depth > 0 && $i > 0;) {
+                    $inner = $tokens[--$i];
+                    $text_end -= strlen(is_array($inner) ? $inner[1] : $inner);
+
+                    if ($inner === ']') {
+                        $depth++;
+                    } elseif ($inner === '[' || (is_array($inner) && $inner[0] === T_ATTRIBUTE)) {
+                        $depth--;
+                    }
+                }
+                $statement_start = $offset + $text_end;
+                continue;
+            }
+
+            if (is_array($token) && self::isTriviaToken($token[0])) {
+                continue;
+            }
+
+            if (is_array($token)
+                && ($token[0] === T_CONST
+                    || ($in_statement && in_array($token[0], [T_PUBLIC, T_PROTECTED, T_PRIVATE, T_FINAL], true)))
+            ) {
+                $in_statement = true;
+                $statement_start = $offset + $text_end;
+                continue;
+            }
+
+            if ($in_statement) {
+                break;
+            }
+        }
+
+        return $statement_start;
+    }
+
+    /**
+     * The offset after the `;` that ends the constant statement whose item ends at $item_end.
+     *
+     * @psalm-pure
+     */
+    private static function getConstantStatementEnd(string $file_contents, int $item_end, int $line_end): int
+    {
+        $tokens = token_get_all('<?php ' . substr($file_contents, $item_end, $line_end - $item_end));
+        $offset = $item_end - 6;
+
+        foreach ($tokens as $token) {
+            $offset += strlen(is_array($token) ? $token[1] : $token);
+
+            if ($token === ';') {
+                return $offset;
+            }
+        }
+
+        return $item_end;
+    }
+
     public function moveMethods(Methods $methods, ?Progress $progress = null): void
     {
         if ($progress === null) {
@@ -1245,7 +1424,7 @@ final class ClassLikes
                 && $source_method_storage->location
             ) {
                 $new_class_bounds = $classlike_storage->stmt_location->getSnippetBounds();
-                $old_method_bounds = $source_method_storage->stmt_location->getSnippetBounds();
+                $old_method_bounds = $this->getMovedMemberBounds($source_method_storage->stmt_location);
 
                 $old_method_name_bounds = $source_method_storage->location->getSelectionBounds();
 
@@ -1397,7 +1576,6 @@ final class ClassLikes
             [$source_fq_class_name] = explode('::$', $source);
             [$destination_fq_class_name, $destination_name] = explode('::$', $destination);
 
-            $source_classlike_storage = $this->classlike_storage_provider->get($source_fq_class_name);
             $destination_classlike_storage = $this->classlike_storage_provider->get($destination_fq_class_name);
 
             if ($destination_classlike_storage->stmt_location
@@ -1410,6 +1588,7 @@ final class ClassLikes
                     && $source_property_storage->type_location
                     && $source_property_storage->type_location !== $source_property_storage->signature_type_location
                 ) {
+                    $source_classlike_storage = $this->classlike_storage_provider->get($source_fq_class_name);
                     $bounds = $source_property_storage->type_location->getSelectionBounds();
 
                     $replace_type = TypeExpander::expandUnion(
@@ -1430,7 +1609,7 @@ final class ClassLikes
                 }
 
                 $new_class_bounds = $destination_classlike_storage->stmt_location->getSnippetBounds();
-                $old_property_bounds = $source_property_storage->stmt_location->getSnippetBounds();
+                $old_property_bounds = $this->getMovedMemberBounds($source_property_storage->stmt_location);
 
                 $old_property_name_bounds = $source_property_storage->location->getSelectionBounds();
 
@@ -1506,7 +1685,7 @@ final class ClassLikes
                 && $source_const_stmt_location->file_path
             ) {
                 $new_class_bounds = $destination_classlike_storage->stmt_location->getSnippetBounds();
-                $old_const_bounds = $source_const_stmt_location->getSnippetBounds();
+                $old_const_bounds = $this->getMovedMemberBounds($source_const_stmt_location, true);
 
                 $old_const_name_bounds = $source_const_location->getSelectionBounds();
 
@@ -1937,33 +2116,12 @@ final class ClassLikes
     }
 
     /**
-     * @param ReflectionProperty::IS_PUBLIC|ReflectionProperty::IS_PROTECTED|ReflectionProperty::IS_PRIVATE
-     *  $visibility
      * @return array<string, ClassConstantStorage>
      * @psalm-mutation-free
      */
-    public function getConstantsForClass(string $class_name, int $visibility): array
+    public function getConstantsForClass(string $class_name): array
     {
-        $class_name = strtolower($class_name);
-
-        $storage = $this->classlike_storage_provider->get($class_name);
-
-        if ($visibility === ReflectionProperty::IS_PUBLIC) {
-            return array_filter(
-                $storage->constants,
-                static fn(ClassConstantStorage $constant): bool => $constant->type
-                    && $constant->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC,
-            );
-        }
-
-        if ($visibility === ReflectionProperty::IS_PROTECTED) {
-            return array_filter(
-                $storage->constants,
-                static fn(ClassConstantStorage $constant): bool => $constant->type
-                    && ($constant->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
-                        || $constant->visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED),
-            );
-        }
+        $storage = $this->classlike_storage_provider->get(strtolower($class_name));
 
         return array_filter(
             $storage->constants,
@@ -2026,7 +2184,8 @@ final class ClassLikes
             return null;
         }
 
-        return new Union($types);
+        // a constant that may be a float from an overflow stays one where it is fetched
+        return new Union($types, ['from_calculation' => $constant_types->from_calculation ?? false]);
     }
 
     /**
@@ -2038,7 +2197,7 @@ final class ClassLikes
      * @return array<string, array<string, array<string, true>>>
      * @psalm-capabilities read-props
      */
-    private function getPotentialDynamicMethodCalls(array $mixed_member_names): array
+    public function getPotentialDynamicMethodCalls(array $mixed_member_names): array
     {
         if ($mixed_member_names === []) {
             return [];
@@ -2164,6 +2323,48 @@ final class ClassLikes
     }
 
     /**
+     * The methods appearing in $classlike_storage, under their name, with the id and storage of the method that
+     * declares them and the storage of its class-like
+     *
+     * @return Generator<lowercase-string, array{MethodIdentifier, MethodStorage, ClassLikeStorage}, mixed, void>
+     * @psalm-capabilities read-props
+     */
+    private function getOwnMethods(ClassLikeStorage $classlike_storage): Generator
+    {
+        foreach ($classlike_storage->appearing_method_ids as $method_name => $appearing_method_id) {
+            if ($appearing_method_id->fq_class_name !== $classlike_storage->name) {
+                continue;
+            }
+
+            if (isset($classlike_storage->methods[$method_name])) {
+                yield $method_name => [
+                    $appearing_method_id,
+                    $classlike_storage->methods[$method_name],
+                    $classlike_storage,
+                ];
+
+                continue;
+            }
+
+            $declaring_method_id = $classlike_storage->declaring_method_ids[$method_name];
+
+            try {
+                $declaring_classlike_storage = $this->classlike_storage_provider->get(
+                    $declaring_method_id->fq_class_name,
+                );
+            } catch (InvalidArgumentException) {
+                continue;
+            }
+
+            yield $method_name => [
+                $declaring_method_id,
+                $declaring_classlike_storage->methods[$declaring_method_id->method_name],
+                $declaring_classlike_storage,
+            ];
+        }
+    }
+
+    /**
      * @param array<string, true> $dynamic_entry_nodes methods that may be called with a dynamic name
      */
     private function checkMethodReferences(
@@ -2174,34 +2375,8 @@ final class ClassLikes
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
 
-        foreach ($classlike_storage->appearing_method_ids as $method_name => $appearing_method_id) {
-            $appearing_fq_classlike_name = $appearing_method_id->fq_class_name;
-
-            if ($appearing_fq_classlike_name !== $classlike_storage->name) {
-                continue;
-            }
-
-            $method_id = $appearing_method_id;
-
-            $declaring_classlike_storage = $classlike_storage;
-
-            if (isset($classlike_storage->methods[$method_name])) {
-                $method_storage = $classlike_storage->methods[$method_name];
-            } else {
-                $declaring_method_id = $classlike_storage->declaring_method_ids[$method_name];
-
-                $declaring_fq_classlike_name = $declaring_method_id->fq_class_name;
-                $declaring_method_name = $declaring_method_id->method_name;
-
-                try {
-                    $declaring_classlike_storage = $this->classlike_storage_provider->get($declaring_fq_classlike_name);
-                } catch (InvalidArgumentException) {
-                    continue;
-                }
-
-                $method_storage = $declaring_classlike_storage->methods[$declaring_method_name];
-                $method_id = $declaring_method_id;
-            }
+        foreach ($this->getOwnMethods($classlike_storage) as $method_name => $own_method) {
+            [$method_id, $method_storage, $declaring_classlike_storage] = $own_method;
 
             if ($method_storage->public_api
                 || $this->isPublicApiMember($classlike_storage, $method_storage->visibility, $method_storage->internal)
@@ -2239,8 +2414,6 @@ final class ClassLikes
             if (!$method_referenced
                 && $method_storage->location
             ) {
-                $method_location = $method_storage->location;
-
                 $method_id = $classlike_storage->name . '::' . $method_storage->cased_name;
 
                 if ($method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
@@ -2325,6 +2498,8 @@ final class ClassLikes
                 ) {
                     // a private constructor that does nothing is there to forbid `new`: removing it changes the class
                 } elseif (!isset($classlike_storage->declaring_method_ids['__call'])) {
+                    $method_location = $method_storage->location;
+
                     $has_variable_calls = $codebase->analyzer->hasMixedMemberName(
                         strtolower($classlike_storage->name . '::'),
                     ) || $codebase->analyzer->hasMixedMemberName($method_name);
@@ -2406,33 +2581,7 @@ final class ClassLikes
 
     private function checkMethodParamReferences(ClassLikeStorage $classlike_storage): void
     {
-        foreach ($classlike_storage->appearing_method_ids as $method_name => $appearing_method_id) {
-            $appearing_fq_classlike_name = $appearing_method_id->fq_class_name;
-
-            if ($appearing_fq_classlike_name !== $classlike_storage->name) {
-                continue;
-            }
-
-            $method_id = $appearing_method_id;
-
-            if (isset($classlike_storage->methods[$method_name])) {
-                $method_storage = $classlike_storage->methods[$method_name];
-            } else {
-                $declaring_method_id = $classlike_storage->declaring_method_ids[$method_name];
-
-                $declaring_fq_classlike_name = $declaring_method_id->fq_class_name;
-                $declaring_method_name = $declaring_method_id->method_name;
-
-                try {
-                    $declaring_classlike_storage = $this->classlike_storage_provider->get($declaring_fq_classlike_name);
-                } catch (InvalidArgumentException) {
-                    continue;
-                }
-
-                $method_storage = $declaring_classlike_storage->methods[$declaring_method_name];
-                $method_id = $declaring_method_id;
-            }
-
+        foreach ($this->getOwnMethods($classlike_storage) as $method_name => [$method_id, $method_storage]) {
             if ($method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
                 && !$classlike_storage->is_interface
             ) {
@@ -2473,34 +2622,8 @@ final class ClassLikes
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
 
-        foreach ($classlike_storage->appearing_method_ids as $method_name => $appearing_method_id) {
-            $appearing_fq_classlike_name = $appearing_method_id->fq_class_name;
-
-            if ($appearing_fq_classlike_name !== $classlike_storage->name) {
-                continue;
-            }
-
-            $method_id = $appearing_method_id;
-
-            $declaring_classlike_storage = $classlike_storage;
-
-            if (isset($classlike_storage->methods[$method_name])) {
-                $method_storage = $classlike_storage->methods[$method_name];
-            } else {
-                $declaring_method_id = $classlike_storage->declaring_method_ids[$method_name];
-
-                $declaring_fq_classlike_name = $declaring_method_id->fq_class_name;
-                $declaring_method_name = $declaring_method_id->method_name;
-
-                try {
-                    $declaring_classlike_storage = $this->classlike_storage_provider->get($declaring_fq_classlike_name);
-                } catch (InvalidArgumentException) {
-                    continue;
-                }
-
-                $method_storage = $declaring_classlike_storage->methods[$declaring_method_name];
-                $method_id = $declaring_method_id;
-            }
+        foreach ($this->getOwnMethods($classlike_storage) as $method_name => $own_method) {
+            [$method_id, $method_storage, $declaring_classlike_storage] = $own_method;
 
             if ($method_storage->location
                 && !$project_analyzer->canReportIssues($method_storage->location->file_path)
@@ -2525,8 +2648,6 @@ final class ClassLikes
                             if (!isset($method_storage->params[$offset])) {
                                 continue;
                             }
-
-                            $param_name = $method_storage->params[$offset]->name;
 
                             if ($possible_type->hasMixed() || $possible_type->isNull()) {
                                 continue;
@@ -2571,6 +2692,8 @@ final class ClassLikes
                                 }
 
                                 if ($function_analyzer) {
+                                    $param_name = $method_storage->params[$offset]->name;
+
                                     $function_analyzer->addOrUpdateParamType(
                                         $project_analyzer,
                                         $param_name,
@@ -2729,7 +2852,7 @@ final class ClassLikes
             && !IssueBuffer::isSuppressed($issue, $suppressed_issues)
             && self::isAloneOnItsLines($project_analyzer->getCodebase(), $stmt_location)
         ) {
-            FileManipulationBuffer::addForCodeLocation($stmt_location, '', true);
+            FileManipulationBuffer::removeCodeLocation($stmt_location);
         }
     }
 
@@ -3087,6 +3210,7 @@ final class ClassLikes
         }
 
         $new_atomic_types = [];
+        $from_calculation = false;
 
         foreach ($filtered_constants_by_visibility as $filtered_constant_name => $constant_storage) {
             if (!isset($class_like_storage->constants[$filtered_constant_name])) {
@@ -3094,13 +3218,20 @@ final class ClassLikes
             }
 
             if ($constant_storage->unresolved_node) {
-                /** @psalm-suppress InaccessibleProperty Lazy resolution */
-                $constant_storage->inferred_type = new Union([ConstantTypeResolver::resolve(
+                $resolved_from_calculation = false;
+                $resolved_atomic = ConstantTypeResolver::resolve(
                     $this,
                     $constant_storage->unresolved_node,
                     $statements_analyzer,
                     $visited_constant_ids,
-                )]);
+                    $resolved_from_calculation,
+                );
+
+                /** @psalm-suppress InaccessibleProperty Lazy resolution */
+                $constant_storage->inferred_type = new Union(
+                    [$resolved_atomic],
+                    ['from_calculation' => $resolved_from_calculation],
+                );
 
                 if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {
                     /** @psalm-suppress InaccessibleProperty Lazy resolution */
@@ -3120,13 +3251,14 @@ final class ClassLikes
             }
 
             $new_atomic_types[] = $constant_type->getAtomicTypes();
+            $from_calculation = $from_calculation || $constant_type->from_calculation;
         }
 
         if ($new_atomic_types === []) {
             return null;
         }
 
-        return new Union(array_merge([], ...$new_atomic_types));
+        return new Union(array_merge([], ...$new_atomic_types), ['from_calculation' => $from_calculation]);
     }
 
     /**

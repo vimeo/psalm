@@ -24,10 +24,12 @@ use function glob;
 use function implode;
 use function json_decode;
 use function ksort;
+use function microtime;
 use function mkdir;
 use function preg_match;
 use function preg_match_all;
 use function realpath;
+use function round;
 use function rtrim;
 use function sort;
 use function str_repeat;
@@ -46,10 +48,11 @@ use const PHP_BINARY;
  * @psalm-type DumpFile = array{op: string, path: string, pid: int, start_us: int, wall_us: int, size_bytes?: int}
  * @psalm-type Dump = array{
  *     schema: int,
+ *     env: array{start_unix_ns: int},
  *     totals: array{wall_us: int, cpu_us: int, children_cpu_us: int},
  *     stages: list<array{name: string, start_us: int, wall_us: int, cpu_us: int}>,
  *     steps: list<array{name: string, stage: string, start_us: int, wall_us: int}>,
- *     pools: list<array{role: string, cpu_us: int, payload_bytes?: int, workers: list<array{pid: int, start_us: int, end_us: int, tasks: int, busy_us: int, cpu_us: int}>}>,
+ *     pools: list<array{role: string, run_us: int, collect_us: int, cpu_us: int, payload_bytes?: int, workers: list<array{pid: int, start_us: int, end_us: int, tasks: int, busy_us: int, cpu_us: int}>}>,
  *     parser: array{parses: int, cache_hits: int},
  *     files: list<DumpFile>,
  *     hooks: list<array{handler: string, hook: string, origin: string, calls: int, wall_us: int}>,
@@ -80,17 +83,22 @@ final class PsalmDebugPerformanceEndToEndTest extends PsalmEndToEndTestCase
         );
         $dump_path = self::$tmpDir . '/perf.json';
 
+        $before_ns = self::unixNs();
         $result = $this->runPsalm(
             ['--no-cache', '--no-progress', '--threads=1', '--debug-performance=' . $dump_path],
             self::$tmpDir,
             true,
         );
+        $after_ns = self::unixNs();
         $dump = $this->readDump($dump_path);
         $json = str_replace('\\/', '/', (string) file_get_contents($dump_path));
 
         $this->assertSame(2, $result['CODE']);
         $this->assertSame('', $result['STDERR']);
-        $this->assertSame(1, $dump['schema']);
+        $this->assertSame(2, $dump['schema']);
+        // the run started, and ended, while the process ran
+        $this->assertGreaterThanOrEqual($before_ns, $dump['env']['start_unix_ns']);
+        $this->assertLessThanOrEqual($after_ns, $dump['env']['start_unix_ns'] + $dump['totals']['wall_us'] * 1_000);
         // the number of scan rounds depends on the PHP version (stubs are preloaded or not), so only the shape is pinned
         $this->assertMatchesRegularExpression(
             '/^bootstrap( scan\.setup scan\.files scan\.populate)+ scan\.setup'
@@ -179,6 +187,8 @@ final class PsalmDebugPerformanceEndToEndTest extends PsalmEndToEndTestCase
 
         foreach ($workers as $worker) {
             $this->assertLessThanOrEqual($worker['end_us'] - $worker['start_us'], $worker['busy_us']);
+            // the results of a worker merged meanwhile don't shorten it
+            $this->assertGreaterThanOrEqual($worker['busy_us'], $pool['run_us']);
         }
 
         foreach (self::recordsOf($dump, 'analysis') as $record) {
@@ -186,6 +196,8 @@ final class PsalmDebugPerformanceEndToEndTest extends PsalmEndToEndTestCase
         }
 
         $this->assertGreaterThan(0, $pool['cpu_us']);
+        // reading the results, not waiting for them
+        $this->assertLessThan($pool['run_us'], $pool['collect_us']);
         $this->assertGreaterThan(0, $pool['payload_bytes'] ?? 0);
         // every file was asked of the parser by the process that analysed it
         $this->assertGreaterThanOrEqual(7, $dump['parser']['parses'] + $dump['parser']['cache_hits']);
@@ -220,7 +232,7 @@ final class PsalmDebugPerformanceEndToEndTest extends PsalmEndToEndTestCase
 
         $result = $this->runPsalm(['--no-cache', '--profile=' . $dump_path], self::$tmpDir, true);
 
-        $this->assertSame(1, $this->readDump($dump_path)['schema']);
+        $this->assertSame(2, $this->readDump($dump_path)['schema']);
         $this->assertStringContainsString("\nSlowest files by CPU\n", $result['STDOUT']);
 
         $both = $this->runPsalmProcess(['--no-cache', '--profile', '--debug-performance=' . $dump_path]);
@@ -381,6 +393,12 @@ final class PsalmDebugPerformanceEndToEndTest extends PsalmEndToEndTestCase
     {
         /** @var Dump */
         return json_decode((string) file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    /** Rounded to microseconds like `env.start_unix_ns` */
+    private static function unixNs(): int
+    {
+        return (int) round(microtime(true) * 1e6) * 1_000;
     }
 
     /**

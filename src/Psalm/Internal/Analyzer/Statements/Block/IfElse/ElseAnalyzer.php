@@ -144,7 +144,7 @@ final class ElseAnalyzer
                         $else_context->vars_in_scope,
                     )
                         && !array_key_exists($var_id, $changed_var_ids)
-                        && !Reconciler::narrowingKeepsProperty(
+                        && !Reconciler::narrowingKeepsDescendant(
                             $codebase,
                             $original_context->vars_in_scope[$changed_var_id] ?? null,
                             $else_context->vars_in_scope[$changed_var_id] ?? null,
@@ -152,7 +152,12 @@ final class ElseAnalyzer
                             $var_id,
                         )
                     ) {
-                        $else_context->removePossibleReference($var_id);
+                        Reconciler::updateDependentVarOfBranch(
+                            $statements_analyzer->getCodebase(),
+                            $else_context,
+                            $var_id,
+                            $changed_var_id,
+                        );
                     }
                 }
             }
@@ -294,8 +299,6 @@ final class ElseAnalyzer
                 $outer_context->vars_possibly_in_scope,
             );
 
-            $possibly_assigned_var_ids = $new_possibly_assigned_var_ids;
-
             if ($has_leaving_statements) {
                 if ($else_context->loop_scope) {
                     if (!$has_continue_statement && !$has_break_statement) {
@@ -317,7 +320,7 @@ final class ElseAnalyzer
                 ];
 
                 $if_scope->possibly_assigned_var_ids = array_merge(
-                    $possibly_assigned_var_ids,
+                    $new_possibly_assigned_var_ids,
                     $if_scope->possibly_assigned_var_ids,
                 );
             }

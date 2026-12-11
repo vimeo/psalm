@@ -153,7 +153,6 @@ final class PipeAnalyzer
      */
     private static function getCallAttributes(Pipe $stmt, FuncCall|MethodCall|StaticCall|null $callee): array
     {
-        $right = $stmt->right;
         $start = null;
 
         if (($callee instanceof MethodCall || $callee instanceof StaticCall) && $callee->name instanceof Identifier) {
@@ -169,6 +168,8 @@ final class PipeAnalyzer
             $attributes['startFilePos'] = $start->getStartFilePos();
             $attributes['startTokenPos'] = $start->getStartTokenPos();
         } else {
+            $right = $stmt->right;
+
             // between the operands, at the end of the `|>` or of a parenthesis around the right-hand side
             $attributes['startLine'] = $right->getStartLine();
             $attributes['startFilePos'] = $right->getStartFilePos() - 1;

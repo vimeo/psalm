@@ -15,7 +15,7 @@ use function filemtime;
 use const DIRECTORY_SEPARATOR;
 
 /** @internal */
-final class ParserCacheProvider
+class ParserCacheProvider
 {
     private const PARSER_CACHE_DIRECTORY = 'php-parser';
 

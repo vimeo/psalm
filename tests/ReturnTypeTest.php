@@ -136,6 +136,87 @@ final class ReturnTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'genericArrayAndAClassConstantShapeWithAClassStringKeyInAParamDocblock' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    final class Shapes {
+                        public const U = [Foo::class => 1];
+                    }
+
+                    /** @param array<class-string, int>&Shapes::U $a */
+                    function f(array $a): void {
+                        /** @psalm-check-type-exact $a = array{Foo::class: 1, ...<class-string, int>} */;
+                    }
+
+                    /** @param array<string, int>&Shapes::U $b */
+                    function g(array $b): void {
+                        /** @psalm-check-type-exact $b = array{Foo::class: 1, ...<string, int>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeWithAClassConstantValueInAParamDocblock' => [
+                'code' => '<?php
+                    final class A {
+                        public const K = 3;
+
+                        /** @param array<string, int>&array{k: self::K} $a */
+                        public function a(array $a): void {
+                            echo $a["k"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeWithAValueOfEnumInAParamDocblock' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case H = "h";
+                    }
+
+                    /** @param array<string, string>&array{s: value-of<Suit>} $b */
+                    function b(array $b): void {
+                        echo $b["s"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeWithAClassStringKeyInAParamDocblock' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param array<class-string, int>&array{Foo::class: int} $c */
+                    function c(array $c): void {
+                        echo $c[Foo::class];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nonEmptyGenericArrayAndAShapeThatMayBeEmptyInAParamDocblock' => [
+                'code' => '<?php
+                    /** @param non-empty-array<string, int>&array{a?: int} $d */
+                    function d(array $d): void {
+                        echo count($d);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericArrayAndAShapeInAParamDocblockAreIntersectedByKeysAndValues' => [
+                'code' => '<?php
+                    /** @param array<string, int>&array{id: int} $a */
+                    function f(array $a): void {
+                        /** @psalm-check-type-exact $a = array{id: int, ...<string, int>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'selfDocblockForStaticSignatureOfAFinalClass' => [
                 'code' => '<?php
                     abstract class AB {
@@ -567,6 +648,16 @@ final class ReturnTypeTest extends TestCase
                         }
 
                         return "b";
+                    }',
+            ],
+            'mixedDocblockReturnTypeOfAGenerator' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function gen(): Generator {
+                        yield 1;
+                        return 1;
                     }',
             ],
             'generatorMethodThatThrowsInInfiniteLoop' => [
@@ -2041,6 +2132,26 @@ final class ReturnTypeTest extends TestCase
                         return $a;
                     }',
             ],
+            'compareNonEmptyArrayOfOneLiteralKeyToAShapeWithThatKey' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<"from", bool> $a
+                     * @return array{from: bool}
+                     */
+                    function foo(array $a) : array {
+                        return $a;
+                    }',
+            ],
+            'compareNonEmptyArrayOfLiteralKeysToANonEmptyShape' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<"from"|"to", bool> $a
+                     * @return non-empty-array{from?: bool, to?: bool}
+                     */
+                    function foo(array $a) : array {
+                        return $a;
+                    }',
+            ],
             'returnStaticThis' => [
                 'code' => '<?php
                     namespace Foo;
@@ -3468,6 +3579,27 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'shapeReturnStatementNamesEachKeyThatDoesNotFit' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: string} */
+                    function f(): array {
+                        return ["a" => "x"];
+                    }',
+                'error_message' => 'for f' . "\n"
+                    . '  key \'b\' is missing' . "\n"
+                    . '  offset \'a\' expects int, \'x\' provided',
+            ],
+            'shapeReturnTypeNamesEachKeyThatDoesNotFit' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: string} */
+                    function f(): array {
+                        return ["a" => "x"];
+                    }',
+                'error_message' => 'got \'array{a: \'x\'}\'' . "\n"
+                    . '  key \'b\' is missing' . "\n"
+                    . '  offset \'a\' expects int, \'x\' provided',
+                'error_levels' => ['InvalidReturnStatement'],
+            ],
             'generatorReturnsImplicitlyOnAPath' => [
                 'code' => '<?php
                     /** @return Generator<int, int, mixed, string> */
@@ -3595,6 +3727,24 @@ final class ReturnTypeTest extends TestCase
                     function f(string $s): void {}
                     f("0");',
                 'error_message' => 'InvalidArgument',
+            ],
+            'genericArrayAndAShapeWithAKeyItDoesNotAllowInAParamDocblock' => [
+                'code' => '<?php
+                    /** @param array<int, string>&array{user_id: int} $b */
+                    function b($b): void {
+                        echo "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - No value has all the types of the intersection',
+            ],
+            'genericListAndAShapeWithAStringKeyInAParamDocblock' => [
+                'code' => '<?php
+                    /** @param list<int>&array{user_id: int} $a */
+                    function a($a): void {
+                        echo "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - No value has all the types of the intersection',
             ],
             'emptyGenericArrayAndClassConstantShapeIntersection' => [
                 'code' => '<?php
@@ -3795,6 +3945,91 @@ final class ReturnTypeTest extends TestCase
                     function b(): void
                     {
                         return a();
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'mixedDocblockReturnTypeDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(): int {
+                        return null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'mixedDocblockReturnTypeReportsAMixedValueForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(array $a): int {
+                        return $a["x"];
+                    }',
+                'error_message' => 'MixedReturnStatement',
+            ],
+            'mixedDocblockReturnTypeReportsAMissingReturnForANativeInt' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(bool $b): int {
+                        if ($b) {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Not all code paths',
+            ],
+            'mixedDocblockReturnTypeIsLessSpecificThanTheInferredOne' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(): ?int {
+                        return 1;
+                    }',
+                'error_message' => 'LessSpecificReturnType',
+            ],
+            'mixedDocblockReturnTypeOfAnIterableGeneratorHidesItsReturn' => [
+                'code' => '<?php
+                    /**
+                     * @return mixed
+                     */
+                    function a(): iterable {
+                        yield 1;
+                        return 1;
+                    }',
+                'error_message' => 'HiddenGeneratorReturn',
+            ],
+            'mixedDocblockReturnTypeOfATraitMethodDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    trait T {
+                        /**
+                         * @return mixed
+                         */
+                        public function a(): int {
+                            return null;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+                'error_message' => 'InvalidNullableReturnType',
+            ],
+            'mixedDocblockReturnTypeOfAnArrowFunctionDoesNotTakeNullForANativeInt' => [
+                'code' => '<?php
+                    $f = /** @return mixed */ fn(): int => null;',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'mixedUnionDocblockReturnTypeDoesNotTakeAStringForANativeInt' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+                    /**
+                     * @return int|mixed
+                     */
+                    function a(): int {
+                        return "a";
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],

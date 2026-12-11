@@ -7,8 +7,10 @@ namespace Psalm\Type\Atomic;
 use Closure;
 use Override;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -35,6 +37,7 @@ use function preg_match;
 use function preg_replace_callback;
 use function sort;
 use function sprintf;
+use function str_replace;
 use function strtolower;
 use function strtr;
 
@@ -470,14 +473,7 @@ final class TKeyedArray extends Atomic
                 continue;
             }
 
-            $class_string_suffix = '';
-            if (isset($this->class_strings[$name])) {
-                $class_string_suffix = '::class';
-            }
-
-            $name = $this->escapeAndQuote($name);
-
-            $property_strings[$name] = $name . $class_string_suffix . ($type->possibly_undefined ? '?' : '')
+            $property_strings[] = $this->getKeyId($name) . ($type->possibly_undefined ? '?' : '')
                 . ': ' . $to_string($type);
         }
 
@@ -581,6 +577,21 @@ final class TKeyedArray extends Atomic
             TypeCombiner::LITERAL_LIMIT,
             $possibly_undefined,
         );
+    }
+
+    /**
+     * The value read under a key that is not known: any value when the keys the shape doesn't list hold any value,
+     * whatever its listed keys hold
+     */
+    public function getValueTypeOfUnknownKey(bool $possibly_undefined = false): Union
+    {
+        $value_type = $this->getGenericValueType($possibly_undefined);
+
+        if ($this->fallback_params === null || !$this->fallback_params[1]->isVanillaMixed()) {
+            return $value_type;
+        }
+
+        return $value_type->setTypes($this->fallback_params[1]->getAtomicTypes());
     }
 
     /**
@@ -1055,13 +1066,7 @@ final class TKeyedArray extends Atomic
      */
     private static function isLiteralValue(Atomic $type): bool
     {
-        return ($type instanceof TLiteralString && !$type instanceof TLiteralClassString)
-            || $type instanceof TLiteralInt
-            || $type instanceof TLiteralFloat
-            || $type instanceof TTrue
-            || $type instanceof TFalse
-            || $type instanceof TNull
-            || $type instanceof TEnumCase;
+        return AtomicKind::isSingleValue($type) && !$type instanceof TLiteralClassString;
     }
 
     /**
@@ -1099,7 +1104,7 @@ final class TKeyedArray extends Atomic
             $kept_shapes[$shape->getId()] = $shape;
         }
 
-        if (!$kept_shapes || count($kept_shapes) > TypeCombiner::MAX_DISJOINT_SHAPES) {
+        if (!$kept_shapes || count($kept_shapes) > Config::getInstance()->max_disjoint_shapes) {
             return [null, null];
         }
 
@@ -1198,6 +1203,17 @@ final class TKeyedArray extends Atomic
     }
 
     /**
+     * A key as getId() prints it, before the `?` of an optional key: `id`, `'a b'`, `Foo::class`
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getKeyId(string|int $name): string
+    {
+        return $this->escapeAndQuote($name) . (isset($this->class_strings[$name]) ? '::class' : '');
+    }
+
+    /**
      * @psalm-pure
      */
     private function escapeAndQuote(string|int $name): string|int
@@ -1234,9 +1250,10 @@ final class TKeyedArray extends Atomic
             }
 
             if ($quote) {
-                // a literal that reads back as the same key: only a double-quoted one can hold control characters
-                $name = preg_match('/[\x00-\x1f\x7f]/', $name)
-                    ? '"' . (string) preg_replace_callback(
+                // a literal that reads back as the same key: only a double-quoted one can hold control characters,
+                // and `*/` is written `*\057` there so that it does not end the docblock the type is written in
+                $name = preg_match('@[\x00-\x1f\x7f]|\*/@', $name)
+                    ? '"' . str_replace('*/', '*\\057', (string) preg_replace_callback(
                         '/[\x00-\x1f\x7f\\\\"$]/',
                         static function (array $match): string {
                             $char = $match[0] ?? '';
@@ -1253,7 +1270,7 @@ final class TKeyedArray extends Atomic
                             };
                         },
                         $name,
-                    ) . '"'
+                    )) . '"'
                     : '\'' . strtr($name, ['\\' => '\\\\', '\'' => '\\\'']) . '\'';
             }
         }

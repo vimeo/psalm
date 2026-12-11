@@ -88,6 +88,12 @@ final class UnsetAnalyzer
         foreach ($stmt->vars as $var) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $var);
 
+            // unsetting an element of a variable captured by reference changes the array the reference shares, while
+            // unsetting the variable only drops the closure's binding
+            if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                AssignmentAnalyzer::markCapturedByRefWrite($statements_analyzer, $context, $var);
+            }
+
             $var->setAttribute(self::TARGET_ATTRIBUTE, true);
 
             $chain_node = $var;
@@ -178,6 +184,7 @@ final class UnsetAnalyzer
                     );
                     $context->possibly_assigned_var_ids[$root_var_id] = true;
 
+                    $context->forgetFunctionCallsDependingOn($root_var_id);
                     $context->releaseKeysBoundToList($root_var_id);
                     $context->removeVarFromConflictingClauses(
                         $root_var_id,
@@ -505,7 +512,8 @@ final class UnsetAnalyzer
     /**
      * The array $root_var_id is once its offset $var is unset, of type $new_type: what it held under its other keys
      * flows into it, not what it held under that key (see ArrayAssignmentAnalyzer::getOverwritePathType()). Only
-     * for a single literal key: the graphs are left as they were for any other.
+     * for a single literal key: for any other, the array keeps the nodes it had, since what it held under each of
+     * the keys may still be there.
      */
     private static function taintUnsetOffset(
         StatementsAnalyzer $statements_analyzer,
@@ -522,7 +530,7 @@ final class UnsetAnalyzer
         } elseif ($key_type->isSingleIntLiteral()) {
             $key = $key_type->getSingleIntLiteral();
         } else {
-            return $new_type;
+            return $new_type->setParentNodes($old_type->parent_nodes);
         }
 
         if ($graph === null || $old_type->parent_nodes === []) {

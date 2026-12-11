@@ -243,6 +243,22 @@ function search(DOMXPath $xpath): void {
 > **Tip:** In PCRE, `$` matches before a trailing newline as well as the end of the string — and a newline can split a
 > shell command. Add the `D` modifier or end the pattern with `\z` to forbid trailing newlines.
 
+A dot can make a `..` segment of a URL path (`url_path`), and so can `%` (`%2e%2e`). A pattern allowing dots still
+removes `url_path` when it allows no other characters than ASCII letters, digits, `_`, `~`, `-` and dots, and every
+match holds one of these other than a dot, outside any group: such a string is no `.` or `..` segment, nor makes one
+with what is put around it. A part cut out of it can be one, so a function cutting the string (`substr()`, `rtrim()`,
+the precision of `sprintf()`, ...) gives the taint back. `base64_encode()` returns no dot or `%`, so it removes
+`url_path` too:
+
+```php
+<?php
+$host = (string) $_GET['host'];
+if (preg_match('/^[a-z0-9-]+(\.[a-z0-9-]+)+$/D', $host)) {
+    file_get_contents('https://api.example.com/sites/' . $host . '/stats'); // no issue
+    file_get_contents('https://api.example.com/sites/' . substr($host, 2) . '/stats'); // TaintedUrlPath
+}
+```
+
 To keep a URL from reaching another server, check the host `parse_url()` extracts against a list of hosts. Psalm
 trusts the check as long as the variable holding the URL isn't assigned again:
 
@@ -649,8 +665,31 @@ Keep three rules in mind:
   [CliOnlyCall](../running_psalm/issues/CliOnlyCall.md).
 - Only HTML/quote printing is exempted: printing secrets is still reported, and values remain tainted for every other
   sink (SQL, shell, files, etc.).
-- Helper functions called from CLI code are still analyzed normally — annotate them `@psalm-cli-only` if they only run
-  on the CLI.
+- Psalm treats a private method as CLI-only when only CLI-only methods call it. A call from other code or from a
+  closure, or a callable naming the method (`$this->show(...)`, `[$this, 'show']`, `'ImportCommand::show'`), keeps
+  the HTML taint check enabled. Annotate other helpers that only run from the command line `@psalm-cli-only`.
+
+```php
+final class ImportCommand
+{
+    /** @psalm-cli-only */
+    public function run(): Closure
+    {
+        $this->show();
+        return fn () => $this->log();
+    }
+
+    private function show(): void
+    {
+        echo (string) $_GET['file']; // no issue
+    }
+
+    private function log(): void
+    {
+        echo (string) $_GET['file']; // TaintedHtml: the closure may run anywhere
+    }
+}
+```
 
 ### Classes only instantiated from the command line
 
