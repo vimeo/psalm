@@ -106,12 +106,16 @@ final class UnionTypeComparator
         // input literal or enum case needs them
         $container_parts_by_key = [];
 
-        $input_atomic_types = self::getInputParts(
+        $input_atomic_types = self::withEnumsOfEveryCaseSplit(
             $codebase,
-            $input_type,
-            $container_type,
+            self::getInputParts(
+                $codebase,
+                $input_type,
+                $container_type,
+                $container_type_parts,
+                $union_comparison_result,
+            ),
             $container_type_parts,
-            $union_comparison_result,
         );
 
         // every input part no container part accepts is examined before the comparison fails, so that the result
@@ -563,8 +567,7 @@ final class UnionTypeComparator
 
     /**
      * The parts of the input to compare: key-of<T> and value-of<T> are within their bound, but only key-of<T> and
-     * value-of<T> are within them, against a container without templates a template stands for its `as`, and an
-     * enum stands for its cases when the container has every one of them
+     * value-of<T> are within them, and against a container without templates a template stands for its `as`
      *
      * @param list<Atomic> $container_parts
      * @return list<Atomic>
@@ -609,6 +612,39 @@ final class UnionTypeComparator
                 continue;
             }
 
+            // an intersected one is contained by what contains its whole bound, else by what contains a type it is
+            // intersected with, see AtomicTypeComparator
+            if ($input_part instanceof TTemplateParam
+                && $input_part->extra_types
+                && $input_part->defining_class === CallableTemplates::RIGID_OWNER
+                && !$input_part->as->hasMixed()
+                && self::isContainedBy($codebase, $input_part->as, $container_type)
+            ) {
+                continue;
+            }
+
+            $parts[] = $input_part;
+        }
+
+        return $parts;
+    }
+
+    /**
+     * An enum stands for its cases when the container has every one of them
+     *
+     * @param list<Atomic> $input_parts
+     * @param list<Atomic> $container_parts
+     * @return list<Atomic>
+     * @psalm-capabilities read-props
+     */
+    private static function withEnumsOfEveryCaseSplit(
+        Codebase $codebase,
+        array $input_parts,
+        array $container_parts,
+    ): array {
+        $parts = [];
+
+        foreach ($input_parts as $input_part) {
             if ($input_part::class === TNamedObject::class
                 && !$input_part->extra_types
                 && self::hasEveryCaseOf($codebase, $input_part->value, $container_parts)
@@ -618,17 +654,6 @@ final class UnionTypeComparator
                     $parts[] = new TEnumCase($input_part->value, $case_name);
                 }
 
-                continue;
-            }
-
-            // an intersected one is contained by what contains its whole bound, else by what contains a type it is
-            // intersected with, see AtomicTypeComparator
-            if ($input_part instanceof TTemplateParam
-                && $input_part->extra_types
-                && $input_part->defining_class === CallableTemplates::RIGID_OWNER
-                && !$input_part->as->hasMixed()
-                && self::isContainedBy($codebase, $input_part->as, $container_type)
-            ) {
                 continue;
             }
 
