@@ -28,6 +28,12 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyString;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Union;
 use Symfony\Component\Filesystem\Path;
 
 use function array_any;
@@ -84,6 +90,30 @@ final class ExpressionScanner
         } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd) {
             self::markDefaultDefine($node->right, self::getUndefinedConstantNames($node->left));
         }
+    }
+
+    /**
+     * The type of the values another definition of a constant given $type by default may give it: a string keeps
+     * whether it may be empty or falsy
+     *
+     * @psalm-pure
+     */
+    private static function widenDefaultValue(Union $type): Union
+    {
+        $atomics = [];
+
+        foreach ($type->getAtomicTypes() as $key => $atomic) {
+            if ($atomic instanceof TLiteralString && !$atomic instanceof TLiteralClassString) {
+                $atomic = $atomic->value === ''
+                    ? new TString()
+                    : ($atomic->value === '0' ? new TNonEmptyString() : new TNonFalsyString());
+                $key = $atomic->getKey();
+            }
+
+            $atomics[$key] = $atomic;
+        }
+
+        return ClosureAnalyzer::widenLiterals($type->setTypes($atomics));
     }
 
     /**
@@ -574,9 +604,9 @@ final class ExpressionScanner
                     // constant, which has the value it is given
                     if ($const_type !== null
                         && $node->getAttribute(self::DEFAULT_DEFINE_ATTRIBUTE) === true
-                        && !ConstFetchAnalyzer::isNative($codebase, $const_name)
+                        && !ConstFetchAnalyzer::isNative($const_name)
                     ) {
-                        $const_type = ClosureAnalyzer::widenLiterals($const_type);
+                        $const_type = self::widenDefaultValue($const_type);
                     }
 
                     // allow docblocks to override the declared value to make constants in stubs configurable
