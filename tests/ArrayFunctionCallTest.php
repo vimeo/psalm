@@ -4823,12 +4823,16 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var list{0: int, 1?: int} $shape */
                     $shape = [1];
                     $padded = array_pad($shape, 3, null);
+                    $prependedShape = array_pad($shape, -3, null);
+                    $prependedLiteral = array_pad(["a", "b"], -3, null);
                     $unchanged = array_pad(["a", "b"], 2, null);',
                 'assertions' => [
                     '$a===' => 'string',
                     '$b===' => 'null|string',
                     '$prepended===' => 'list{0|string, 0|string, ...<string>}',
                     '$padded===' => 'list{int, int|null, null}',
+                    '$prependedShape===' => 'list{null, int|null, int}',
+                    '$prependedLiteral===' => "list{null, 'a', 'b'}",
                     '$unchanged===' => "list{'a', 'b'}",
                 ],
             ],

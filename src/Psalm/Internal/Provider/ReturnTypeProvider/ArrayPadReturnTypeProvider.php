@@ -113,6 +113,7 @@ final class ArrayPadReturnTypeProvider implements FunctionReturnTypeProviderInte
         }
 
         $item = $list->getGenericValueType();
+        $max_count = $list->getMaxCount();
         $properties = [];
 
         for ($offset = 0; $offset < $length; $offset++) {
@@ -126,12 +127,28 @@ final class ArrayPadReturnTypeProvider implements FunctionReturnTypeProviderInte
                 );
             } elseif ($size > 0 && $list->fallback_params === null) {
                 $properties[$offset] = $pad;
-            } else {
+            } elseif ($size > 0) {
                 $properties[$offset] = Type::combineUnionTypes($item, $pad, $codebase);
+            } else {
+                // padded at the start, a list of $count items has its item $i at $i + $length - $count
+                $possible_types = [];
+                $count = $min_count;
+
+                do {
+                    $index = $offset - $length + $count;
+                    $possible_types[] = $index < 0 ? $pad : ($list->properties[$index] ?? $item);
+                    $count++;
+                } while ($count < $length && ($max_count === null || $count <= $max_count));
+
+                // a list of $length items or more is returned as it is
+                if ($max_count === null || $max_count >= $length) {
+                    $possible_types[] = $list->properties[$offset] ?? $item;
+                }
+
+                $properties[$offset] = Type::combineUnionTypeArray($possible_types, $codebase)
+                    ->setPossiblyUndefined(false);
             }
         }
-
-        $max_count = $list->getMaxCount();
 
         return TKeyedArray::make(
             $properties,
