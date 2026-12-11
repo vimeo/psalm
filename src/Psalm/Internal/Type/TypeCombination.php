@@ -149,6 +149,13 @@ final class TypeCombination
     /** @var array<string, TLiteralInt>|null */
     public ?array $ints = [];
 
+    /**
+     * The sorted ranges with gaps between them that the int range in value_types is the hull of, or none
+     *
+     * @var list<TIntRange>
+     */
+    public array $int_ranges = [];
+
     /** @var array<string, TLiteralFloat>|null */
     public ?array $floats = [];
 

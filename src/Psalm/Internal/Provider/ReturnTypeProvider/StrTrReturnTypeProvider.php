@@ -36,9 +36,6 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
         $statements_source = $event->getStatementsSource();
-        $call_args = $event->getCallArgs();
-        $function_id = $event->getFunctionId();
-        $code_location = $event->getCodeLocation();
         if (!$statements_source instanceof StatementsAnalyzer) {
             throw new UnexpectedValueException();
         }
@@ -46,8 +43,11 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
         $type = Type::getString();
 
         if ($statements_source->data_flow_graph) {
+            $call_args = $event->getCallArgs();
+            $function_id = $event->getFunctionId();
+            $code_location = $event->getCodeLocation();
+
             $function_return_sink = DataFlowNode::getForCallableReturn(
-                'builtin',
                 $function_id,
                 $code_location,
             );
