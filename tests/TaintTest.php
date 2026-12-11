@@ -12503,6 +12503,36 @@ final class TaintTest extends TestCase
                         echo (string) $model->toArray()["body"];
                     }',
             ],
+            'propertyBagElementsSetUnderOneOfSomeNamesAreOnlyReadUnderThem' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function getByName(string $name): mixed;
+                    }
+
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title", "subtitle"] as $name) {
+                            $model->set($name, (string) $_GET["x"]);
+                        }
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->get("body");
+                        echo (string) $model->getByName("body");
+                    }',
+            ],
             'propertyBagNeverHoldsTheDeclaredProperties' => [
                 'code' => '<?php
                     /** @psalm-taint-property-bag $properties */
@@ -23120,6 +23150,108 @@ final class TaintTest extends TestCase
 
                     function show(Model $model): void {
                         echo (string) $model->get("title");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetUnderOneOfSomeNamesIsReadUnderThatName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function getByName(string $name): mixed;
+
+                        public function show(): void {
+                            echo (string) json_encode($this->properties);
+                        }
+                    }
+
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title", "subtitle"] as $name) {
+                            $model->set($name, (string) $_GET["x"]);
+                        }
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->get("subtitle");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetUnderOneOfSomeNamesIsReadByAnyName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function getByName(string $name): mixed;
+
+                        public function show(): void {
+                            echo (string) json_encode($this->properties);
+                        }
+                    }
+
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title", "subtitle"] as $name) {
+                            $model->set($name, (string) $_GET["x"]);
+                        }
+                    }
+
+                    function show(Model $model, string $name): void {
+                        echo (string) $model->getByName($name);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetByAFlowIsInTheArrayTheClassReads' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function getByName(string $name): mixed;
+
+                        public function show(): void {
+                            echo (string) json_encode($this->properties);
+                        }
+                    }
+
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title", "subtitle"] as $name) {
+                            $model->set($name, (string) $_GET["x"]);
+                        }
+                    }
+
+                    function show(Model $model): void {
+                        $model->show();
                     }',
                 'error_message' => 'TaintedHtml',
             ],
