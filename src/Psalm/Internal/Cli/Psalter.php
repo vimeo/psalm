@@ -9,7 +9,6 @@ use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\IssueBuffer;
@@ -110,10 +109,7 @@ final class Psalter
             'file' => 'f',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
@@ -236,8 +232,6 @@ final class Psalter
 
         // If Xdebug is enabled, restart without it
         CliUtils::createRestarter('PSALTER')->check();
-
-        Preloader::preload();
 
         $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null);
 
