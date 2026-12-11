@@ -46,7 +46,7 @@ final class PrintAnalyzer
         }
 
         if ($stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr)) {
-            if (ArgumentAnalyzer::verifyType(
+            ArgumentAnalyzer::verifyType(
                 $statements_analyzer,
                 $stmt_expr_type,
                 Type::getString(),
@@ -64,9 +64,7 @@ final class PrintAnalyzer
                 true,
                 true,
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
-            ) === false) {
-                return false;
-            }
+            );
         }
 
         if (isset($codebase->config->forbidden_functions['print'])) {

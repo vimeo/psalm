@@ -51,13 +51,7 @@ final class StringRefinement
     public static function get(TString $type): ?int
     {
         if ($type instanceof TLiteralString) {
-            $value = $type->value;
-
-            return self::LITERAL
-                | ($value !== '' ? self::NON_EMPTY : 0)
-                | ($value !== '' && $value !== '0' ? self::NON_FALSY : 0)
-                | (strtolower($value) === $value ? self::LOWERCASE : 0)
-                | (is_numeric($value) ? self::NUMERIC : 0);
+            return self::getOfValue($type->value);
         }
 
         return match ($type::class) {
@@ -76,6 +70,20 @@ final class StringRefinement
             TNonEmptyNonspecificLiteralString::class => self::NON_EMPTY | self::LITERAL,
             default => null,
         };
+    }
+
+    /**
+     * The refinements of a literal string
+     *
+     * @psalm-pure
+     */
+    public static function getOfValue(string $value): int
+    {
+        return self::LITERAL
+            | ($value !== '' ? self::NON_EMPTY : 0)
+            | ($value !== '' && $value !== '0' ? self::NON_FALSY : 0)
+            | (strtolower($value) === $value ? self::LOWERCASE : 0)
+            | (is_numeric($value) ? self::NUMERIC : 0);
     }
 
     /**
@@ -114,7 +122,7 @@ final class StringRefinement
      *
      * @psalm-pure
      */
-    public static function intersect(TString $type_1, TString $type_2, bool $from_docblock = false): ?TString
+    public static function intersect(TString $type_1, TString $type_2): ?TString
     {
         if ($type_1 instanceof TLiteralString || $type_2 instanceof TLiteralString) {
             return null;
@@ -127,7 +135,7 @@ final class StringRefinement
             return null;
         }
 
-        return self::getType($refinements_1 | $refinements_2, $from_docblock);
+        return self::getType($refinements_1 | $refinements_2);
     }
 
     /**

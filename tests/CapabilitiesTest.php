@@ -2167,6 +2167,38 @@ final class CapabilitiesTest extends TestCase
                             : [];
                     }',
             ],
+            'noToStringInLooseSearchAmongClassStringMaps' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    class Foo {}
+
+                    /**
+                     * @psalm-pure
+                     * @param list<class-string-map<T of Foo, T>> $maps
+                     */
+                    function has(Name $name, array $maps): bool {
+                        return in_array($name, $maps);
+                    }',
+            ],
+            'noToStringInLooseSearchAmongConditionalNonStrings' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @template T of bool
+                     * @param T $flag
+                     * @param list<(T is true ? int : float)> $values
+                     */
+                    function has(Name $name, bool $flag, array $values): bool {
+                        return in_array($name, $values);
+                    }',
+            ],
             'noToStringOfValuesNotComparedAsStrings' => [
                 'code' => '<?php
                     final class Name {
@@ -3791,7 +3823,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'callOfAMethodWithThisAsAMemberGivesBackThisAsAMember' => [
@@ -3854,7 +3886,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'thisMemberNextToATemplateIsNotEnforced' => [
@@ -9207,6 +9239,21 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
+            'impureToStringInLooseInArrayOfArrayKeys' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array<array-key> $values
+                     */
+                    function has(Name $name, array $values): bool {
+                        return in_array($name, $values);
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
             'impureToStringInLooseInArrayOfTemplatedStrings' => [
                 'code' => '<?php
                     final class Name {
@@ -10447,7 +10494,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - The declared return type \'?$this\' for Finder::other requires returning $this, but this may return another object',
-                'error_levels' => [],
+                'error_levels' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'thisMemberNextToATemplateBoundToAScalarMustReturnThis' => [

@@ -239,10 +239,7 @@ final class Psalm
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo self::getHelpText();
@@ -451,6 +448,11 @@ final class Psalm
 
         if ($config->run_taint_analysis || $run_taint_analysis) {
             $is_diff = false;
+        }
+
+        $taint_flow_graph = $project_analyzer->getCodebase()->taint_flow_graph;
+        if ($taint_flow_graph !== null && isset($options['dump-taint-graph'])) {
+            $taint_flow_graph->keep_edges = true;
         }
 
         // Prime cache
