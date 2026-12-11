@@ -2440,12 +2440,15 @@ final class AssertionReconciler extends Reconciler
             return $type_1_atomic;
         }
 
-        // the name of an existing class passes `class_exists()`; with a leading backslash it is still no `Foo::class`
+        // the name of an existing class passes `class_exists()`, that of an interface only `interface_exists()`; with
+        // a leading backslash it is still no `Foo::class`
         if ($type_1_atomic::class === TLiteralString::class
             && $type_2_atomic instanceof TClassString
             && !$type_2_atomic instanceof TTemplateParamClass
             && ClassLikeStringComparator::canLiteralNameBeClassString($codebase, $type_1_atomic, $type_2_atomic, false)
-            && !$codebase->classlike_storage_provider->get(ltrim($type_1_atomic->value, '\\'))->is_trait
+            && ($named_storage = $codebase->classlike_storage_provider->get(ltrim($type_1_atomic->value, '\\')))
+            && !$named_storage->is_trait
+            && ($type_2_atomic->is_interface || !$named_storage->is_interface)
         ) {
             return $type_1_atomic->value[0] === '\\' ? $type_1_atomic : new TLiteralClassString($type_1_atomic->value);
         }

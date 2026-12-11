@@ -1815,6 +1815,18 @@ final class ClassLikeStringTest extends TestCase
                     '$result===' => '\'\\\\Countable\'|null',
                 ],
             ],
+            'literalNameOfAnEnumPassesClassExists' => [
+                'code' => '<?php
+                    enum Suit {}
+
+                    $name = "Suit";
+                    $result = class_exists($name) ? $name : null;',
+                'assertions' => [
+                    '$result===' => 'Suit::class|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'literalNamesOfWhichOneIsAnExistingInterfaceKeepItInInterfaceExists' => [
                 'code' => '<?php
                     function f(bool $b): ?string {
@@ -2512,6 +2524,12 @@ final class ClassLikeStringTest extends TestCase
                     trait T {}
 
                     $name = "T";
+                    if (class_exists($name)) {}',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'literalNameOfAnInterfaceNeverPassesClassExists' => [
+                'code' => '<?php
+                    $name = "Countable";
                     if (class_exists($name)) {}',
                 'error_message' => 'TypeDoesNotContainType',
             ],
