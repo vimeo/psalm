@@ -3252,6 +3252,24 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'referenceToAListItemThatIsNotSetWhereItsNestedOffsetIsNotSetIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<mixed> $a */
+                    function f(array $a, int $i): string {
+                        if (!isset($a[$i]['host'])) {
+                            $c = &$a[$i];
+                            if (!isset($c)) {
+                                $r = $c;
+                                return $r === null ? 'n' : 'v';
+                            }
+                        }
+                        return '';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
             'coalesceOnAnOffsetKeepsTheTypeOfTheArrayItReads' => [
                 'code' => '<?php
                     /** @param list<mixed> $l */
