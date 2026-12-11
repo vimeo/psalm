@@ -650,7 +650,8 @@ final class ArrayFunctionCallTest extends TestCase
                             ...$lists,
                         );
 
-                        // what the callback leaves open is the element, as before
+                        // an untyped param gets the element alone: the arrays may have the same length,
+                        // and Psalm does not know their lengths
                         array_map(
                             static function ($name, $mode) {
                                 /** @psalm-check-type-exact $name = string */;
