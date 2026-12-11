@@ -29,7 +29,7 @@ final class CheckstyleReport extends Report
             $message = sprintf(
                 '%s: %s',
                 $issue_data->type,
-                self::getMessageWithCwe($issue_data),
+                self::getOneLineMessageWithCwe($issue_data),
             );
 
             $output .= '<file name="' . $this->xmlEncode($issue_data->file_name) . '">' . "\n";

@@ -62,17 +62,17 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         SourceAnalyzer $source,
         ?MethodStorage $storage = null,
     ) {
-        $codebase = $source->getCodebase();
-
-        $method_name_lc = strtolower((string) $function->name);
-
-        $source_fqcln = (string) $source->getFQCLN();
-
-        $source_fqcln_lc = strtolower($source_fqcln);
-
-        $method_id = new MethodIdentifier($source_fqcln, $method_name_lc);
-
         if (!$storage) {
+            $codebase = $source->getCodebase();
+
+            $method_name_lc = strtolower((string) $function->name);
+
+            $source_fqcln = (string) $source->getFQCLN();
+
+            $source_fqcln_lc = strtolower($source_fqcln);
+
+            $method_id = new MethodIdentifier($source_fqcln, $method_name_lc);
+
             try {
                 $storage = $codebase->methods->getStorage($method_id);
             } catch (UnexpectedValueException $e) {
