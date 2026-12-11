@@ -2479,7 +2479,9 @@ final class TaintFlowResolution
             /** @var string $unspecialized_id */
             $unspecialized_id = $this->table->getUnspecializedId($id, $row);
 
-            if (!isset($this->forward_edges[$unspecialized_id])) {
+            if (!isset($this->forward_edges[$unspecialized_id])
+                || $this->isOnlyDispatched($unspecialized_id)
+            ) {
                 return;
             }
 
@@ -2568,6 +2570,25 @@ final class TaintFlowResolution
                 $this->leaveCalls($state, $id, self::LEAVE_THROUGH_CALL_SITES);
             }
         }
+    }
+
+    /**
+     * Whether the only paths from node $id are those of a virtual call dispatched to it (see
+     * MethodCallReturnTypeFetcher::getReturnDispatchNode()): it is what a method without a body, such as a builtin
+     * one, returns. Its call sites take its flows (`@psalm-flow`) on their own specializations of it: a flow reaching
+     * one of these doesn't enter it, which would take it to the call sites of every method it overrides.
+     *
+     * @psalm-mutation-free
+     */
+    private function isOnlyDispatched(string $id): bool
+    {
+        foreach ($this->forward_edges[$id] ?? [] as $path) {
+            if ($path->type !== 'dispatch') {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
