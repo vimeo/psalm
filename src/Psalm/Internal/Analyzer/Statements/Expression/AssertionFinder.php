@@ -114,6 +114,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TObject;
@@ -3510,14 +3511,20 @@ final class AssertionFinder
         ?Union $var_type,
         bool $negated,
     ): array {
-        $may_be_any = !$var_type || $var_type->hasMixed() || $var_type->hasTemplateOrStatic();
+        // non-empty-mixed can't be null, false or an empty array
+        $may_be_any = !$var_type
+            || $var_type->hasTemplateOrStatic()
+            || array_any(
+                $var_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TMixed && !$atomic instanceof TNonEmptyMixed,
+            );
         $alternatives = [];
 
         if ($may_be_any || $var_type->isNullable()) {
             $alternatives[] = new TNull();
         }
 
-        if ($may_be_any || $var_type->hasBool() || $var_type->hasScalar()) {
+        if ($may_be_any || $var_type->isFalsable() || $var_type->hasType('bool') || $var_type->hasScalar()) {
             $alternatives[] = new TFalse();
         }
 
@@ -3540,7 +3547,10 @@ final class AssertionFinder
         }
 
         if (!$alternatives) {
-            return [$var_name => [[new IsType(new TArray([Type::getArrayKey(), Type::getMixed()]))]]];
+            // a value that is always truthy is never loosely equal to []
+            return [$var_name => [[$var_type?->isAlwaysTruthy()
+                ? new Falsy()
+                : new IsType(new TArray([Type::getArrayKey(), Type::getMixed()]))]]];
         }
 
         $clauses = [];
@@ -3549,11 +3559,21 @@ final class AssertionFinder
             $clauses[] = array_map(static fn(Atomic $alternative): IsType => new IsType($alternative), $alternatives);
         }
 
-        if ($may_be_array) {
+        // the type clause applies first, so this is checked on an array, which is empty when it can't be non-empty
+        if ($may_be_any
+            || $var_type->hasIterable()
+            || array_any(
+                $var_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TArray
+                    ? !$atomic->isEmptyArray()
+                    : $atomic instanceof TKeyedArray || $atomic instanceof TClassStringMap,
+            )
+        ) {
             $clauses[] = [new Falsy()];
         }
 
-        return $clauses ? [$var_name => $clauses] : [];
+        // a type that only holds null, false or [] always equals []
+        return [$var_name => $clauses ?: [[new Falsy()]]];
     }
 
     /**

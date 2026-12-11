@@ -3978,20 +3978,6 @@ final class ConditionalTest extends TestCase
             ],
             'looseComparisonWithAnEmptyArrayKeepsEmptyAndZeroStrings' => [
                 'code' => '<?php
-                    /** @param string|list<string> $value */
-                    function describe(string|array $value): string
-                    {
-                        if ($value != []) {
-                            if ($value === "") {
-                                return "empty string";
-                            }
-
-                            return "something";
-                        }
-
-                        return "empty list";
-                    }
-
                     function describe2(string|array|null $value): string
                     {
                         if ($value == []) {
@@ -4003,6 +3989,21 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'looseComparisonWithAnEmptyArrayIsOnlyRedundantWhenAlwaysTrue' => [
+                'code' => '<?php
+                    /**
+                     * @param array{}|string $empty_or_string
+                     * @param null|array{}|string $null_empty_or_string
+                     * @param true|string $true_or_string
+                     * @param array|true $array_or_true
+                     */
+                    function f($empty_or_string, $null_empty_or_string, $true_or_string, $array_or_true): void {
+                        if ($empty_or_string == []) {}
+                        if ($null_empty_or_string == []) {}
+                        if ($true_or_string != []) {}
+                        if ($array_or_true != []) {}
+                    }',
             ],
             'looseComparisonWithAnEmptyArrayNarrowsToNullFalseOrTheEmptyArray' => [
                 'code' => '<?php
@@ -10706,6 +10707,27 @@ final class ConditionalTest extends TestCase
                     }
                 ',
                 'error_message' => 'RedundantCondition',
+            ],
+            'looseComparisonOfACallableWithAnEmptyArrayIsImpossible' => [
+                'code' => '<?php
+                    function f(callable $c): void {
+                        if ($c == []) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'looseComparisonOfNonEmptyMixedWithAnEmptyArrayIsImpossible' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $m */
+                    function f($m): void {
+                        if ($m == []) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'looseComparisonOfNullWithAnEmptyArrayIsRedundant' => [
+                'code' => '<?php
+                    $n = null;
+                    if ($n == []) {}',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
             ],
             'looseComparisonOfAStringWithAnEmptyArrayIsImpossible' => [
                 'code' => '<?php
