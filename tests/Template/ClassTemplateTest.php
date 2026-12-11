@@ -9415,21 +9415,6 @@ final class ClassTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'indexedAccessOfFunctionTemplatesIsNotWithinTheValuesOfTheBound' => [
-                'code' => '<?php
-                    /**
-                     * @template TArr of array<string, string>
-                     * @template TKey of key-of<TArr>
-                     * @param TArr $a
-                     * @param TKey $k
-                     */
-                    function f(array $a, string $k): string {
-                        return $a[$k];
-                    }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
             'templateBoundedByItselfRejectsAnArgumentOutsideItsOwnBound' => [
                 'code' => '<?php
                     /** @template T */

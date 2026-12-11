@@ -3246,6 +3246,13 @@ final class TypeParser
             $offset,
             $array_defining_class,
             $from_docblock,
+            new Union([new TTemplateParam(
+                $array_param_name,
+                $template_type_map[$array_param_name][$array_defining_class],
+                $array_defining_class,
+                [],
+                $from_docblock,
+            )]),
         );
     }
 

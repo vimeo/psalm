@@ -172,13 +172,18 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                 = $this->overridden_storage->template_types[$type->array_param_name][$type->defining_class] ?? null;
 
             if ($array_bound !== null) {
-                [$defining_class] = $this->addTemplate($type->array_param_name, $type->defining_class, $array_bound);
+                [$defining_class, $bound] = $this->addTemplate(
+                    $type->array_param_name,
+                    $type->defining_class,
+                    $array_bound,
+                );
 
                 $type = new TTemplateIndexedAccess(
                     $type->array_param_name,
                     $type->offset,
                     $defining_class,
                     $type->from_docblock,
+                    $bound,
                 );
             }
 

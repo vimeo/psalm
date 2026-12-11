@@ -1420,7 +1420,8 @@ final class UnionTypeComparator
                 } elseif ($atomic_type instanceof TTemplateValueOf) {
                     $bound = TValueOf::getValueType($atomic_type->as, $codebase);
                 } else {
-                    $bound = AtomicTypeComparator::getIndexedAccessValueBound($codebase, $atomic_type);
+                    $value_of = $atomic_type->getValueOf();
+                    $bound = $value_of ? TValueOf::getValueType($value_of->as, $codebase) : null;
                 }
 
                 if ($bound !== null) {

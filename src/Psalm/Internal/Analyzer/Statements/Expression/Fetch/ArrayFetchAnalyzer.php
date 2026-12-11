@@ -1855,7 +1855,13 @@ final class ArrayFetchAnalyzer
             return null;
         }
 
-        return new TTemplateIndexedAccess($array_type->param_name, new Union([$key]), $array_type->defining_class);
+        return new TTemplateIndexedAccess(
+            $array_type->param_name,
+            new Union([$key]),
+            $array_type->defining_class,
+            false,
+            new Union([$array_type]),
+        );
     }
 
     /**
@@ -2109,6 +2115,8 @@ final class ArrayFetchAnalyzer
                                     $offset_as->param_name,
                                     new Union([$templated_offset_type]),
                                     $offset_as->defining_class,
+                                    false,
+                                    $offset_as->as,
                                 ),
                             ]),
                         ]);

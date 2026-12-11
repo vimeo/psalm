@@ -51,6 +51,7 @@ final class IndexedAccessOffsetExpander extends MutableTypeVisitor
             ),
             $type->defining_class,
             $type->from_docblock,
+            $type->as,
         );
 
         return self::DONT_TRAVERSE_CHILDREN;
