@@ -24,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
@@ -73,7 +74,6 @@ use Psalm\Storage\Assertion\NonEmptyCountable;
 use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
-use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassStringMap;
@@ -748,23 +748,40 @@ class Reconciler
                     // A type that cannot carry taints keeps its data flow, but gets nodes standing for its
                     // parent nodes, that no taint goes through. One that can't carry some taints the type it is
                     // narrowed from could (e.g. a scalar, nosql) gets nodes those don't go through.
+                    $removed_before = $before_adjustment?->getTaintsToRemove($input_taints) ?? 0;
                     $narrowed_taints = $can_carry_taints
                         ? ($taints_to_remove
                             | (self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment) & $input_taints))
-                            & ~($before_adjustment?->getTaintsToRemove($input_taints) ?? 0)
+                            & ~$removed_before
                         : TaintKind::ALL;
+                    // those the value can't carry while it stays whole keep their shadows (see TaintShadows)
+                    $whole_narrowed_taints = $can_carry_taints
+                        ? self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment, true)
+                            & $input_taints & ~$removed_before & ~$narrowed_taints
+                        : 0;
 
-                    if ($narrowed_taints !== 0) {
+                    if ($narrowed_taints !== 0 || $whole_narrowed_taints !== 0) {
                         $narrowed_parent_nodes = [];
 
                         foreach ($parent_nodes as $parent_node) {
+                            // a node narrowed away while whole has an id of its own: its path keeps the shadows
                             $narrowed_node = $can_carry_taints
-                                ? DataFlowNode::getForNarrowingAway($parent_node, $narrowed_taints)
+                                ? DataFlowNode::getForNarrowingAway(
+                                    $parent_node,
+                                    $narrowed_taints | TaintShadows::of($whole_narrowed_taints),
+                                )
                                 : DataFlowNode::getForNarrowingToScalar($parent_node);
 
                             if ($narrowed_node->id !== $parent_node->id) {
                                 $graph->addNode($narrowed_node);
-                                $graph->addPath($parent_node, $narrowed_node, '=', 0, $narrowed_taints);
+                                $graph->addPath(
+                                    $parent_node,
+                                    $narrowed_node,
+                                    '=',
+                                    0,
+                                    $narrowed_taints,
+                                    $whole_narrowed_taints,
+                                );
                             }
 
                             $narrowed_parent_nodes[$narrowed_node->id] = $narrowed_node;
@@ -2353,9 +2370,11 @@ class Reconciler
                             if ($reads_fallback && $new_base_type_candidate !== null) {
                                 $new_base_type_candidate = $new_base_type_candidate->setProperties([
                                     'different' => true,
-                                    // the shape may have none of the keys
+                                    // the shape may have none of the keys, and empty() is true for a key it
+                                    // doesn't list, as for an offset of a generic array
                                     'possibly_undefined' => $new_base_type_candidate->possibly_undefined
-                                        || count($lookup_keys) > 1,
+                                        || count($lookup_keys) > 1
+                                        || $has_empty,
                                 ]);
                             }
 
@@ -4119,13 +4138,17 @@ class Reconciler
 
     /**
      * The taints a value can't carry once it matches the patterns of $new_type_parts (see MatchesPattern): those
-     * of a pattern it must match, or that every alternative of a clause removes
+     * of a pattern it must match, or that every alternative of a clause removes. With $while_whole, those it can't
+     * carry as long as it stays whole, but for those it can't carry at all.
      *
      * @param array<array<Assertion>> $new_type_parts
      * @psalm-pure
      */
-    private static function getTaintsRemovedByPatterns(array $new_type_parts, ?Union $existing_type): int
-    {
+    private static function getTaintsRemovedByPatterns(
+        array $new_type_parts,
+        ?Union $existing_type,
+        bool $while_whole = false,
+    ): int {
         $existing_node_ids = array_keys($existing_type->parent_nodes ?? []);
         sort($existing_node_ids);
 
@@ -4138,7 +4161,7 @@ class Reconciler
                 $removed = $alternative instanceof MatchesPattern
                     && !$alternative->negated
                     && ($alternative->parent_node_ids === null || $alternative->parent_node_ids === $existing_node_ids)
-                    ? $alternative->removed_taints
+                    ? $alternative->removed_taints | ($while_whole ? $alternative->whole_removed_taints : 0)
                     : 0;
                 $removed_by_alternatives = $removed_by_alternatives === null
                     ? $removed

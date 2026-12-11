@@ -17,8 +17,6 @@ use Psalm\Issue\MixedReturnTypeCoercion;
 use Psalm\Issue\NullableReturnStatement;
 use Psalm\Type\Union;
 
-use function implode;
-
 /**
  * Reports how the value of a return statement fits the declared return type
  *
@@ -43,9 +41,6 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         parent::__construct($statements_analyzer, $value_type, $expected_type, $location);
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function mixedCoercion(TypeComparisonResult $result): ?CodeIssue
     {
@@ -57,16 +52,25 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
             return new MixedReturnStatement('Could not infer a return type', $this->location);
         }
 
-        return new MixedReturnTypeCoercion($this->getMoreGeneralMessage(), $this->location);
+        $after = $this->getMoreGeneralMessageEnd();
+        $explanation = $this->explain();
+        $issue = new MixedReturnTypeCoercion(
+            'The type \'' . $this->returned_type->getId() . $after . $explanation->lines,
+            $this->location,
+        );
+        return self::explained($issue, $explanation, 'The type \'', $after);
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function coercion(): ?CodeIssue
     {
-        return new LessSpecificReturnStatement($this->getMoreGeneralMessage(), $this->location);
+        $after = $this->getMoreGeneralMessageEnd();
+        $explanation = $this->explain();
+        $issue = new LessSpecificReturnStatement(
+            'The type \'' . $this->returned_type->getId() . $after . $explanation->lines,
+            $this->location,
+        );
+        return self::explained($issue, $explanation, 'The type \'', $after);
     }
 
     /**
@@ -80,21 +84,18 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         return null;
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
     {
-        return new InvalidReturnStatement(
-            'The inferred type \'' . $this->value_type->getId()
-                . '\' does not match the declared return type \'' . $this->expected_type->getId()
-                . '\' for ' . $this->cased_method_id
-                . ($result->missing_shape_fields
-                    ? ' due to additional array shape fields (' . implode(', ', $result->missing_shape_fields) . ')'
-                    : ''),
+        $after = '\' does not match the declared return type \'' . $this->expected_type->getId()
+            . '\' for ' . $this->cased_method_id;
+        $explanation = $this->explain();
+
+        $issue = new InvalidReturnStatement(
+            'The inferred type \'' . $this->value_type->getId() . $after . $explanation->lines,
             $this->location,
         );
+        return self::explained($issue, $explanation, 'The inferred type \'', $after);
     }
 
     /**
@@ -150,9 +151,9 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     /**
      * @psalm-capabilities read-props
      */
-    private function getMoreGeneralMessage(): string
+    private function getMoreGeneralMessageEnd(): string
     {
-        return 'The type \'' . $this->returned_type->getId() . '\' is more general than the declared return type \''
-            . $this->expected_type->getId() . '\' for ' . $this->cased_method_id;
+        return '\' is more general than the declared return type \'' . $this->expected_type->getId() . '\' for '
+            . $this->cased_method_id;
     }
 }
