@@ -306,9 +306,12 @@ final class MethodCallAnalyzer extends CallAnalyzer
                     $result->return_type = $memoized_type;
                     $context->vars_in_scope[$method_var_id] = $memoized_type;
                 } elseif ($result->return_type !== null) {
-                    // forgotten by calls that may mutate the receiver, unless the class is immutable
+                    // forgotten by calls that may mutate the receiver, unless the class is immutable,
+                    // or in the initialization pass, which doesn't know whether it is
                     $context->vars_in_scope[$method_var_id] = $result->return_type->setProperties([
-                        'has_mutations' => $result->can_memoize && $result->memoized_result_has_mutations,
+                        'has_mutations' => $result->can_memoize
+                            ? $result->memoized_result_has_mutations
+                            : !$was_memoizable,
                     ]);
                 }
 
@@ -497,6 +500,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             // a method of a receiver that is never is not known: the call is never, but nothing says it exits
             if ($stmt_type->isNever() && !$class_type->isNever()) {
                 $context->has_returned = true;
+                ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
             }
         }
 

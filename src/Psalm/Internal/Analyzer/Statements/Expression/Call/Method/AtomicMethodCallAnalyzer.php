@@ -174,6 +174,31 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
+        // a named member resolves the method: `object{a: int}&Foo` is called as `Foo&object{a: int}` is
+        if ($lhs_type_part instanceof TObjectWithProperties && $lhs_type_part->extra_types) {
+            $extra_types = $lhs_type_part->extra_types;
+            $named_object = null;
+
+            foreach ($extra_types as $key => $extra_type) {
+                if ($extra_type instanceof TNamedObject) {
+                    $named_object = $extra_type;
+                    unset($extra_types[$key]);
+                    break;
+                }
+            }
+
+            if ($named_object) {
+                // the shape stays a member: it holds what `method_exists()` and `static` need to know of the receiver
+                $shape = $lhs_type_part->setIntersectionTypes([]);
+                $lhs_type_part = $named_object->setIntersectionTypes([
+                    ...$named_object->getIntersectionTypes(),
+                    $shape->getKey() => $shape,
+                    ...$extra_types,
+                ]);
+                $static_type ??= $lhs_type_part;
+            }
+        }
+
         if (!$lhs_type_part instanceof TNamedObject) {
             self::handleInvalidClass(
                 $statements_analyzer,
@@ -386,7 +411,22 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         $mixin_user_type_params = $lhs_type_part instanceof TGenericObject
                             ? $lhs_type_part->type_params
                             : null;
-                        $return_type_provider_asked = false;
+                        // a provider of the interface types a `@method` of its mixin first, as it does a method the
+                        // mixin declares (see MethodCallReturnTypeFetcher::fetch()); the mixin's provider comes next
+                        $provided_return_type = !$mixin_method_exists
+                            && !$stmt->isFirstClassCallable()
+                            && $codebase->methods->return_type_provider->has($fq_class_name)
+                            ? $codebase->methods->return_type_provider->getReturnType(
+                                $statements_analyzer,
+                                $fq_class_name,
+                                $method_name_lc,
+                                $stmt,
+                                $context,
+                                new CodeLocation($source, $stmt->name),
+                                $mixin_user_type_params,
+                            )
+                            : null;
+                        $return_type_provider_asked = $provided_return_type !== null;
                         ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
                         $fq_class_name = $class_storage->name;
                         $method_id = new MethodIdentifier($fq_class_name, $method_name_lc);

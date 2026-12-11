@@ -144,7 +144,7 @@ final class ElseAnalyzer
                         $else_context->vars_in_scope,
                     )
                         && !array_key_exists($var_id, $changed_var_ids)
-                        && !Reconciler::narrowingKeepsProperty(
+                        && !Reconciler::narrowingKeepsDescendant(
                             $codebase,
                             $original_context->vars_in_scope[$changed_var_id] ?? null,
                             $else_context->vars_in_scope[$changed_var_id] ?? null,
@@ -250,8 +250,10 @@ final class ElseAnalyzer
             }
         }
 
-        // if it doesn't end in a return
-        if (!$has_leaving_statements) {
+        // if it doesn't end in a return (an implicit else that no value reaches assigns nothing either)
+        if (!$has_leaving_statements && $if_scope->implicit_else_is_impossible) {
+            $if_scope->reasonable_clauses = [];
+        } elseif (!$has_leaving_statements) {
             // updateIfScope() gets the context from before the else, not the one the code after the if continues in
             $outer_context->detachReferencesReboundIn($else_context, $statements_analyzer, $else->stmts ?? []);
 
