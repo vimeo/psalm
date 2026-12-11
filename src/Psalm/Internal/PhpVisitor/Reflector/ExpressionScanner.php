@@ -65,7 +65,7 @@ final class ExpressionScanner
     /**
      * Marks the define() calls $node runs only when the constant they define isn't defined yet, which give the
      * constant a default value: `if (!defined('X')) { define('X', 1); }`, `defined('X') || define('X', 1)` and
-     * `!defined('X') && define('X', 1)`
+     * `!defined('X') && define('X', 1)`, also with `or` and `and`
      */
     public static function markDefaultDefines(PhpParser\Node $node): void
     {
@@ -81,13 +81,17 @@ final class ExpressionScanner
                     self::markDefaultDefine($stmt->expr, $undefined_names);
                 }
             }
-        } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr) {
+        } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+        ) {
             $defined_name = self::getDefinedConstantName($node->left);
 
             if ($defined_name !== null) {
                 self::markDefaultDefine($node->right, [$defined_name]);
             }
-        } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd) {
+        } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
             self::markDefaultDefine($node->right, self::getUndefinedConstantNames($node->left));
         }
     }
@@ -146,7 +150,9 @@ final class ExpressionScanner
             return $name === null ? [] : [$name];
         }
 
-        if ($cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd) {
+        if ($cond instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $cond instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
             return [...self::getUndefinedConstantNames($cond->left), ...self::getUndefinedConstantNames($cond->right)];
         }
 
