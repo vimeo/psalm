@@ -2465,7 +2465,7 @@ final class IntRangeTest extends TestCase
             ],
             'rangeOverflow' => [
                 'code' => '<?php
-                    $i = (int)ceil(1);
+                    $i = rand(0, 1) ? (int)ceil(1) : "a";
                     if ($i <= 9223372036854775807) {
                         $z = $i;
                     } else {
@@ -2473,7 +2473,7 @@ final class IntRangeTest extends TestCase
                     }
                 ',
                 'assertions' => [
-                    '$z' => 'int<min, 9223372036854775807>|null',
+                    '$z' => 'int|null|string',
                 ],
             ],
         ];
