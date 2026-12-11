@@ -35,38 +35,6 @@ final class MatchTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
-            'matchOnTrueOrFalseInAnyCaseNarrowsTheVariablesOfItsConditions' => [
-                'code' => '<?php
-                    final class A {
-                        public function foo(): int {
-                            return 1;
-                        }
-                    }
-
-                    function upperTrue(?A $x): int {
-                        return match (TRUE) {
-                            $x instanceof A => $x->foo(),
-                            default => 0,
-                        };
-                    }
-
-                    function mixedCaseTrue(int|string $v): string {
-                        return match (True) {
-                            is_int($v) => "num",
-                            default => strlen($v) > 0 ? "s" : "e",
-                        };
-                    }
-
-                    function upperFalse(?A $x): int {
-                        return match (FALSE) {
-                            $x === null => $x->foo(),
-                            default => 0,
-                        };
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'matchFalseNarrowsTheVariablesOfItsConditions' => [
                 'code' => '<?php
                     function narrowed(int|string $x): int {
@@ -87,6 +55,38 @@ final class MatchTest extends TestCase
                         return match (false) {
                             $i > 3 => "small",
                             default => "big",
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOnTrueOrFalseInAnyCaseNarrowsTheVariablesOfItsConditions' => [
+                'code' => '<?php
+                    final class A {
+                        public function foo(): int {
+                            return 1;
+                        }
+                    }
+
+                    function upperTrue(?A $x): int {
+                        return match (TRUE) {
+                            $x instanceof A => $x->foo(),
+                            default => 0,
+                        };
+                    }
+
+                    function mixedCaseTrue(int|string $v): string {
+                        return match (\\True) {
+                            is_int($v) => "num",
+                            default => strlen($v) > 0 ? "s" : "e",
+                        };
+                    }
+
+                    function upperFalse(?A $x): int {
+                        return match (FALSE) {
+                            $x === null => $x->foo(),
+                            default => 0,
                         };
                     }',
                 'assertions' => [],
