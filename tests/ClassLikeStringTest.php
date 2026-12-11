@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
@@ -520,6 +521,148 @@ final class ClassLikeStringTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    /**
+     * @param array<string, string> $expected_types
+     */
+    #[DataProvider('providerClassNameBeyondMaxStringLength')]
+    public function testClassNameBeyondMaxStringLength(string $code, array $expected_types): void
+    {
+        $this->testConfig->max_string_length = 20;
+
+        $this->addFile('somefile.php', $code);
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+
+        $actual_types = [];
+        foreach ($expected_types as $var_id => $_) {
+            $actual_types[$var_id] = $context->vars_in_scope[$var_id]->getId();
+        }
+
+        $this->assertSame($expected_types, $actual_types);
+    }
+
+    /**
+     * @return iterable<string, array{code: string, expected_types: array<string, string>}>
+     * @psalm-pure
+     */
+    public static function providerClassNameBeyondMaxStringLength(): iterable
+    {
+        return [
+            'shapeKeyComparedWithGenericArray' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    /** @param array{VeryLongClassNameForTesting::class: int} $x */
+                    function takes($x): int {
+                        return count($x);
+                    }
+
+                    $a = takes([VeryLongClassNameForTesting::class => 1]);',
+                'expected_types' => [
+                    '$a' => 'int',
+                ],
+            ],
+            'classConstFetch' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    $a = VeryLongClassNameForTesting::class;
+                    $b = new $a;
+                    $c = $a . "Suffix";',
+                'expected_types' => [
+                    '$a' => 'App\VeryLongClassNameForTesting::class',
+                    '$b' => 'App\VeryLongClassNameForTesting',
+                    '$c' => 'non-empty-literal-string',
+                ],
+            ],
+            'docblockType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    /** @return VeryLongClassNameForTesting::class */
+                    function name(): string {
+                        return VeryLongClassNameForTesting::class;
+                    }
+
+                    $a = name();',
+                'expected_types' => [
+                    '$a' => 'App\VeryLongClassNameForTesting::class',
+                ],
+            ],
+            'keysOfShape' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    /** @return array{VeryLongClassNameForTesting::class: int} */
+                    function shape(): array {
+                        return [VeryLongClassNameForTesting::class => 1];
+                    }
+
+                    $a = array_keys(shape());
+                    $b = array_flip(shape());
+                    $c = array_key_first(shape());
+                    foreach (shape() as $d => $_) {}',
+                'expected_types' => [
+                    '$a' => 'non-empty-list<App\VeryLongClassNameForTesting::class>',
+                    '$b' => 'non-empty-array<int, App\VeryLongClassNameForTesting::class>',
+                    '$c' => 'App\VeryLongClassNameForTesting::class',
+                    '$d' => 'App\VeryLongClassNameForTesting::class',
+                ],
+            ],
+            'shapeCombinedWithGenericArray' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {}
+
+                    /** @return array{VeryLongClassNameForTesting::class: int} */
+                    function shape(): array {
+                        return [VeryLongClassNameForTesting::class => 1];
+                    }
+
+                    /** @return array<string, int> */
+                    function generic(): array {
+                        return [];
+                    }
+
+                    $a = rand(0, 1) ? shape() : generic();',
+                'expected_types' => [
+                    '$a' => 'array<string, int>',
+                ],
+            ],
+            'classConstantArrayKey' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class VeryLongClassNameForTesting {
+                        public const MAP = [self::class => 1];
+                    }
+
+                    $a = VeryLongClassNameForTesting::MAP;',
+                'expected_types' => [
+                    '$a' => "array{'App\\\\VeryLongClassNameForTesting'::class: 1}",
+                ],
+            ],
+            'longLiteralStringIsStillWidened' => [
+                'code' => '<?php
+                    $a = "a string that is not the name of a class";',
+                'expected_types' => [
+                    '$a' => 'non-falsy-string',
+                ],
+            ],
+        ];
     }
 
     /**
@@ -1429,6 +1572,63 @@ final class ClassLikeStringTest extends TestCase
                             $className::two();
                         }
                     }',
+            ],
+            'failedInstanceofOfOneOfSeveralClassNamesKeepsTheType' => [
+                'code' => '<?php
+                    class Cat {
+                        public function meow(): string { return "meow"; }
+                    }
+                    final class Dog {
+                        public function bark(): string { return "woof"; }
+                    }
+                    final class Fish {}
+
+                    /** @return Cat|Dog */
+                    function getPet(): object { return new Dog(); }
+                    /** @return Cat|Dog|Fish */
+                    function getAnimal(): object { return new Fish(); }
+
+                    function describe(Cat|Dog $pet, bool $expectCat): string {
+                        $expected = $expectCat ? Cat::class : Dog::class;
+
+                        if (!$pet instanceof $expected) {
+                            return "unexpected " . ($pet instanceof Cat ? $pet->meow() : $pet->bark());
+                        }
+
+                        return "ok";
+                    }
+
+                    function firstMismatch(Cat|Dog $pet): ?string {
+                        foreach ([Cat::class, Dog::class] as $class) {
+                            if ($pet instanceof $class) {
+                                continue;
+                            }
+
+                            return $class . " expected, got " . $pet::class;
+                        }
+
+                        return null;
+                    }
+
+                    $expected = rand(0, 1) ? Cat::class : Dog::class;
+
+                    $pet = getPet();
+                    $unexpected_pet = $pet instanceof $expected ? null : $pet;
+
+                    $animal = getAnimal();
+                    $expected_animal = $animal instanceof $expected ? $animal : null;
+                    $unexpected_animal = $animal instanceof $expected ? null : $animal;
+
+                    $one = Cat::class;
+                    $not_a_cat = $animal instanceof $one ? null : $animal;',
+                'assertions' => [
+                    '$unexpected_pet===' => 'Cat|Dog|null',
+                    '$expected_animal===' => 'Cat|Dog|null',
+                    '$unexpected_animal===' => 'Cat|Dog|Fish|null',
+                    '$not_a_cat===' => 'Dog|Fish|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'instanceofClassString' => [
                 'code' => '<?php
