@@ -629,10 +629,14 @@ final class AssignmentAnalyzer
             }
         }
 
-        // the stamps tell whether the value writes what a nullsafe call in it is a receiver of
+        // the stamps tell whether the value writes what a nullsafe call in it is a receiver of; a value that a chained
+        // assignment evaluated already has written it before them
         $remove_vars_before_value = null;
 
-        if ($assign_value !== null && $assign_var instanceof PhpParser\Node\Expr\Variable) {
+        if ($assign_value !== null
+            && $assign_var instanceof PhpParser\Node\Expr\Variable
+            && !$statements_analyzer->node_data->isEvaluated($assign_value)
+        ) {
             $receivers = [];
             self::collectReceiversOfTruthyNullsafe($assign_value, null, $receivers);
 
@@ -4169,8 +4173,9 @@ final class AssignmentAnalyzer
      * Collects the receivers of the nullsafe calls and property fetches whose truthy value the truthy $expr entails:
      * $expr is one itself, is one compared `=== true`, or is a `&&` chain with such a conjunct. A truthy chain ran
      * every `?->` in it, so the receivers of the earlier ones are collected too (`$a` and `$a?->b` in
-     * `$a?->b?->c()`). Where the types of the operands are known ($node_data), the other operand of `===` must be of
-     * type true: a name `true` may be a constant that is not the literal. Before they are, any operand may be.
+     * `$a?->b?->c()`). Where the types of the operands are known ($node_data), the other operand of `===` must be a
+     * constant of type true, which the operand compared to it cannot change: a name `true` may be a constant that is
+     * not the literal. Before they are, any constant may be.
      *
      * @param list<PhpParser\Node\Expr> $receivers
      * @param-out list<PhpParser\Node\Expr> $receivers
@@ -4184,20 +4189,8 @@ final class AssignmentAnalyzer
         if ($expr instanceof PhpParser\Node\Expr\NullsafeMethodCall
             || $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
         ) {
-            $link = $expr;
-
-            while ($link instanceof PhpParser\Node\Expr\PropertyFetch
-                || $link instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-                || $link instanceof PhpParser\Node\Expr\MethodCall
-                || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
-            ) {
-                if ($link instanceof PhpParser\Node\Expr\NullsafeMethodCall
-                    || $link instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-                ) {
-                    $receivers[] = $link->var;
-                }
-
-                $link = $link->var;
+            foreach (AssertionFinder::getReceiversOfNullsafeLinks($expr) as $receiver) {
+                $receivers[] = $receiver;
             }
 
             return;
@@ -4216,7 +4209,9 @@ final class AssignmentAnalyzer
             $receiver_count = count($receivers);
 
             foreach ([[$expr->left, $expr->right], [$expr->right, $expr->left]] as [$call, $true]) {
-                if ($node_data === null || $node_data->getType($true)?->isTrue()) {
+                if ($true instanceof PhpParser\Node\Expr\ConstFetch
+                    && ($node_data === null || $node_data->getType($true)?->isTrue())
+                ) {
                     self::collectReceiversOfTruthyNullsafe($call, $node_data, $receivers);
 
                     if (count($receivers) !== $receiver_count) {
@@ -4283,11 +4278,8 @@ final class AssignmentAnalyzer
                 continue;
             }
 
-            // a property path the chain fetched with `?->` is not in scope, like the inline condition's
-            if (isset($context->vars_in_scope[$receiver_id])
-                ? $context->vars_in_scope[$receiver_id]->isNullable()
-                : !$receiver instanceof PhpParser\Node\Expr\Variable
-            ) {
+            // a path out of scope may be computed (`__get`, a hook) or written through an alias Psalm doesn't see
+            if (($context->vars_in_scope[$receiver_id] ?? null)?->isNullable()) {
                 $receiver_ids[$receiver_id] = true;
             }
         }

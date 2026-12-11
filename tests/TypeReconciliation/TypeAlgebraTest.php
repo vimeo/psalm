@@ -3233,15 +3233,21 @@ final class TypeAlgebraTest extends TestCase
                     final class Branch
                     {
                         public ?Leaf $leaf = null;
+                        /** @var list<?Leaf> */
+                        public array $leaves = [];
                         public function leaf(): ?Leaf { return $this->leaf; }
                         public function use(): void {}
                     }
-                    function needLeaf(Leaf $leaf): void {}
                     function propertyChain(?Branch $branch): void {
                         $ok = $branch?->leaf?->ready;
                         if ($ok) {
                             $branch->use();
-                            needLeaf($branch->leaf);
+                        }
+                    }
+                    function offsetInTheChain(?Branch $branch): void {
+                        $ok = $branch?->leaves[0]?->ready;
+                        if ($ok) {
+                            $branch->use();
                         }
                     }
                     function callInTheChain(?Branch $branch): void {
@@ -8511,28 +8517,69 @@ final class TypeAlgebraTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'nullsafeChainResultStoredInAVariableSaysNothingOfAPropertyOfAReassignedReceiver' => [
+            'nullsafeChainResultStoredInAVariableSaysNothingOfAComputedProperty' => [
                 'code' => '<?php
                     final class Leaf
                     {
-                        public bool $ready = true;
+                        public function check(): bool { return true; }
                     }
 
+                    /** @property-read ?Leaf $leaf */
                     final class Branch
                     {
-                        public ?Leaf $leaf = null;
+                        private bool $first = false;
+
+                        public function __get(string $name): ?Leaf
+                        {
+                            return ($this->first = !$this->first) ? new Leaf() : null;
+                        }
                     }
 
-                    function needLeaf(Leaf $leaf): void {}
-
                     function foo(?Branch $branch): void {
-                        $ok = $branch?->leaf?->ready;
-                        $branch = new Branch();
+                        $ok = $branch?->leaf?->check() === true;
                         if ($ok) {
-                            needLeaf($branch->leaf);
+                            $branch->leaf->check();
                         }
                     }',
-                'error_message' => 'PossiblyNullArgument',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeCallResultStoredByAChainedAssignmentSaysNothingOfAReceiverItsValueWrites' => [
+                'code' => '<?php
+                    final class Box
+                    {
+                        public function check(?Box &$box): bool { $box = null; return true; }
+                        public function use(): void {}
+                    }
+
+                    function foo(?Box $box): void {
+                        $copy = $ok = $box?->check($box);
+                        if ($ok) {
+                            $box->use();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeCallResultComparedToAVariableItChangesSaysNothingOfTheReceiver' => [
+                'code' => '<?php
+                    final class Box
+                    {
+                        public function check(): bool { return true; }
+                    }
+
+                    function change(bool &$value): bool { $value = false; return true; }
+
+                    function foo(?Box $box): void {
+                        $expected = true;
+                        $ok = $expected === (change($expected) && $box?->check());
+                        if ($ok) {
+                            $box->check();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
