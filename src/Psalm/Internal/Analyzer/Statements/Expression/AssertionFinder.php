@@ -3211,7 +3211,7 @@ final class AssertionFinder
     /**
      * The id of a chain of properties, `$a?->b` counting as `$a->b`
      */
-    private static function getNullsafeChainVarId(
+    public static function getNullsafeChainVarId(
         PhpParser\Node\Expr $expr,
         ?string $this_class_name,
         FileSource $source,

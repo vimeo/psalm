@@ -4125,8 +4125,8 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * Ties a variable holding a nullsafe chain that is null only by short-circuiting to the receiver of the chain's
-     * nullsafe link: where the receiver is not null, the variable is not null either
+     * Ties a variable holding a nullsafe chain that is null only by short-circuiting to the receivers of the chain's
+     * nullsafe links: where none of them is null, the variable is not null either
      */
     private static function addClauseOfNullsafeChain(
         StatementsAnalyzer $statements_analyzer,
@@ -4139,31 +4139,34 @@ final class AssignmentAnalyzer
             return;
         }
 
-        $receivers = AssertionFinder::getReceiversOfNullsafeLinks($assign_value);
-
-        // with several nullsafe links, a null intermediate value says nothing of the first receiver
-        if (count($receivers) !== 1) {
-            return;
-        }
-
-        $receiver_id = ExpressionIdentifier::getExtendedVarId($receivers[0], $context->self, $statements_analyzer);
-        $receiver_root_id = ExpressionIdentifier::getRootVarId($receivers[0], $context->self, $statements_analyzer);
-
-        if ($receiver_id === null || $receiver_root_id === $var_id) {
-            return;
-        }
-
         $null = new IsType(new TNull());
         $not_null = new IsNotType(new TNull());
 
-        $context->clauses[] = new Clause(
-            [
-                $receiver_id => [(string) $null => $null],
-                $var_id => [(string) $not_null => $not_null],
-            ],
-            $var_object_id,
-            $var_object_id,
-        );
+        $receivers = AssertionFinder::getReceiversOfNullsafeLinks($assign_value);
+
+        // the innermost receiver is a part of the others
+        if (!$receivers
+            || ExpressionIdentifier::getRootVarId(end($receivers), $context->self, $statements_analyzer) === $var_id
+        ) {
+            return;
+        }
+
+        $possibilities = [];
+
+        foreach ($receivers as $receiver) {
+            $receiver_id = AssertionFinder::getNullsafeChainVarId($receiver, $context->self, $statements_analyzer);
+
+            // the variable is null only where one of the receivers is
+            if ($receiver_id === null) {
+                return;
+            }
+
+            $possibilities[$receiver_id] = [(string) $null => $null];
+        }
+
+        $possibilities[$var_id] = [(string) $not_null => $not_null];
+
+        $context->clauses[] = new Clause($possibilities, $var_object_id, $var_object_id);
     }
 
     /**
