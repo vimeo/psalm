@@ -4092,7 +4092,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             ClassLikeAnalyzer::VISIBILITY_PUBLIC,
             $code_location,
             $storage->suppressed_issues,
-            true,
+            // a `@method` is neither abstract nor final
+            false,
             // a `@method` has no native signature
             false,
         );

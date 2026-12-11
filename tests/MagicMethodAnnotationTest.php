@@ -482,6 +482,25 @@ final class MagicMethodAnnotationTest extends TestCase
                         protected function hidden(array $x): void {}
                     }',
             ],
+            'abstractMethodRedeclaringAParentPseudoMethod' => [
+                'code' => '<?php
+                    /**
+                     * @method void create(array $a)
+                     * @method static void make(array $a)
+                     */
+                    class Model {
+                        public function __call(string $m, array $a): mixed { return null; }
+                        public static function __callStatic(string $m, array $a): mixed { return null; }
+                    }
+
+                    abstract class AbstractModel extends Model {
+                        abstract public function create(array $a): void;
+                        abstract public static function make(array $a): void;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'overloadAcceptingTheArgumentExactlyWinsOverAStaticOneAcceptingItByCoercion' => [
                 'code' => '<?php
                     /**
@@ -2956,6 +2975,22 @@ final class MagicMethodAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25 - Method MyDate::plus has fewer parameters than parent method Date::plus',
+            ],
+            'methodOverridingAGrandparentPseudoMethodWithAnotherParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method void send(string $s)
+                     */
+                    class Base {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    class Middle extends Base {}
+
+                    final class Child extends Middle {
+                        public function send(int $s): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:50',
             ],
             'methodOverridingAParentPseudoMethodWithANarrowerParamType' => [
                 'code' => '<?php
