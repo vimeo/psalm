@@ -30,6 +30,7 @@ use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
@@ -53,6 +54,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_diff_key;
 use function count;
 use function explode;
 use function in_array;
@@ -113,30 +115,35 @@ final class ExistingAtomicStaticCallAnalyzer
             $class_storage,
         );
 
-        $template_result = new TemplateResult([], $found_generic_params ?: []);
-
-        if ($inferred_template_result) {
-            $template_result->lower_bounds += $inferred_template_result->lower_bounds;
-        }
-
         // a static call naming a generic class from outside it binds no template of the class: the arguments do,
-        // as those of its constructor
-        $omitted_class_template_bounds = [];
+        // as those of its constructor, and what the class gives is used only for the templates they leave unbound
+        $class_template_fallbacks = [];
+        $class_template_types = [];
+        $class_lower_bounds = $found_generic_params ?: [];
 
-        if ($stmt->class instanceof PhpParser\Node\Name
+        if ($class_lower_bounds
+            && $stmt->class instanceof PhpParser\Node\Name
             && !in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
             && $fq_class_name !== $context->self
             && $lhs_type_part::class === TNamedObject::class
             && !$stmt->isFirstClassCallable()
         ) {
             foreach ($class_storage->template_types ?? [] as $template_name => $type_map) {
-                if (isset($type_map[$fq_class_name], $template_result->lower_bounds[$template_name][$fq_class_name])) {
-                    $omitted_class_template_bounds[$template_name]
-                        = $template_result->lower_bounds[$template_name][$fq_class_name];
-                    unset($template_result->lower_bounds[$template_name][$fq_class_name]);
-                    $template_result->template_types[$template_name][$fq_class_name] = $type_map[$fq_class_name];
+                if (isset($type_map[$fq_class_name], $class_lower_bounds[$template_name][$fq_class_name])) {
+                    $class_template_fallbacks[$template_name] = $class_lower_bounds[$template_name][$fq_class_name];
+                    unset($class_lower_bounds[$template_name][$fq_class_name]);
+                    $class_template_types[$template_name][$fq_class_name] = $type_map[$fq_class_name];
                 }
             }
+        }
+
+        $template_result = new TemplateResult($class_template_types, $class_lower_bounds);
+
+        if ($inferred_template_result) {
+            $template_result->lower_bounds += array_diff_key(
+                $inferred_template_result->lower_bounds,
+                $class_template_fallbacks,
+            );
         }
 
         // the closures among the arguments take the templates of the method the earlier arguments bind, as for an
@@ -280,8 +287,8 @@ final class ExistingAtomicStaticCallAnalyzer
             }
         }
 
-        foreach ($omitted_class_template_bounds as $template_name => $bounds) {
-            $template_result->lower_bounds[$template_name][$fq_class_name] ??= $bounds;
+        foreach ($class_template_fallbacks as $template_name => $fallback) {
+            $template_result->lower_bounds[$template_name][$fq_class_name] ??= [new TemplateBound($fallback)];
         }
 
         if (!$args_checked) {
