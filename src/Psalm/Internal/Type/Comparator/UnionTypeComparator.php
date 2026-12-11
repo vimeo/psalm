@@ -191,7 +191,7 @@ final class UnionTypeComparator
                         'coerced_from_scalar' => false,
                         'coerced_from_as_mixed' => $iterable_comparison_result->type_coerced_from_as_mixed === true,
                         'scalar_match' => false,
-                        'missing_shape_fields' => null,
+                        'reasons' => null,
                     ];
 
                     continue;
