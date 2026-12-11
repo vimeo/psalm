@@ -43,6 +43,8 @@ use Psalm\Issue\UndefinedThisPropertyAssignment;
 use Psalm\Issue\UndefinedThisPropertyFetch;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualFuncCall;
+use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\VirtualNode;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
@@ -387,6 +389,24 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
         }
 
+        // a closure of a method of a mixin calls the magic method of the class, as a call does
+        $magic_method_id = $mixin_magic_method_id !== null
+            ? $codebase->methods->getDeclaringMethodId($mixin_magic_method_id)
+            : null;
+
+        if ($is_first_class_callable && $magic_method_id !== null) {
+            $magic_capabilities = $codebase->methods->getStorage($magic_method_id)->capabilities;
+            $closures = [];
+
+            foreach ($return_type_candidate->getAtomicTypes() as $atomic_type) {
+                $closures[] = $atomic_type instanceof TClosure
+                    ? $atomic_type->setPurity($magic_capabilities)
+                    : $atomic_type;
+            }
+
+            $return_type_candidate = $return_type_candidate->setTypes($closures);
+        }
+
         $in_call_map = InternalCallMapHandler::inCallMap((string) ($declaring_method_id ?? $method_id));
 
         // a closure of the method (`$o->m(...)`) gives the same access to it as a call
@@ -511,11 +531,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
             if (!$context->collect_initializations) {
                 // a method of a mixin runs through the magic method of the class using the mixin
-                $magic_method_id = $mixin_magic_method_id !== null
-                    ? $codebase->methods->getDeclaringMethodId($mixin_magic_method_id)
-                    : null;
                 $purity_method_storage = $method_storage;
                 $purity_class_storage = $class_storage;
+                $purity_stmt = $stmt;
 
                 if ($magic_method_id !== null && $mixin_magic_method_id !== null) {
                     $purity_method_storage = clone $codebase->methods->getStorage($magic_method_id);
@@ -524,13 +542,25 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $purity_class_storage = $codebase->classlike_storage_provider->get(
                         $mixin_magic_method_id->fq_class_name,
                     );
+
+                    // a static call in an object context runs the __call() of `$this`
+                    if ($mixin_magic_method_id->method_name === '__call'
+                        && $stmt->getAttribute(self::STATIC_MIXIN_ATTRIBUTE) !== null
+                    ) {
+                        $purity_stmt = new VirtualMethodCall(
+                            new VirtualVariable('this', $stmt->var->getAttributes()),
+                            $stmt->name,
+                            $stmt->args,
+                            $stmt->getAttributes(),
+                        );
+                    }
                 }
 
                 MethodCallPurityAnalyzer::analyze(
                     $statements_analyzer,
                     $codebase,
-                    $stmt,
-                    $lhs_var_id,
+                    $purity_stmt,
+                    $purity_stmt === $stmt ? $lhs_var_id : '$this',
                     $cased_method_id,
                     $method_id,
                     $purity_method_storage,

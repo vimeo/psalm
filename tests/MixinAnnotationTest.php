@@ -2202,6 +2202,47 @@ final class MixinAnnotationTest extends TestCase
                         return Host::val() + GenericHost::val();
                     }',
             ],
+            'staticCallInAnObjectContextChargesTheWritesOfTheCallOfThisToThis' => [
+                'code' => '<?php
+                    class Mx
+                    {
+                        /**
+                         * @psalm-mutation-free
+                         * @return $this
+                         */
+                        public function fluent(): static
+                        {
+                            return $this;
+                        }
+                    }
+
+                    /** @mixin Mx */
+                    class Host
+                    {
+                        public int $calls = 0;
+
+                        /**
+                         * @psalm-capabilities read-props|write-this-props
+                         * @param list<mixed> $args
+                         * @return $this|mixed
+                         */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            $this->calls++;
+
+                            return $this;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function run(): void
+                        {
+                            self::fluent();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'validSimpleAnnotations' => [
                 'code' => '<?php
                     class ParentClass {
@@ -4814,6 +4855,35 @@ final class MixinAnnotationTest extends TestCase
                         return $wrapper->send("x");
                     }',
                 'error_message' => 'ImpureMethodCall',
+            ],
+            'closureOfAMixinMethodChargesWhatTheMagicMethodDoes' => [
+                'code' => '<?php
+                    final class Connection
+                    {
+                        /** @psalm-pure */
+                        public function send(string $data): int
+                        {
+                            return strlen($data);
+                        }
+                    }
+
+                    /** @mixin Connection */
+                    final class Wrapper
+                    {
+                        public static function __callStatic(string $name, array $args): int
+                        {
+                            echo $name;
+
+                            return 1;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function send(): int
+                    {
+                        return (Wrapper::send(...))("x");
+                    }',
+                'error_message' => 'ImpureFunctionCall',
             ],
             'templatedMixinMethodChargesTheCallOfTheClassUsingTheMixin' => [
                 'code' => '<?php
