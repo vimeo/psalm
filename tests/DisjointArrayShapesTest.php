@@ -2472,7 +2472,7 @@ final class DisjointArrayShapesTest extends TestCase
                     $ary[$k][$m]["b"] = 2;
                     $ary[$k][$m]["c"] = 3;',
                 'assertions' => [
-                    '$ary===' => 'non-empty-array<string, non-empty-array<string, array{a: 1, b: 2, c?: 3}>>',
+                    '$ary===' => 'non-empty-array<string, non-empty-array<string, array{a: 1, b: 2, c: 3}>>',
                 ],
             ],
             'unionOfShapesOfAnArrayIsKeptWhenAnotherKeyIsWritten' => [
