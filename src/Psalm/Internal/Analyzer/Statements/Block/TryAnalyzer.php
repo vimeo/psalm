@@ -790,9 +790,6 @@ final class TryAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-props
-     */
-    /**
      * A variable the finally scope didn't hold is possibly undefined there
      */
     private static function addToFinallyScope(
