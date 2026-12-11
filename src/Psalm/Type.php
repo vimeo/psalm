@@ -838,6 +838,11 @@ abstract class Type
                 $combined_type->closure_state = true;
             }
 
+            // `$this` of a mutation-free method stays immutable in every branch
+            if (!$type_1->allow_mutations || !$type_2->allow_mutations) {
+                $combined_type->allow_mutations = false;
+            }
+
             $combined_type->int_mask_bits = IntMask::combineBits($type_1, $type_2);
 
             if ($both_failed_reconciliation) {

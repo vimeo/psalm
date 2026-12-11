@@ -2703,6 +2703,24 @@ final class CapabilitiesTest extends TestCase
                         return $f();
                     }',
             ],
+            'closureMayWriteANarrowedObjectItCapturedFromTheScopeCreatingIt' => [
+                'code' => '<?php
+                    class Box {
+                        public int $n = 0;
+                    }
+
+                    final class BigBox extends Box {}
+
+                    /** @psalm-pure */
+                    function f(): Closure {
+                        $b = new Box();
+                        return /** @psalm-capabilities write-this-props */ static function () use ($b): void {
+                            if ($b instanceof BigBox) {
+                                $b->n = 1;
+                            }
+                        };
+                    }',
+            ],
             'classMayWriteItsOwnAndFreshInstances' => [
                 'code' => '<?php
                     /** @psalm-external-mutation-free */
