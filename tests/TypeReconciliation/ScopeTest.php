@@ -467,6 +467,23 @@ final class ScopeTest extends TestCase
                 ?>
                 <h1><?php $this->write(new Psalm\Internal\LanguageServer\Message(new AdvancedJsonRpc\Notification("a"))); ?></h1>',
             ],
+            'varOfAnAssignedClosureIsTheOnlyReferenceToTheClass' => [
+                'code' => '<?php
+                    /** @var Psalm\Tests\LanguageServer\MockProtocolStream|Closure $f */
+                    $f = function (): void {};
+
+                    function h(): void {
+                        /** @var Psalm\Tests\LanguageServer\MockProtocolStream|Closure $g */
+                        $g = static fn(): int => 1;
+                    }',
+            ],
+            'psalmScopeThisOfAnAssignedClosureIsTheOnlyReferenceToTheClass' => [
+                'code' => '<?php
+                    /** @psalm-scope-this Psalm\Tests\LanguageServer\MockProtocolStream */
+                    $f = function (): string {
+                        return get_class($this);
+                    };',
+            ],
             'psalmScopeThisInTemplateFQCN' => [
                 'code' => '<?php
                     $e = new Exception(); // necessary to trick Psalm’s scanner for test
@@ -603,6 +620,12 @@ final class ScopeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'varOfAnAssignedClosureNamesAClassThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @var No\Such\Thing|Closure $f */
+                    $f = function (): void {};',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
             'unknownAnnotationOnAStatementIsReported' => [
                 'code' => '<?php
                     /** @psalm-not-an-annotation */
