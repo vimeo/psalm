@@ -46,6 +46,23 @@ final class DeprecatedAnnotationTest extends TestCase
                         public function foo(): string { return "b"; }
                     }',
             ],
+            'overrideFromATraitInADeprecatedOrSuppressingClassOfADeprecatedMethod' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public function foo(): string { return "a"; }
+                    }
+
+                    trait T {
+                        public function foo(): string { return "t"; }
+                    }
+
+                    /** @deprecated */
+                    final class B extends A { use T; }
+
+                    /** @psalm-suppress DeprecatedMethod */
+                    final class C extends A { use T; }',
+            ],
             'implementationOfADeprecatedAbstractOrInterfaceMethod' => [
                 'code' => '<?php
                     interface I {
@@ -91,6 +108,25 @@ final class DeprecatedAnnotationTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UnusedProperty'],
+            ],
+            'deprecatedPropertyRedeclaredThroughATraitOnlyWhereTheTraitIsUsed' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public string $p = "a";
+                    }
+
+                    trait T {
+                        public string $p = "t";
+                    }
+
+                    /** @psalm-suppress DeprecatedProperty */
+                    class B extends A { use T; }
+
+                    final class C extends B {}
+
+                    /** @deprecated */
+                    final class D extends A { use T; }',
             ],
             'firstClassCallableOfAMethodHiddenByCallStaticIsNotDeprecated' => [
                 'code' => '<?php
@@ -765,6 +801,20 @@ final class DeprecatedAnnotationTest extends TestCase
                     }',
                 'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - Method B::foo overrides the deprecated method T::foo',
             ],
+            'overrideFromATraitOfADeprecatedMethod' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public function foo(): string { return "a"; }
+                    }
+
+                    trait T {
+                        public function foo(): string { return "t"; }
+                    }
+
+                    final class B extends A { use T; }',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - Method T::foo overrides the deprecated method A::foo',
+            ],
             'overrideOfADeprecatedProperty' => [
                 'code' => '<?php
                     class A {
@@ -790,6 +840,20 @@ final class DeprecatedAnnotationTest extends TestCase
                 'error_message' => 'Property B::$p overrides the deprecated property A::$p',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'overrideOfADeprecatedPropertyFromATrait' => [
+                'code' => '<?php
+                    class A {
+                        /** @deprecated */
+                        public string $p = "a";
+                    }
+
+                    trait T {
+                        public string $p = "t";
+                    }
+
+                    final class B extends A { use T; }',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:39 - Property B::$p overrides the deprecated property A::$p',
             ],
             'deprecatedGlobalConstantByDocblockWithUnrecognisedPsalmAnnotation' => [
                 'code' => '<?php

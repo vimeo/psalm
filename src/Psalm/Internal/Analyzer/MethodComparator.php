@@ -122,12 +122,19 @@ final class MethodComparator
             return null;
         }
 
+        // the class that takes the method from a trait overrides the deprecated method too
+        $implementer_class_storage = $implementer_classlike_storage->is_trait
+            && $codebase->classlike_storage_provider->has($implementer_called_class_name)
+            ? $codebase->classlike_storage_provider->get($implementer_called_class_name)
+            : $implementer_classlike_storage;
+
         // a method that has to be implemented is not a choice of the class implementing it
         if ($guide_method_storage->deprecated
             && !$guide_method_storage->abstract
             && !$guide_classlike_storage->is_interface
             && !$implementer_method_storage->deprecated
             && !$implementer_classlike_storage->deprecated
+            && !$implementer_class_storage->deprecated
             && $guide_method_storage->cased_name !== '__construct'
             && self::isClosestOverriddenMethod($codebase, $implementer_called_class_name, $guide_method_storage)
         ) {
@@ -138,7 +145,8 @@ final class MethodComparator
                     $code_location,
                     strtolower($cased_guide_method_id),
                 ),
-                $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
+                $suppressed_issues + $implementer_classlike_storage->suppressed_issues
+                    + $implementer_class_storage->suppressed_issues,
             );
         }
 
