@@ -3540,6 +3540,30 @@ final class ArrayAssignmentTest extends TestCase
                 // #15889
                 'ignored_issues' => ['InvalidArrayOffset'],
             ],
+            'characterWrittenIntoAStringPropertyOrAsAnIntMakesItNonEmpty' => [
+                'code' => '<?php
+                    final class C {
+                        public string $s = "";
+                        public static string $t = "";
+                    }
+
+                    $c = new C();
+                    $c->s[1] = "X";
+                    $property = $c->s;
+                    C::$t[0] = "Z";
+                    $static_property = C::$t;
+
+                    /** @var string $i */
+                    $i = "";
+                    $i[0] = 5;',
+                'assertions' => [
+                    '$property===' => 'non-empty-string',
+                    '$static_property===' => 'non-empty-string',
+                    '$i===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'characterIsWrittenIntoAStringOnlyAtAnIntegerKey' => [
                 'code' => '<?php
                     /** @return array<string, string>|string */
