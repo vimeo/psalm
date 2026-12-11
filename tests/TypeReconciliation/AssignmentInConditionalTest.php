@@ -761,6 +761,35 @@ final class AssignmentInConditionalTest extends TestCase
                         $a->foo();
                     }',
             ],
+            'definedInOrRHSOfElseIfWithoutElse' => [
+                'code' => '<?php
+                    function find(string $k): ?string {
+                        return $k === "" ? null : $k;
+                    }
+
+                    function f(string $k, bool $skip): string {
+                        if ($skip) {
+                            return "";
+                        } elseif ($k === "" || ($v = find($k)) === null) {
+                            return "";
+                        }
+
+                        /** @psalm-check-type-exact $v = string */
+                        return $v;
+                    }
+
+                    function g(string $k, bool $skip): string {
+                        $v = null;
+                        if ($skip) {
+                            return "";
+                        } elseif ($k === "" || ($v = find($k)) === null) {
+                            return "";
+                        }
+
+                        /** @psalm-check-type-exact $v = string */
+                        return $v;
+                    }',
+            ],
             'possiblyDefinedVarInAssertion' => [
                 'code' => '<?php
                     class A {
@@ -1385,6 +1414,34 @@ final class AssignmentInConditionalTest extends TestCase
                         /** @psalm-check-type-exact $b = int|null */
                     }',
             ],
+            'variableAssignedInAMiddleOperandOfALogicalOrChainIsTypedInTheNextOperands' => [
+                'code' => '<?php
+                    final class User {
+                        public function isActive(): bool {
+                            return true;
+                        }
+                    }
+
+                    function find(int $id): ?User {
+                        return $id > 0 ? new User() : null;
+                    }
+
+                    function chain(?int $id): string {
+                        if ($id === null or !($user = find($id)) or !$user->isActive()) {
+                            return "no";
+                        }
+
+                        return "yes";
+                    }
+
+                    function innerOr(?int $id): string {
+                        if (($id === null or !($user = find($id))) || !$user->isActive()) {
+                            return "no";
+                        }
+
+                        return "yes";
+                    }',
+            ],
         ];
     }
 
@@ -1710,6 +1767,23 @@ final class AssignmentInConditionalTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'variableAssignedInSkippedPartOfOrOperandOfElseIfIsUndefinedAfterIt' => [
+                'code' => '<?php
+                    function find(string $k): ?string {
+                        return $k === "" ? null : $k;
+                    }
+
+                    function f(string $k, bool $skip, bool $b): string {
+                        if ($skip) {
+                            return "";
+                        } elseif ($k === "" || ($b && ($v = find($k)) === null)) {
+                            return "";
+                        }
+
+                        return $v;
+                    }',
+                'error_message' => 'UndefinedVariable',
+            ],
             'variableAssignedInSkippedOperandOfOrInMiddleAndOperandIsPossiblyUndefinedInNextOne' => [
                 'code' => '<?php
                     function check(string $s): bool {
@@ -1840,6 +1914,23 @@ final class AssignmentInConditionalTest extends TestCase
                         return $b && !($c && ($x = $s) === "b") && $x === "a";
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableAssignedInAMiddleOperandOfALogicalOrChainIsCheckedInTheNextOperands' => [
+                'code' => '<?php
+                    final class User {}
+
+                    function find(int $id): ?User {
+                        return $id > 0 ? new User() : null;
+                    }
+
+                    function chain(?int $id): string {
+                        if ($id === null or !($user = find($id)) or $user->nope()) {
+                            return "no";
+                        }
+
+                        return "yes";
+                    }',
+                'error_message' => 'UndefinedMethod',
             ],
         ];
     }

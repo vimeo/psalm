@@ -11,6 +11,7 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -160,16 +161,6 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         foreach ($suppressed_issues as $offset => $issue_type) {
             IssueBuffer::addUnusedSuppression($file_path, $offset, $issue_type, $taint_analysis);
         }
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function __destruct()
-    {
-        unset($this->source);
-        unset($this->file_analyzer);
     }
 
     /**
@@ -755,7 +746,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$options->inferred) {
+        if (!$options->inferred && $codebase->config->eventDispatcher->after_classlike_exists_checks !== []) {
             $event = new AfterClassLikeExistenceCheckEvent(
                 $fq_class_name,
                 $code_location,
@@ -773,6 +764,28 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Gets the fully-qualified class name from a Name object of the analysed code, and records that the code
+     * depends on the `use` import the name may go through
+     */
+    public static function getFQCLNFromNameReference(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $class_name,
+        Context $context,
+    ): string {
+        $fq_class_name = self::getFQCLNFromNameObject($class_name, $statements_analyzer->getAliases());
+
+        if ($context->calling_method_id !== null && !$class_name instanceof PhpParser\Node\Name\FullyQualified) {
+            $statements_analyzer->getCodebase()->addReferenceToUseAlias(
+                $class_name->getFirst(),
+                $statements_analyzer->getFilePath(),
+                $context,
+            );
+        }
+
+        return $fq_class_name;
     }
 
     /**
@@ -939,10 +952,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $property_id,
             true,
         );
-        $appearing_property_class = $codebase->properties->getAppearingClassForProperty(
-            $property_id,
-            true,
-        );
+        $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
         if (!$declaring_property_class || !$appearing_property_class) {
             throw new UnexpectedValueException(
@@ -1158,6 +1168,25 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $self_visitor->traverse($mixin);
 
         return $self_visitor->matches();
+    }
+
+    protected function renameClassConstant(Codebase $codebase, PhpParser\Node\Const_ $const): void
+    {
+        $const_id = strtolower($this->fq_class_name) . '::' . $const->name->name;
+        $new_const_name = $codebase->class_constants_to_rename[$const_id] ?? null;
+
+        if ($new_const_name !== null) {
+            FileManipulationBuffer::add(
+                $this->getFilePath(),
+                [
+                    new FileManipulation(
+                        (int) $const->name->getAttribute('startFilePos'),
+                        (int) $const->name->getAttribute('endFilePos') + 1,
+                        $new_const_name,
+                    ),
+                ],
+            );
+        }
     }
 
     protected function checkTemplateParams(
