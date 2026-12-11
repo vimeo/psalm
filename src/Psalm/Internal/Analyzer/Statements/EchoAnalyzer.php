@@ -56,7 +56,7 @@ final class EchoAnalyzer
                 );
             }
 
-            if (ArgumentAnalyzer::verifyType(
+            ArgumentAnalyzer::verifyType(
                 $statements_analyzer,
                 $expr_type ?? Type::getMixed(),
                 Type::getString(),
@@ -74,9 +74,7 @@ final class EchoAnalyzer
                 true,
                 true,
                 new CodeLocation($statements_analyzer, $stmt),
-            ) === false) {
-                return false;
-            }
+            );
         }
 
         if (isset($codebase->config->forbidden_functions['echo'])) {

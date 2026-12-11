@@ -516,6 +516,11 @@ final class Config
 
     public bool $find_unused_baseline_entry = true;
 
+    /**
+     * Whether --set-baseline may run: when false, the baseline only shrinks with --update-baseline
+     */
+    public bool $allow_add_baseline_entries = true;
+
     public bool $find_unused_issue_handler_suppression = true;
 
     public bool $run_taint_analysis = true;
@@ -562,6 +567,11 @@ final class Config
     public int $max_avg_path_length = 70;
 
     public int $max_shaped_array_size = 100;
+
+    /**
+     * How many array shapes a union keeps apart before combining them into one
+     */
+    public int $max_disjoint_shapes = 8;
 
     public float $long_scan_warning = 10.0;
 
@@ -911,8 +921,6 @@ final class Config
 
         $file_contents = file_get_contents($file_path);
 
-        $base_dir = dirname($file_path);
-
         if ($file_contents === false) {
             throw new ConfigException('Cannot read the config file ' . $file_path);
         }
@@ -924,6 +932,7 @@ final class Config
         }
 
         try {
+            $base_dir = dirname($file_path);
             $config = self::loadFromXML($base_dir, $file_contents, $current_dir, $file_path);
             $config->hash = hash('xxh3', $file_contents . PSALM_VERSION);
         } catch (ConfigException $e) {
@@ -1445,6 +1454,7 @@ final class Config
             'findUnusedPsalmSuppress' => 'find_unused_psalm_suppress',
             'markAllNonInternalCodeAsApi' => 'mark_all_non_internal_code_as_api',
             'findUnusedBaselineEntry' => 'find_unused_baseline_entry',
+            'allowAddBaselineEntries' => 'allow_add_baseline_entries',
             'findUnusedIssueHandlerSuppression' => 'find_unused_issue_handler_suppression',
             'reportInfo' => 'report_info',
             'restrictReturnTypes' => 'restrict_return_types',
@@ -1650,6 +1660,11 @@ final class Config
         if (isset($config_xml['maxShapedArraySize'])) {
             $attribute_text = (int)$config_xml['maxShapedArraySize'];
             $config->max_shaped_array_size = $attribute_text;
+        }
+
+        if (isset($config_xml['maxDisjointShapes'])) {
+            $attribute_text = (int)$config_xml['maxDisjointShapes'];
+            $config->max_disjoint_shapes = $attribute_text;
         }
 
         if (isset($config_xml['longScanWarning'])) {
@@ -2014,7 +2029,7 @@ final class Config
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     public static function getInstance(): Config
     {
@@ -3443,9 +3458,9 @@ final class Config
 
         $stub_files = array_merge($this->internal_stubs, $this->stub_files);
 
-        $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
-
         if ($this->use_phpstorm_meta_path) {
+            $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
+
             if (is_file($phpstorm_meta_path)) {
                 $stub_files[] = $phpstorm_meta_path;
             } elseif (is_dir($phpstorm_meta_path)) {

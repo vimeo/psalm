@@ -70,6 +70,57 @@ final class TypeCoverageTest extends TestCase
                         foreach ($a as $_v) {}
                     }',
             ],
+            'invokedObjectAsItsInvokeMethod' => [
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+                    final class Formatter { public function __invoke(int $cents): string { return (string) $cents; } }
+
+                    function show(Formatter $format, Price $price): string {
+                        return $format($price->cents());
+                    }',
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+                    final class Formatter { public function __invoke(int $cents): string { return (string) $cents; } }
+
+                    function show(Formatter $format, Price $price): string {
+                        return $format->__invoke($price->cents());
+                    }',
+            ],
+            'callableObjectWithoutASignatureAsAClosure' => [
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+
+                    /** @param callable-object $f */
+                    function show(object $f, Price $price): void {
+                        $f($price->cents());
+                    }',
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+
+                    function show(Closure $f, Price $price): void {
+                        $f($price->cents());
+                    }',
+            ],
+            'unionOfInvokedObjectsAsTheirInvokeMethod' => [
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+                    final class A { public function __invoke(int $cents): string { return (string) $cents; } }
+                    final class B { public function __invoke(int $cents): string { return (string) $cents; } }
+
+                    /** @param A|B $format */
+                    function show($format, Price $price): string {
+                        return $format($price->cents());
+                    }',
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+                    final class A { public function __invoke(int $cents): string { return (string) $cents; } }
+                    final class B { public function __invoke(int $cents): string { return (string) $cents; } }
+
+                    /** @param A|B $format */
+                    function show($format, Price $price): string {
+                        return $format->__invoke($price->cents());
+                    }',
+            ],
         ];
     }
 
