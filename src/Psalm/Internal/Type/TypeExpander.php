@@ -65,6 +65,7 @@ use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -853,6 +854,27 @@ final class TypeExpander
             );
         }
 
+        if ($return_type instanceof TTemplateIndexedAccess) {
+            return [new TTemplateIndexedAccess(
+                $return_type->array_param_name,
+                self::expandUnion(
+                    $codebase,
+                    $return_type->offset,
+                    $self_class,
+                    $static_class_type,
+                    $parent_class,
+                    $evaluate_class_constants,
+                    $evaluate_conditional_types,
+                    $final,
+                    $expand_generic,
+                    false,
+                    $throw_on_unresolvable_constant,
+                ),
+                $return_type->defining_class,
+                $return_type->from_docblock,
+            )];
+        }
+
         if ($return_type instanceof TConditional) {
             return self::expandConditional(
                 $codebase,
@@ -1040,7 +1062,7 @@ final class TypeExpander
                     $return_type->from_docblock,
                 );
                 $return_type = $expanded instanceof TKeyedArray
-                    ? $expanded->setIsCallable($return_type->is_callable)
+                    ? $expanded->keepFlagsOf($return_type)
                     : $expanded;
             }
         }

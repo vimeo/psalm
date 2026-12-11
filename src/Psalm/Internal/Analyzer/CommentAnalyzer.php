@@ -15,9 +15,6 @@ use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileSource;
-use Psalm\Internal\Analyzer\FunctionAnalyzer;
-use Psalm\Internal\Analyzer\MethodAnalyzer;
-use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
@@ -55,7 +52,7 @@ use function trim;
  */
 final class CommentAnalyzer
 {
-    public const TYPE_REGEX = '(\??\\\?[\(\)A-Za-z0-9_&\<\.=,\>\[\]\-\{\}:|?\\\\]*|\$[a-zA-Z_0-9_]+)';
+    public const TYPE_REGEX = '(\??\\\?[\(\)A-Za-z0-9_&\<\.=,\>\[\]\-\+\{\}:|?\\\\]*|\$[a-zA-Z_0-9_]+)';
 
     /**
      * @param  array<string, array<string, Union>>|null   $template_type_map
@@ -530,6 +527,23 @@ final class CommentAnalyzer
 
                 if ($next_char === '{' && !self::isHashNotation($return_block, $i + 1)) {
                     $type .= ' ';
+                    continue;
+                }
+
+                // a description may start with `<` or `[` too, so the space stays a break unless the brackets
+                // hold only type syntax and are followed by the end of the type or by the name of the parameter
+                if (($next_char === '<' || $next_char === '[')
+                    && preg_match(
+                        '/(?:(<(?:[\w\\\\,|&?:*\- \[\]]++|(?1))*+>)|\[ ?\])'
+                        . '(?: *(?:[|&]|\n|$)| +(?:&|\.\.\.)*\$\w+(?: |\n|$))/A',
+                        $return_block,
+                        $matches,
+                        0,
+                        $i + 1,
+                    )
+                ) {
+                    $type .= ' ';
+
                     continue;
                 }
 
