@@ -40,6 +40,7 @@ use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\TypeExpander;
@@ -107,6 +108,7 @@ use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -148,6 +150,8 @@ use function is_nan;
 use function is_numeric;
 use function is_string;
 use function ltrim;
+use function max;
+use function min;
 use function preg_match;
 use function sprintf;
 use function str_ends_with;
@@ -2052,7 +2056,7 @@ final class AssertionFinder
             return null;
         }
 
-        $arg = self::getArgumentOfParameter($args, $parts[0], $parts[1]);
+        $arg = ArgumentsAnalyzer::getArgByPositionOrName($args, $parts[0], $parts[1]);
 
         if ($arg === null) {
             return null;
@@ -2180,7 +2184,7 @@ final class AssertionFinder
     /**
      * Whether the expression is the literal `true` or `false` (either if `$value` is null)
      */
-    private static function isBoolLiteral(PhpParser\Node\Expr $expr, ?bool $value = null): bool
+    public static function isBoolLiteral(PhpParser\Node\Expr $expr, ?bool $value = null): bool
     {
         if (!$expr instanceof PhpParser\Node\Expr\ConstFetch) {
             return false;
@@ -4236,15 +4240,7 @@ final class AssertionFinder
      */
     public static function getComparand(Atomic $type, string $operand_id): ?string
     {
-        return $type instanceof TLiteralInt
-            || $type instanceof TLiteralFloat
-            || $type instanceof TLiteralString
-            || $type instanceof TEnumCase
-            || $type instanceof TNull
-            || $type instanceof TTrue
-            || $type instanceof TFalse
-            ? null
-            : $operand_id;
+        return AtomicKind::isSingleValue($type) ? null : $operand_id;
     }
 
     /**
@@ -4281,8 +4277,8 @@ final class AssertionFinder
         bool $negated = false,
     ): array {
         $args = $expr->getArgs();
-        $pattern_arg = self::getPregMatchArg($args, 0, 'pattern');
-        $subject_arg = self::getPregMatchArg($args, 1, 'subject');
+        $pattern_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'pattern', stop_at_unpack: false);
+        $subject_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'subject', stop_at_unpack: false);
 
         // from an offset, the start of the subject isn't matched
         if ($pattern_arg === null || $subject_arg === null || self::hasNonZeroOffsetArg($expr, $source)) {
@@ -4298,11 +4294,14 @@ final class AssertionFinder
         $pattern = $pattern_type->getSingleStringLiteral()->value;
         $removed_taints = PatternCharacters::getTaintsRemoved($pattern)
             | PatternCharacters::getTaintsRemovedByStart($pattern);
+        $whole_removed_taints = PatternCharacters::getTaintsRemovedWhileWhole($pattern) & ~$removed_taints;
         $subject_var_id = self::getStringFormVarId($subject_arg->value, $this_class_name, $source);
 
         $assertions = [];
-        if ($removed_taints !== 0 && $subject_var_id !== null) {
-            $assertions[$subject_var_id] = [[new MatchesPattern($removed_taints, $negated)]];
+        if (($removed_taints !== 0 || $whole_removed_taints !== 0) && $subject_var_id !== null) {
+            $assertions[$subject_var_id] = [[
+                new MatchesPattern($removed_taints, $negated, null, $whole_removed_taints),
+            ]];
         }
 
         // the host of a URL matching a list of hosts
@@ -4402,23 +4401,6 @@ final class AssertionFinder
         }
 
         return false;
-    }
-
-    /**
-     * The argument of preg_match() given to the parameter at $position, named $name
-     *
-     * @param list<PhpParser\Node\Arg> $args
-     * @psalm-mutation-free
-     */
-    private static function getPregMatchArg(array $args, int $position, string $name): ?PhpParser\Node\Arg
-    {
-        foreach ($args as $offset => $arg) {
-            if ($arg->name !== null ? $arg->name->name === $name : $offset === $position) {
-                return $arg;
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -4577,14 +4559,14 @@ final class AssertionFinder
         $args = $expr->getArgs();
         $has_unpack = array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack);
 
-        $needle_arg = self::getArgumentOfParameter($args, 0, 'needle');
-        $haystack_arg = self::getArgumentOfParameter($args, 1, 'haystack');
+        $needle_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'needle');
+        $haystack_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'haystack');
 
         if ($needle_arg === null || $haystack_arg === null) {
             return [];
         }
 
-        $strict_arg = self::getArgumentOfParameter($args, 2, 'strict');
+        $strict_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 2, 'strict');
         $strict = null;
 
         if ($strict_arg !== null) {
@@ -4740,18 +4722,9 @@ final class AssertionFinder
 
         $atomic = $needle_type->getSingleAtomic();
 
-        if ($atomic instanceof TNull
-            || $atomic instanceof TFalse
-            || $atomic instanceof TTrue
-            || $atomic instanceof TLiteralInt
-            || $atomic instanceof TLiteralString
-            || $atomic instanceof TEnumCase
-            || ($atomic instanceof TLiteralFloat && !is_nan($atomic->value))
-        ) {
-            return $atomic;
-        }
-
-        return null;
+        return AtomicKind::isSingleValue($atomic) && !($atomic instanceof TLiteralFloat && is_nan($atomic->value))
+            ? $atomic
+            : null;
     }
 
     /**
@@ -4952,7 +4925,9 @@ final class AssertionFinder
             }
         }
 
-        if ($literal_assertions && $first_var_name !== null && $safe_to_track_literals) {
+        $narrows_key = $literal_assertions && $first_var_name !== null && $safe_to_track_literals;
+
+        if ($narrows_key) {
             if (!$keys_may_be_missing) {
                 $if_types[$first_var_name] = [$literal_assertions];
             } elseif ($source instanceof StatementsAnalyzer) {
@@ -4976,7 +4951,11 @@ final class AssertionFinder
                     )]];
                 }
             }
-        } else {
+        }
+
+        // the key of an array that may lack it is narrowed to the keys the array may have, which says nothing of the
+        // offset: that the array has it is asserted on the offset itself
+        if (!$narrows_key || $keys_may_be_missing) {
             $array_root = isset($args[1]->value)
                 ? ExpressionIdentifier::getExtendedVarId(
                     $args[1]->value,
@@ -5164,7 +5143,104 @@ final class AssertionFinder
             return $if_types ? [$if_types] : [];
         }
 
-        return [];
+        return self::getIntBoundComparisonAssertions($conditional, $source, $this_class_name);
+    }
+
+    /**
+     * Narrows the operands of a comparison using the bounds of the other operand's int type,
+     * e.g. `$a >= $b` where `$b` is `int<5, max>` implies `$a >= 5`.
+     *
+     * These assertions are implied by the condition but not equivalent to it, so they are not negatable:
+     * `$a < $b` does not imply `$a < 5`.
+     *
+     * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getIntBoundComparisonAssertions(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        FileSource $source,
+        ?string $this_class_name,
+    ): array {
+        if (!$source instanceof StatementsAnalyzer) {
+            return [];
+        }
+
+        if ($conditional instanceof Greater || $conditional instanceof GreaterOrEqual) {
+            $greater_expr = $conditional->left;
+            $lesser_expr = $conditional->right;
+        } else {
+            $greater_expr = $conditional->right;
+            $lesser_expr = $conditional->left;
+        }
+
+        // only plain variables: evaluating anything else (assignments, calls, magic getters, ArrayAccess)
+        // may change the other operand after its value was read, e.g. `($a = $hi) > ($a = $lo)`
+        if (!$greater_expr instanceof PhpParser\Node\Expr\Variable
+            || !$lesser_expr instanceof PhpParser\Node\Expr\Variable
+        ) {
+            return [];
+        }
+
+        $strict = $conditional instanceof Greater || $conditional instanceof Smaller;
+
+        $if_types = [];
+
+        $lesser_min = self::getIntBound($source, $lesser_expr, true);
+        if ($lesser_min !== null
+            && ($var_name = ExpressionIdentifier::getExtendedVarId($greater_expr, $this_class_name, $source)) !== null
+        ) {
+            $if_types[$var_name][] = [
+                $strict ? new IsGreaterThan($lesser_min, false) : new IsGreaterThanOrEqualTo($lesser_min, false),
+            ];
+        }
+
+        $greater_max = self::getIntBound($source, $greater_expr, false);
+        if ($greater_max !== null
+            && ($var_name = ExpressionIdentifier::getExtendedVarId($lesser_expr, $this_class_name, $source)) !== null
+        ) {
+            $if_types[$var_name][] = [
+                $strict ? new IsLessThan($greater_max, false) : new IsLessThanOrEqualTo($greater_max, false),
+            ];
+        }
+
+        return $if_types ? [$if_types] : [];
+    }
+
+    /**
+     * Returns the lowest (or highest) value of an expression whose type only contains ints,
+     * or null if the expression is not an int or is unbounded in that direction
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getIntBound(StatementsAnalyzer $source, PhpParser\Node\Expr $expr, bool $lowest): ?int
+    {
+        $type = $source->node_data->getType($expr);
+        if ($type === null) {
+            return null;
+        }
+
+        $bound = null;
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TLiteralInt) {
+                $atomic_bound = $atomic_type->value;
+            } elseif ($atomic_type instanceof TIntRange) {
+                $atomic_bound = $lowest ? $atomic_type->min_bound : $atomic_type->max_bound;
+            } else {
+                return null;
+            }
+
+            if ($atomic_bound === null) {
+                return null;
+            }
+
+            if ($bound === null) {
+                $bound = $atomic_bound;
+            } else {
+                $bound = $lowest ? min($bound, $atomic_bound) : max($bound, $atomic_bound);
+            }
+        }
+
+        return $bound;
     }
 
     /**
@@ -5643,8 +5719,8 @@ final class AssertionFinder
             return null;
         }
 
-        $array_arg = self::getArgumentOfParameter($args, (int) $matches[1], $matches[2]);
-        $key_arg = self::getArgumentOfParameter($args, (int) $matches[3], $matches[4]);
+        $array_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, (int) $matches[1], $matches[2]);
+        $key_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, (int) $matches[3], $matches[4]);
 
         if ($array_arg === null || $key_arg === null) {
             return null;
@@ -5655,27 +5731,6 @@ final class AssertionFinder
             $this_class_name,
             $source,
         );
-    }
-
-    /**
-     * The argument passed for the parameter at $index called $name: by its name, or by its position if it isn't named
-     *
-     * @param list<PhpParser\Node\Arg> $args
-     * @psalm-capabilities read-props
-     */
-    private static function getArgumentOfParameter(array $args, int $index, string $name): ?PhpParser\Node\Arg
-    {
-        foreach ($args as $position => $arg) {
-            if ($arg->unpack) {
-                return null;
-            }
-
-            if ($arg->name !== null ? $arg->name->name === $name : $position === $index) {
-                return $arg;
-            }
-        }
-
-        return null;
     }
 
     /**

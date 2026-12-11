@@ -146,22 +146,8 @@ final class ArithmeticOpAnalyzer
             $has_valid_right_operand = false;
             $string_increment_message = null;
 
-            $right_type_parts = self::expandNumericTemplates($right_type);
-            $left_type_parts = self::expandNumericTemplates($left_type);
-
-            // the shapes kept apart in an array are each added to each shape of the other
-            if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
-                $right_type_parts = self::expandDisjointShapes($right_type_parts);
-                $left_type_parts = self::expandDisjointShapes($left_type_parts);
-            }
-
-            if ($context !== null
-                && $context->inside_loop
-                && ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus)
-                && self::isChangeableByLoop($left, $context)
-            ) {
-                $left_type_parts = self::getLiteralIntsAsRange($left_type_parts);
-            }
+            $right_type_parts = self::getOperandParts($right_type, $right, $parent, false, $context);
+            $left_type_parts = self::getOperandParts($left_type, $left, $parent, true, $context);
 
             $config = Config::getInstance();
             $literal_results = [];
@@ -332,6 +318,74 @@ final class ArithmeticOpAnalyzer
 
         if ($min === null || $max === null || $min === $max) {
             return $parts;
+        }
+
+        $other_parts[] = new TIntRange($min, $max);
+
+        return $other_parts;
+    }
+
+    /**
+     * The atomic types of an operand that are computed one by one with those of the other operand
+     *
+     * @return list<Atomic>
+     */
+    private static function getOperandParts(
+        Union $type,
+        PhpParser\Node\Expr $operand,
+        PhpParser\Node $parent,
+        bool $is_left,
+        ?Context $context,
+    ): array {
+        $parts = self::expandNumericTemplates($type);
+
+        // the shapes kept apart in an array are each added to each shape of the other
+        if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
+            $parts = self::expandDisjointShapes($parts);
+        }
+
+        // what a loop changes is not computed literal by literal: its literals and ranges are the range they span
+        if ($context === null || !$context->inside_loop || !self::isChangeableByLoop($operand, $context)) {
+            return $parts;
+        }
+
+        if ($is_left && ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus)) {
+            $parts = self::getLiteralIntsAsRange($parts);
+        }
+
+        return self::getIntRangesAndLiteralsAsRange($parts);
+    }
+
+    /**
+     * @param list<Atomic> $parts
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getIntRangesAndLiteralsAsRange(array $parts): array
+    {
+
+        $other_parts = [];
+        $ints = [];
+        $has_range = false;
+
+        foreach ($parts as $part) {
+            if ($part instanceof TIntRange || $part instanceof TLiteralInt) {
+                $ints[] = $part;
+                $has_range = $has_range || $part instanceof TIntRange;
+            } else {
+                $other_parts[] = $part;
+            }
+        }
+
+        if (!$has_range || count($ints) < 2) {
+            return $parts;
+        }
+
+        $min = $max = null;
+        foreach ($ints as $i => $int) {
+            $range = TIntRange::convertToIntRange($int);
+            $min = $i === 0 ? $range->min_bound : TIntRange::getNewLowestBound($min, $range->min_bound);
+            $max = $i === 0 ? $range->max_bound : TIntRange::getNewHighestBound($max, $range->max_bound);
         }
 
         $other_parts[] = new TIntRange($min, $max);
