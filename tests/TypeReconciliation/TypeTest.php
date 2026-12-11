@@ -110,6 +110,56 @@ final class TypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'instanceofANonFinalClassOrAnInterfaceKeepsTheCallablePartOfACallableObject' => [
+                'code' => '<?php
+                    /** @param pure-callable(int): string $c */
+                    function takesCallable(callable $c): void {}
+
+                    /**
+                     * @param object&pure-callable(int): string $c
+                     * @param callable-object|int $u
+                     */
+                    function f(object $c, object|int $u): void {
+                        if ($c instanceof Countable) {
+                            /** @psalm-check-type-exact $c = Countable&(callable-object[pure](int):string) */;
+                            echo $c(1);
+                            takesCallable($c);
+                        }
+
+                        if ($c instanceof ArrayObject) {
+                            echo $c(1);
+                        }
+
+                        if ($u instanceof Countable) {
+                            /** @psalm-check-type-exact $u = Countable&callable-object */;
+                            $u();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedFunctionCall'],
+                'php_version' => '8.0',
+            ],
+            'methodExistsKeepsTheCallablePartOfACallableObject' => [
+                'code' => '<?php
+                    /**
+                     * @param callable(int): string $c
+                     * @param callable-object $o
+                     */
+                    function f(callable $c, object $o): void {
+                        if (is_object($c) && method_exists($c, "reset")) {
+                            $result = $c(1);
+                            /** @psalm-check-type-exact $result = string */;
+                        }
+
+                        if (method_exists($o, "reset") && method_exists($o, "close")) {
+                            $o();
+                            $o->close();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceofANonFinalClassOrAnInterfaceKeepsTheObjectShape' => [
                 'code' => '<?php
                     class Open {}
@@ -1691,6 +1741,78 @@ final class TypeTest extends TestCase
                     '$line===' => 'string',
                 ],
             ],
+            'isArrayNarrowsArithmeticExpressionOffset' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + 1])) {
+                            $tokens[$i + 1][2]--;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowsArithmeticExpressionOffsetInAndCondition' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + 1]) && $tokens[$i + 1][2] > 0) {
+                            $tokens[$i + 1][2]--;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'negatedIssetNarrowsLiteralArithmeticOffset' => [
+                'code' => '<?php
+                    /** @param string|list{int, int} $foo */
+                    function ofListWithLiteralArithmeticOffset($foo): void {
+                        if (!isset($foo[0 + 1])) {
+                            /** @psalm-check-type-exact $foo = string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowsArithmeticExpressionOffsetForNestedWrite' => [
+                'code' => '<?php
+                    /** @param array<int, array{x: int}|int> $a */
+                    function writeNestedArithmeticOffset(array $a, int $i): void {
+                        if (\is_array($a[$i + 1])) {
+                            $a[$i + 1][\'x\'] = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowsNestedArithmeticExpressionOffset' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[($i + 1) * 2])) {
+                            $tokens[($i + 1) * 2][2]--;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowsArithmeticExpressionOffsetWithTwoVariables' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i, int $j): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + $j])) {
+                            $tokens[$i + $j][2]--;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
         ];
     }
 
@@ -2233,6 +2355,57 @@ final class TypeTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'isArrayNarrowingOfArithmeticOffsetForgottenWhenOffsetVariableAssigned' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i, int $k): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + 1])) {
+                            $i = $k;
+                            $tokens[$i + 1][2]--;
+                        }
+                    }',
+                'error_message' => 'StringIncrement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowingOfArithmeticOffsetForgottenWhenSecondVariableAssigned' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i, int $j): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + $j])) {
+                            $j = 5;
+                            $tokens[$i + $j][2]--;
+                        }
+                    }',
+                'error_message' => 'StringIncrement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowingOfArithmeticOffsetDoesNotApplyToADifferentExpression' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + 1])) {
+                            $tokens[$i + 2][2]--;
+                        }
+                    }',
+                'error_message' => 'StringIncrement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'isArrayNarrowingOfArithmeticOffsetForgottenWhenElementReplaced' => [
+                'code' => '<?php
+                    function tokenize(string $code, int $i, string $replacement): void {
+                        $tokens = \token_get_all($code);
+                        if (\is_array($tokens[$i + 1])) {
+                            $tokens[$i + 1] = $replacement;
+                            $tokens[$i + 1][2]--;
+                        }
+                    }',
+                'error_message' => 'StringIncrement',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
         ];
     }

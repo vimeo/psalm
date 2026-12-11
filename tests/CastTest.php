@@ -381,7 +381,7 @@ final class CastTest extends TestCase
                 $int = (int) $intOrFalse;
             ',
             'assertions' => [
-                '$int===' => 'int<0, 20>',
+                '$int===' => '0|int<10, 20>',
             ],
         ];
         yield 'castTrueOrIntToInt' => [
@@ -391,7 +391,7 @@ final class CastTest extends TestCase
                 $int = (int) $intOrTrue;
             ',
             'assertions' => [
-                '$int===' => 'int<1, 20>',
+                '$int===' => '1|int<10, 20>',
             ],
         ];
         yield 'castBoolOrIntToInt' => [
@@ -401,7 +401,7 @@ final class CastTest extends TestCase
                 $int = (int) $intOrBool;
             ',
             'assertions' => [
-                '$int===' => 'int<0, 20>',
+                '$int===' => 'int<0, 1>|int<10, 20>',
             ],
         ];
         yield 'castObjectWithPropertiesToArray' => [

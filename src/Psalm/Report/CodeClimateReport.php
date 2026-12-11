@@ -65,13 +65,16 @@ final class CodeClimateReport extends Report
     }
 
     /**
-     * calculate a unique fingerprint for a given issue
+     * calculate a unique fingerprint for a given issue, without the lines that explain a type mismatch: they change
+     * with the wording of a reason, not with the issue
      *
      * @psalm-mutation-free
      */
     private function calculateFingerprint(IssueData $issue): string
     {
-        return hash('xxh3', $issue->type.$issue->message.$issue->file_name.$issue->from.$issue->to);
+        $message = $issue->headline ?? $issue->message;
+
+        return hash('xxh3', $issue->type.$message.$issue->file_name.$issue->from.$issue->to);
     }
 
     /**
@@ -96,7 +99,8 @@ final class CodeClimateReport extends Report
         return [
             'type' => 'issue',
             'check_name' => $issue->type,
-            'description' => self::getMessageWithCwe($issue),
+            // a single line, as the spec requires
+            'description' => self::getSingleLineMessageWithCwe($issue),
             'categories' => [$issue->type],
             'severity' => $this->convertSeverity($issue->severity),
             'fingerprint' => $this->calculateFingerprint($issue),

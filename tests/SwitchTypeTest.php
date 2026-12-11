@@ -328,6 +328,32 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'switchCasesFallingThroughWithLooselyEqualLabelsAreNotRepeated' => [
+                'code' => '<?php
+                    function foo(string $a): void {
+                        switch ($a) {
+                            case "1":
+                            case 1:
+                            case "01":
+                                echo "goodbye";
+                        }
+                    }',
+            ],
+            'switchCaseRepeatedInAnotherFallThroughGroupOfANestedSwitch' => [
+                'code' => '<?php
+                    function foo(int $a, int $b): void {
+                        switch ($a) {
+                            case 1:
+                                switch ($b) {
+                                    case 1:
+                                    case 2:
+                                        echo "hello";
+                                }
+                            case 2:
+                                echo "goodbye";
+                        }
+                    }',
+            ],
             'continueTargetingALoopFromASwitchIsNotReported' => [
                 'code' => '<?php
                     while (rand(0, 1)) {
@@ -3273,7 +3299,7 @@ final class SwitchTypeTest extends TestCase
                                 break;
                         }
                     }',
-                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
             ],
             'groupedCasesWithALabelTheSubjectCannotBe' => [
                 'code' => '<?php
@@ -4047,7 +4073,7 @@ final class SwitchTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnType',
             ],
-            'SKIPPED-switchManyGetClassWithRepetitionWithProperLineNumber' => [ // #13922
+            'switchManyGetClassWithRepetitionWithProperLineNumber' => [
                 'code' => '<?php
                     class A {}
                     class B extends A {}
@@ -4064,8 +4090,49 @@ final class SwitchTypeTest extends TestCase
                                 echo "goodbye";
                         }
                     }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10',
-                'error_levels' => ['ParadoxicalCondition'],
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:34',
+            ],
+            'switchRepeatedIntCaseFallingThroughIsReportedOnTheRepeatedCase' => [
+                'code' => '<?php
+                    function foo(int $a): void {
+                        switch ($a) {
+                            case 1:
+                            case 2:
+                            case 1:
+                                echo "goodbye";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
+            ],
+            'switchRepeatedStringCaseFallingThroughWithStatementsIsReportedOnTheRepeatedCase' => [
+                'code' => '<?php
+                    function foo(string $a): void {
+                        switch ($a) {
+                            case "a":
+                                echo "hello";
+                            case "b":
+                            case "a":
+                            case "c":
+                                echo "goodbye";
+                                break;
+                            case "d":
+                                echo "bye";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
+            'switchRepeatedCaseAfterABreakIsStillParadoxical' => [
+                'code' => '<?php
+                    function foo(int $a): void {
+                        switch ($a) {
+                            case 1:
+                                echo "hello";
+                                break;
+                            case 1:
+                                echo "goodbye";
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
             ],
             'earlierLabelTestedInTheBodyOfACaseOnAVariable' => [
                 'code' => '<?php

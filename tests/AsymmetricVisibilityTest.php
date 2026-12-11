@@ -368,7 +368,7 @@ final class AsymmetricVisibilityTest extends TestCase
 
                     $box = new Box(1);
                     $box->value = "two";',
-                'assertions' => ['$box===' => 'Box<`_0:1>'],
+                'assertions' => ['$box===' => 'Box<`_0:\'two\'|1>'],
                 'ignored_issues' => ['MissingConstructor', 'PropertyNotSetInConstructor'],
                 'php_version' => '8.4',
             ],
