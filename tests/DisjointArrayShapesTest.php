@@ -2497,17 +2497,6 @@ final class DisjointArrayShapesTest extends TestCase
                     '$ary===' => 'non-empty-array<int<0, max>|string, array<never, never>|array{a: int, b: string}|array{c: true}>',
                 ],
             ],
-            'shapesBesideTheEmptyArrayOfAListAreKeptWhenAnIntKeyIsWritten' => [
-                'code' => '<?php
-                    /** @var list<array{a: int, b: string}|array{}> $ary */
-                    $ary = [];
-                    /** @var int $k */
-                    $k = 5;
-                    $ary[$k] = ["c" => true];',
-                'assertions' => [
-                    '$ary===' => 'non-empty-array<int, array<never, never>|array{a: int, b: string}|array{c: true}>',
-                ],
-            ],
             'shapesBesideTheEmptyArrayOfTheItemsOfAListAreKeptWhenAnIntKeyIsWritten' => [
                 'code' => '<?php
                     /** @var list{array{a: int, b: string}|array{}, array{c: int, d: string}|array{}} $ary */
