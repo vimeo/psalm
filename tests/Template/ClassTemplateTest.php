@@ -7392,6 +7392,37 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOfANullableOrFalsableBoundIsWithinTheNullableOrFalsableType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ?string
+                     * @param T $x
+                     */
+                    function ret($x): ?string {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T of string|false
+                     * @param T $x
+                     */
+                    function retFalse($x): string|false {
+                        return $x;
+                    }
+
+                    function takes(?string $s): void {}
+
+                    /**
+                     * @template T of ?string
+                     * @param T $x
+                     */
+                    function arg($x): void {
+                        takes($x);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classStringOfClassTemplatePassedToItsOwnMethodInAConstructorInheritedByAChild' => [
                 'code' => '<?php
                     /** @template T of object */
