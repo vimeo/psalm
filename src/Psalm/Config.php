@@ -20,6 +20,7 @@ use InvalidArgumentException;
 use JsonException;
 use LogicException;
 use OutOfBoundsException;
+use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
@@ -3639,7 +3640,11 @@ final class Config
     private static function getOverridingClassLikes(string $file_path): array
     {
         $stmts = (new NodeTraverser(new NameResolver()))->traverse(
-            (new ParserFactory())->createForHostVersion()->parse((string) file_get_contents($file_path)) ?? [],
+            // as when the stub is scanned, a syntax error leaves what parses
+            (new ParserFactory())->createForHostVersion()->parse(
+                (string) file_get_contents($file_path),
+                new Collecting(),
+            ) ?? [],
         );
 
         $classlikes = [];

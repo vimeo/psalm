@@ -2729,6 +2729,40 @@ final class StubTest extends DeferredAnalyzerTestCase
         self::assertSame('string', $context->vars_in_scope['$reformatted']->getId());
     }
 
+    public function testPreloadedStubWithASyntaxErrorOverridesTheClassItDeclares(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/preloaded_library_class_override_with_a_syntax_error.phpstub" preloadClasses="true" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->visitPreloadedStubFiles($codebase);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                $comment = new PhpParser\Comment("/** x */");
+                $text = $comment->getText();',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        self::assertSame('non-empty-string', $context->vars_in_scope['$text']->getId());
+    }
+
     public function testPreloadedStubOverridingMissingClass(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
