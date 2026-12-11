@@ -21,6 +21,7 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
+use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Issue\CircularReference;
@@ -211,8 +212,8 @@ final class Populator
     }
 
     /**
-     * Types are immutable, and most declared ones repeat (`string`, `?array`, the same class name), so the
-     * populated methods, functions and properties share one instance per type instead of one per declaration
+     * Types are immutable, and most declared ones repeat (`string`, `?array`, `list<int>`), so the populated
+     * methods, functions and properties share one instance per type instead of one per declaration
      */
     private function shareEqualTypes(): void
     {
@@ -265,6 +266,15 @@ final class Populator
     {
         if ($type === null) {
             return null;
+        }
+
+        // TypeChecker remembers on the type that it checked it without an issue, while a class name is checked again
+        // at each place: its casing next to the file's `use` imports, its deprecation, the uses it records
+        $classlike_visitor = new ContainsClassLikeVisitor();
+        $classlike_visitor->traverseArray($type->getAtomicTypes());
+
+        if ($classlike_visitor->matches()) {
+            return $type;
         }
 
         return $types[serialize($type)] ??= $type;
