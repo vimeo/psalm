@@ -48,6 +48,7 @@ use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function fwrite;
+use function get_include_path;
 use function getcwd;
 use function getenv;
 use function implode;
@@ -65,6 +66,7 @@ use function preg_split;
 use function realpath;
 use function restore_error_handler;
 use function set_error_handler;
+use function set_include_path;
 use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
@@ -81,6 +83,7 @@ use function trim;
 
 use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
+use const PATH_SEPARATOR;
 use const PHP_EOL;
 use const PHP_VERSION;
 use const PHP_VERSION_ID;
@@ -246,6 +249,14 @@ final class CliUtils
         }
 
         $loader = new ClassLoader($vendor_dir);
+
+        // the paths of the `include-path` config, which Composer puts before the current include path
+        if (file_exists($composer_dir . 'include_paths.php')) {
+            /** @var list<string> */
+            $include_paths = require $composer_dir . 'include_paths.php';
+            $include_paths[] = get_include_path();
+            set_include_path(implode(PATH_SEPARATOR, $include_paths));
+        }
 
         /** @var array<string, list<string>|string> */
         $namespaces = require $composer_dir . 'autoload_namespaces.php';

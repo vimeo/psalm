@@ -559,23 +559,28 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         unlink($project_dir);
         mkdir($project_dir . '/src', 0777, true);
         mkdir($project_dir . '/lib');
+        mkdir($project_dir . '/inc');
 
         try {
             file_put_contents(
                 $project_dir . '/composer.json',
                 '{"require":{"php":">=99.0"},"autoload":{"psr-4":{"App\\\\":"src/","Lib\\\\":"lib/"},'
-                    . '"files":["lib/functions.php"]}}',
+                    . '"files":["lib/functions.php"]},"include-path":["inc/"]}',
             );
+            file_put_contents($project_dir . '/inc/helpers.php', "<?php\nfunction inc_three(): int { return 3; }\n");
             file_put_contents(
                 $project_dir . '/lib/Helper.php',
                 "<?php\nnamespace Lib;\n\nfinal class Helper\n{\n    public static function one(): int\n    {\n"
                     . "        return 1;\n    }\n}\n",
             );
-            file_put_contents($project_dir . '/lib/functions.php', "<?php\nfunction lib_two(): int { return 2; }\n");
+            file_put_contents(
+                $project_dir . '/lib/functions.php',
+                "<?php\nrequire_once 'helpers.php';\n\nfunction lib_two(): int { return 2; }\n",
+            );
             file_put_contents(
                 $project_dir . '/src/A.php',
                 "<?php\nnamespace App;\n\nfinal class A\n{\n    public function f(): int\n    {\n"
-                    . "        return \\Lib\\Helper::one() + \\lib_two();\n    }\n}\n",
+                    . "        return \\Lib\\Helper::one() + \\lib_two() + \\inc_three();\n    }\n}\n",
             );
             file_put_contents(
                 $project_dir . '/psalm.xml',
