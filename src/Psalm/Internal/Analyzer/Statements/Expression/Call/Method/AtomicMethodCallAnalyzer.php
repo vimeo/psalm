@@ -381,12 +381,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             : null;
 
         if (!$naive_method_exists || $hidden_by_magic_call) {
-            // if the method doesn't exist we check for any method existence providers, except for a static call,
-            // for which the mixin AtomicStaticCallAnalyzer found wins over them
-            if (!$naive_method_exists
-                && $static_call === null
-                && $codebase->methods->existence_provider->has($fq_class_name)
-            ) {
+            // if the method doesn't exist we check for any method existence providers
+            if (!$naive_method_exists && $codebase->methods->existence_provider->has($fq_class_name)) {
                 $method_exists = $codebase->methods->existence_provider->doesMethodExist(
                     $fq_class_name,
                     $method_id->method_name,

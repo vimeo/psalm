@@ -436,9 +436,10 @@ final class AtomicStaticCallAnalyzer
             )
             : null;
 
-        // a `@method static` of the class or of its interfaces, or a return type a provider of the class gives the
-        // call through __callStatic(), wins over its mixins
+        // a `@method static` of the class or of its interfaces, a method an existence provider adds to the class, or a
+        // return type a provider of the class gives the call through __callStatic(), wins over its mixins
         if ((!$naive_method_exists || $hidden_by_magic_call)
+            && !$fake_method_exists
             && self::findPseudoMethodAndClassStorages($codebase, $class_storage, $method_name_lc, $method_id, false)
                 === null
             && $provided_return_type === null

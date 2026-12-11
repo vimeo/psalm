@@ -1393,7 +1393,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
-    public function testStaticCallThroughANonGenericMixinOfAClassWithAMethodExistenceProviderReachesTheMixin(): void
+    public function testStaticCallOfAMethodAnExistenceProviderAddsToAClassWithAMixinExists(): void
     {
         require_once __DIR__ . '/Plugin/SealedStaticMethodPlugin.php';
 
@@ -1418,7 +1418,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
-        // the provider confirms the method on the class, but the static call goes to the real method of the mixin
+        // the method the provider adds to the class wins over its mixin, and goes through __callStatic()
         $this->addFile(
             $file_path,
             '<?php
@@ -1444,8 +1444,75 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
                 function f(): void
                 {
-                    $result = NoMagic::hello(1);
-                    /** @psalm-check-type-exact $result = int */
+                    NoMagic::hello(1);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testMethodAnExistenceProviderAddsToAClassWinsOverItsMixinForBothCallForms(): void
+    {
+        require_once __DIR__ . '/Plugin/MethodPlugin.php';
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        // the provider adds the method the mixin declares too, and types it, for a static and an instance call alike
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns;
+
+                final class Mx
+                {
+                    public function magicMethod(int $i): int
+                    {
+                        return $i;
+                    }
+                }
+
+                /** @mixin Mx */
+                final class Foo
+                {
+                    /** @param list<mixed> $args */
+                    public function __call(string $name, array $args): mixed
+                    {
+                        return (new Mx())->$name(...$args);
+                    }
+
+                    /** @param list<mixed> $args */
+                    public static function __callStatic(string $name, array $args): mixed
+                    {
+                        return (new Mx())->$name(...$args);
+                    }
+                }
+
+                function f(): void
+                {
+                    $static = Foo::magicMethod("a");
+                    /** @psalm-check-type-exact $static = string */
+
+                    $instance = (new Foo())->magicMethod("a");
+                    /** @psalm-check-type-exact $instance = string */
                 }',
         );
 
