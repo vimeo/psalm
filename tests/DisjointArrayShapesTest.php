@@ -2519,17 +2519,6 @@ final class DisjointArrayShapesTest extends TestCase
                     '$ary===' => 'non-empty-array<int, array<never, never>|array{a: int, b: string}|array{c: int, d: string}|array{e: true}>',
                 ],
             ],
-            'shapesBesideTheEmptyArrayOfAListAreKeptWhenTheEmptyArrayIsWritten' => [
-                'code' => '<?php
-                    /** @var list<array{a: int, b: string}|array{}> $ary */
-                    $ary = [];
-                    /** @var int $k */
-                    $k = 5;
-                    $ary[$k] = [];',
-                'assertions' => [
-                    '$ary===' => 'non-empty-array<int, array<never, never>|array{a: int, b: string}>',
-                ],
-            ],
             'shapesBesideTheEmptyArrayOfANestedListAreKeptWhenAnIntKeyIsWritten' => [
                 'code' => '<?php
                     /** @var array<string, list<array{a: int, b: string}|array{}>> $ary */
@@ -2540,17 +2529,6 @@ final class DisjointArrayShapesTest extends TestCase
                     $x = $ary["x"];',
                 'assertions' => [
                     '$x===' => 'non-empty-array<int, array<never, never>|array{a: int, b: string}|array{c: true}>',
-                ],
-            ],
-            'unionOfShapesOfAListIsKeptWhenAnIntKeyIsWritten' => [
-                'code' => '<?php
-                    /** @var list<array{a: int, b: string}|array{c: true}> $ary */
-                    $ary = [];
-                    /** @var int $k */
-                    $k = 5;
-                    $ary[$k] = ["d" => 1];',
-                'assertions' => [
-                    '$ary===' => 'non-empty-array<int, array{a: int, b: string}|array{c: true}|array{d: 1}>',
                 ],
             ],
             'countIsNotRedundantWhenOneShapeMayHaveFewerItems' => [

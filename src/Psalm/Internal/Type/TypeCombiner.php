@@ -3288,7 +3288,7 @@ final class TypeCombiner
     ): Atomic {
         if ($combination->objectlike_entries) {
             $objectlike_generic_type = null;
-            // unless a write overwrites the values of the other keys too, an empty array among them is one they hold
+            // a write that leaves the values of the other keys as they are keeps an empty array among them
             $overwrite_values = $overwrite_empty_array && $overwrite_array_values;
 
             $objectlike_keys = [];
