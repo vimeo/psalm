@@ -13,6 +13,8 @@ use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
 use function array_column;
+use function array_filter;
+use function array_values;
 use function assert;
 use function basename;
 use function dirname;
@@ -841,6 +843,78 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         );
     }
 
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testThreadedAnalysisKeepsTheParameterUsesOfEveryWorker(): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        // The worker that analyses Counter finishes first, and sees $step unused. The override that uses it is slower.
+        file_put_contents(self::$tmpDir . '/src/ACounter.php', <<<'PHP'
+            <?php
+            class Counter
+            {
+                public function printCount(int $count, int $step): void
+                {
+                    echo $count;
+                }
+
+                public function reset(int $to): void
+                {
+                    echo 'reset';
+                }
+            }
+
+            (new Counter())->reset(0);
+            PHP);
+        $slow = '';
+        for ($i = 0; $i < 500; $i++) {
+            $slow .= "        \$x .= strlen(\$x) . '$i';\n";
+        }
+        file_put_contents(self::$tmpDir . '/src/BStepCounter.php', <<<PHP
+            <?php
+            final class StepCounter extends Counter
+            {
+                #[Override]
+                public function printCount(int \$count, int \$step): void
+                {
+                    echo \$step;
+                }
+
+                public function slow(string \$x): string
+                {
+            $slow        return \$x;
+                }
+            }
+
+            echo (new StepCounter())->slow('');
+            (new StepCounter())->printCount(1, 2);
+            PHP);
+        for ($i = 0; $i < 6; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\nfunction f$i(): void {}\nf$i();\n");
+        }
+
+        $process = new Process(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--threads=2', '--find-unused-code', '--output-format=json'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->setTimeout(self::PROCESS_TIMEOUT);
+        $process->run();
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+
+        /** @var list<array{type: string, file_name: string, line_from: int}> $issues */
+        $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $unused_params = array_values(array_filter(
+            $issues,
+            static fn(array $issue): bool => $issue['type'] === 'PossiblyUnusedParam',
+        ));
+        $this->assertCount(1, $unused_params);
+        $this->assertSame('ACounter.php', basename($unused_params[0]['file_name']));
+        $this->assertSame(9, $unused_params[0]['line_from']);
+    }
+
     public function testParseErrorIsReportedOnEveryRunWithAWarmCache(): void
     {
         $this->runPsalmInit(1);
@@ -1060,6 +1134,49 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             }
             $this->assertSame(['Method B::missing does not exist'], $messages, $threads);
         }
+    }
+
+    public function testSetBaselineIsAnErrorWhenTheConfigForbidsAddingBaselineEntries(): void
+    {
+        $this->runPsalmInit(1);
+        $config = str_replace(
+            '<psalm',
+            '<psalm runTaintAnalysis="false" allowAddBaselineEntries="false"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        );
+        file_put_contents(self::$tmpDir . '/psalm.xml', $config);
+
+        $process = $this->runPsalmInTheProject(['--no-cache', '--set-baseline=psalm-baseline.xml']);
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertSame(
+            'Cannot create the baseline: the config sets allowAddBaselineEntries="false". Fix the issues instead;'
+                . ' --update-baseline removes the fixed ones from the baseline' . PHP_EOL,
+            $process->getErrorOutput(),
+        );
+        $this->assertFileDoesNotExist(self::$tmpDir . '/psalm-baseline.xml');
+        $this->assertSame($config, file_get_contents(self::$tmpDir . '/psalm.xml'));
+    }
+
+    public function testUpdateBaselineRemovesFixedIssuesWhenTheConfigForbidsAddingBaselineEntries(): void
+    {
+        $this->runPsalmInit(1);
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm runTaintAnalysis="false" allowAddBaselineEntries="false" errorBaseline="baseline.xml"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        file_put_contents(
+            self::$tmpDir . '/baseline.xml',
+            '<?xml version="1.0"?><files><file src="src/Gone.php"><UndefinedClass>'
+                . '<code>Missing</code></UndefinedClass></file></files>',
+        );
+
+        $process = $this->runPsalmInTheProject(['--no-cache', '--update-baseline']);
+
+        $this->assertSame(2, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringContainsString('Baseline updated: 1 fixed issue removed', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Gone.php', (string) file_get_contents(self::$tmpDir . '/baseline.xml'));
     }
 
     public function testPsalmWithPHPVersionOverride(): void

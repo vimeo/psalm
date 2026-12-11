@@ -125,6 +125,57 @@ final class EmptyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'emptyOfAPossiblyUndefinedTemplateBoundedByANeverEmptyTypeIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param array{handler?: T} $options
+                     */
+                    function optionalOffset(array $options): void {
+                        if (empty($options["handler"])) {
+                            echo "no handler";
+                        }
+                    }
+
+                    /**
+                     * @template T of non-empty-list<int>
+                     * @param array{list?: T} $options
+                     */
+                    function optionalList(array $options): void {
+                        if (empty($options["list"])) {
+                            echo "no list";
+                        }
+                    }
+
+                    /** @template T of object */
+                    interface Loader {
+                        /**
+                         * @return T
+                         * @throws RuntimeException
+                         */
+                        public function load(int $id): object;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param Loader<T> $loader
+                     */
+                    function exists(Loader $loader, int $id): bool {
+                        try {
+                            $entity = $loader->load($id);
+                        } catch (RuntimeException) {
+                        }
+
+                        if (empty($entity)) {
+                            return false;
+                        }
+
+                        return true;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'whileLeftOnceAnOffsetOfAMixedVariableIsSetLeavesTheVariableSet' => [
                 'code' => '<?php
                     /** @return mixed */
@@ -252,6 +303,112 @@ final class EmptyTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'emptyOnKeyOfAShapeUnderAnOffsetThatMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array<string, array{b: stdClass}> $a */
+                    function genericParent(array $a): void {
+                        if (empty($a["x"]["b"])) {
+                            echo "no x.b";
+                        }
+                    }
+
+                    /** @param array{a: int, ...<string, array{b: stdClass}>} $a */
+                    function unsealedParent(array $a): void {
+                        if (empty($a["x"]["b"])) {
+                            echo "no x.b";
+                        }
+                    }',
+            ],
+            'emptyOnKeyOfAShapeUnderAnOptionalKey' => [
+                'code' => '<?php
+                    /** @param array{x?: array{b: stdClass}} $a */
+                    function optionalParent(array $a): void {
+                        if (empty($a["x"]["b"])) {
+                            echo "no x.b";
+                        }
+                    }
+
+                    /** @param array{x: array{b?: array{c: stdClass}}} $a */
+                    function optionalMiddle(array $a): void {
+                        if (empty($a["x"]["b"]["c"])) {
+                            echo "no x.b.c";
+                        }
+                    }',
+            ],
+            'emptyOnDeeperKeyUnderAnOffsetThatMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array<string, array{b: array{c: stdClass}}> $a */
+                    function missingFirst(array $a): void {
+                        if (empty($a["x"]["b"]["c"])) {
+                            echo "no x.b.c";
+                        }
+                    }
+
+                    /** @param array{x: array<string, array{c: stdClass}>} $a */
+                    function missingMiddle(array $a): void {
+                        if (empty($a["x"]["y"]["c"])) {
+                            echo "no x.y.c";
+                        }
+                    }',
+            ],
+            'emptyOnKeyAnUnsealedShapeDoesNotListUnderAKeyTheShapeAlwaysHas' => [
+                'code' => '<?php
+                    /** @param array{x: array{known: int, ...<string, stdClass>}} $a */
+                    function f(array $a): void {
+                        if (empty($a["x"]["b"])) {
+                            echo "no x.b";
+                        }
+                    }',
+            ],
+            'emptyOnKeyOfAShapeUnderAnOffsetOfAPropertyThatMayBeMissing' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, array{b: stdClass}> */
+                        public array $a = [];
+
+                        /** @var array<string, array{b: stdClass}> */
+                        public static array $s = [];
+
+                        public function f(): void {
+                            if (empty($this->a["x"]["b"])) {
+                                echo "no x.b";
+                            }
+
+                            if (empty(self::$s["x"]["b"])) {
+                                echo "no x.b";
+                            }
+                        }
+                    }',
+            ],
+            'emptyOnTwoKeysOfAShapeUnderAnOffsetThatMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array<string, array{b: stdClass, c: stdClass}> $a */
+                    function inOneCondition(array $a): void {
+                        if (empty($a["x"]["b"]) && empty($a["x"]["c"])) {
+                            echo "no x";
+                        }
+                    }
+
+                    /** @param array<string, array{b: stdClass, c: stdClass}> $a */
+                    function nested(array $a): void {
+                        if (empty($a["x"]["b"])) {
+                            if (empty($a["x"]["c"])) {
+                                echo "no x";
+                            }
+                        }
+                    }',
+            ],
+            'emptyOnKeyOfAShapeUnderAnOffsetThatMayBeMissingNarrowsTheArray' => [
+                'code' => '<?php
+                    /** @param array<string, array{b: stdClass}> $a */
+                    function f(array $a): stdClass {
+                        if (empty($a["x"]["b"])) {
+                            return new stdClass;
+                        }
+
+                        return $a["x"]["b"];
+                    }',
             ],
             'emptyOnRequiredShapeKey' => [
                 'code' => '<?php
@@ -1493,6 +1650,19 @@ final class EmptyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'emptyOfADefinedTemplateBoundedByANeverEmptyTypeIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param array{handler: T} $options
+                     */
+                    function requiredOffset(array $options): void {
+                        if (empty($options["handler"])) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'nonEmptyOffsetInAWhileConditionLeavesAMixedVariableMixed' => [
                 'code' => '<?php
                     function g(mixed $x): bool {
@@ -1562,6 +1732,41 @@ final class EmptyTest extends TestCase
                         if (!$x) {}
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'emptyArrayComparedToANonEmptyShapeWithAClassConstantIsImpossible' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = 1;
+
+                        /** @param non-empty-array{a?: int, b?: self::FOO} $x */
+                        public function f(array $x): void {
+                            if ($x === []) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - non-empty-array{a?: int, b?: 1} does not contain an empty array',
+            ],
+            'emptyArrayComparedToANonEmptyShapeWithStaticIsImpossible' => [
+                'code' => '<?php
+                    class A {
+                        /** @return non-empty-array{a?: static, b?: int} */
+                        public function f(): array {
+                            return ["b" => 1];
+                        }
+                    }
+
+                    function g(A $a): void {
+                        $x = $a->f();
+                        if ($x === []) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29 - non-empty-array{a?: A, b?: int} does not contain an empty array',
+            ],
+            'emptyArrayComparedToAShapeOrNonEmptyArrayOfAKeyInItsMixedFallbackIsImpossible' => [
+                'code' => '<?php
+                    /** @param array{c: string, ...<string, mixed>}|non-empty-array<"a", int> $x */
+                    function f(array $x): void {
+                        if ($x === []) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - non-empty-array{a?: int|mixed, c?: string, ...<string, mixed>} does not contain an empty array',
             ],
             'emptyOnDefinedBool' => [
                 'code' => '<?php
@@ -1680,6 +1885,39 @@ final class EmptyTest extends TestCase
                         echo "empty";
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'emptyOnKeyOfAShapeUnderAnOffsetThatIsSet' => [
+                'code' => '<?php
+                    /** @param array<string, array{b: stdClass}> $a */
+                    function f(array $a): void {
+                        if (isset($a["x"])) {
+                            if (empty($a["x"]["b"])) {
+                                echo "no x.b";
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'emptyOnKeyOfAShapeUnderAKeyTheShapeAlwaysHas' => [
+                'code' => '<?php
+                    /** @param array{x: array{b: array{c: stdClass}}} $a */
+                    function f(array $a): void {
+                        if (empty($a["x"]["b"]["c"])) {
+                            echo "no x.b.c";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'emptyOnKeyOfAShapeUnderALiteralKeyVariableTheShapeAlwaysHas' => [
+                'code' => '<?php
+                    /** @param array{x: array{b: stdClass}, y: array{b: stdClass}} $a */
+                    function f(array $a): void {
+                        $k = rand(0, 1) ? "x" : "y";
+                        if (empty($a[$k]["b"])) {
+                            echo "no b";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'preventImpossibleEmpty' => [
                 'code' => '<?php

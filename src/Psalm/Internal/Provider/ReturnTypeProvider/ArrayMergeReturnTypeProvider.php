@@ -8,6 +8,8 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Perf;
+use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -15,7 +17,11 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
@@ -25,6 +31,7 @@ use Psalm\Type\Union;
 use function array_merge;
 use function array_values;
 use function count;
+use function is_int;
 use function is_string;
 use function max;
 
@@ -180,6 +187,8 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         $all_empty = true;
 
         $max_keyed_array_size = 0;
+        // whether array_merge() appends an item under a new int key: such a merge adds keys each time it runs
+        $appends_items = false;
 
         // after an array with an unknown number of int keys, the elements of the next lists land at unknown positions
         $offsets_unknown = false;
@@ -235,6 +244,32 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             count($unpacked_type_part->properties),
                         );
 
+                        // the unknown keys of the shape may be any key merged before it that the shape does not
+                        // list; array_merge() appends int keys, so only array_replace() replaces them
+                        if ($unpacked_type_part->fallback_params !== null) {
+                            [$fallback_key_type, $fallback_value_type] = $unpacked_type_part->fallback_params;
+
+                            foreach ($generic_properties as $key => $known_type) {
+                                if (($is_replace || is_string($key))
+                                    && !isset($unpacked_type_part->properties[$key])
+                                    && self::canHoldKey($fallback_key_type, $key)
+                                ) {
+                                    $generic_properties[$key] = Type::combineUnionTypes(
+                                        $known_type,
+                                        $fallback_value_type,
+                                        $codebase,
+                                    );
+                                }
+                            }
+                        }
+
+                        // a shape that is not a list does not order its int keys: only a single one has a known offset
+                        $shape_offsets_unknown = $offsets_unknown
+                            || (!$unpacked_type_part->is_list
+                                && (self::hasSeveralIntKeys($unpacked_type_part)
+                                    || ($unpacked_type_part->fallback_params !== null
+                                        && self::canHoldAnInt($unpacked_type_part->fallback_params[0]))));
+
                         $added_inner_values = false;
                         foreach ($unpacked_type_part->properties as $key => $type) {
                             if (!$type->possibly_undefined && !$unpacking_possibly_empty) {
@@ -245,7 +280,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             } elseif (!$is_replace) {
                                 if ($unpacking_indefinite_number_of_args
                                     || $type->possibly_undefined
-                                    || $offsets_unknown
+                                    || $shape_offsets_unknown
                                 ) {
                                     $added_inner_values = true;
                                     $inner_value_types = array_merge(
@@ -254,6 +289,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                     );
                                 } else {
                                     $generic_properties[] = $type;
+                                    $appends_items = true;
                                 }
                                 continue;
                             }
@@ -387,12 +423,15 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
         $generic_property_count = count($generic_properties);
 
-        // a merge that adds no key to its biggest shape keeps that shape whatever its size
+        // a merge that adds no key to its biggest shape keeps that shape whatever its size. One that appends no item
+        // returns the union of its arguments' keys, so running it again on its result adds no key: it keeps the shape
+        // up to maxShapedArraySize keys
         if ($generic_properties
             && ($generic_property_count <= $max_keyed_array_size
                 || ($generic_property_count < 64
                     && ($generic_property_count < $max_keyed_array_size * 2
-                        || $generic_property_count < 16)))
+                        || $generic_property_count < 16))
+                || (!$appends_items && $generic_property_count <= $codebase->config->max_shaped_array_size))
         ) {
             $objectlike = TKeyedArray::make(
                 $generic_properties,
@@ -408,6 +447,10 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
         // a shape too big to keep goes into the generic array
         if ($generic_properties) {
+            if ($generic_property_count > $codebase->config->max_shaped_array_size) {
+                Perf\Collector::cap('shaped_array.size');
+            }
+
             $shape = TKeyedArray::make($generic_properties, $class_strings ?: null);
             [$shape_key_type, $shape_value_type] = $shape instanceof TKeyedArray
                 ? [$shape->getGenericKeyType(), $shape->getGenericValueType()]
@@ -454,6 +497,65 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         }
 
         return Type::getArray();
+    }
+
+    /**
+     * Whether a key type can hold the key. Psalm types a key that PHP casts to an int, like `'5'`, as an int, so int
+     * types hold only int keys and string types only string keys. Literal, int range and refined string types can also
+     * rule a key out; any other type, a template or a class-string among them, may hold it.
+     *
+     * @param array-key $key
+     * @psalm-pure
+     */
+    private static function canHoldKey(Union $key_type, int|string $key): bool
+    {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TInt) {
+                $holds_key = is_int($key)
+                    && (!$atomic_type instanceof TLiteralInt || $atomic_type->value === $key)
+                    && (!$atomic_type instanceof TIntRange || $atomic_type->contains($key));
+            } elseif (!$atomic_type instanceof TString) {
+                $holds_key = true;
+            } elseif (is_int($key)) {
+                $holds_key = false;
+            } elseif ($atomic_type instanceof TLiteralClassString) {
+                $holds_key = true;
+            } elseif ($atomic_type instanceof TLiteralString) {
+                $holds_key = $atomic_type->value === $key;
+            } else {
+                $refinements = StringRefinement::get($atomic_type);
+                $holds_key = $refinements === null
+                    || $refinements === 0
+                    || ($refinements & ~StringRefinement::getOfValue($key)) === 0;
+            }
+
+            if ($holds_key) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasSeveralIntKeys(TKeyedArray $shape): bool
+    {
+        $has_int_key = false;
+        foreach ($shape->properties as $key => $_) {
+            if (is_string($key)) {
+                continue;
+            }
+
+            if ($has_int_key) {
+                return true;
+            }
+
+            $has_int_key = true;
+        }
+
+        return false;
     }
 
     /**
