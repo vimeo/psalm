@@ -2252,7 +2252,13 @@ class Reconciler
                                 return null;
                             }
 
-                            $new_base_type_candidate = $existing_key_type_part->getValueTypeOfUnknownKey(true);
+                            $new_base_type_candidate = (isset($existing_keys[$lookup_key])
+                                ? ArrayFetchAnalyzer::getValueTypeForIntOffset(
+                                    $existing_key_type_part,
+                                    $existing_keys[$lookup_key],
+                                    true,
+                                )
+                                : null) ?? $existing_key_type_part->getValueTypeOfUnknownKey(true);
                         } else {
                             $array_properties = $existing_key_type_part->properties;
                             $new_base_type_candidate = null;

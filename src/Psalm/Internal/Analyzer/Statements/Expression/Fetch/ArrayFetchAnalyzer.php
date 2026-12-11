@@ -2882,7 +2882,8 @@ final class ArrayFetchAnalyzer
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getValueTypeOfUnknownKey(),
+                        self::getValueTypeForIntOffset($type, $offset_type->freeze())
+                            ?? $type->getValueTypeOfUnknownKey(),
                     );
                 } else {
                     $array_access_type = Type::getMixed();
@@ -2897,8 +2898,11 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-external-mutation-free
      */
-    private static function getValueTypeForIntOffset(TKeyedArray $type, Union $offset_type): ?Union
-    {
+    public static function getValueTypeForIntOffset(
+        TKeyedArray $type,
+        Union $offset_type,
+        bool $possibly_undefined = false,
+    ): ?Union {
         if (!$offset_type->isInt(true)
             || ($type->fallback_params !== null && $type->fallback_params[1]->isVanillaMixed())
         ) {
@@ -2913,15 +2917,19 @@ final class ArrayFetchAnalyzer
             }
         }
 
-        if ($value_type === null && $type->fallback_params === null) {
+        $fallback_value_type = $type->fallback_params !== null && $type->fallback_params[0]->hasInt()
+            ? $type->fallback_params[1]
+            : null;
+
+        if ($value_type === null && $fallback_value_type === null) {
             return null;
         }
 
         return Type::combineUnionTypes(
-            $type->fallback_params[1] ?? null,
+            $fallback_value_type,
             $value_type,
             literal_limit: TypeCombiner::LITERAL_LIMIT,
-            possibly_undefined: false,
+            possibly_undefined: $possibly_undefined,
         );
     }
 
