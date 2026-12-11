@@ -401,6 +401,27 @@ final class AssertionFinder
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Smaller
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
         ) {
+            $null_position = self::hasNullVariable($conditional, $source);
+
+            if ($null_position !== null) {
+                // null is compared as false, or as '' with a string: `$a > null` holds where `$a != null` does and
+                // `$a <= null` where `$a == null` does, while `$a >= null` always holds and `$a < null` never does
+                $operand_is_greater = ($null_position === self::ASSIGNMENT_TO_RIGHT)
+                    === ($conditional instanceof Greater || $conditional instanceof GreaterOrEqual);
+                $strict = $conditional instanceof Greater || $conditional instanceof Smaller;
+
+                return $operand_is_greater === $strict
+                    ? self::getNullComparisonAssertions(
+                        $conditional,
+                        $this_class_name,
+                        $source,
+                        $codebase,
+                        $null_position,
+                        $operand_is_greater,
+                    )
+                    : [];
+            }
+
             return self::getOrderComparisonAssertions(
                 $conditional,
                 $source,
@@ -2153,7 +2174,7 @@ final class AssertionFinder
     }
 
     /**
-     * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @param Identical|Equal|NotIdentical|NotEqual|Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
      */
     private static function hasNullVariable(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -3230,7 +3251,8 @@ final class AssertionFinder
     }
 
     /**
-     * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @param Identical|Equal|NotIdentical|NotEqual|Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
+     * @param bool $negated whether the operand is compared like with `!==` or `!=`
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
     private static function getNullComparisonAssertions(
