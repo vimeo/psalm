@@ -4072,6 +4072,10 @@ final class FunctionCallTest extends TestCase
                         $ignore = htmlspecialchars($s, ENT_QUOTES | ENT_IGNORE);
                         $named = htmlspecialchars(flags: ENT_QUOTES, string: $s);
                         $ascii = htmlspecialchars('<a>', ENT_QUOTES);
+                        $single_byte = htmlspecialchars($s, ENT_QUOTES, 'ISO-8859-1');
+                        $named_single_byte = htmlspecialchars($s, ENT_QUOTES, encoding: 'windows-1252');
+                        $utf8 = htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+                        $unsupported = htmlspecialchars($s, ENT_QUOTES, 'latin1');
 
                         /** @psalm-check-type-exact $default = non-empty-string */
                         /** @psalm-check-type-exact $substitute = non-empty-string */
@@ -4079,6 +4083,10 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $ignore = string */
                         /** @psalm-check-type-exact $named = string */
                         /** @psalm-check-type-exact $ascii = non-empty-string */
+                        /** @psalm-check-type-exact $single_byte = non-empty-string */
+                        /** @psalm-check-type-exact $named_single_byte = non-empty-string */
+                        /** @psalm-check-type-exact $utf8 = string */
+                        /** @psalm-check-type-exact $unsupported = string */
                     }
                     PHP,
                 'assertions' => [],
