@@ -3950,15 +3950,6 @@ final class BinaryOperationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'bitwiseNotOfAScalarMayBeOfABool' => [
-                'code' => '<?php
-                    /** @param scalar $s */
-                    function f($s): void {
-                        echo ~$s;
-                    }',
-                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:4:30 - Cannot negate a non-numeric non-string type bool',
-            ],
             'moduloOfAPossibleOverflowIsAnInt' => [
                 'code' => '<?php
                     /** @return positive-int */
@@ -4433,6 +4424,15 @@ final class BinaryOperationTest extends TestCase
                     $f = 1.5;
                     echo ~$f;',
                 'error_message' => 'ImplicitFloatToIntCast',
+            ],
+            'bitwiseNotOfAScalarMayBeOfABool' => [
+                'code' => '<?php
+                    /** @param scalar $s */
+                    function f($s): void {
+                        echo ~$s;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:30 - Cannot negate a non-numeric non-string type bool',
             ],
             'bitwiseOrWithAFractionalLiteral' => [
                 'code' => '<?php
