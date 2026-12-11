@@ -1237,6 +1237,73 @@ final class ClosureTest extends TestCase
                         $callback();
                     }',
             ],
+            'byRefCaptureChangedAfterTheClosureIsMadeGivesTheDeclaredReturnType' => [
+                'code' => '<?php
+                    function inspect(callable $run): string {
+                        $result = null;
+                        $getResult = static function () use (&$result): ?string {
+                            return $result;
+                        };
+                        $run(static function () use (&$result): void {
+                            $result = "ok";
+                        });
+                        $settled = $getResult();
+                        if ($settled !== null) {
+                            return $settled;
+                        }
+                        return "none";
+                    }
+
+                    $count = null;
+                    $getCount = static function () use (&$count): ?int {
+                        return $count;
+                    };
+                    $count = 5;
+                    $called = $getCount();
+                    $invoked = $getCount->__invoke();
+                    $mapped = array_map(static fn(int $_): ?int => $getCount(), [1]);',
+                'assertions' => [
+                    '$called===' => 'int|null',
+                    '$invoked===' => 'int|null',
+                    '$mapped===' => 'list{int|null}',
+                ],
+            ],
+            'byRefCaptureUnchangedSinceTheClosureIsMadeKeepsWhatItsBodyReturns' => [
+                'code' => '<?php
+                    $count = null;
+                    $getCount = static function () use (&$count): ?int {
+                        return $count;
+                    };
+                    $called = $getCount();
+
+                    $total = 0;
+                    $generate = function () use (&$total): Generator {
+                        yield 1;
+                    };
+                    $total = 2;
+                    $generator = $generate();',
+                'assertions' => [
+                    '$called===' => 'null',
+                    '$generator===' => 'Generator[pure]<int, 1, mixed, null>',
+                ],
+            ],
+            'byRefCaptureChangedInAClassGivesTheDeclaredReturnTypeOfThatClass' => [
+                'code' => '<?php
+                    final class Node {
+                        public function first(): self {
+                            $first = null;
+                            $get = function () use (&$first): ?self {
+                                return $first;
+                            };
+                            $first = new self();
+                            $node = $get();
+                            if ($node === null) {
+                                throw new RuntimeException();
+                            }
+                            return $node;
+                        }
+                    }',
+            ],
             'byRefCapturedArrayShapeLiteralIsNotItsCaptureTimeLiteral' => [
                 'code' => '<?php
                     function f(): void {
