@@ -13663,6 +13663,54 @@ final class TaintTest extends TestCase
                 ',
                 'error_message' => 'TaintedRedirect',
             ],
+            'cutPastAConvergenceAlsoEnteredByFlowsHidingNothing' => [
+                // Flows hiding nothing enter the convergence at $row first: past it, substr() still gives the flows
+                // hiding the redirect behind the place of their value in a URL that redirect back.
+                'code' => '<?php
+                    /** @psalm-taint-source html */
+                    function htmlOnly(): string { return ""; }
+
+                    function relay(array $row): void {
+                        foreach ($row as $url) {
+                            header("Location: " . substr((string) $url, 23));
+                        }
+                    }
+
+                    relay(["za" => htmlOnly()]);
+                    relay(["zb" => htmlOnly()]);
+                    relay(["zc" => htmlOnly()]);
+                    relay(["zd" => htmlOnly()]);
+                    relay(["ze" => htmlOnly()]);
+                    relay(["zf" => htmlOnly()]);
+                    relay(["zg" => htmlOnly()]);
+                    relay(["zh" => htmlOnly()]);
+                    relay(["zi" => htmlOnly()]);
+                    relay(["zj" => htmlOnly()]);
+                    relay(["zk" => htmlOnly()]);
+                    relay(["zl" => htmlOnly()]);
+                    relay(["zm" => htmlOnly()]);
+                    relay(["zn" => htmlOnly()]);
+                    relay(["zo" => htmlOnly()]);
+                    relay(["zp" => htmlOnly()]);
+                    relay(["a" => "https://example.com/?q=" . urlencode((string) ($_GET["a"] ?? ""))]);
+                    relay(["b" => "https://example.com/?q=" . urlencode((string) ($_GET["b"] ?? ""))]);
+                    relay(["c" => "https://example.com/?q=" . urlencode((string) ($_GET["c"] ?? ""))]);
+                    relay(["d" => "https://example.com/?q=" . urlencode((string) ($_GET["d"] ?? ""))]);
+                    relay(["e" => "https://example.com/?q=" . urlencode((string) ($_GET["e"] ?? ""))]);
+                    relay(["f" => "https://example.com/?q=" . urlencode((string) ($_GET["f"] ?? ""))]);
+                    relay(["g" => "https://example.com/?q=" . urlencode((string) ($_GET["g"] ?? ""))]);
+                    relay(["h" => "https://example.com/?q=" . urlencode((string) ($_GET["h"] ?? ""))]);
+                    relay(["i" => "https://example.com/?q=" . urlencode((string) ($_GET["i"] ?? ""))]);
+                    relay(["j" => "https://example.com/?q=" . urlencode((string) ($_GET["j"] ?? ""))]);
+                    relay(["k" => "https://example.com/?q=" . urlencode((string) ($_GET["k"] ?? ""))]);
+                    relay(["l" => "https://example.com/?q=" . urlencode((string) ($_GET["l"] ?? ""))]);
+                    relay(["m" => "https://example.com/?q=" . urlencode((string) ($_GET["m"] ?? ""))]);
+                    relay(["n" => "https://example.com/?q=" . urlencode((string) ($_GET["n"] ?? ""))]);
+                    relay(["o" => "https://example.com/?q=" . urlencode((string) ($_GET["o"] ?? ""))]);
+                    relay(["p" => "https://example.com/?q=" . urlencode((string) ($_GET["p"] ?? ""))]);
+                ',
+                'error_message' => 'TaintedRedirect',
+            ],
             'keysOfAnArrayWithKeysAssignedInTheCaller' => [
                 'code' => '<?php
                     /** @param array<string, string> $a */

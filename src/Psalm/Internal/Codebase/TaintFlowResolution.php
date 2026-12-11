@@ -660,16 +660,17 @@ final class TaintFlowResolution
      */
 
     /**
-     * The open assignments the walk of a convergence starts with << 32 | the number of its node (see $node_numbers),
-     * or the node id of a specialized call entry . ' ' . open assignments . ' ' . hidden shadows => entry. An int
-     * key is hashed by its low bits: those of the node tell apart the convergences of a few open assignments.
+     * The open assignments the walk of a convergence starts with << 32 | the number of its node and hidden shadows
+     * (see $node_numbers), or the node id of a specialized call entry . ' ' . open assignments . ' ' . hidden shadows
+     * => entry. An int key is hashed by its low bits: those of the node tell apart the convergences of a few open
+     * assignments.
      *
      * @var array<int|string, int>
      */
     private array $entry_ids = [];
 
     /**
-     * Node id of a convergence => its number in $entry_ids
+     * Node id of a convergence, followed by ' ' . the shadows its flows hide if any => its number in $entry_ids
      *
      * @var array<string, int>
      */
@@ -3404,9 +3405,9 @@ final class TaintFlowResolution
         int $open_assignments,
         int $hidden,
     ): int {
-        // a convergence hides no shadows
         $entry_key = $kind === self::ENTRY_CONVERGENCE
-            ? ($open_assignments << 32) | ($this->node_numbers[$id] ??= count($this->node_numbers))
+            ? ($open_assignments << 32)
+                | ($this->node_numbers[$hidden === 0 ? $id : $id . ' ' . $hidden] ??= count($this->node_numbers))
             : $id . ' ' . $open_assignments . ' ' . $hidden;
 
         if (isset($this->entry_ids[$entry_key])) {
