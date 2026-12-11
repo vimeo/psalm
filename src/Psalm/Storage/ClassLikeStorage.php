@@ -296,14 +296,6 @@ final class ClassLikeStorage implements HasAttributesInterface
     public ?string $taint_property_bag = null;
 
     /**
-     * The types the class, or a class it extends, keeps properties of, from `@psalm-taint-property-type`: what is
-     * stored in such a property can only carry the taints its type can (see TaintFlowGraph)
-     *
-     * @var array<string, Union> the types under the names of the properties
-     */
-    public array $taint_property_types = [];
-
-    /**
      * Whether the methods of the class only run from the command line (`@psalm-cli-only`): what they print goes to a
      * terminal, not to an HTML response
      */

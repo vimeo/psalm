@@ -1155,29 +1155,6 @@ final class ClassLikeNodeScanner
                 }
             }
             $storage->taint_property_bag = $docblock_info->taint_property_bag;
-            foreach ($docblock_info->taint_property_types as $property_name => $property_type) {
-                try {
-                    $storage->taint_property_types[$property_name] = TypeParser::parseTokens(
-                        TypeTokenizer::getFullyQualifiedTokens(
-                            $property_type,
-                            $this->aliases,
-                            $this->class_template_types,
-                            $this->type_aliases,
-                            $fq_classlike_name,
-                            $storage->parent_class,
-                        ),
-                        null,
-                        $this->class_template_types,
-                        $this->type_aliases,
-                        true,
-                    );
-                } catch (TypeParseTreeException $e) {
-                    $storage->docblock_issues[] = new InvalidDocblock(
-                        $e->getMessage() . ' in @psalm-taint-property-type for ' . $fq_classlike_name,
-                        $name_location ?? $class_location,
-                    );
-                }
-            }
             $storage->specialize_instance = $docblock_info->taint_specialize
                 || ($docblock_info->has_mutations_annotation
                     && $deferred_capabilities === []

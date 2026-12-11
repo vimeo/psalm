@@ -572,57 +572,60 @@ function show(Article $article): void {
 + In the bodies of the methods, an element under a key that isn't a literal, and the whole array, are only the array
   property: declare the flows of the methods setting and getting properties by name with `@psalm-flow`.
 
-### Properties whose type their class keeps
+### Property bags of a type
 
-A model setting its properties by name from an array, or with a magic `__set()`, may check the values it sets: an
-object id must be an id, whatever the array holds. `@psalm-taint-property-type <type> $<property>` on the class says
-that its objects only ever hold a value of `<type>` in `$<property>`: what flows into that property, through any write
-or flow (the elements of `($values) -> $this->{key}`, `$this->$name`, an assignment...), only keeps the taints a value
-of that type can carry, as when [validating the type](index.md#validate-the-type). The other properties of the
-class keep their taints, and so does the property for the taints its type can carry: a string still carries HTML.
+The type of the property bag gives the properties it holds their types: with
+`@var array{id: int|string|null, ...<string, mixed>}`, the property `id` can't carry what only an array or an object
+can, as when [validating the type](index.md#validate-the-type). This applies to what flows into it, through any write
+or flow (`($values) -> $this->properties`, `($value) -> $this->properties[$name]`, `$this->properties['id'] = $value`,
+an assignment of `$object->id`...), and to what a flow reading it by name returns (`$this->properties[$name] -> return`
+for `get('id')`). The other properties keep their taints, and so does `id` for the taints its type can carry: a string
+still carries HTML. The type of the element under a key the shape doesn't name, `mixed` here, removes nothing.
 
 ```php
 <?php // --taint-analysis
-/** @psalm-taint-property-type int|string|null $id */
+/** @psalm-taint-property-bag $properties */
 abstract class Model
 {
-    /** @var array<string, mixed> */
-    private array $values = [];
+    /** @var array{id?: int|string|null, ...<string, mixed>} */
+    private array $properties = [];
 
-    /** @psalm-flow ($values) -> $this->{key} */
+    /** @psalm-flow ($values) -> $this->properties */
     public function setProperties(array $values): void {
         foreach ($values as $name => $value) {
-            if ($name === 'id' && $value !== null && !is_int($value) && !is_string($value)) {
-                throw new InvalidArgumentException('An id must be an int, a string or null');
-            }
-            $this->values[$name] = $value;
+            $this->set((string) $name, $value);
         }
     }
 
-    /** @psalm-flow $this->$name -> return */
-    public function __get(string $name): mixed {
-        return $this->values[$name] ?? null;
+    /** @psalm-flow ($value) -> $this->properties[$name] */
+    public function set(string $name, mixed $value): void {
+        if ($name === 'id') {
+            if ($value !== null && !is_int($value) && !is_string($value)) {
+                throw new InvalidArgumentException('An id must be an int, a string or null');
+            }
+            $this->properties['id'] = $value;
+            return;
+        }
+        $this->properties[$name] = $value;
     }
-}
 
-/**
- * @property mixed $id
- * @property mixed $name
- */
-abstract class User extends Model {}
+    /** @psalm-flow $this->properties[$name] -> return */
+    abstract public function get(string $name): mixed;
+}
 
 /** @psalm-taint-sink nosql $filter */
 function find(array $filter): void {}
 
-function update(User $user): void {
-    $user->setProperties((array) json_decode($_GET['user'] ?? '', true));
-    find(['id' => $user->id]);     // no issue: an int or a string is no query
-    find(['name' => $user->name]); // TaintedNosql
+function update(Model $model): void {
+    $model->setProperties((array) json_decode($_GET['model'] ?? '', true));
+    find(['id' => $model->get('id')]);     // no issue: an int or a string is no query
+    find(['name' => $model->get('name')]); // TaintedNosql
 }
 ```
 
-Psalm doesn't check that the class enforces the type: write the check where every value set passes, like `__set()`.
-The type applies to the property of the class and of the classes extending it, which may give it a type of their own.
+The analysis takes the type as declared: check the values where every write passes, as `set()` does here. An array
+the flows return whole (`$this->properties -> return`) still holds what any property may hold under each key, and so
+does what a method body reads from the array under a key that isn't a literal (`return $this->properties[$name];`).
 
 ### A property and its elements
 

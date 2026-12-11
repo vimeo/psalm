@@ -878,11 +878,12 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * What flows into a property whose type its class keeps (`@psalm-taint-property-type`) loses the taints a value of
-     * that type can't hold (see Union::getTaintsToRemove()), whichever way it gets there: a write of the property, a
-     * flow of a method setting properties by name, a copy of all the properties of another object... Only the paths
-     * into that property lose them: the other properties of the class, and the node of any of its properties
-     * (`Class::$*`), keep theirs.
+     * What flows into an element of a property bag (see PropertyBagTaints) loses the taints a value of the type the
+     * array property declares for it can't hold (see Union::getTaintsToRemove()), whichever way it gets there: a write
+     * of the element, a flow of a method setting properties by name, a copy of all the properties of another object...
+     * With `@var array{id: int|string|null, ...<string, mixed>}` on the property bag, the property `id` doesn't carry
+     * what only an array or an object can. Only the paths into that property lose them: the other properties of the
+     * class, and the node of any of its properties (`Class::$*`), keep theirs.
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -916,9 +917,9 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * The taints of user input the type its class keeps the property of the node $node_id of can't hold, if it is the
-     * node of a property of an object (`Class::$name`, `Class::$name inherited`, and their variants per object or
-     * call)
+     * The taints of user input that the element of the property bag the node $node_id is of can't hold, given the type
+     * of the array property, if it is the node of such an element (`Class::$name`, `Class::$name inherited`, and their
+     * variants per object or call)
      *
      * @psalm-capabilities read-props
      */
@@ -933,10 +934,20 @@ final class TaintFlowGraph extends DataFlowGraph
             return 0;
         }
 
-        $property_type = $codebase->classlike_storage_provider->get($class_name)->taint_property_types[$property_name]
-            ?? null;
+        $class_storage = $codebase->classlike_storage_provider->get($class_name);
+        if ($class_storage->taint_property_bag === null
+            || ReceiverPropertyTaints::isHeldOutsideBag($codebase, $class_storage, $property_name)
+        ) {
+            return 0;
+        }
 
-        $removed_taints = $property_type?->getTaintsToRemove($input_taints) ?? 0;
+        $removed_taints = ReceiverPropertyTaints::getElementTaintsToRemove(
+            $codebase,
+            $class_storage,
+            $class_storage->taint_property_bag,
+            $property_name,
+            $input_taints,
+        );
 
         return $removed_taints | TaintShadows::of($removed_taints);
     }

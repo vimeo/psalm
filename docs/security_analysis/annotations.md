@@ -58,11 +58,6 @@ command line. See [Classes only instantiated from the command line](index.md#cla
 On a class: the array property `$<property>` holds the properties of its objects under their names.
 See [Properties held in an array property](taint_flow.md#properties-held-in-an-array-property)
 
-## `@psalm-taint-property-type <type> $<property>`
-
-On a class: it only lets the property `$<property>` of its objects hold a value of type `<type>`, however it is set.
-See [Properties whose type their class keeps](taint_flow.md#properties-whose-type-their-class-keeps)
-
 ## `@psalm-taint-specialize`
 
 See [Specializing functions](index.md#specializing-functions) and [Specializing classes](index.md#specializing-classes).

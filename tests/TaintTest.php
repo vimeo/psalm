@@ -12285,23 +12285,26 @@ final class TaintTest extends TestCase
                     $clean = new Model("safe");
                     echo $clean->getTitle();',
             ],
-            'propertyTypeTheClassKeepsHoldsOnlyTheTaintsOfThatType' => [
+            'propertyBagElementOfATypeHoldsOnlyTheTaintsOfThatType' => [
                 'code' => '<?php
-                    /**
-                     * @psalm-taint-property-bag $properties
-                     * @psalm-taint-property-type int|string|null $_id
-                     */
+                    /** @psalm-taint-property-bag $properties */
                     abstract class Model {
-                        /** @var array<string, mixed> */
-                        protected array $properties = [];
+                        /** @var array{_id?: int|string|null, ...<string, mixed>} */
+                        private array $properties = [];
 
-                        /** @psalm-flow ($value) -> $this->$name */
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
                         abstract public function __set(string $name, mixed $value): void;
 
-                        /** @psalm-flow $this->$name -> return */
+                        /** @psalm-flow $this->properties[$name] -> return */
                         abstract public function __get(string $name): mixed;
 
-                        /** @psalm-flow ($values) -> $this->{key} */
+                        /** @psalm-flow ($values) -> $this->properties */
                         abstract public function setProperties(array $values): void;
                     }
 
@@ -12316,8 +12319,10 @@ final class TaintTest extends TestCase
 
                     function save(User $user, string $name): void {
                         $user->setProperties((array) json_decode((string) $_GET["user"], true));
-                        $user->__set($name, json_decode((string) $_GET["id"], true));
+                        $user->set($name, json_decode((string) $_GET["value"], true));
+                        $user->set("_id", json_decode((string) $_GET["id"], true));
                         $user->_id = json_decode((string) $_GET["id"], true);
+                        query(["_id" => $user->get("_id")]);
                         query(["_id" => $user->_id]);
                     }',
             ],
@@ -13422,23 +13427,26 @@ final class TaintTest extends TestCase
                     show(rand(0, 1) ? null : new Name((string) $_GET["name"]));',
                 'error_message' => 'TaintedHtml',
             ],
-            'propertyTypeTheClassKeepsLeavesTheOtherPropertiesTainted' => [
+            'propertyBagElementOfATypeLeavesTheOtherPropertiesTainted' => [
                 'code' => '<?php
-                    /**
-                     * @psalm-taint-property-bag $properties
-                     * @psalm-taint-property-type int|string|null $_id
-                     */
+                    /** @psalm-taint-property-bag $properties */
                     abstract class Model {
-                        /** @var array<string, mixed> */
-                        protected array $properties = [];
+                        /** @var array{_id?: int|string|null, ...<string, mixed>} */
+                        private array $properties = [];
 
-                        /** @psalm-flow ($value) -> $this->$name */
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
                         abstract public function __set(string $name, mixed $value): void;
 
-                        /** @psalm-flow $this->$name -> return */
+                        /** @psalm-flow $this->properties[$name] -> return */
                         abstract public function __get(string $name): mixed;
 
-                        /** @psalm-flow ($values) -> $this->{key} */
+                        /** @psalm-flow ($values) -> $this->properties */
                         abstract public function setProperties(array $values): void;
                     }
 
@@ -13453,27 +13461,30 @@ final class TaintTest extends TestCase
 
                     function save(User $user): void {
                         $user->setProperties((array) json_decode((string) $_GET["user"], true));
-                        query(["name" => $user->name]);
+                        query(["name" => $user->get("name")]);
                     }',
                 'error_message' => 'TaintedNosql',
             ],
-            'propertyTypeTheClassKeepsKeepsTheTaintsOfThatType' => [
+            'propertyBagElementOfATypeKeepsTheTaintsOfThatType' => [
                 'code' => '<?php
-                    /**
-                     * @psalm-taint-property-bag $properties
-                     * @psalm-taint-property-type int|string|null $_id
-                     */
+                    /** @psalm-taint-property-bag $properties */
                     abstract class Model {
-                        /** @var array<string, mixed> */
-                        protected array $properties = [];
+                        /** @var array{_id?: int|string|null, ...<string, mixed>} */
+                        private array $properties = [];
 
-                        /** @psalm-flow ($value) -> $this->$name */
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
                         abstract public function __set(string $name, mixed $value): void;
 
-                        /** @psalm-flow $this->$name -> return */
+                        /** @psalm-flow $this->properties[$name] -> return */
                         abstract public function __get(string $name): mixed;
 
-                        /** @psalm-flow ($values) -> $this->{key} */
+                        /** @psalm-flow ($values) -> $this->properties */
                         abstract public function setProperties(array $values): void;
                     }
 
@@ -13486,9 +13497,9 @@ final class TaintTest extends TestCase
                     /** @psalm-taint-sink nosql $filter */
                     function query(array $filter): void {}
 
-                    function save(User $user): void {
-                        $user->setProperties((array) json_decode((string) $_GET["user"], true));
-                        echo (string) $user->_id;
+                    function save(User $user, string $name): void {
+                        $user->set($name, json_decode((string) $_GET["value"], true));
+                        echo (string) $user->get("_id");
                     }',
                 'error_message' => 'TaintedHtml',
             ],
