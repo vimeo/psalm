@@ -2313,6 +2313,12 @@ final class AssertionReconciler extends Reconciler
             $acceptable_atomic_types[] = $shaped_object;
         }
 
+        $callable_object = self::getCallableObject($codebase, $existing_var_type_part, $new_type_part, true);
+
+        if ($callable_object !== null) {
+            $acceptable_atomic_types[] = $callable_object;
+        }
+
         return $acceptable_atomic_types;
     }
 
