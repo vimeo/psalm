@@ -15,7 +15,6 @@ use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\DuplicateArrayKey;
@@ -28,15 +27,11 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
-use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TDecimalIntString;
-use Psalm\Type\Atomic\TFalse;
-use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
-use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -47,12 +42,12 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
-use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_map;
+use function array_push;
 use function count;
 use function filter_var;
 use function is_int;
@@ -267,22 +262,10 @@ final class ArrayAnalyzer
 
                     $has_bad_types = true;
 
-                    if ($atomic_key_type instanceof TFalse) {
-                        $good_types[] = new TLiteralInt(0);
-                    } elseif ($atomic_key_type instanceof TTrue) {
-                        $good_types[] = new TLiteralInt(1);
-                    } elseif ($atomic_key_type instanceof TBool) {
-                        $good_types[] = new TLiteralInt(0);
-                        $good_types[] = new TLiteralInt(1);
-                    } elseif ($atomic_key_type instanceof TLiteralFloat) {
-                        $int = LiteralCast::toInt($atomic_key_type->value);
-                        $good_types[] = $int === null ? new TInt : new TLiteralInt($int);
-                    } elseif ($atomic_key_type instanceof TFloat) {
-                        $good_types[] = new TInt;
-                    } elseif ($atomic_key_type instanceof TNull) {
+                    if ($atomic_key_type instanceof TNull) {
                         $good_types[] = Type::getAtomicStringFromLiteral('');
                     } else {
-                        $good_types[] = new TArrayKey;
+                        array_push($good_types, ...ArrayFetchAnalyzer::getOffsetCastTypes($atomic_key_type));
                     }
 
                     continue;
@@ -292,7 +275,7 @@ final class ArrayAnalyzer
             }
 
             // the keys PHP makes of the invalid ones
-            if ($has_bad_types) {
+            if ($has_bad_types && $good_types) {
                 $item_key_type = TypeCombiner::combine($good_types, $codebase);
             }
         }

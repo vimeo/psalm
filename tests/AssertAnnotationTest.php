@@ -2383,6 +2383,70 @@ final class AssertAnnotationTest extends TestCase
                         echo "valid";
                     }',
             ],
+            'assertionAboutAPropertyOfANonVariableArgument' => [
+                'code' => '<?php
+                    final class HasP {
+                        public ?string $p = null;
+                    }
+
+                    /**
+                     * @psalm-assert-if-true !null $h->p
+                     */
+                    function hasP(HasP $h): bool { return $h->p !== null; }
+
+                    if (hasP(new HasP())) {}',
+            ],
+            'assertionAboutAPropertyOfAnArgumentThatIsNotAVariableOrIsNotPassed' => [
+                'code' => '<?php
+                    final class User {
+                        public ?string $name = null;
+                    }
+
+                    /** @psalm-assert-if-true !null $user->name */
+                    function hasName(?User $user = null): bool {
+                        return $user !== null && $user->name !== null;
+                    }
+
+                    /** @psalm-assert-if-false !null $user->name */
+                    function hasNoName(?User $user = null): bool {
+                        return $user === null || $user->name === null;
+                    }
+
+                    /** @psalm-assert !null $user->name */
+                    function assertName(?User $user = null): void {
+                        if ($user === null || $user->name === null) {
+                            throw new RuntimeException("no name");
+                        }
+                    }
+
+                    function loadUser(): User {
+                        return new User();
+                    }
+
+                    function f(bool $flag, User $a, User $b, User $c, User $d): void {
+                        if (hasName(loadUser()) || hasName($flag ? $a : $b) || hasName(new User()) || hasName()) {
+                            echo "named";
+                        }
+
+                        if (!hasNoName(loadUser()) || !hasNoName()) {
+                            echo "named";
+                        }
+
+                        assertName(loadUser());
+                        assertName();
+
+                        if (hasName($a)) {
+                            echo strlen($a->name);
+                        }
+
+                        if (!hasNoName($c)) {
+                            echo strlen($c->name);
+                        }
+
+                        assertName($d);
+                        echo strlen($d->name);
+                    }',
+            ],
             'assertKeyOfAClassConstantNarrowsToItsKeys' => [
                 'code' => '<?php
                     final class OwnerTypes {
@@ -5591,6 +5655,62 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingTemplateParam', 'InheritorViolation'],
             ],
+            'negatedInstanceofClosedInheritanceKeepsTheIntersection' => [
+                'code' => '<?php
+                    /** @psalm-inheritors A|B */
+                    interface I {}
+                    class A implements I {}
+                    class B implements I {}
+
+                    interface Tagged {
+                        public function tag(): string;
+                    }
+
+                    /** @param I&Countable $x */
+                    function f(I $x): int {
+                        if (!$x instanceof A) {
+                            /** @psalm-check-type-exact $x = B&Countable */
+                            return $x->count();
+                        }
+                        return 0;
+                    }
+
+                    /** @param I&Countable&Tagged $x */
+                    function g(I $x): string {
+                        if (!$x instanceof B) {
+                            /** @psalm-check-type-exact $x = A&Countable&Tagged */
+                            return $x->tag();
+                        }
+                        return "";
+                    }',
+            ],
+            'negatedInstanceofClosedInheritanceOfAGenericKeepsTheIntersection' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors A<T>|B<T>
+                     */
+                    interface I {}
+                    /**
+                     * @template T
+                     * @implements I<T>
+                     */
+                    class A implements I {}
+                    /**
+                     * @template T
+                     * @implements I<T>
+                     */
+                    class B implements I {}
+
+                    /** @param I<int>&Countable $x */
+                    function f(I $x): int {
+                        if (!$x instanceof A) {
+                            /** @psalm-check-type-exact $x = B<int>&Countable */
+                            return $x->count();
+                        }
+                        return 0;
+                    }',
+            ],
             'assertArrayListIfTrueFalseCompareTrue' => [
                 'code' => '<?php
                     /**
@@ -6609,8 +6729,6 @@ final class AssertAnnotationTest extends TestCase
                         if (isThis()) {}
                         /** @psalm-suppress InvalidDocblock */
                         assertNotAnArgument(new Foo());
-                        /** @psalm-suppress InvalidDocblock */
-                        assertProperty(new Foo());
                         $i = 1;
                         /** @psalm-suppress InvalidDocblock */
                         assertProperty($i);
@@ -7086,6 +7204,20 @@ final class AssertAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'assertionAboutAPropertyOfAVariableThatIsNotAParameter' => [
+                'code' => '<?php
+                    final class User {
+                        public ?string $name = null;
+                    }
+
+                    /** @psalm-assert !null $other->name */
+                    function assertName(?User $user = null): void {}
+
+                    function f(User $u): void {
+                        assertName($u);
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25 - Variable $other is not an argument so cannot be asserted',
+            ],
             'assertionOfAStaticMethodNamingATemplateOfTheClass' => [
                 'code' => '<?php
                     /** @template T */
@@ -8034,20 +8166,6 @@ final class AssertAnnotationTest extends TestCase
                     function takesOne(int $_arg): void {}
                 ',
                 'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:40',
-            ],
-            'assertionAboutAPropertyOfANonVariableArgument' => [
-                'code' => '<?php
-                    final class HasP {
-                        public ?string $p = null;
-                    }
-
-                    /**
-                     * @psalm-assert-if-true !null $h->p
-                     */
-                    function hasP(HasP $h): bool { return $h->p !== null; }
-
-                    if (hasP(new HasP())) {}',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25 - Variable being asserted',
             ],
             'assertionAboutAPropertyOfANullableStaticPropertyArgument' => [
                 'code' => '<?php

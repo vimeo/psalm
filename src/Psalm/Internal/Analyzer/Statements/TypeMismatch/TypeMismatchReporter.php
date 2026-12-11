@@ -15,6 +15,8 @@ use Psalm\Type\Union;
 
 use function count;
 use function reset;
+use function strlen;
+use function substr;
 
 /**
  * Reports how a value fits the type expected where it goes (an argument, a property, a returned value) once
@@ -76,26 +78,26 @@ abstract class TypeMismatchReporter
      */
     final public function reportNullAndFalse(): bool
     {
-        if (!$this->acceptsNull()) {
+        if ($this->value_type->isNullable() && !$this->acceptsNull()) {
             if ($this->value_type->isNull()) {
                 $this->add($this->nullIssue());
 
                 return true;
             }
 
-            if ($this->value_type->isNullable() && !$this->value_type->ignore_nullable_issues) {
+            if (!$this->value_type->ignore_nullable_issues) {
                 $this->add($this->possiblyNullIssue());
             }
         }
 
-        if (!$this->acceptsFalse()) {
+        if ($this->value_type->isFalsable() && !$this->acceptsFalse()) {
             if ($this->value_type->isFalse()) {
                 $this->add($this->falseIssue());
 
                 return true;
             }
 
-            if ($this->value_type->isFalsable() && !$this->value_type->ignore_falsable_issues) {
+            if (!$this->value_type->ignore_falsable_issues) {
                 $this->add($this->possiblyFalseIssue());
             }
         }
@@ -117,6 +119,52 @@ abstract class TypeMismatchReporter
             coerced_parts_match: true,
         );
     }
+
+    /**
+     * The lines that name the parts of the value that do not fit the expected type, to append to the message of an
+     * issue once the issue is built: it compares the types once more
+     */
+    final protected function explain(): MismatchExplanation
+    {
+        return MismatchReasonPrinter::explain(
+            $this->statements_analyzer->getCodebase(),
+            $this->value_type,
+            $this->expected_type,
+            true,
+            $this->ignoresFalse(),
+        );
+    }
+
+    /**
+     * Keeps the lines of $explanation, which end the message of the issue, out of what identifies the issue: the key
+     * that dedupes it and its CodeClimate fingerprint. The message has the value's type between $before and $after.
+     *
+     * @template T of CodeIssue
+     * @param T $issue
+     * @return T
+     */
+    public static function explained(
+        CodeIssue $issue,
+        MismatchExplanation $explanation,
+        string $before,
+        string $after,
+    ): CodeIssue {
+        if ($explanation->lines !== '') {
+            $headline = substr($issue->message, 0, -strlen($explanation->lines));
+            $issue->dupe_key = $headline;
+
+            IssueBuffer::setHeadline(
+                $issue,
+                $headline,
+                $explanation->value_type_outline === null
+                    ? null
+                    : $before . $explanation->value_type_outline . $after,
+            );
+        }
+
+        return $issue;
+    }
+
 
     /**
      * The location the value comes from, when it comes from one other place
@@ -191,6 +239,14 @@ abstract class TypeMismatchReporter
     }
 
     protected function reportsPossiblyInvalid(): bool
+    {
+        return true;
+    }
+
+    /**
+     * Whether the comparison the reporter is given left out a false the value may be
+     */
+    protected function ignoresFalse(): bool
     {
         return true;
     }

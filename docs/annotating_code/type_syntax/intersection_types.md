@@ -14,6 +14,13 @@ $hare = $this->createMock(Hare::class);
 `$hare` is typed as `Hare&\PHPUnit\Framework\MockObject\MockObject`. You can use this syntax whenever a value is
 required to implement multiple interfaces.
 
+Parentheses group an intersection without changing it:
+
+```php
+/** @return (A&B)&C */ // A&B&C
+/** @return A&(B&C) */ // A&B&C
+```
+
 Another use case is being able to merge object-like arrays:
 
 ```php
