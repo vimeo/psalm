@@ -8401,6 +8401,19 @@ final class PropertyTypeTest extends TestCase
                     $c->bb = [new A, new B];',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
+            'shapePropertyAssignmentNamesEachKeyThatDoesNotFit' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array{id: int, name: string} */
+                        public array $p = ["id" => 1, "name" => "x"];
+                    }
+
+                    $c = new C;
+                    $c->p = ["id" => "1"];',
+                'error_message' => 'cannot be assigned type \'array{id: \'1\'}\'' . "\n"
+                    . '  key \'name\' is missing' . "\n"
+                    . '  offset \'id\' expects int, \'1\' provided',
+            ],
             'possiblyBadArrayProperty' => [
                 'code' => '<?php
                     class A {
