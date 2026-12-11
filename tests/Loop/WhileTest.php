@@ -1034,6 +1034,20 @@ final class WhileTest extends TestCase
                         return $i;
                     }',
             ],
+            'whileListExtendedByArrayMergeIsWidened' => [
+                'code' => '<?php
+                    function f(int $n): int {
+                        $l = [1, 2];
+                        while ($n-- > 0) {
+                            $l = array_merge($l, [3, 4]);
+                        }
+                        /** @psalm-check-type-exact $l = list{1, 2, ...<3|4>} */;
+                        if (count($l) > 8) {
+                            return $l[8];
+                        }
+                        return 0;
+                    }',
+            ],
             'whileTrueIntRangeShiftedInAnArrayOffsetIsWidened' => [
                 'code' => '<?php
                     function f(): int {

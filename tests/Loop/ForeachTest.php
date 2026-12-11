@@ -1227,6 +1227,44 @@ final class ForeachTest extends TestCase
                         return count($l);
                     }',
             ],
+            'foreachListStartingAsNullExtendedByArrayMergeIsWidened' => [
+                'code' => '<?php
+                    /** @param list<float> $xs */
+                    function f(array $xs): int {
+                        $l = null;
+                        foreach ($xs as $_) {
+                            $l = array_merge($l ?? [], [1, 2]);
+                        }
+                        /** @psalm-check-type-exact $l = non-empty-list<1|2>|null */;
+                        return $l === null ? 0 : count($l);
+                    }',
+            ],
+            'foreachListExtendedByAnInnerLoopKeepsItsFirstItem' => [
+                'code' => '<?php
+                    /** @param list<list<float>> $xss */
+                    function f(array $xss): int {
+                        $l = [1];
+                        foreach ($xss as $xs) {
+                            foreach ($xs as $_) {
+                                $l = array_merge($l, [2]);
+                            }
+                            /** @psalm-check-type-exact $l = list{1, ...<2>} */;
+                        }
+                        return $l[0];
+                    }',
+            ],
+            'foreachListExtendedByNonLiteralItemsIsAListOfThem' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs, int $x): int {
+                        $l = [$x];
+                        foreach ($xs as $y) {
+                            $l = array_merge($l, [$y]);
+                        }
+                        /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        return $l[0];
+                    }',
+            ],
             'foreachListReplacedByALongerOneIsNotWidened' => [
                 'code' => '<?php
                     /** @param list<float> $xs */
