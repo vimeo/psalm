@@ -14,6 +14,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
 use function array_filter;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -579,6 +580,62 @@ final class ClosureTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'unionOfClosuresDifferingAfterTheAbbreviationOfALongLiteralKeepsBoth' => [
+                'code' => '<?php
+                    /** @param (Closure(): \'' . str_repeat('a', 80) . '1\')|(Closure(): \'' . str_repeat('a', 80) . '2\') $f */
+                    function call(Closure $f): bool {
+                        return $f() === \'' . str_repeat('a', 80) . '2\';
+                    }',
+            ],
+            'templateInferredFromAUnionOfClosuresDifferingAfterTheAbbreviationOfALongLiteralKeepsBoth' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param Closure(): T $c
+                     * @return T
+                     */
+                    function viaClosure(Closure $c) {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param callable(): T $c
+                     * @return T
+                     */
+                    function viaCallable(callable $c) {
+                        return $c();
+                    }
+
+                    /** @param (Closure(): \'' . str_repeat('a', 80) . '1\')|(Closure(): \'' . str_repeat('a', 80) . '2\') $f */
+                    function closures(Closure $f): bool {
+                        return viaClosure($f) === \'' . str_repeat('a', 80) . '1\'
+                            || viaClosure($f) === \'' . str_repeat('a', 80) . '2\'
+                            || viaCallable($f) === \'' . str_repeat('a', 80) . '1\'
+                            || viaCallable($f) === \'' . str_repeat('a', 80) . '2\';
+                    }
+
+                    /** @param (callable(): \'' . str_repeat('a', 80) . '1\')|(callable(): \'' . str_repeat('a', 80) . '2\') $f */
+                    function callables(callable $f): bool {
+                        return viaCallable($f) === \'' . str_repeat('a', 80) . '1\'
+                            || viaCallable($f) === \'' . str_repeat('a', 80) . '2\';
+                    }
+
+                    /** @param (callable-object(): \'' . str_repeat('a', 80) . '1\')|(callable-object(): \'' . str_repeat('a', 80) . '2\') $f */
+                    function callableObjects(object $f): bool {
+                        return viaCallable($f) === \'' . str_repeat('a', 80) . '1\'
+                            || viaCallable($f) === \'' . str_repeat('a', 80) . '2\';
+                    }
+
+                    /**
+                     * @template F of (Closure(): \'' . str_repeat('a', 80) . '1\')|(Closure(): \'' . str_repeat('a', 80) . '2\')
+                     * @param F $f
+                     */
+                    function closuresOfATemplate(Closure $f): bool {
+                        return viaClosure($f) === \'' . str_repeat('a', 80) . '1\'
+                            || viaClosure($f) === \'' . str_repeat('a', 80) . '2\';
+                    }',
             ],
             'closureFromCallableOfAMethodReturningStaticBindsItToThis' => [
                 'code' => '<?php
