@@ -1836,7 +1836,12 @@ final class MethodComparator
                     continue;
                 }
 
-                if (!UnionTypeComparator::canBeContainedBy($codebase, $guide_values, $condition)) {
+                if (!UnionTypeComparator::canBeContainedBy(
+                    $codebase,
+                    $guide_values,
+                    $condition,
+                    coerced_parts_match: true,
+                )) {
                     $atomic_types = [...$atomic_types, ...array_values($atomic_type->else_type->getAtomicTypes())];
                     $changed = true;
 

@@ -1123,6 +1123,35 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'enumAcceptedWhereEveryOneOfItsCasesAndAStaticOrATemplateIs' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    class Repo {
+                        /** @return Status::Open|Status::Closed|static */
+                        public function pick(Status $s): Status|static {
+                            return $s;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|Status::Open|Status::Closed $x
+                     */
+                    function viaTemplate(mixed $x): void {}
+
+                    function f(Status $s): void {
+                        viaTemplate($s);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'genericOfAnEnumCaseAcceptedWhereTheEnumIsTheInvariantArgument' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1524,6 +1553,59 @@ final class EnumTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
                 'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericOfOneCaseGivenWhereTheGenericOfTwoCasesIsExpected' => [
+                'code' => '<?php
+                    enum Id {
+                        case Open;
+                        case Closed;
+                    }
+
+                    /** @template T */
+                    final class Cell {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @param T $v */
+                        public function set(mixed $v): void {
+                            $this->v = $v;
+                        }
+                    }
+
+                    /** @param Cell<Id::Open|Id::Closed> $c */
+                    function wide(Cell $c): void {
+                        $c->set(Id::Closed);
+                    }
+
+                    /** @param Cell<Id::Open> $c */
+                    function narrow(Cell $c): void {
+                        wide($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalReturnOnACaseOfAnEnumTheGuideTakes' => [
+                'code' => '<?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    interface HasCode {
+                        /** @return int */
+                        public function code(Status $s): array|int;
+                    }
+
+                    final class Impl implements HasCode {
+                        /** @return ($s is Status::Open ? array : int) */
+                        public function code(Status $s): array|int {
+                            return $s === Status::Open ? [] : 1;
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch',
+                'error_levels' => ['MissingOverrideAttribute'],
                 'php_version' => '8.1',
             ],
             'enumAssignedToAPropertyOfOneOfItsCases' => [
