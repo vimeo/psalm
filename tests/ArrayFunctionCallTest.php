@@ -7134,19 +7134,6 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
-            'arrayShiftKeepsTheKeysATemplateMayMakeStrings' => [
-                'code' => '<?php
-                    /**
-                     * @template K of array-key
-                     * @param array<int|K, int> $a
-                     * @return list<int>
-                     */
-                    function f(array $a): array {
-                        array_shift($a);
-                        return $a;
-                    }',
-                'error_message' => 'LessSpecificReturnStatement',
-            ],
             'uArrayKeyCallbackNotTakingTheKeysOfEveryArray' => [
                 'code' => '<?php
                     /**
@@ -7851,6 +7838,19 @@ final class ArrayFunctionCallTest extends TestCase
                         array_unshift($data, $a);
                     }',
                 'error_message' => 'UndefinedVariable',
+            ],
+            'arrayShiftKeepsTheKeysATemplateMayMakeStrings' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @param array<int|K, int> $a
+                     * @return list<int>
+                     */
+                    function f(array $a): array {
+                        array_shift($a);
+                        return $a;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
             ],
             'arrayFilterTKeyedArray' => [
                 'code' => '<?php
