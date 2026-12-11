@@ -35,6 +35,7 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -87,9 +88,6 @@ final class TemplateStandinTypeReplacer
         ?string $calling_class = null,
         ?string $calling_function = null,
         bool $replace = true,
-        bool $add_lower_bound = false,
-        ?string $bound_equality_classlike = null,
-        int $depth = 1,
     ): void {
         self::replace(
             $union_type,
@@ -101,9 +99,6 @@ final class TemplateStandinTypeReplacer
             $calling_class,
             $calling_function,
             $replace,
-            $add_lower_bound,
-            $bound_equality_classlike,
-            $depth,
         );
     }
     /**
@@ -473,26 +468,24 @@ final class TemplateStandinTypeReplacer
             return array_values($most_specific_type->getAtomicTypes());
         }
 
-        if ($atomic_type instanceof TTemplateParamClass
+        if ($replace
+            && $atomic_type instanceof TTemplateParamClass
             && isset($template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class])
         ) {
-            if ($replace) {
-                return self::handleTemplateParamClassStandin(
-                    $atomic_type,
-                    $input_type,
-                    $input_arg_offset,
-                    $calling_class,
-                    $calling_function,
-                    $template_result,
-                    $codebase,
-                    $statements_analyzer,
-                    true,
-                    $add_lower_bound,
-                    $bound_equality_classlike,
-                    $depth,
-                    $was_single,
-                );
-            }
+            return self::handleTemplateParamClassStandin(
+                $atomic_type,
+                $input_type,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $add_lower_bound,
+                $bound_equality_classlike,
+                $depth,
+                $was_single,
+            );
         }
 
         if ($atomic_type instanceof TTemplateIndexedAccess) {
@@ -1219,24 +1212,24 @@ final class TemplateStandinTypeReplacer
         $part_key = substr($part_key, 0, strcspn($part_key, '<['));
 
         if ($part_key === $key) {
-            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            $matching_atomic_types[self::getMatchKey($atomic_input_type)] = $atomic_input_type;
             return;
         }
 
         if ($atomic_input_type instanceof TClosure && $base_type instanceof TClosure) {
-            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            $matching_atomic_types[self::getMatchKey($atomic_input_type)] = $atomic_input_type;
             return;
         }
 
         if ($atomic_input_type instanceof TCallable
             && $base_type instanceof TCallable
         ) {
-            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            $matching_atomic_types[self::getMatchKey($atomic_input_type)] = $atomic_input_type;
             return;
         }
 
         if ($atomic_input_type instanceof TClosure && $base_type instanceof TCallable) {
-            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            $matching_atomic_types[self::getMatchKey($atomic_input_type)] = $atomic_input_type;
             return;
         }
 
@@ -1293,7 +1286,7 @@ final class TemplateStandinTypeReplacer
                 );
 
             if ($matching_atomic_type) {
-                $matching_atomic_types[$matching_atomic_type->getId()] = $matching_atomic_type;
+                $matching_atomic_types[self::getMatchKey($matching_atomic_type)] = $matching_atomic_type;
                 return;
             }
         }
@@ -1341,9 +1334,21 @@ final class TemplateStandinTypeReplacer
                 $statements_analyzer,
                 $atomic_input_type->as,
             ) as $match) {
-                $matching_atomic_types[$match->getId()] = $match;
+                $matching_atomic_types[self::getMatchKey($match)] = $match;
             }
         }
+    }
+
+    /**
+     * The id of a callable abbreviates long literal strings, its key doesn't
+     *
+     * @psalm-mutation-free
+     */
+    private static function getMatchKey(Atomic $atomic): string
+    {
+        return $atomic instanceof TClosure || $atomic instanceof TCallable || $atomic instanceof TCallableObject
+            ? $atomic->getKey()
+            : $atomic->getId();
     }
 
     private static function normalizeStringInput(
@@ -1721,6 +1726,8 @@ final class TemplateStandinTypeReplacer
                         if ($existing_depth === $depth
                             && $input_arg_offset === $existing_arg_offset
                             && $existing_lower_bound->type->getId() === $generic_param->getId()
+                            // types that differ by a long literal string have the same id
+                            && $existing_lower_bound->type->equals($generic_param, false, false, false)
                             && $existing_lower_bound->equality_bound_classlike === $bound_equality_classlike
                         ) {
                             $has_matching_lower_bound = true;
@@ -1782,7 +1789,9 @@ final class TemplateStandinTypeReplacer
                     if ($extra_types) {
                         $t = $t->setIntersectionTypes([...$t->getIntersectionTypes(), ...$extra_types]);
                     }
-                } elseif ($t instanceof TObject && $extra_types) {
+                } elseif ($extra_types
+                    && ($t instanceof TObject || self::canOnlyBeIntersectedWithAnObject($t, $extra_types))
+                ) {
                     $t = reset($extra_types)->setIntersectionTypes(array_slice($extra_types, 1));
                 }
             }
@@ -1902,7 +1911,6 @@ final class TemplateStandinTypeReplacer
         TemplateResult $template_result,
         Codebase $codebase,
         ?StatementsAnalyzer $statements_analyzer,
-        bool $replace,
         bool $add_lower_bound,
         ?string $bound_equality_classlike,
         int $depth,
@@ -2003,7 +2011,7 @@ final class TemplateStandinTypeReplacer
                     $input_arg_offset,
                     $calling_class,
                     $calling_function,
-                    $replace,
+                    true,
                     $add_lower_bound,
                     $bound_equality_classlike,
                     $depth + 1,
@@ -2191,6 +2199,35 @@ final class TemplateStandinTypeReplacer
             self::getMostSpecificTypeFromBounds($lower_bounds, $codebase),
             $codebase,
         );
+    }
+
+    /**
+     * Whether the intersection of a type that is not an object with the given types leaves only them:
+     * `T&Countable` where `T` is `int` or `mixed` can only be a `Countable`
+     *
+     * @param array<Atomic> $extra_types
+     * @psalm-pure
+     */
+    public static function canOnlyBeIntersectedWithAnObject(Atomic $type, array $extra_types): bool
+    {
+        if ($type instanceof TNamedObject
+            || $type instanceof TObject
+            || $type instanceof TTemplateParam
+            || $type instanceof TIterable
+            || $type instanceof TObjectWithProperties
+            || $type instanceof TNever
+            || $type instanceof TTypeVariable
+        ) {
+            return false;
+        }
+
+        foreach ($extra_types as $extra_type) {
+            if (!$extra_type instanceof TNamedObject && !$extra_type instanceof TObjectWithProperties) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

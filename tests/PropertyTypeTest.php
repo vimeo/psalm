@@ -1306,6 +1306,41 @@ final class PropertyTypeTest extends TestCase
                     '$j===' => '1',
                 ],
             ],
+            'objectOfAPropertyAssignedFromItsValueIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public ?string $n = null;
+                        public int $x = 0;
+                        public static string $s = "";
+                    }
+
+                    $objects = [new A(), new A(), new A()];
+                    $i = 0;
+                    $objects[$i++]->a .= "x";
+
+                    $j = 0;
+                    $objects[$j++]->n ??= "x";
+
+                    $names = ["a"];
+                    $k = 0;
+                    $objects[0]->{$names[$k++]} .= "x";
+
+                    $classes = [A::class];
+                    $l = 0;
+                    $classes[$l++]::$s .= "x";
+
+                    $m = 0;
+                    $objects[$m++]->x += ($v = $m);',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '1',
+                    '$k===' => '1',
+                    '$l===' => '1',
+                    '$m===' => '1',
+                    '$v===' => '1',
+                ],
+            ],
             'intersectionOfClassConstantsWithACommonValueAsAPropertyType' => [
                 'code' => '<?php
                     namespace App;
@@ -8365,6 +8400,19 @@ final class PropertyTypeTest extends TestCase
                     $c = new C;
                     $c->bb = [new A, new B];',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'shapePropertyAssignmentNamesEachKeyThatDoesNotFit' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array{id: int, name: string} */
+                        public array $p = ["id" => 1, "name" => "x"];
+                    }
+
+                    $c = new C;
+                    $c->p = ["id" => "1"];',
+                'error_message' => 'cannot be assigned type \'array{id: \'1\'}\'' . "\n"
+                    . '  key \'name\' is missing' . "\n"
+                    . '  offset \'id\' expects int, \'1\' provided',
             ],
             'possiblyBadArrayProperty' => [
                 'code' => '<?php

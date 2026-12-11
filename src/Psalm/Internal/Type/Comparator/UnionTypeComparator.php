@@ -217,7 +217,9 @@ final class UnionTypeComparator
             $some_type_coerced_from_mixed = false;
             $some_type_coerced_from_scalar = false;
 
-            $some_missing_shape_fields = null;
+            // the reasons of the one container part the input part was compared with part by part, null if it
+            // gave none or there are several such parts
+            $part_reasons = [];
 
             if ($input_type_part instanceof TArrayKey
                 && ($container_type->hasInt() && $container_type->hasString())
@@ -323,6 +325,9 @@ final class UnionTypeComparator
 
                 if ($union_comparison_result) {
                     $atomic_comparison_result = new TypeComparisonResult();
+                    if ($union_comparison_result->mismatch_reasons !== null) {
+                        $atomic_comparison_result->mismatch_reasons = [];
+                    }
                 } else {
                     $atomic_comparison_result = null;
                 }
@@ -368,9 +373,11 @@ final class UnionTypeComparator
                         $some_type_coerced_from_scalar = true;
                     }
 
+                    // a part of a template's bound is no part of the argument: the argument keeps its template
                     if ($is_atomic_contained_by
                         && $union_comparison_result
                         && $atomic_comparison_result->replacement_atomic_type
+                        && isset($input_type->getAtomicTypes()[$input_type_part->getKey()])
                     ) {
                         if (!$union_comparison_result->replacement_union_type) {
                             $union_comparison_result->replacement_union_type = $input_type;
@@ -410,10 +417,6 @@ final class UnionTypeComparator
                     } else {
                         $all_type_coerced_from_as_mixed = true;
                     }
-
-                    if ($atomic_comparison_result->missing_shape_fields) {
-                        $some_missing_shape_fields = $atomic_comparison_result->missing_shape_fields;
-                    }
                 }
 
                 if ($is_atomic_contained_by) {
@@ -439,6 +442,8 @@ final class UnionTypeComparator
                     }
 
                     $all_type_coerced_from_as_mixed = false;
+                } elseif ($atomic_comparison_result && $atomic_comparison_result->mismatch_reasons !== []) {
+                    $part_reasons = $part_reasons === [] ? $atomic_comparison_result->mismatch_reasons : null;
                 }
             }
 
@@ -508,10 +513,7 @@ final class UnionTypeComparator
                         && (($input_type->from_template_default && $input_type->from_docblock)
                             || $all_type_coerced_from_as_mixed),
                     'scalar_match' => $scalar_type_match_found,
-                    'missing_shape_fields' => $some_missing_shape_fields && !$some_type_coerced
-                        && !$scalar_type_match_found
-                            ? $some_missing_shape_fields
-                            : null,
+                    'reasons' => $part_reasons,
                 ];
             }
         }
@@ -524,8 +526,9 @@ final class UnionTypeComparator
             $all_coerced_from_scalar = true;
             $any_scalar_match = false;
             $all_scalar_match = true;
-            $missing_shape_fields = [];
-            $all_miss_shape_fields = true;
+            // the reasons every failed part gives: those of one part would read as those of the whole input
+            $mismatch_reasons = null;
+            $first_failed_part = true;
 
             foreach ($failed_parts as $failed_part) {
                 $all_coerced = $all_coerced && $failed_part['coerced'];
@@ -539,11 +542,15 @@ final class UnionTypeComparator
                 $all_scalar_match = $all_scalar_match
                     && ($failed_part['scalar_match'] || $failed_part['coerced_from_mixed']);
 
-                if ($failed_part['missing_shape_fields'] !== null) {
-                    $missing_shape_fields = array_merge($missing_shape_fields, $failed_part['missing_shape_fields']);
-                } else {
-                    $all_miss_shape_fields = false;
+                if ($failed_part['reasons'] === null || $failed_part['reasons'] === []) {
+                    $mismatch_reasons = null;
+                } elseif ($first_failed_part) {
+                    $mismatch_reasons = $failed_part['reasons'];
+                } elseif ($mismatch_reasons !== null) {
+                    $mismatch_reasons = MismatchReason::getCommon($mismatch_reasons, $failed_part['reasons']);
                 }
+
+                $first_failed_part = false;
             }
 
             if ($all_coerced) {
@@ -566,11 +573,7 @@ final class UnionTypeComparator
                 $union_comparison_result->scalar_type_match_found = false;
             }
 
-            if ($all_miss_shape_fields && $missing_shape_fields) {
-                $missing_shape_fields = array_values(array_unique($missing_shape_fields));
-                sort($missing_shape_fields);
-                $union_comparison_result->missing_shape_fields = $missing_shape_fields;
-            }
+            $union_comparison_result->mismatch_reasons = $mismatch_reasons;
         }
 
         if ($failed_parts) {

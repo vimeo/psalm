@@ -767,6 +767,28 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Gets the fully-qualified class name from a Name object of the analysed code, and records that the code
+     * depends on the `use` import the name may go through
+     */
+    public static function getFQCLNFromNameReference(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $class_name,
+        Context $context,
+    ): string {
+        $fq_class_name = self::getFQCLNFromNameObject($class_name, $statements_analyzer->getAliases());
+
+        if ($context->calling_method_id !== null && !$class_name instanceof PhpParser\Node\Name\FullyQualified) {
+            $statements_analyzer->getCodebase()->addReferenceToUseAlias(
+                $class_name->getFirst(),
+                $statements_analyzer->getFilePath(),
+                $context,
+            );
+        }
+
+        return $fq_class_name;
+    }
+
+    /**
      * Gets the fully-qualified class name from a Name object
      */
     public static function getFQCLNFromNameObject(
@@ -930,10 +952,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $property_id,
             true,
         );
-        $appearing_property_class = $codebase->properties->getAppearingClassForProperty(
-            $property_id,
-            true,
-        );
+        $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
         if (!$declaring_property_class || !$appearing_property_class) {
             throw new UnexpectedValueException(
