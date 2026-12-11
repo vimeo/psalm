@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -14,6 +20,94 @@ final class GeneratorTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideYieldFromAnUndefinedClass(): iterable
+    {
+        yield 'of a call' => [
+            '<?php
+                namespace P1293;
+
+                function inner(): Generator {
+                    yield 1;
+                }
+
+                function outer(): Generator {
+                    yield from inner();
+                }',
+            [
+                'UndefinedClass 4:35',
+                'InvalidReturnType 4:35',
+                'UndefinedClass 8:35',
+                'UndefinedClass 9:32',
+                'InvalidReturnType 8:35',
+            ],
+        ];
+        yield 'whose result is used' => [
+            '<?php
+                namespace P1293;
+
+                function inner(): Generator {
+                    yield 1;
+                }
+
+                function outer(): \Generator {
+                    $r = yield from inner();
+                    return $r;
+                }',
+            [
+                'UndefinedClass 4:35',
+                'InvalidReturnType 4:35',
+                'UndefinedClass 9:37',
+            ],
+        ];
+        yield 'in a function returning iterable' => [
+            '<?php
+                namespace P1293;
+
+                function inner(): Missing {
+                    return new Missing();
+                }
+
+                /**
+                 * @return iterable<int>
+                 */
+                function outer(): iterable {
+                    yield from inner();
+                }',
+            [
+                'UndefinedClass 4:35',
+                'UndefinedClass 5:32',
+                'MixedReturnStatement 5:28',
+                'UndefinedClass 12:32',
+                'MixedReturnTypeCoercion 9:28',
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('provideYieldFromAnUndefinedClass')]
+    public function testYieldFromAnUndefinedClassReportsIt(string $code, array $expected_issues): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            $expected_issues,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
 
     /**
      * @psalm-pure
