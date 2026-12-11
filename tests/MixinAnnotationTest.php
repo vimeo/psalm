@@ -2282,6 +2282,7 @@ final class MixinAnnotationTest extends TestCase
                         public function run(): void
                         {
                             self::fluent();
+                            (self::fluent(...))();
                         }
                     }',
                 'assertions' => [],
@@ -4972,6 +4973,42 @@ final class MixinAnnotationTest extends TestCase
                     function send(): int
                     {
                         return (Wrapper::send(...))("x");
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'closureOfAMixinMethodChargesTheWritesOfCallToItsReceiver' => [
+                'code' => '<?php
+                    final class Counter
+                    {
+                        /** @psalm-mutation-free */
+                        public function count(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @mixin Counter */
+                    final class Host
+                    {
+                        public int $count = 0;
+
+                        /**
+                         * @psalm-capabilities read-props|write-this-props
+                         * @param list<mixed> $args
+                         */
+                        public function __call(string $name, array $args): int
+                        {
+                            return ++$this->count;
+                        }
+                    }
+
+                    final class Caller
+                    {
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function count(Host $host): int
+                        {
+                            return ($host->count(...))();
+                        }
                     }',
                 'error_message' => 'ImpureFunctionCall',
             ],

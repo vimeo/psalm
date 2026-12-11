@@ -404,8 +404,16 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             ? $codebase->methods->getDeclaringMethodId($mixin_magic_method_id)
             : null;
 
-        if ($is_first_class_callable && $magic_method_id !== null) {
-            $magic_capabilities = $codebase->methods->getStorage($magic_method_id)->capabilities;
+        if ($is_first_class_callable && $magic_method_id !== null && $mixin_magic_method_id !== null) {
+            // the closure writes the properties of the receiver, the caller's `$this` only for a static call in an
+            // object context or a call on `$this`
+            $magic_capabilities = MethodCallPurityAnalyzer::getCapabilitiesForReceiver(
+                $codebase->methods->getStorage($magic_method_id)->capabilities,
+                MethodCallPurityAnalyzer::isReceiverThis($stmt->var)
+                    || ($mixin_magic_method_id->method_name === '__call'
+                        && $stmt->getAttribute(self::STATIC_MIXIN_ATTRIBUTE) !== null),
+                MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $stmt->var),
+            );
             $closures = [];
 
             foreach ($return_type_candidate->getAtomicTypes() as $atomic_type) {
