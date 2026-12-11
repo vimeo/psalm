@@ -4106,6 +4106,7 @@ final class TaintTest extends TestCase
                 hash_hmac("sha256", "data", sprintf("%s:%s", Keys::PREFIX, "key")); // TaintedHardcodedSecret
                 hash_hmac("sha256", "data", Keys::PREFIX . ":key"); // TaintedHardcodedSecret
                 hash_hmac("sha256", "data", implode(":", [Keys::PREFIX, "key"])); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", strtr("c2Vj-cmV0", "-_", "+/")); // TaintedHardcodedSecret
                 $keys = ["mac" => "0123456789abcdef"];
                 hash_hmac("sha256", "data", $keys["mac"]); // TaintedHardcodedSecret',
             // a value written in the code joined with one that may not be isn't written in the code
@@ -4120,7 +4121,10 @@ final class TaintTest extends TestCase
                 hash_hmac("sha256", "data", str_pad($key, 32, "\0"));
                 hash_hmac("sha256", "data", str_pad("short", 32, $key));
                 hash_hmac("sha256", "data", implode(":", ["app", $key]));
-                hash_hmac("sha256", "data", vsprintf("%s:%s", ["app", $key]));',
+                hash_hmac("sha256", "data", vsprintf("%s:%s", ["app", $key]));
+                hash_hmac("sha256", "data", strtr($key, "-_", "+/"));
+                hash_hmac("sha256", "data", strtr($key, ["-" => "+"]));
+                hash_hmac("sha256", "data", strtr("a-b", "-", $key));',
             // a key a hash derives from values written in the code is written in the code too
             'derivedKeys' => '
                 final class Keys { public const SECRET = "secret"; }
