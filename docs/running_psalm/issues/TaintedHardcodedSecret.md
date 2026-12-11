@@ -143,9 +143,11 @@ if (hash_equals(hash_hmac('sha256', $path, (string) getenv('URL_KEY')), $signatu
 ```
 
 Use `hash_hmac()` with a key kept out of the code. Separators, formats (`'|'`, `'%s:%d'`) and parts of fewer than
-three letters or digits (`'id'`, `'v2'`) aren't keys, and aren't reported. Only a check of the hash itself for
-equality is a check of a MAC, not a prefix of a string holding it (`str_starts_with()`). A value stored in a property
-or a global variable isn't followed into the data of the hash.
+three letters or digits (`'id'`, `'v2'`) aren't keys, and aren't reported. Nor is the name of a field right before its
+value (`"{$sum}:{$key}:shp_order={$order}"`, `'amount=' . $amount`, `'amount=%s'`), unless it can be the end of a key
+encoded in base64, nor the data of a MAC whose key isn't written in the code (`hash_hmac('sha256', 'payment', $key)`).
+Only a check of the hash itself for equality is a check of a MAC, not a prefix of a string holding it
+(`str_starts_with()`). A value stored in a property or a global variable isn't followed into the data of the hash.
 
 ## What isn't reported
 

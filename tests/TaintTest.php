@@ -4520,6 +4520,13 @@ final class TaintTest extends TestCase
                 if (hash_equals(Links::hash($path, "1"), $signature)) {} // TaintedHardcodedSecret
                 if (hash_equals($signature, sha1($path . $key))) {} // TaintedHardcodedSecret
                 if (hash_equals(hash("sha256", "{$path}:secret"), $signature)) {} // TaintedHardcodedSecret
+                // a key encoded in base64 is no label of the value after it, nor is a key before a label
+                if (hash_equals(md5("dGhpcyBpcyBhIHNlY3JldCBrZXk=" . $path), $signature)) {} // TaintedHardcodedSecret
+                if (hash_equals(md5("{$path}:dGhpcyBpcyBhIHNlY3JldCBrZXk={$path}"), $signature)) {} // TaintedHardcodedSecret
+                if (hash_equals(md5("secret&amount=" . $path), $signature)) {} // TaintedHardcodedSecret
+                // the key of a MAC is in what it returns
+                $mac = hash_hmac("sha256", $path, "secret"); // TaintedHardcodedSecret
+                if (hash_equals(md5($path . $mac), $signature)) {} // TaintedHardcodedSecret
                 // a part given to the function-like computing the hash at the call returning it
                 final class Digest {
                     public static function of(string $data): string {
@@ -4553,6 +4560,12 @@ final class TaintTest extends TestCase
                 if (hash_equals(md5($path . "|" . $secret), $signature)) {}
                 if (hash_equals(md5(sprintf("%s:%d", $path, 1)), $signature)) {}
                 if (hash_equals(md5("id" . $path), $signature)) {}
+                // nor are the labels of the fields hashed with their values
+                if (hash_equals(md5("{$path}:{$secret}:shp_contract={$path}:shp_out_trans_id={$path}"), $signature)) {}
+                if (hash_equals(md5($path . ":" . $secret . ":shp_contract=" . $path), $signature)) {}
+                if (hash_equals(md5(sprintf("%s:%s:shp_contract=%s", $path, $secret, $path)), $signature)) {}
+                // the data of a MAC keyed with a value not written in the code
+                if (hash_equals(md5($path . ":" . hash_hmac("sha256", "payment", $secret)), $signature)) {}
                 // not compared with user input
                 if (hash_equals(md5("salt" . $path), $stored)) {}
                 // a checksum is no MAC
