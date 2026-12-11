@@ -394,6 +394,10 @@ final class TypeComparatorTest extends TestCase
                 $result,
             );
 
+            if ($mismatch_reasons === null) {
+                $this->assertNull($result->mismatch_reasons);
+            }
+
             // everything but the reasons: the flags, the bounds and the replacement types
             $result->mismatch_reasons = null;
             $outcomes[] = [$contained, $result];
@@ -424,6 +428,9 @@ final class TypeComparatorTest extends TestCase
 
                 /** @template T */
                 final class Cell {}
+
+                /** @template-contravariant T */
+                interface Sink {}
 
                 /**
                  * @template A
@@ -456,6 +463,10 @@ final class TypeComparatorTest extends TestCase
                 $result,
             );
 
+            if ($mismatch_reasons === null) {
+                $this->assertNull($result->mismatch_reasons);
+            }
+
             $lines = MismatchReasonPrinter::print($result->mismatch_reasons);
             $result->mismatch_reasons = null;
             $outcomes[] = [$contained, $result];
@@ -475,6 +486,8 @@ final class TypeComparatorTest extends TestCase
         yield 'covariant param' => ['Box<int>', 'Box<string>'];
         yield 'param of a parent class' => ['Box<int>', 'StringBox'];
         yield 'invariant param' => ['Cell<int>', 'Cell<positive-int>'];
+        // a Sink<int> is a Sink<positive-int>, not the other way round
+        yield 'contravariant param' => ['Sink<int>', 'Sink<positive-int>'];
         yield 'params mapped in another order' => ['Pair<int, string>', 'Flipped<int, string>'];
         yield 'shape in a param' => ['Box<array{a: int}>', 'Box<array{a: string, b: int}>'];
         yield 'param in a shape' => ['array{box: Box<int>}', 'array{box: Box<string>}'];

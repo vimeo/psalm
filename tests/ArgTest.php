@@ -14,6 +14,7 @@ use function array_column;
 use function explode;
 use function sort;
 use function str_repeat;
+use function substr;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -60,7 +61,7 @@ final class ArgTest extends TestCase
             $file_path,
             '<?php
                 /** @template-covariant T */
-                final class Box {}
+                class Box {}
 
                 /** @template-covariant T */
                 final class Other {}
@@ -298,13 +299,96 @@ final class ArgTest extends TestCase
 
         $this->analyzeFile($file_path, new Context());
 
-        $messages = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
+        $issues = [];
 
-        self::assertCount(38, $messages);
-
-        foreach ($messages as $message) {
-            self::assertStringNotContainsString("\n", $message);
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message;
         }
+
+        $cut = substr($long, 0, 80) . '...';
+
+        self::assertSame(
+            [
+                'InvalidReturnStatement 115:28 The inferred type \'array{a: \'no\'}\' does not match the declared'
+                    . ' return type \'T:fn-returnstemplate as array{a: int}|iterable<string, string>\' for'
+                    . ' returnsTemplate',
+                'InvalidReturnType 112:28 The declared return type \'T:fn-returnstemplate as array{a:'
+                    . ' int}|iterable<string, string>\' for returnsTemplate is incorrect, got \'array{a: \'no\'}\'',
+                'InvalidArgument 199:37 Argument 1 of takesBoxOrOther expects Box<int>|Other<int>, but Box<string>'
+                    . ' provided',
+                'InvalidArgument 200:37 Argument 1 of takesBoxOrHasId expects Box<int>|HasId, but Box<string> provided',
+                'InvalidArgument 201:32 Argument 1 of takesBoxes expects Box<float>|Box<int>, but Box<string> provided',
+                'InvalidArgument 202:38 Argument 1 of takesBoxAndHasId expects Box<int>&HasId, but Box<string>&HasId'
+                    . ' provided',
+                'InvalidArgument 203:42 Argument 1 of takesCallableOrShape expects array{a:'
+                    . ' int}|callable[impure](int):void, but callable[impure](string):void provided',
+                'InvalidArgument 204:43 Argument 1 of takesCallableOrString expects'
+                    . ' callable[impure](int):void|string, but callable[impure](string):void provided',
+                'InvalidArgument 205:34 Argument 1 of takesClosure expects Closure[impure](int):void, but'
+                    . ' callable[impure](string):void provided',
+                'PossiblyInvalidArgument 206:35 Argument 1 of takesOptional expects callable[impure](int, int=):void,'
+                    . ' but possibly different type callable[impure](int, int):void provided',
+                'InvalidArgument 207:35 Argument 1 of takesOptional expects callable[impure](int, int=):void, but'
+                    . ' callable[impure](int, int, int):void provided',
+                'PossiblyInvalidArgument 208:32 Argument 1 of takesShelf expects Shelf<int>, but possibly different'
+                    . ' type IntShelf|Shelf<string> provided',
+                'PossiblyInvalidArgument 209:35 Argument 1 of takesCallable expects callable[impure](int):void, but'
+                    . ' possibly different type Closure[impure](int):string|Closure[impure](string):void provided',
+                'ArgumentTypeCoercion 211:48 Argument 1 of takesCallableOrHandler expects'
+                    . ' Handler|callable[impure](int):void, but parent type callable-object(string):void provided',
+                'InvalidArgument 213:41 Argument 1 of takesIterableOrList expects iterable<string, int>|list<string>,'
+                    . ' but iterable<int, string> provided',
+                'InvalidArgument 214:39 Argument 1 of takesShapeOrClass expects array{a: int}|class-string<Box<int>>,'
+                    . ' but class-string<Box<string>> provided',
+                'PossiblyInvalidArgument 215:37 Argument 1 of takesShapeOrMap expects ArrayObject<string,'
+                    . ' Box<int>>|array{a: Box<int>}, but possibly different type ArrayObject<string,'
+                    . ' Box<int>>|array{a: Box<string>} provided'
+                    // where the value has several types, an entry is named with its types in full
+                    . "\n  offset 'a' expects Box<int>, Box<string> provided",
+                'ArgumentTypeCoercion 216:41 Argument 1 of takesIterableOrList expects iterable<string,'
+                    . ' int>|list<string>, but parent type array{0: string, 2?: string} provided',
+                'InvalidArgument 217:35 Argument 1 of takesNonEmpty expects non-empty-array<string, int>, but'
+                    . ' array<string, string> provided',
+                'ArgumentTypeCoercion 218:29 Argument 1 of takesAB expects array{a: int, b: string}, but parent type'
+                    . ' non-empty-array<string, string> provided',
+                'InvalidArgument 219:31 Argument 1 of takesPair expects Pair<int, mixed>, but Pair<string, *> provided',
+                'InvalidArgument 220:39 Argument 1 of takesPureIterable expects iterable[pure]<int, int>, but'
+                    . ' iterable<int, string> provided',
+                'InvalidArgument 221:35 Argument 1 of takesDisjoint expects array{a: int, type: \'a\'}|array{b:'
+                    . ' string, type: \'b\'}, but array{a: \'1\', type: \'a\'} provided',
+                'InvalidArgument 222:29 Argument 1 of takesAB expects array{a: int, b: string}, but array{a:'
+                    . ' string}|int provided',
+                'InvalidArgument 223:28 Argument 1 of takesA expects array{a: int}, but array{a: string, ...<string,'
+                    . ' string>} provided',
+                'InvalidArgument 224:42 Argument 1 of takesIterableOrShape expects array{id: int, name:'
+                    . ' string}|iterable<string, int>, but array{extra: null, id: 1, name: 2} provided',
+                'InvalidArgument 225:38 Argument 1 of takesLongLiteral expects array{x: \'' . $cut . '\'}, but'
+                    . ' array{x: \'' . $cut . '\'} provided',
+                'InvalidArgument 226:39 Argument 1 of takesLongLiterals expects array{a: int, x:'
+                    . ' \'' . $cut . '\'}|array{b: int, x: \'' . $cut . '\'}, but array{a: 1, x: \'wrong\'} provided',
+                'InvalidArgument 227:44 Argument 1 of takesLongLiteralAndInt expects array{x: \'' . $cut . '\', y:'
+                    . ' int}, but array{x: \'' . $cut . '\', y: \'no\'} provided',
+                'InvalidArgument 228:41 Argument 1 of takesCallableOrList expects'
+                    . ' callable[impure]|list{class-string}, but list{Foo::class, \'typo\'} provided',
+                'InvalidArgument 229:29 Argument 1 of takesAB expects array{a: int, b: string}, but array{a:'
+                    . ' int}|array{b: string} provided',
+                'InvalidArgument 230:42 Argument 1 of takesTwoLongLiterals expects array{x: \'' . $cut . '\', y:'
+                    . ' \'' . $cut . '\'}, but array{x: \'wrong\', y: \'wrong\'} provided',
+                'ArgumentTypeCoercion 231:36 Argument 1 of takesClassKeys expects array{id: int, ...<class-string,'
+                    . ' int>}, but parent type array{Foo::class: int, id: int} provided',
+                'InvalidArgument 232:28 Argument 1 of takesB expects array{b: int}, but array{b: string, t:'
+                    . ' \'x\'}|array{b?: int} provided',
+                'ArgumentTypeCoercion 233:29 Argument 1 of takesTA expects array{a: int, t: string}, but parent type'
+                    . ' array{a: int, t: \'x\'}|array{a: string, t: \'y\'} provided',
+                'InvalidScalarArgument 84:46 Argument 1 of D::takesTemplate expects V:D as Box<int>, but Box<string>'
+                    . ' provided',
+                'InvalidArgument 124:49 Argument 1 of K::takesConditional expects (T is int ? array{a: int} :'
+                    . ' array{b: string}), but array{c: 1} provided',
+                'InvalidScalarArgument 134:46 Argument 1 of C::takesTemplate expects U:C as array{a: int}, but'
+                    . ' array{a: \'x\'} provided',
+            ],
+            $issues,
+        );
     }
 
     public function testAKeyAFallbackKeyTypeMayAllowIsNotNamedAsAnExtraKey(): void
@@ -441,7 +525,7 @@ final class ArgTest extends TestCase
                     . "\n  …and 2 more",
                 'Argument 1 of nested expects array{tags: list<string>, user: array{city: string, zip: int}},'
                     . ' but array{tags: list<int>, user: array{city: string, extra: int, zip: string}} provided'
-                    . "\n  offset ['tags'][*] expects string, int provided"
+                    . "\n  offset 'tags' expects list<string>, list<int> provided"
                     . "\n  offset ['user']['zip'] expects int, string provided"
                     . "\n  extra key ['user']['extra']",
                 'Argument 1 of ordered expects array{\'a b\': int, Foo::class: int, b0: int, b?: int, zeta: int},'
@@ -501,22 +585,13 @@ final class ArgTest extends TestCase
                 final class User {}
 
                 /** @template-covariant T */
-                final class Box {
-                    /** @param T $value */
-                    public function __construct(public mixed $value) {}
-                }
+                final class Box {}
 
                 /** @template T */
-                final class Cell {
-                    /** @param T $value */
-                    public function __construct(public mixed $value) {}
-                }
+                final class Cell {}
 
                 /** @template-contravariant T */
-                interface Sink {
-                    /** @param T $value */
-                    public function put(mixed $value): void;
-                }
+                interface Sink {}
 
                 /** @param Box<User> $b */
                 function box(Box $b): void {}
@@ -527,6 +602,9 @@ final class ArgTest extends TestCase
                 /** @param Sink<int> $s */
                 function sink(Sink $s): void {}
 
+                /** @param Sink<positive-int> $s */
+                function sinkOfPositive(Sink $s): void {}
+
                 /** @param Box<array{a: int, b: int, c: int, d: int, e: int, f: int, g: int}> $b */
                 function boxOfShape(Box $b): void {}
 
@@ -535,9 +613,6 @@ final class ArgTest extends TestCase
 
                 /** @param array<string, int> $x */
                 function map(array $x): void {}
-
-                /** @param list<array{id: int}> $x */
-                function rows(array $x): void {}
 
                 /** @param array{tags: list<string>, a: string} $x */
                 function tagged(array $x): void {}
@@ -629,16 +704,15 @@ final class ArgTest extends TestCase
                  * @param Box<string> $b
                  * @param Cell<positive-int> $c
                  * @param Sink<string> $s
+                 * @param Sink<positive-int> $p
+                 * @param Sink<int> $si
                  * @param Box<array{a: string, b: string, c: string, d: string, e: string, f: string, g: string}> $bs
                  * @param Box<string> $sb
                  * @param array<int, string> $m
-                 * @param list<array{id: string}> $r
                  * @param array{tags: list<int>, a: int} $t
                  * @param array<int, string> $i
-                 * @param array<string, string>|ArrayIterator<string, string> $both
                  * @param Closure(array{a: string}): void $ts
                  * @param Closure(): array{a: string} $rs
-                 * @param callable(int, int): void $two
                  * @param Flipped<int, string> $flipped
                  * @param callable(int, int, int): void $three
                  * @param Generator<int, int, mixed, int> $returning
@@ -649,16 +723,15 @@ final class ArgTest extends TestCase
                     Box $b,
                     Cell $c,
                     Sink $s,
+                    Sink $p,
+                    Sink $si,
                     Box $bs,
                     Box $sb,
                     array $m,
-                    array $r,
                     array $t,
                     array $i,
-                    iterable $both,
                     Closure $ts,
                     Closure $rs,
-                    callable $two,
                     StringBase $string_base,
                     Flipped $flipped,
                     callable $three,
@@ -671,19 +744,18 @@ final class ArgTest extends TestCase
                     box($b);
                     cell($c);
                     sink($s);
+                    sink($p);
+                    sinkOfPositive($si);
                     boxOfShape($bs);
                     shapeOfBox(["box" => $sb]);
                     map($m);
-                    rows($r);
                     tagged($t);
                     iter($i);
-                    iter($both);
                     takesIntAndString(function (string $s, int $i): void {});
                     takesIntAndFloat(function (string ...$s): void {});
                     takesShape($ts);
                     returnsShape($rs);
                     takesInt(fn (int $a, int $b): int => $a + $b);
-                    takesInt($two);
                     shapeOfCallable(["cb" => fn (int $a): string => "s"]);
                     takesSix(function (string $a, string $b, string $c, string $d, string $e, string $f): void {});
                     base($string_base);
@@ -724,6 +796,10 @@ final class ArgTest extends TestCase
 
         $this->analyzeFile($file_path, new Context());
 
+        $takes_string = 'Argument 1 of takesInt expects callable[impure](int):void,'
+            . ' but Closure[impure](string):void provided'
+            . "\n  parameter 1 of the callable must accept int, takes string";
+
         self::assertSame(
             [
                 'Argument 1 of box expects Box<User>, but Box<string> provided'
@@ -732,59 +808,55 @@ final class ArgTest extends TestCase
                     . "\n  @template T expects exactly int, int<1, max> provided",
                 'Argument 1 of sink expects Sink<int>, but Sink<string> provided'
                     . "\n  @template T must accept int, string provided",
+                // a contravariant param fits the other way round only: a Sink<int> is a Sink<positive-int>
+                'Argument 1 of sink expects Sink<int>, but parent type Sink<int<1, max>> provided'
+                    . "\n  @template T must accept int, int<1, max> provided",
+                // a type param is named with its types in full
                 'Argument 1 of boxOfShape expects Box<array{a: int, b: int, c: int, d: int, e: int, f: int, g: int}>,'
                     . ' but Box<array{a: string, b: string, c: string, d: string, e: string, f: string, g: string}>'
                     . ' provided'
-                    . "\n  offsets ['a'], ['b'], ['c'], ['d'], ['e'] and 2 more of @template T expect int, string provided",
+                    . "\n  @template T expects array{a: int, b: int, c: int, d: int, e: int, f: int, g: int},"
+                    . ' array{a: string, b: string, c: string, d: string, e: string, f: string, g: string} provided',
                 'Argument 1 of shapeOfBox expects array{box: Box<int>}, but array{box: Box<string>} provided'
                     . "\n  @template T of offset 'box' expects int, string provided",
                 'Argument 1 of map expects array<string, int>, but array<int, string> provided'
                     . "\n  keys expect string, int provided"
                     . "\n  values expect int, string provided",
-                'Argument 1 of rows expects list<array{id: int}>, but list<array{id: string}> provided'
-                    . "\n  offset [*]['id'] expects int, string provided",
-                // the values of a list have a line of their own
+                // a list is named in full
                 'Argument 1 of tagged expects array{a: string, tags: list<string>},'
                     . ' but array{a: int, tags: list<int>} provided'
                     . "\n  offset 'a' expects string, int provided"
-                    . "\n  offset ['tags'][*] expects string, int provided",
+                    . "\n  offset 'tags' expects list<string>, list<int> provided",
                 'Argument 1 of iter expects iterable<string, int>, but array<int, string> provided'
                     . "\n  keys expect string, int provided"
                     . "\n  values expect int, string provided",
-                // what both parts of the value give
-                'Argument 1 of iter expects iterable<string, int>,'
-                    . ' but ArrayIterator<string, string>|array<string, string> provided'
-                    . "\n  values expect int, string provided",
                 'Argument 1 of takesIntAndString expects callable[impure](int, string):void,'
                     . ' but Closure[pure](string, int):void provided'
-                    . "\n  parameter \$s of the callable takes string, int is passed"
-                    . "\n  parameter \$i of the callable takes int, string is passed",
+                    . "\n  parameter 1 of the callable must accept int, takes string"
+                    . "\n  parameter 2 of the callable must accept string, takes int",
                 // a variadic param, for each argument passed to it
                 'Argument 1 of takesIntAndFloat expects callable[impure](int, float):void,'
                     . ' but Closure[pure](string...):void provided'
-                    . "\n  parameter \$s of the callable takes string, int is passed"
-                    . "\n  parameter \$s of the callable takes string, float is passed",
-                // the param has no name
+                    . "\n  parameter 1 of the callable must accept int, takes string"
+                    . "\n  parameter 1 of the callable must accept float, takes string",
                 'Argument 1 of takesShape expects callable[impure](array{a: int}):void,'
                     . ' but Closure[impure](array{a: string}):void provided'
-                    . "\n  offset ['a'] of parameter 1 of the callable takes string, int is passed",
+                    . "\n  parameter 1 of the callable must accept array{a: int}, takes array{a: string}",
                 'Argument 1 of returnsShape expects callable[impure]():array{a: int},'
                     . ' but Closure[impure]():array{a: string} provided'
-                    . "\n  offset ['a'] of the callable's return type expects int, string provided",
+                    . "\n  the callable returns array{a: string}, array{a: int} expected",
                 'Argument 1 of takesInt expects callable[impure](int):void, but Closure[pure](int, int):int provided'
-                    . "\n  parameter \$b of the callable is required, but only 1 argument is passed",
-                'Argument 1 of takesInt expects callable[impure](int):void, but callable[impure](int, int):void provided'
-                    . "\n  parameter 2 of the callable is required, but only 1 argument is passed",
+                    . "\n  parameter 2 of the callable is required, but the expected callable passes no argument for it",
                 'Argument 1 of shapeOfCallable expects array{cb: callable[impure](int):int},'
                     . ' but array{cb: Closure[pure](int):\'s\'} provided'
                     . "\n  the callable at offset 'cb' returns 's', int expected",
                 'Argument 1 of takesSix expects callable[impure](int, int, int, int, int, int):void,'
                     . ' but Closure[pure](string, string, string, string, string, string):void provided'
-                    . "\n  parameter \$a of the callable takes string, int is passed"
-                    . "\n  parameter \$b of the callable takes string, int is passed"
-                    . "\n  parameter \$c of the callable takes string, int is passed"
-                    . "\n  parameter \$d of the callable takes string, int is passed"
-                    . "\n  parameter \$e of the callable takes string, int is passed"
+                    . "\n  parameter 1 of the callable must accept int, takes string"
+                    . "\n  parameter 2 of the callable must accept int, takes string"
+                    . "\n  parameter 3 of the callable must accept int, takes string"
+                    . "\n  parameter 4 of the callable must accept int, takes string"
+                    . "\n  parameter 5 of the callable must accept int, takes string"
                     . "\n  …and 1 more",
                 // the template of the class expected, whichever params of its own the class given maps to it
                 'Argument 1 of base expects Base<int>, but StringBase provided'
@@ -796,28 +868,20 @@ final class ArgTest extends TestCase
                 'Argument 1 of generator expects Generator<int, int, mixed, void>,'
                     . ' but Generator<int, int, mixed, int> provided'
                     . "\n  @template TReturn expects void, int provided",
-                // the names of the params of a union of closures are those of one of them
-                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
-                    . "\n  parameter 1 of the callable takes string, int is passed",
-                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
-                    . "\n  parameter 1 of the callable takes string, int is passed",
-                // a method may be called through another one that names its params otherwise: an override,
-                // `static::`
-                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
-                    . "\n  parameter 1 of the callable takes string, int is passed",
-                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
-                    . "\n  parameter 1 of the callable takes string, int is passed",
-                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
-                    . "\n  parameter \$s of the callable takes string, int is passed",
-                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
-                    . "\n  parameter 1 of the callable takes string, int is passed",
+                // a union of closures, and closures of methods and functions
+                $takes_string,
+                $takes_string,
+                $takes_string,
+                $takes_string,
+                $takes_string,
+                $takes_string,
                 'Argument 1 of takesInt expects callable[impure](int):void,'
                     . ' but Closure[pure](int, int, int):void provided'
-                    . "\n  parameter \$b of the callable is required, but only 1 argument is passed"
-                    . "\n  parameter \$c of the callable is required, but only 1 argument is passed",
+                    . "\n  parameter 2 of the callable is required, but the expected callable passes no argument for it"
+                    . "\n  parameter 3 of the callable is required, but the expected callable passes no argument for it",
                 'Argument 1 of takesOneOrTwo expects callable[impure](int, int=):void,'
                     . ' but Closure[pure](int, int, int):void provided'
-                    . "\n  parameter \$c of the callable is required, but at most 2 arguments are passed",
+                    . "\n  parameter 3 of the callable is required, but the expected callable passes no argument for it",
                 // param 2 is required where the expected callable may leave it out: the arity is not named
                 'Argument 1 of shapeOfOneOrTwo expects array{cb: callable[impure](int, int=):void},'
                     . ' but array{cb: callable[impure](int, int, int):void} provided'
@@ -826,15 +890,13 @@ final class ArgTest extends TestCase
                 // a variadic param is named once for the arguments passed to it
                 'Argument 1 of takesRow expects callable[impure](array{id: int}):void,'
                     . ' but Closure[pure](array{id: string}...):void provided'
-                    . "\n  offset ['id'] of parameter \$rows of the callable takes string, int is passed",
+                    . "\n  parameter 1 of the callable must accept array{id: int}, takes array{id: string}",
                 'Argument 1 of takesSixRows expects callable[impure](array{id: int}, array{id: int}, array{id: int},'
                     . ' array{id: int}, array{id: int}, array{id: int}):void,'
                     . ' but Closure[pure](array{id: string}...):void provided'
-                    . "\n  offset ['id'] of parameter \$rows of the callable takes string, int is passed",
-                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
-                    . "\n  parameter 1 of the callable takes string, int is passed",
-                'Argument 1 of takesInt expects callable[impure](int):void, but Closure[impure](string):void provided'
-                    . "\n  parameter 1 of the callable takes string, int is passed",
+                    . "\n  parameter 1 of the callable must accept array{id: int}, takes array{id: string}",
+                $takes_string,
+                $takes_string,
             ],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
         );
