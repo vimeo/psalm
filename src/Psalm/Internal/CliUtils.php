@@ -36,6 +36,8 @@ use function array_filter;
 use function array_key_exists;
 use function array_slice;
 use function assert;
+use function basename;
+use function class_exists;
 use function count;
 use function ctype_digit;
 use function define;
@@ -61,6 +63,8 @@ use function preg_match;
 use function preg_replace;
 use function preg_split;
 use function realpath;
+use function restore_error_handler;
+use function set_error_handler;
 use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
@@ -164,14 +168,9 @@ final class CliUtils
 
         $autoloaders = [];
         foreach ($autoload_files as $file) {
-            /**
-             * @psalm-suppress UnresolvableInclude
-             * @var mixed
-             */
-            $autoloader = ErrorHandler::runWithExceptionsSuppressed(static fn(): mixed => require_once $file);
+            $autoloader = self::requireComposerAutoloader($file);
 
-            if ($autoloader instanceof ClassLoader
-            ) {
+            if ($autoloader !== null) {
                 $autoloaders []= $autoloader;
             }
         }
@@ -197,6 +196,92 @@ final class CliUtils
         define('PHP_PARSER_VERSION', VersionUtils::getPhpParserVersion());
 
         return $autoloaders;
+    }
+
+    /**
+     * Requires an autoloader without the platform check of Composer: Psalm analyses the project, it doesn't run it,
+     * so the PHP it runs on doesn't have to satisfy the requirements of the project
+     *
+     * @psalm-suppress UnresolvableInclude
+     */
+    private static function requireComposerAutoloader(string $file): ?ClassLoader
+    {
+        $is_platform_check = static fn(string $path): bool => basename($path) === 'platform_check.php'
+            && basename(dirname($path)) === 'composer';
+
+        // before Composer 2.8, the check triggers an error, and the autoloader is set up once it's handled; PHP
+        // handles other errors, as it does while exceptions are suppressed
+        set_error_handler(static fn(int $code, string $message, string $path = ''): bool => $is_platform_check($path));
+
+        try {
+            /** @var mixed */
+            $autoloader = ErrorHandler::runWithExceptionsSuppressed(static fn(): mixed => require_once $file);
+
+            return $autoloader instanceof ClassLoader ? $autoloader : null;
+        } catch (RuntimeException $e) {
+            if (!$is_platform_check($e->getFile())) {
+                throw $e;
+            }
+
+            // since Composer 2.8, the check throws before the autoloader is set up
+            return ErrorHandler::runWithExceptionsSuppressed(
+                static fn(): ClassLoader => self::loadComposerAutoloaderMaps(dirname($file)),
+            );
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * Sets up the autoloader of a vendor directory from the maps Composer generated, as Composer does
+     *
+     * @psalm-suppress UnresolvableInclude
+     */
+    private static function loadComposerAutoloaderMaps(string $vendor_dir): ClassLoader
+    {
+        $composer_dir = $vendor_dir . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR;
+
+        if (!class_exists(ClassLoader::class, false)) {
+            require_once $composer_dir . 'ClassLoader.php';
+        }
+
+        $loader = new ClassLoader($vendor_dir);
+
+        /** @var array<string, list<string>|string> */
+        $namespaces = require $composer_dir . 'autoload_namespaces.php';
+        foreach ($namespaces as $prefix => $paths) {
+            $loader->set($prefix, $paths);
+        }
+
+        /** @var array<string, list<string>|string> */
+        $psr4 = require $composer_dir . 'autoload_psr4.php';
+        foreach ($psr4 as $prefix => $paths) {
+            $loader->setPsr4($prefix, $paths);
+        }
+
+        /** @var array<string, string> */
+        $class_map = require $composer_dir . 'autoload_classmap.php';
+        $loader->addClassMap($class_map);
+
+        $loader->register(true);
+
+        if (file_exists($composer_dir . 'autoload_files.php')) {
+            /** @var array<string, string> */
+            $files = require $composer_dir . 'autoload_files.php';
+            foreach ($files as $file_identifier => $file) {
+                // the identifier is the same in every vendor directory, so a file another autoloader required is
+                // not required again
+                /** @var array<string, bool> */
+                $required_files = $GLOBALS['__composer_autoload_files'] ?? [];
+                if (empty($required_files[$file_identifier])) {
+                    $required_files[$file_identifier] = true;
+                    $GLOBALS['__composer_autoload_files'] = $required_files;
+                    require $file;
+                }
+            }
+        }
+
+        return $loader;
     }
 
     /**
