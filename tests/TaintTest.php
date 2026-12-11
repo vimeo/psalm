@@ -13370,32 +13370,6 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
-            'taintTheValueMovedToAnotherKeyBeforeUnsettingAnUnknownKey' => [
-                'code' => '<?php // --taint-analysis
-                    function moveDotted(array $array): array {
-                        foreach ($array as $key => $value) {
-                            $array[explode(".", (string) $key)[0]] = $value;
-                            unset($array[$key]);
-                        }
-                        return $array;
-                    }
-
-                    echo (string) moveDotted(["name.first" => $_GET["name"]])["name"];',
-                'error_message' => 'TaintedHtml',
-            ],
-            'taintWhatAnArrayHeldAfterUnsettingAnUnknownKey' => [
-                'code' => '<?php // --taint-analysis
-                    function drop(array $array, string $key, string $other): array {
-                        foreach ($array as $value) {
-                            $array[$other] = $value;
-                            unset($array[$key]);
-                        }
-                        return $array;
-                    }
-
-                    echo (string) drop(["a" => $_GET["name"]], "a", "b")["b"];',
-                'error_message' => 'TaintedHtml',
-            ],
             'taintTheStringConversionOfANullableObjectWhoseToStringReturnsItsTaints' => [
                 'code' => '<?php // --taint-analysis
                     final class Name {
@@ -27502,6 +27476,32 @@ final class TaintTest extends TestCase
                     $data = ["city" => "msk", "zip" => (string) $_GET["zip"]];
                     unset($data["city"]);
                     echo $data["zip"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheValueMovedToAnotherKeyBeforeUnsettingAnUnknownKey' => [
+                'code' => '<?php // --taint-analysis
+                    function moveDotted(array $array): array {
+                        foreach ($array as $key => $value) {
+                            $array[explode(".", (string) $key)[0]] = $value;
+                            unset($array[$key]);
+                        }
+                        return $array;
+                    }
+
+                    echo (string) moveDotted(["name.first" => $_GET["name"]])["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnArrayHeldAfterUnsettingAnUnknownKey' => [
+                'code' => '<?php // --taint-analysis
+                    function drop(array $array, string $key, string $other): array {
+                        foreach ($array as $value) {
+                            $array[$other] = $value;
+                            unset($array[$key]);
+                        }
+                        return $array;
+                    }
+
+                    echo (string) drop(["a" => $_GET["name"]], "a", "b")["b"];',
                 'error_message' => 'TaintedHtml',
             ],
             'taintTheOtherValuesOfANestedArrayAfterAKeyIsAssigned' => [
