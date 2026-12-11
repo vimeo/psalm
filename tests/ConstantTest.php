@@ -1251,6 +1251,30 @@ final class ConstantTest extends TestCase
                         }
                     }',
             ],
+            'defineIfUndefinedWithTheKeywordOperatorsIsNotAlwaysFalse' => [
+                'code' => '<?php
+                    defined("APP_DEBUG") or define("APP_DEBUG", false);
+                    !defined("APP_TRACE") and define("APP_TRACE", false);
+
+                    if (!defined("APP_A") and !defined("APP_B")) {
+                        define("APP_A", false);
+                        define("APP_B", false);
+                    }
+
+                    function logDebug(string $message): void {
+                        if (APP_DEBUG) {
+                            echo $message;
+                        }
+
+                        if (APP_TRACE) {
+                            echo $message;
+                        }
+
+                        if (APP_A || APP_B) {
+                            echo $message;
+                        }
+                    }',
+            ],
             'defineUnderTheGuardOfAnotherConstantKeepsItsValue' => [
                 'code' => '<?php
                     if (!defined("OTHER")) {
@@ -1271,6 +1295,15 @@ final class ConstantTest extends TestCase
                     $level = E_DEPRECATED;',
                 'assertions' => [
                     '$level===' => '8192',
+                ],
+            ],
+            'defineIfUndefinedOfAConstantOfAnExtensionPsalmHasStubsForKeepsItsValue' => [
+                'code' => '<?php
+                    defined("AMQP_AUTOACK") || define("AMQP_AUTOACK", 128);
+
+                    $flag = AMQP_AUTOACK;',
+                'assertions' => [
+                    '$flag===' => '128',
                 ],
             ],
             'classConstantFromAShiftOfANonLiteral' => [

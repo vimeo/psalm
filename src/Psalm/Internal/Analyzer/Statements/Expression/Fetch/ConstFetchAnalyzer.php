@@ -22,6 +22,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Issue\DeprecatedConstant;
 use Psalm\Issue\ForbiddenCode;
@@ -33,7 +34,9 @@ use Psalm\Type;
 use Psalm\Type\Union;
 
 use function array_change_key_case;
+use function array_fill_keys;
 use function array_key_exists;
+use function array_keys;
 use function array_pop;
 use function dirname;
 use function explode;
@@ -54,6 +57,9 @@ final class ConstFetchAnalyzer
 {
     /** @var ?array<string, int> */
     private static ?array $constant_introductions = null;
+
+    /** @var ?array<string, true> */
+    private static ?array $native_constant_names = null;
 
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -462,18 +468,24 @@ final class ConstFetchAnalyzer
     }
 
     /**
-     * Whether the constant is a native global one, of the PHP Psalm runs on or of another version: not one the
-     * code Psalm loaded defines, like the files the project autoloads
+     * Whether the constant is a native global one, of the PHP Psalm runs on, of another version or of an extension
+     * Psalm has stubs for: not one the code Psalm loaded defines, like the files the project autoloads
      */
     public static function isNative(string $const_name): bool
     {
-        foreach (get_defined_constants(true) as $extension => $constants) {
-            if ($extension !== 'user' && array_key_exists($const_name, $constants)) {
-                return true;
+        if (self::$native_constant_names === null) {
+            self::$native_constant_names = [];
+
+            foreach (get_defined_constants(true) as $extension => $constants) {
+                if ($extension !== 'user') {
+                    self::$native_constant_names += array_fill_keys(array_keys($constants), true);
+                }
             }
         }
 
-        return self::getIntroduction($const_name) !== null;
+        return isset(self::$native_constant_names[$const_name])
+            || self::getIntroduction($const_name) !== null
+            || ExtensionStubSymbols::getExtensions(strtolower($const_name)) !== [];
     }
 
     /**
