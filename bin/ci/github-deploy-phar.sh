@@ -19,6 +19,9 @@ rm -rf *
 cp ../build/psalm.phar ../assets/psalm-phar/* .
 cp ../build/psalm.phar.asc . || true # not all users have GPG keys
 mv dot-gitignore .gitignore
+# a plugin requires the version of psalm/psalm-plugin-api it fits, which vimeo/psalm requires exactly: so does the phar
+plugin_api_version=$(php -r 'echo json_decode(file_get_contents("../composer.json"), true, 512, JSON_THROW_ON_ERROR)["require"]["psalm/psalm-plugin-api"];')
+composer require --no-update --no-interaction "psalm/psalm-plugin-api:${plugin_api_version}"
 git config user.email "github@muglug.com"
 git config user.name "Automated commit"
 git add --all .
