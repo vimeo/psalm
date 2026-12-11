@@ -1420,15 +1420,15 @@ abstract class CallAnalyzer
             }
         }
 
-        foreach ($args as $arg_offset => $arg) {
-            if ($arg->name === null ? $arg_offset === $assertion->var_id : $arg->name->name === $param->name) {
-                $arg_type = $node_data->getType($arg->value);
+        $arg = ArgumentsAnalyzer::getArgByPositionOrName(
+            $args,
+            $assertion->var_id,
+            $param->name,
+            stop_at_unpack: false,
+        );
+        $arg_type = $arg ? $node_data->getType($arg->value) : null;
 
-                return $arg_type !== null && $arg_type->hasMixed();
-            }
-        }
-
-        return false;
+        return $arg_type !== null && $arg_type->hasMixed();
     }
 
     /**

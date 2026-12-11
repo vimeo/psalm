@@ -40,6 +40,7 @@ use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\TypeExpander;
@@ -2183,7 +2184,7 @@ final class AssertionFinder
     /**
      * Whether the expression is the literal `true` or `false` (either if `$value` is null)
      */
-    private static function isBoolLiteral(PhpParser\Node\Expr $expr, ?bool $value = null): bool
+    public static function isBoolLiteral(PhpParser\Node\Expr $expr, ?bool $value = null): bool
     {
         if (!$expr instanceof PhpParser\Node\Expr\ConstFetch) {
             return false;
@@ -4239,15 +4240,7 @@ final class AssertionFinder
      */
     public static function getComparand(Atomic $type, string $operand_id): ?string
     {
-        return $type instanceof TLiteralInt
-            || $type instanceof TLiteralFloat
-            || $type instanceof TLiteralString
-            || $type instanceof TEnumCase
-            || $type instanceof TNull
-            || $type instanceof TTrue
-            || $type instanceof TFalse
-            ? null
-            : $operand_id;
+        return AtomicKind::isSingleValue($type) ? null : $operand_id;
     }
 
     /**
@@ -4284,8 +4277,8 @@ final class AssertionFinder
         bool $negated = false,
     ): array {
         $args = $expr->getArgs();
-        $pattern_arg = self::getPregMatchArg($args, 0, 'pattern');
-        $subject_arg = self::getPregMatchArg($args, 1, 'subject');
+        $pattern_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'pattern', stop_at_unpack: false);
+        $subject_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'subject', stop_at_unpack: false);
 
         // from an offset, the start of the subject isn't matched
         if ($pattern_arg === null || $subject_arg === null || self::hasNonZeroOffsetArg($expr, $source)) {
@@ -4405,23 +4398,6 @@ final class AssertionFinder
         }
 
         return false;
-    }
-
-    /**
-     * The argument of preg_match() given to the parameter at $position, named $name
-     *
-     * @param list<PhpParser\Node\Arg> $args
-     * @psalm-mutation-free
-     */
-    private static function getPregMatchArg(array $args, int $position, string $name): ?PhpParser\Node\Arg
-    {
-        foreach ($args as $offset => $arg) {
-            if ($arg->name !== null ? $arg->name->name === $name : $offset === $position) {
-                return $arg;
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -4743,18 +4719,9 @@ final class AssertionFinder
 
         $atomic = $needle_type->getSingleAtomic();
 
-        if ($atomic instanceof TNull
-            || $atomic instanceof TFalse
-            || $atomic instanceof TTrue
-            || $atomic instanceof TLiteralInt
-            || $atomic instanceof TLiteralString
-            || $atomic instanceof TEnumCase
-            || ($atomic instanceof TLiteralFloat && !is_nan($atomic->value))
-        ) {
-            return $atomic;
-        }
-
-        return null;
+        return AtomicKind::isSingleValue($atomic) && !($atomic instanceof TLiteralFloat && is_nan($atomic->value))
+            ? $atomic
+            : null;
     }
 
     /**
@@ -4955,7 +4922,9 @@ final class AssertionFinder
             }
         }
 
-        if ($literal_assertions && $first_var_name !== null && $safe_to_track_literals) {
+        $narrows_key = $literal_assertions && $first_var_name !== null && $safe_to_track_literals;
+
+        if ($narrows_key) {
             if (!$keys_may_be_missing) {
                 $if_types[$first_var_name] = [$literal_assertions];
             } elseif ($source instanceof StatementsAnalyzer) {
@@ -4979,7 +4948,11 @@ final class AssertionFinder
                     )]];
                 }
             }
-        } else {
+        }
+
+        // the key of an array that may lack it is narrowed to the keys the array may have, which says nothing of the
+        // offset: that the array has it is asserted on the offset itself
+        if (!$narrows_key || $keys_may_be_missing) {
             $array_root = isset($args[1]->value)
                 ? ExpressionIdentifier::getExtendedVarId(
                     $args[1]->value,
