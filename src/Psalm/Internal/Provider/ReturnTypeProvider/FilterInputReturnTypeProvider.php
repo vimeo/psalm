@@ -143,7 +143,6 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             $decimal,
         ] = FilterUtils::getOptions(
             $filter_int_used,
-            $flags_int_used,
             $options,
             $statements_analyzer,
             $code_location,
@@ -264,6 +263,15 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
         } else {
             return null;
         }
+
+        FilterUtils::reportRedundantNullOnFailure(
+            $flags_int_used,
+            $default,
+            $default_possibly_undefined,
+            $input_type,
+            $statements_analyzer,
+            $code_location,
+        );
 
         return FilterUtils::getReturnType(
             $filter_int_used,
