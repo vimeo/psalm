@@ -68,16 +68,16 @@ final class PatternCharacters
     private const TAINTS_OF_A_TRAILING_NEWLINE = TaintKind::INPUT_HEADER | TaintKind::INPUT_COOKIE;
 
     /**
-     * The characters a value can hold and still be no SQL or shell syntax: a word, a number, a dotted name; for a
-     * shell argument, a path too. A trailing newline ends a shell command.
-     */
-    /**
      * The characters every URL parser keeps in a path segment as they are, apart from the dot: no whitespace or control
      * character a parser strips, no `;` some servers end a segment with (`..;x`), no `/`, `\`, `?`, `#` or `%`, and
      * no byte of a multibyte character
      */
     public const URL_SEGMENT_CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_~-';
 
+    /**
+     * The characters a value can hold and still be no SQL or shell syntax: a word, a number, a dotted name; for a
+     * shell argument, a path too. A trailing newline ends a shell command.
+     */
     private const SQL_SAFE_CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.';
     private const SHELL_SAFE_CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.,:/=+@%';
 

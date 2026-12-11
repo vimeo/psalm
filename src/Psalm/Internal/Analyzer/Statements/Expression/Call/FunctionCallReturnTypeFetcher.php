@@ -3248,10 +3248,6 @@ final class FunctionCallReturnTypeFetcher
             return self::isWholeKeepingTrim($args) ? 0 : TaintKind::SHADOW_URL_PATH;
         }
 
-        if (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true) && self::isWholeKeepingTrim($args)) {
-            return TaintShadows::ALL & ~TaintKind::SHADOW_URL_PATH;
-        }
-
         if (isset(self::START_KEEPING_FLOWS[$function_id])
             || (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true)
                 && count($args) === 1
@@ -3260,6 +3256,10 @@ final class FunctionCallReturnTypeFetcher
             || ($function_id === 'str_replace' && self::isStartKeepingReplacement(array_values($args)))
         ) {
             return 0;
+        }
+
+        if (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true) && self::isWholeKeepingTrim($args)) {
+            return TaintShadows::ALL & ~TaintKind::SHADOW_URL_PATH;
         }
 
         // browsers drop the tabs and line breaks in a URL themselves, and what a URL start fixes is read without them
@@ -3301,9 +3301,10 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
-     * Whether a trim function given $args removes only characters that a value a pattern kept from being a `..`
-     * segment while whole doesn't hold (see PatternCharacters::getTaintsRemovedWhileWhole()), nor `?` or `#`, which a
-     * value after a literal one stays after (see TaintShadows): it can't cut such a value, so it stays whole
+     * Whether a trim function given $args removes only whitespace, or only characters that a value a pattern kept from
+     * being a `..` segment while whole doesn't hold (see PatternCharacters::getTaintsRemovedWhileWhole()), nor `?` or
+     * `#`, which a value after a literal one stays after (see TaintShadows): it can't cut such a value, so it stays
+     * whole
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
@@ -3311,6 +3312,10 @@ final class FunctionCallReturnTypeFetcher
     private static function isWholeKeepingTrim(array $args): bool
     {
         $args = array_values($args);
+
+        if (count($args) === 1) {
+            return !$args[0]->unpack;
+        }
 
         if (count($args) !== 2 || $args[0]->unpack || $args[1]->unpack || $args[1]->name !== null) {
             return false;

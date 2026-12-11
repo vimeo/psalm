@@ -5682,6 +5682,19 @@ final class TaintTest extends TestCase
                     file_get_contents("https://cdn.example.com/files/" . ltrim("/" . $name, "/"));
                     file_get_contents("https://cdn.example.com/files/" . rtrim($name . "/", "/="));',
             ],
+            'valueMatchingAPatternTrimmedOfWhitespaceInThePathOfAUrl' => [
+                'code' => '<?php
+                    $host = (string) $_GET["host"];
+                    if (preg_match("~^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$~D", $host) !== 1) {
+                        exit;
+                    }
+                    file_get_contents("https://api.example.com/sites/" . rtrim($host) . "/stats");
+                    file_get_contents("https://api.example.com/sites/" . chop($host) . "/stats");',
+            ],
+            'urlTrimmedOfWhitespaceAtTheEndKeepsAValueInItsQuery' => [
+                'code' => '<?php
+                    file_get_contents(rtrim("https://api.example.com/sites/?q=" . urlencode((string) $_GET["q"])));',
+            ],
             'base64InThePathOfAUrl' => [
                 'code' => '<?php
                     $data = (string) $_GET["data"];
