@@ -729,6 +729,8 @@ final class LoopAnalyzer
                                 $widening_bounds,
                             );
                         }
+
+                        $widened_var_types = self::getWidenedLists($vars_at_start, $vars_at_end, $widened_var_types);
                     }
 
                     if ($widened_var_types || $widening_passes === 1) {
@@ -2727,6 +2729,121 @@ final class LoopAnalyzer
         }
 
         return $widened_var_types;
+    }
+
+    /**
+     * A list each pass makes longer (`$l = array_merge($l, [3, 4])`) would be longer still on the iterations not
+     * analysed, and the passes stop before the union of its lengths gets too long to keep them apart: the elements
+     * past those all its lists have are widened to any number of them.
+     *
+     * @param array<string, Union> $vars_at_start
+     * @param array<string, Union> $vars_at_end
+     * @param array<string, Union> $widened_var_types
+     * @return array<string, Union>
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getWidenedLists(
+        array $vars_at_start,
+        array $vars_at_end,
+        array $widened_var_types,
+    ): array {
+        foreach ($vars_at_end as $var_id => $end_type) {
+            if (!isset($vars_at_start[$var_id])) {
+                continue;
+            }
+
+            $type = $widened_var_types[$var_id] ?? $end_type;
+            $widened_type = self::widenGrowingLists($vars_at_start[$var_id], $type);
+
+            if ($widened_type !== $type) {
+                $widened_var_types[$var_id] = $widened_type;
+            }
+        }
+
+        return $widened_var_types;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function widenGrowingLists(Union $start_type, Union $end_type): Union
+    {
+        $longest_start_list = null;
+
+        foreach ($start_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray && $atomic->is_list) {
+                if (!$atomic->isSealed()) {
+                    return $end_type;
+                }
+
+                $longest_start_list = max($longest_start_list ?? 0, count($atomic->properties));
+            } elseif ($atomic instanceof TArray && $atomic->isEmptyArray()) {
+                $longest_start_list ??= 0;
+            }
+        }
+
+        if ($longest_start_list === null) {
+            return $end_type;
+        }
+
+        $lists = [];
+        $other_types = [];
+        $grows = false;
+
+        foreach ($end_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray && $atomic->is_list && !$atomic->is_callable) {
+                $lists[] = $atomic;
+                $grows = $grows || ($atomic->isSealed() && count($atomic->properties) > $longest_start_list);
+            } elseif ($atomic instanceof TArray && $atomic->isEmptyArray()) {
+                $lists[] = null;
+            } else {
+                $other_types[] = $atomic;
+            }
+        }
+
+        if (!$grows) {
+            return $end_type;
+        }
+
+        $kept_count = PHP_INT_MAX;
+
+        foreach ($lists as $list) {
+            $kept_count = min($kept_count, $list === null ? 0 : $list->getMinCount());
+        }
+
+        $kept_properties = [];
+        $widened_value = null;
+
+        foreach ($lists as $list) {
+            if ($list === null) {
+                continue;
+            }
+
+            foreach ($list->properties as $offset => $value) {
+                if ($offset < $kept_count) {
+                    $kept_properties[$offset] = Type::combineUnionTypes($kept_properties[$offset] ?? null, $value);
+                } else {
+                    $widened_value = Type::combineUnionTypes(
+                        $widened_value,
+                        $value->setPossiblyUndefined(false),
+                    );
+                }
+            }
+
+            if ($list->fallback_params !== null) {
+                $widened_value = Type::combineUnionTypes($widened_value, $list->fallback_params[1]);
+            }
+        }
+
+        if ($widened_value === null) {
+            return $end_type;
+        }
+
+        $other_types[] = $kept_properties === []
+            ? Type::getListAtomic($widened_value)
+            : TKeyedArray::make($kept_properties, null, [Type::getListKey(), $widened_value], true);
+
+        return $end_type->setTypes($other_types);
     }
 
     /**
