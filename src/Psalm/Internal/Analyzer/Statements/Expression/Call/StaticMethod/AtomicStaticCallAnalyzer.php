@@ -502,6 +502,30 @@ final class AtomicStaticCallAnalyzer
                 $this_var_type = $this_class !== null ? $context->vars_in_scope['$this'] ?? null : null;
                 $this_type = $this_var_type?->isSingleAtomic() ? $this_var_type->getSingleAtomic() : null;
 
+                // the object handed back by a class that hands back itself, which the receiver of the instance call
+                // doesn't hold: `$this`, `T` of a `class-string<T>`, the class of a class-string with its
+                // intersection, or the caller's late static class for a forwarding `self::`, `parent::` or `static::`
+                if ($this_type instanceof TNamedObject) {
+                    $handed_back_receiver = $this_type;
+                } elseif ($lhs_type_part instanceof TTemplateParamClass) {
+                    $handed_back_receiver = ExistingAtomicStaticCallAnalyzer::getTemplateParamOfClass($lhs_type_part);
+                } elseif ($lhs_type_part instanceof TClassString
+                    && $lhs_type_part->as_type !== null
+                    && $lhs_type_part->as_type->extra_types !== []
+                    && strtolower($lhs_type_part->as_type->value) === strtolower($fq_class_name)
+                ) {
+                    $handed_back_receiver = $lhs_type_part->as_type;
+                } elseif ($context->self !== null
+                    && $stmt->class instanceof PhpParser\Node\Name
+                    && in_array(strtolower($stmt->class->toString()), ['self', 'parent', 'static'], true)
+                ) {
+                    $self_storage = $codebase->classlike_storage_provider->get($context->self);
+                    $handed_back_receiver = ClassAnalyzer::getThisObjectType($self_storage, $context->self)
+                        ->setIsStatic(!$self_storage->final);
+                } else {
+                    $handed_back_receiver = null;
+                }
+
                 $mixin_context = clone $context;
                 // the instance call looks the class up by the name of its storage, which an alias isn't
                 $mixin_context->vars_in_scope['$__tmp_mixin_var__'] = new Union([
@@ -523,13 +547,7 @@ final class AtomicStaticCallAnalyzer
                         'magic' => $this_class !== null
                             ? new MethodIdentifier($this_class, '__call')
                             : new MethodIdentifier($class_storage->name, '__callstatic'),
-                        // the object handed back by a class that hands back itself, which the receiver of the
-                        // instance call doesn't hold
-                        'receiver' => $this_type instanceof TNamedObject
-                            ? $this_type
-                            : ($lhs_type_part instanceof TTemplateParamClass
-                                ? ExistingAtomicStaticCallAnalyzer::getTemplateParamOfClass($lhs_type_part)
-                                : null),
+                        'receiver' => $handed_back_receiver,
                     ]],
                 );
             }

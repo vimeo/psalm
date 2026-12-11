@@ -1841,6 +1841,55 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticCallOfAClassThatHandsBackItselfKeepsTheLateStaticClassAndTheIntersection' => [
+                'code' => '<?php
+                    interface Marker
+                    {
+                        public function mark(): int;
+                    }
+
+                    final class Mx
+                    {
+                        /** @return $this */
+                        public function fluent(): static
+                        {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @mixin Mx
+                     * @psalm-consistent-constructor
+                     */
+                    class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): static
+                        {
+                            (new Mx())->$name(...$args);
+
+                            return new static();
+                        }
+                    }
+
+                    class Child extends Host
+                    {
+                        public static function viaParent(): void
+                        {
+                            $by_parent = parent::fluent();
+                            /** @psalm-check-type-exact $by_parent = Child&static */
+                        }
+                    }
+
+                    /** @param class-string<Host&Marker> $class */
+                    function viaClassString(string $class): int
+                    {
+                        return $class::fluent()->mark();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallInAnObjectContextGoesThroughTheCallOfThis' => [
                 'code' => '<?php
                     class Mx
