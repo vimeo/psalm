@@ -514,6 +514,25 @@ final class MagicMethodAnnotationTest extends TestCase
                         $em->getClassMetadata("hello");
                     }',
             ],
+            'namedArgumentTakesTheParamTypeOfAMethodTagThatRenamesTheParam' => [
+                'code' => '<?php
+                    interface ObjectManager {
+                        /** @param class-string $className */
+                        public function getClassMetadata(string $className): object;
+                    }
+
+                    /**
+                     * @method stdClass getClassMetadata(string $name)
+                     */
+                    interface EntityManagerInterface extends ObjectManager {}
+
+                    function f(EntityManagerInterface $em): void {
+                        $em->getClassMetadata(className: "hello");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'overloadAcceptingTheArgumentExactlyWinsOverAStaticOneAcceptingItByCoercion' => [
                 'code' => '<?php
                     /**
@@ -2977,6 +2996,41 @@ final class MagicMethodAnnotationTest extends TestCase
                         $em->getClassMetadata("");
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'namedArgumentOfAMethodTagThatRenamesTheParamIsNotAParamOfTheMethod' => [
+                'code' => '<?php
+                    interface ObjectManager {
+                        public function getClassMetadata(string $className): object;
+                    }
+
+                    /**
+                     * @method stdClass getClassMetadata(string $name)
+                     */
+                    interface EntityManagerInterface extends ObjectManager {}
+
+                    function f(EntityManagerInterface $em): void {
+                        $em->getClassMetadata(name: "hello");
+                    }',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callIsCheckedAgainstTheParamsOfAMethodTagThatSwapsThem' => [
+                'code' => '<?php
+                    interface Pair {
+                        public function set(string $key, int $value): void;
+                    }
+
+                    /**
+                     * @method void set(int $value, string $key)
+                     */
+                    interface SwappedPair extends Pair {}
+
+                    function f(SwappedPair $p): void {
+                        $p->set("key", 1);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:33 - Argument 1 of SwappedPair::set expects int',
+                'error_levels' => ['ImplementedParamTypeMismatch'],
             ],
             'methodParamWithTheByReferenceMarkerIsPassedByReference' => [
                 'code' => '<?php
