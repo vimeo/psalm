@@ -602,9 +602,18 @@ final class FilterUtils
     }
 
     /**
-     * The last element tells whether the "default" key may be absent
+     * The sixth element tells whether the "default" key may be absent
+     * The last element is the "decimal" option: true when it's set to a value that isn't known
      *
-     * @return array{Union|null, float|int|null, float|int|null, bool, non-falsy-string|true|null, bool}
+     * @return array{
+     *     Union|null,
+     *     float|int|null,
+     *     float|int|null,
+     *     bool,
+     *     non-falsy-string|true|null,
+     *     bool,
+     *     '.'|','|true|null,
+     * }
      */
     public static function getOptions(
         int $filter_int_used,
@@ -622,9 +631,10 @@ final class FilterUtils
         $has_range = false;
         $has_unknown_bound = false;
         $regexp = null;
+        $decimal = null;
 
         if (!$options) {
-            return [$default, $min_range, $max_range, $has_range, $regexp, $default_possibly_undefined];
+            return [$default, $min_range, $max_range, $has_range, $regexp, $default_possibly_undefined, $decimal];
         }
 
         $all_filters = self::getFilters($codebase);
@@ -710,6 +720,16 @@ final class FilterUtils
                 $has_unknown_bound = $has_unknown_bound || $option_possibly_undefined;
             }
 
+            if ($filter_int_used === FILTER_VALIDATE_FLOAT && $option === 'decimal') {
+                $decimal = true;
+                if (!$option_possibly_undefined && $option_value->isSingleStringLiteral()) {
+                    $decimal_value = $option_value->getSingleStringLiteral()->value;
+                    if ($decimal_value === '.' || $decimal_value === ',') {
+                        $decimal = $decimal_value;
+                    }
+                }
+            }
+
             if ($filter_int_used === FILTER_VALIDATE_REGEXP
                 && $option === 'regexp'
             ) {
@@ -728,10 +748,10 @@ final class FilterUtils
         if ($has_unknown_bound) {
             // the bound may be absent, or is not an int's value (what PHP makes of it is undefined),
             // so any value might be out of the range
-            return [$default, null, null, true, $regexp, $default_possibly_undefined];
+            return [$default, null, null, true, $regexp, $default_possibly_undefined, $decimal];
         }
 
-        return [$default, $min_range, $max_range, $has_range, $regexp, $default_possibly_undefined];
+        return [$default, $min_range, $max_range, $has_range, $regexp, $default_possibly_undefined, $decimal];
     }
 
     protected static function isRangeValid(
@@ -839,6 +859,7 @@ final class FilterUtils
      * @psalm-suppress ComplexMethod
      * @param Union|null $not_set_type null if undefined filtered variable will return $fails_type
      * @param non-falsy-string|true|null $regexp
+     * @param '.'|','|true|null $decimal the "decimal" option, true when it's set to a value that isn't known
      */
     public static function getReturnType(
         int $filter_int_used,
@@ -855,6 +876,7 @@ final class FilterUtils
         float|int|null $max_range,
         string|bool|null $regexp,
         bool $in_array_recursion = false,
+        string|bool|null $decimal = null,
     ): Union {
         // if we are inside a recursion of e.g. array<never, never>
         // it will never fail or change the type, so we can immediately return
@@ -900,6 +922,7 @@ final class FilterUtils
                             $max_range,
                             $regexp,
                             true,
+                            $decimal,
                         );
                     }
 
@@ -927,6 +950,7 @@ final class FilterUtils
                             $max_range,
                             $regexp,
                             true,
+                            $decimal,
                         );
                         $fallback_params = [$keys_union, $values_union];
                     }
@@ -963,6 +987,7 @@ final class FilterUtils
                         $max_range,
                         $regexp,
                         true,
+                        $decimal,
                     );
 
                     if ($atomic_type instanceof TNonEmptyArray) {
@@ -1001,7 +1026,30 @@ final class FilterUtils
                     break;
                 }
 
+                $float_options = ['flags' => $flags_int_used & FILTER_FLAG_ALLOW_THOUSAND];
+                if ($decimal === '.' || $decimal === ',') {
+                    $float_options['options'] = ['decimal' => $decimal];
+                }
+
                 foreach ($input_type->getAtomicTypes() as $atomic_type) {
+                    // a float is cast to a string, which has "." as its decimal point
+                    if ($decimal !== null && $decimal !== '.' && $atomic_type instanceof TFloat) {
+                        if ($decimal === true || !$atomic_type instanceof TLiteralFloat) {
+                            $filter_types[] = new TFloat();
+                            $can_fail = true;
+                            continue;
+                        }
+
+                        if (filter_var(
+                            LiteralCast::toString($atomic_type->value),
+                            FILTER_VALIDATE_FLOAT,
+                            $float_options,
+                        ) === false) {
+                            $can_fail = true;
+                            continue;
+                        }
+                    }
+
                     if ($atomic_type instanceof TLiteralFloat) {
                         if ($min_range !== null && $min_range > $atomic_type->value) {
                             $can_fail = true;
@@ -1060,7 +1108,15 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TLiteralString) {
-                        if (($string_to_float = filter_var($atomic_type->value, FILTER_VALIDATE_FLOAT)) === false) {
+                        if ($decimal === true) {
+                            $filter_types[] = new TFloat();
+                            $can_fail = true;
+                            continue;
+                        }
+
+                        /** @var float|false $string_to_float */
+                        $string_to_float = filter_var($atomic_type->value, FILTER_VALIDATE_FLOAT, $float_options);
+                        if ($string_to_float === false) {
                             $can_fail = true;
                             continue;
                         }
@@ -1259,7 +1315,13 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TLiteralString) {
-                        if (($string_to_int = filter_var($atomic_type->value, FILTER_VALIDATE_INT)) === false) {
+                        /** @var int|false $string_to_int */
+                        $string_to_int = filter_var(
+                            $atomic_type->value,
+                            FILTER_VALIDATE_INT,
+                            $flags_int_used & (FILTER_FLAG_ALLOW_OCTAL | FILTER_FLAG_ALLOW_HEX),
+                        );
+                        if ($string_to_int === false) {
                             $can_fail = true;
                             continue;
                         }
@@ -1657,13 +1719,21 @@ final class FilterUtils
                 break;
             case FILTER_SANITIZE_NUMBER_INT:
             case FILTER_SANITIZE_NUMBER_FLOAT:
+                $sanitize_flags = $filter_int_used === FILTER_SANITIZE_NUMBER_FLOAT
+                    ? FILTER_FLAG_ALLOW_FRACTION | FILTER_FLAG_ALLOW_THOUSAND | FILTER_FLAG_ALLOW_SCIENTIFIC
+                    : FILTER_FLAG_NONE;
+
                 foreach ($input_type->getAtomicTypes() as $atomic_type) {
                     if ($atomic_type instanceof TLiteralString
                         || $atomic_type instanceof TLiteralInt
                         || $atomic_type instanceof TLiteralFloat
                     ) {
                         /** @var string|false $literal */
-                        $literal = filter_var(LiteralCast::toString($atomic_type->value), $filter_int_used);
+                        $literal = filter_var(
+                            LiteralCast::toString($atomic_type->value),
+                            $filter_int_used,
+                            $flags_int_used & $sanitize_flags,
+                        );
                         if ($literal === false) {
                             $can_fail = true;
                         } else {
@@ -1798,7 +1868,6 @@ final class FilterUtils
     ): Union {
         if ($statements_analyzer->data_flow_graph) {
             $function_return_sink = DataFlowNode::getForCallableReturn(
-                'builtin',
                 $function_id,
                 $code_location,
             );
