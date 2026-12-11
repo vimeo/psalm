@@ -416,16 +416,7 @@ final class AssignmentAnalyzer
                 || !is_string($operand->name),
         ));
 
-        $assignment = (new PhpParser\NodeFinder())->findFirst(
-            $keys,
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Assign
-                || $node instanceof PhpParser\Node\Expr\AssignOp
-                || $node instanceof PhpParser\Node\Expr\AssignRef
-                || $node instanceof PhpParser\Node\Expr\PreInc
-                || $node instanceof PhpParser\Node\Expr\PostInc
-                || $node instanceof PhpParser\Node\Expr\PreDec
-                || $node instanceof PhpParser\Node\Expr\PostDec,
-        );
+        $assignment = (new PhpParser\NodeFinder())->findFirst($keys, ExpressionIdentifier::isVarWrite(...));
 
         if ($assignment === null) {
             return [];
@@ -2031,7 +2022,6 @@ final class AssignmentAnalyzer
                 null,
                 $referenced_type,
                 $context,
-                true,
             );
 
             // an item of the same array, which the write of an item of unknown key forgets, still holds its value
