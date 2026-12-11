@@ -16,6 +16,8 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function mb_strimwidth;
+use function preg_match_all;
+use function preg_replace;
 use function str_starts_with;
 
 /**
@@ -27,6 +29,10 @@ use function str_starts_with;
  * A string starting with `file://` is the path of the file openssl reads a key from, not a key: it isn't a source, and
  * what follows it isn't written in the code (see removedAfter()).
  *
+ * A literal of at least MIN_PART_LETTERS letters or digits is also a part of a secret (HARDCODED_SECRET_PART), which
+ * joining it with other values keeps: the key of a MAC computed with a plain hash (`md5(SECRET . $data)`). It is
+ * reported where the hash is compared with user input (see TaintFlowGraph::connectTimingComparisons()).
+ *
  * The literals are many, the sinks few: their flows are resolved on their own (see
  * TaintFlowGraph::connectSinksAndSources()).
  *
@@ -34,7 +40,20 @@ use function str_starts_with;
  */
 final class HardcodedSecrets
 {
+    /** The taints of the values written in the code */
+    public const TAINTS = TaintKind::HARDCODED_SECRET | TaintKind::HARDCODED_SECRET_PART;
+
     private const FILE_SCHEME = 'file://';
+
+    /**
+     * The letters and digits a literal needs to be a part of a secret: fewer are a separator, a delimiter or a short
+     * prefix (`|`, `, `, `id`, `v2`) joined into most of what is hashed, while a key, even a poor one, has more (zoon's
+     * photo proxy path signed its paths with `md5('asd' . $path)`). The specifiers of a format (`%s`, `%05.2f`) are
+     * not counted.
+     */
+    private const MIN_PART_LETTERS = 3;
+
+    private const FORMAT_SPECIFIER = '/%(?:\d+\$)?[-+ 0\'#]*(?:\*|\d+)?(?:\.(?:\*|\d+))?[bcdeEfFgGhHosuxX%]/';
 
     /**
      * $type, the type of $stmt, a string literal or the fetch of a constant, with a source if it is a string written in
@@ -61,16 +80,18 @@ final class HardcodedSecrets
             return $type;
         }
 
+        $taints = TaintKind::HARDCODED_SECRET | (self::isPart($value) ? TaintKind::HARDCODED_SECRET_PART : 0);
+
         $source = DataFlowNode::getForTaint(
             $label,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
-            TaintKind::HARDCODED_SECRET,
+            $taints,
         );
 
         // the source of a constant declared as one is at the same place, under the same id: it takes both taints
         $declared_source = $type->parent_nodes[$source->id] ?? null;
         if ($declared_source !== null) {
-            $source = $source->setTaints($declared_source->taints | TaintKind::HARDCODED_SECRET);
+            $source = $source->setTaints($declared_source->taints | $taints);
         } else {
             $statements_analyzer->variable_use_graph?->addTaintOnlySource($source);
         }
@@ -78,6 +99,51 @@ final class HardcodedSecrets
         $graph->addSource($source);
 
         return $type->addParentNodes([$source->id => $source]);
+    }
+
+    /**
+     * The sources of the literal parts of an interpolated string that are parts of secrets (`"{$path}:secret"`): the
+     * string isn't written in the code, so only HARDCODED_SECRET_PART
+     *
+     * @return array<string, DataFlowNode>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public static function addPartSources(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Scalar\InterpolatedString $stmt,
+    ): array {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        $sources = [];
+
+        foreach ($graph === null ? [] : $stmt->parts as $part) {
+            if (!$part instanceof PhpParser\Node\InterpolatedStringPart || !self::isPart($part->value)) {
+                continue;
+            }
+
+            $source = DataFlowNode::getForTaint(
+                self::getLiteralLabel($part->value),
+                new CodeLocation($statements_analyzer->getSource(), $part),
+                TaintKind::HARDCODED_SECRET_PART,
+            );
+
+            $statements_analyzer->variable_use_graph?->addTaintOnlySource($source);
+            $graph?->addSource($source);
+
+            $sources[$source->id] = $source;
+        }
+
+        return $sources;
+    }
+
+    /**
+     * Whether a literal has the letters or digits of a part of a secret (see MIN_PART_LETTERS)
+     *
+     * @psalm-pure
+     */
+    private static function isPart(string $value): bool
+    {
+        return preg_match_all('/[\p{L}\p{N}]/u', (string) preg_replace(self::FORMAT_SPECIFIER, '', $value))
+            >= self::MIN_PART_LETTERS;
     }
 
     /**
@@ -169,7 +235,8 @@ final class HardcodedSecrets
 
     /**
      * The taints to remove from the flow of a value put after one of $prefixes, the literal strings what is before it
-     * can start with (see ConcatAnalyzer::getLiteralPrefixes()): after `file://`, it is a part of the path of a file
+     * can start with (see ConcatAnalyzer::getLiteralPrefixes()): after `file://`, it is a part of the path of a file,
+     * not of a key
      *
      * @param list<string> $prefixes
      * @psalm-pure
@@ -186,7 +253,7 @@ final class HardcodedSecrets
             }
         }
 
-        return TaintKind::HARDCODED_SECRET;
+        return self::TAINTS;
     }
 
     /**

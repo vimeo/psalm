@@ -25,7 +25,9 @@ use function strtolower;
 /**
  * `===` and strcmp() return as soon as two strings differ, so comparing a secret takes a time that tells how much of it
  * the other string matches, and an attacker can guess the secret byte by byte. The strings compared are sinks of
- * secrets (see TaintFlowGraph::connectTimingComparisons()). hash_equals() takes the same time whatever the strings are.
+ * secrets (see TaintFlowGraph::connectTimingComparisons()). hash_equals() takes the same time whatever the strings are:
+ * it is only recorded for the MACs it checks, whose key must not be written in the code (see
+ * HardcodedSecrets).
  *
  * @internal
  */
@@ -56,6 +58,14 @@ final class TimingComparisonAnalyzer
     ];
 
     private const COMPARING_OPERATORS = ['===', '!==', '==', '!=', '<=>'];
+
+    /** The comparisons of two strings for equality, which may check a MAC (see HardcodedSecrets) */
+    private const EQUALITY_COMPARISONS = ['===', '!==', '==', '!=', 'strcmp', 'strcasecmp', 'hash_equals'];
+
+    /** The functions comparing two strings in a constant time, as COMPARING_FUNCTIONS */
+    private const CONSTANT_TIME_FUNCTIONS = [
+        'hash_equals' => ['known_string', 'user_string', 0, 1, false, false],
+    ];
 
     public static function analyzeBinaryOp(
         StatementsAnalyzer $statements_analyzer,
@@ -98,7 +108,9 @@ final class TimingComparisonAnalyzer
         string $function_id,
         array $args,
     ): void {
-        $params = self::COMPARING_FUNCTIONS[strtolower($function_id)] ?? null;
+        $function_id = strtolower($function_id);
+        $is_constant_time = isset(self::CONSTANT_TIME_FUNCTIONS[$function_id]);
+        $params = self::COMPARING_FUNCTIONS[$function_id] ?? self::CONSTANT_TIME_FUNCTIONS[$function_id] ?? null;
         if ($params === null) {
             return;
         }
@@ -116,7 +128,7 @@ final class TimingComparisonAnalyzer
             $second[$i] = [$type, $is_array || $is_second_array];
         }
 
-        self::addComparison($statements_analyzer, $stmt, $function_id, $first, $second);
+        self::addComparison($statements_analyzer, $stmt, $function_id, $first, $second, $is_constant_time);
     }
 
     /**
@@ -130,6 +142,7 @@ final class TimingComparisonAnalyzer
         string $label,
         array $first,
         array $second,
+        bool $is_constant_time = false,
     ): void {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
         if ($graph === null) {
@@ -148,6 +161,8 @@ final class TimingComparisonAnalyzer
         $graph->addTimingComparison(
             [DataFlowNode::getForAssignment($label . '#1', $location), $first_paths],
             [DataFlowNode::getForAssignment($label . '#2', $location), $second_paths],
+            $is_constant_time,
+            in_array($label, self::EQUALITY_COMPARISONS, true),
         );
     }
 

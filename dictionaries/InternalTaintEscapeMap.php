@@ -7,7 +7,8 @@ declare(strict_types=1);
  * are given (see dictionaries/InternalTaintFlowMap.php), as with `@psalm-taint-escape`. The builtins declared by stubs
  * carry `@psalm-taint-escape` annotations in the stubs instead. `~secret_key` escapes every taint but secret_key,
  * `~secret_key|callable` every one but these. Like the complements of the annotations, they never escape
- * hardcoded_secret: a hash of a value written in the code is written in the code too.
+ * hardcoded_secret, nor the parts of secrets written in the code: a hash of a value written in the code is written
+ * in the code too.
  *
  * @var array<lowercase-string, non-empty-list<non-empty-string>>
  */
