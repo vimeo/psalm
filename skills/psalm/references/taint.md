@@ -118,6 +118,9 @@ Psalm doesn't analyse. More forms: `docs/security_analysis/taint_flow.md`.
   the call with `PHP_SAPI === 'cli'`.
 - One helper mixes the taints of all its callers: `@psalm-taint-specialize` on it tracks each call
   separately.
+- A value set under one key of a big object or array reaches the others (`$to->setProperties($from->toArray())`
+  reports every property of the copy): raise `taintConvergenceKeys`, then `taintWideningStates`, in `psalm.xml`
+  ([config.md](config.md)). Both cost memory and time.
 - Paths through test code: `<taintAnalysis><ignoreFiles><directory name="tests"/></ignoreFiles></taintAnalysis>`.
 - Details and the remaining cases: `docs/security_analysis/index.md`.
 
