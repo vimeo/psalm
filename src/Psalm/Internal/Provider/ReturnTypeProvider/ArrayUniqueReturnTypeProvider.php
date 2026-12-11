@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
-use PhpParser\Node\Expr\ConstFetch;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
-use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\InvalidArgument;
@@ -83,22 +81,11 @@ final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         if ($flags_arg !== null) {
-            $flags_type = SimpleTypeInferer::infer(
-                $statements_source->getCodebase(),
-                $statements_source->node_data,
-                $flags_arg->value,
-                $statements_source->getAliases(),
+            $flags_type = SimpleTypeInferer::inferWithConstFallback(
                 $statements_source,
+                $flags_arg->value,
+                $event->getContext(),
             );
-
-            if (!$flags_type && $flags_arg->value instanceof ConstFetch) {
-                $flags_type = ConstFetchAnalyzer::getConstType(
-                    $statements_source,
-                    $flags_arg->value->name->toString(),
-                    true,
-                    $event->getContext(),
-                );
-            }
 
             if (!$flags_type
                 || !$flags_type->isSingleIntLiteral()

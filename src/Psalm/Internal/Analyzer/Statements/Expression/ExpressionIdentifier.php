@@ -5,6 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
+use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\AssignOp;
+use PhpParser\Node\Expr\AssignRef;
+use PhpParser\Node\Expr\PostDec;
+use PhpParser\Node\Expr\PostInc;
+use PhpParser\Node\Expr\PreDec;
+use PhpParser\Node\Expr\PreInc;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\FileSource;
@@ -25,6 +32,7 @@ use function is_string;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
+use function str_contains;
 use function stripslashes;
 use function strtolower;
 use function substr;
@@ -118,8 +126,29 @@ final class ExpressionIdentifier
             if (count($stmt->class->getParts()) === 1
                 && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
             ) {
-                // `static` may be a subclass redeclaring the property: it is not the property of `self`
-                if (!$this_class_name || strtolower($stmt->class->getFirst()) === 'static') {
+                $first_part_lc = strtolower($stmt->class->getFirst());
+
+                $parent_class = $first_part_lc === 'parent' && $source instanceof StatementsAnalyzer
+                    ? $source->getParentFQCLN()
+                    : null;
+
+                if ($parent_class !== null
+                    && $this_class_name !== null
+                    && $source instanceof StatementsAnalyzer
+                    && Context::getStaticPropertyDeclaringClass(
+                        $source->getCodebase(),
+                        $parent_class,
+                        $stmt->name->name,
+                    ) !== Context::getStaticPropertyDeclaringClass(
+                        $source->getCodebase(),
+                        $this_class_name,
+                        $stmt->name->name,
+                    )
+                ) {
+                    // the class redeclares the property of the class it extends: `parent` names another one
+                    $fq_class_name = $parent_class;
+                } elseif (!$this_class_name || $first_part_lc === 'static') {
+                    // `static` may be a subclass redeclaring the property: it is not the property of `self`
                     $fq_class_name = $stmt->class->getFirst();
                 } else {
                     $fq_class_name = $this_class_name;
@@ -383,6 +412,23 @@ final class ExpressionIdentifier
     }
 
     /**
+     * Whether $node writes what its `var` holds (an assignment, by reference included, or an increment or decrement)
+     *
+     * @psalm-assert-if-true Assign|AssignOp|AssignRef|PreInc|PreDec|PostInc|PostDec $node
+     * @psalm-pure
+     */
+    public static function isVarWrite(PhpParser\Node $node): bool
+    {
+        return $node instanceof Assign
+            || $node instanceof AssignOp
+            || $node instanceof AssignRef
+            || $node instanceof PreInc
+            || $node instanceof PreDec
+            || $node instanceof PostInc
+            || $node instanceof PostDec;
+    }
+
+    /**
      * Whether a key of the types of a context is an id made by {@see self::getFunctionCallId()}
      *
      * @psalm-pure
@@ -404,7 +450,8 @@ final class ExpressionIdentifier
         // the characters that can directly follow a variable inside a key: the brackets
         // and operators of property/offset access, and the arithmetic operators of an
         // expression offset (`$arr[($i+1)]`, see getArithmeticOffsetKey())
-        return preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
+        return str_contains($key, $var_id)
+            && preg_match('/' . preg_quote($var_id, '/') . '[\]\[\-},)+*\/%]/', $key) === 1;
     }
 
     /**
