@@ -790,9 +790,18 @@ class Reconciler
                 $result_type = $result_type->setProperties(['possibly_filled_by_include' => true]);
             }
 
-            // narrowing doesn't change the value: an object nothing else references stays so
+            // narrowing doesn't change the value: an object nothing else references stays so, as do one that may not
+            // be mutated (`$this` of a mutation-free method) and a closure's own state
             if ($before_adjustment && $before_adjustment->reference_free) {
                 $result_type = $result_type->setProperties(['reference_free' => true]);
+            }
+
+            if ($before_adjustment && !$before_adjustment->allow_mutations) {
+                $result_type = $result_type->setProperties(['allow_mutations' => false]);
+            }
+
+            if ($before_adjustment && $before_adjustment->closure_state) {
+                $result_type = $result_type->setProperties(['closure_state' => true]);
             }
 
             // nor what can change it: a readonly property stays unchanged by calls, unless it may be uninitialized
