@@ -1021,13 +1021,17 @@ final class AtomicStaticCallAnalyzer
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         );
 
-        if (MethodVisibilityAnalyzer::analyze(
-            $method_id,
-            $context,
-            $statements_analyzer->getSource(),
-            new CodeLocation($statements_analyzer, $stmt),
-            $statements_analyzer->getSuppressedIssues(),
-        ) === false) {
+        // the implicit call of the parent constructor only collects the properties it initialises: whether the class
+        // can be constructed is checked where it is
+        if ($stmt->getAttribute(ClassAnalyzer::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE) !== true
+            && MethodVisibilityAnalyzer::analyze(
+                $method_id,
+                $context,
+                $statements_analyzer->getSource(),
+                new CodeLocation($statements_analyzer, $stmt),
+                $statements_analyzer->getSuppressedIssues(),
+            ) === false
+        ) {
             return false;
         }
 

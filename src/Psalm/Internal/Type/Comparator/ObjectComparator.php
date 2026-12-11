@@ -277,7 +277,7 @@ final class ObjectComparator
                 new Union([$intersection_container_type]),
                 false,
                 false,
-                $atomic_comparison_result,
+                $atomic_comparison_result?->stopRecordingReasons(),
                 $allow_interface_equality,
             );
         }
