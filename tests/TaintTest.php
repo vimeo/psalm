@@ -27595,6 +27595,123 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheSourceOfAnOffsetGetAccessedWithBrackets' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, mixed> */
+                    final class Bag implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        /** @psalm-taint-source input */
+                        public function offsetGet(mixed $offset): mixed {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(Bag $b): void {
+                        echo (string) $b["q"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheArgumentAnOffsetGetReturnsAccessedWithBrackets' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, mixed> */
+                    final class Passthru implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): mixed {
+                            return $offset;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(Passthru $p): void {
+                        echo (string) $p[(string) $_GET["x"]];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheSourceOfAnOffsetGetAccessedWithBracketsInACoalesce' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, mixed> */
+                    final class Bag implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        /** @psalm-taint-source input */
+                        public function offsetGet(mixed $offset): mixed {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(Bag $b): void {
+                        echo (string) ($b["q"] ?? "");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheSourceOfAnOffsetGetAccessedWithNestedBrackets' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, mixed> */
+                    final class Bag implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        /** @psalm-taint-source input */
+                        public function offsetGet(mixed $offset): mixed {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(Bag $b): void {
+                        echo (string) $b["q"]["r"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheSourceOfAnOffsetGetAccessedWithBracketsInAForeach' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, mixed> */
+                    final class Bag implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        /** @psalm-taint-source input */
+                        public function offsetGet(mixed $offset): mixed {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param list<string> $keys */
+                    function show(Bag $b, array $keys): void {
+                        foreach ($keys as $k) {
+                            echo (string) $b[$k];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheValueOfAnArrayAccessOffsetAssignedAgain' => [
                 'code' => '<?php
                     function show(ArrayAccess $data): void {
