@@ -899,6 +899,22 @@ final class UnusedVariableTest extends TestCase
                     }
                     echo $a[0];',
             ],
+            'offsetBoundToAnOffsetInALoopWithAContinue' => [
+                'code' => '<?php
+                    function f(array $items, array $a, array $b, bool $c, bool $d): array {
+                        foreach ($items as $_) {
+                            echo $c && $d ? "c and d" : "";
+
+                            if ($c) {
+                                continue;
+                            }
+
+                            $a[0] = &$b[0];
+                        }
+
+                        return [$a, $b];
+                    }',
+            ],
             'foreachVarSetInValue' => [
                 'code' => '<?php
                     /** @param string[] $arr */
@@ -4452,6 +4468,19 @@ final class UnusedVariableTest extends TestCase
                         $a = 5;
                     }',
                 'error_message' => 'UnusedVariable',
+            ],
+            'doWhileOverwrittenBeforeContinueWithoutReference' => [
+                'code' => '<?php
+                    $a = 5;
+                    do {
+                        $a = rand(0, 1);
+                        if ($a) {
+                            continue;
+                        }
+                        echo "";
+                    } while (rand(0, 1));
+                    echo $a;',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',
             ],
             'loopAssignmentAfterReferenceWithBreak' => [
                 'code' => '<?php
