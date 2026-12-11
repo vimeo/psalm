@@ -1712,17 +1712,12 @@ final class AtomicTypeComparator
                     $all_types_contain = false;
 
                     if ($atomic_comparison_result?->mismatch_reasons !== null) {
-                        $atomic_comparison_result->mismatch_reasons[] = new MismatchReason(
-                            MismatchKind::NotContained,
+                        $atomic_comparison_result->mismatch_reasons[] = MismatchReason::ofKeysOrValues(
                             $i,
                             $container_type_part,
                             $container_param,
                             $input_param,
-                            $array_comparison_result->mismatch_reasons === []
-                                ? null
-                                : $array_comparison_result->mismatch_reasons,
-                            false,
-                            $i === 0 ? MismatchPart::Keys : MismatchPart::Values,
+                            $array_comparison_result->mismatch_reasons,
                         );
                     }
                 } else {

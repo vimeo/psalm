@@ -45,6 +45,86 @@ final class MismatchReason
     }
 
     /**
+     * The reason the keys (offset 0) or the values (offset 1) of an array or an iterable do not fit
+     *
+     * @param ?list<self> $because
+     * @psalm-pure
+     */
+    public static function ofKeysOrValues(
+        int $offset,
+        Atomic $owner,
+        Union $expected,
+        Union $provided,
+        ?array $because = null,
+    ): self {
+        return new self(
+            MismatchKind::NotContained,
+            $offset,
+            $owner,
+            $expected,
+            $provided,
+            $because === [] ? null : $because,
+            false,
+            $offset === 0 ? MismatchPart::Keys : MismatchPart::Values,
+        );
+    }
+
+    /**
+     * Whether the reasons, and those within them, are all about keys of array shapes
+     *
+     * @param list<self> $reasons
+     * @psalm-pure
+     */
+    public static function nameKeysOnly(array $reasons): bool
+    {
+        foreach ($reasons as $reason) {
+            if ($reason->part !== MismatchPart::Offset
+                || ($reason->because !== null && !self::nameKeysOnly($reason->because))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The reasons cut down to the keys of array shapes: an entry with other parts within it is named with its types in
+     * full. Null if a reason is not about a key.
+     *
+     * @param list<self> $reasons
+     * @return ($reasons is non-empty-list ? ?non-empty-list<self> : ?list<self>)
+     * @psalm-pure
+     */
+    public static function keysOnly(array $reasons): ?array
+    {
+        $keys_only = [];
+
+        foreach ($reasons as $reason) {
+            if ($reason->part !== MismatchPart::Offset) {
+                return null;
+            }
+
+            $because = $reason->because === null ? null : self::keysOnly($reason->because);
+
+            $keys_only[] = $because === $reason->because
+                ? $reason
+                : new self(
+                    $reason->kind,
+                    $reason->name,
+                    $reason->owner,
+                    $reason->expected,
+                    $reason->provided,
+                    $because,
+                    $reason->among_others,
+                    $reason->part,
+                );
+        }
+
+        return $keys_only;
+    }
+
+    /**
      * Whether the other reason fails the same way, against the same types: compared as types, since the ids of two
      * types can read the same (a long literal is cut)
      *

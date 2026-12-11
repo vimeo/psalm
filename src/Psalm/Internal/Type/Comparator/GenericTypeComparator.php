@@ -191,8 +191,6 @@ final class GenericTypeComparator
                 continue;
             }
 
-            $declared_container_param = $container_param;
-
             // a generator that ends without a value returns null, whether its TReturn is written void or null
             if ($i === 3
                 && $container_type_part instanceof TGenericObject
@@ -206,9 +204,6 @@ final class GenericTypeComparator
             }
 
             $param_comparison_result = new TypeComparisonResult();
-            if ($atomic_comparison_result?->mismatch_reasons !== null && !$contravariant && !$input_is_star) {
-                $param_comparison_result->mismatch_reasons = [];
-            }
 
             if (!UnionTypeComparator::isContainedBy(
                 $codebase,
@@ -257,10 +252,10 @@ final class GenericTypeComparator
                                 $container_was_iterable,
                                 $i,
                                 $contravariant ? MismatchKind::NotAccepted : MismatchKind::NotContained,
-                                // compared the other way round for a contravariant param
-                                $contravariant ? $input_param : $declared_container_param,
+                                // compared the other way round for a contravariant param, and the declared param
+                                // of a generator's return as it is written
+                                $contravariant ? $input_param : $container_type_part->type_params[$i],
                                 $contravariant ? $container_param : $input_param,
-                                $param_comparison_result->mismatch_reasons,
                             )
                             : null,
                     );
@@ -412,7 +407,6 @@ final class GenericTypeComparator
      * keys or the values of an iterable; null when there is no name to give it
      *
      * @param TGenericObject|TIterable $container_type_part
-     * @param ?list<MismatchReason> $because
      * @psalm-capabilities read-props
      */
     private static function getParamReason(
@@ -423,25 +417,20 @@ final class GenericTypeComparator
         MismatchKind $kind,
         Union $expected,
         Union $provided,
-        ?array $because = null,
     ): ?MismatchReason {
         if ($container_was_iterable || $container_type_part instanceof TIterable) {
             // the last param of the Traversable an iterable stands for is its purity
-            $part = match ($offset) {
-                0 => MismatchPart::Keys,
-                1 => MismatchPart::Values,
-                default => null,
-            };
-            $name = $offset;
-        } else {
-            $part = MismatchPart::TemplateParam;
-            $name = $codebase->classlike_storage_provider->has($container_type_part->value)
-                ? array_keys($codebase->classlike_storage_provider->get($container_type_part->value)->template_types
-                    ?? [])[$offset] ?? null
+            return $offset < 2
+                ? MismatchReason::ofKeysOrValues($offset, $container_type_part, $expected, $provided)
                 : null;
         }
 
-        return $part === null || $name === null
+        $name = $codebase->classlike_storage_provider->has($container_type_part->value)
+            ? array_keys($codebase->classlike_storage_provider->get($container_type_part->value)->template_types
+                ?? [])[$offset] ?? null
+            : null;
+
+        return $name === null
             ? null
             : new MismatchReason(
                 $kind,
@@ -449,9 +438,9 @@ final class GenericTypeComparator
                 $container_type_part,
                 $expected,
                 $provided,
-                $because === [] ? null : $because,
+                null,
                 false,
-                $part,
+                MismatchPart::TemplateParam,
             );
     }
 

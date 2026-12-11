@@ -49,7 +49,6 @@ use function ltrim;
 use function max;
 use function range;
 use function str_contains;
-use function str_ends_with;
 use function str_starts_with;
 use function strpos;
 use function strtolower;
@@ -152,7 +151,7 @@ final class CallableTypeComparator
         }
 
         if ($explains && $atomic_comparison_result) {
-            // the params and the return type compared once more, each into a result of its own
+            // the params and the return type compared once more, each named as a part with its types in full
             $reasons = [];
             self::areSignaturesContainedBy($codebase, $input_type_part, $container_type_part, null, $reasons);
             $atomic_comparison_result->mismatch_reasons = $reasons === [] ? null : $reasons;
@@ -218,7 +217,7 @@ final class CallableTypeComparator
                     // the expected callable passes no argument for this param
                     $reasons[] = new MismatchReason(
                         MismatchKind::Missing,
-                        self::getParamName($input_type_part, $input_param, $i),
+                        $i + 1,
                         $container_type_part,
                         null,
                         null,
@@ -327,39 +326,30 @@ final class CallableTypeComparator
                 return $reasons === null || $reasons === [];
             }
 
-            if (!$container_type_part->return_type->isVoid()) {
-                $return_comparison_result = $atomic_comparison_result;
-
-                if ($reasons !== null) {
-                    $return_comparison_result = new TypeComparisonResult();
-                    $return_comparison_result->mismatch_reasons = [];
-                }
-
-                if (!UnionTypeComparator::isContainedBy(
+            if (!$container_type_part->return_type->isVoid()
+                && !UnionTypeComparator::isContainedBy(
                     $codebase,
                     $input_return,
                     $container_type_part->return_type,
                     false,
                     false,
-                    $return_comparison_result,
-                )) {
-                    if ($reasons === null || $return_comparison_result === null) {
-                        return false;
-                    }
-
-                    $reasons[] = new MismatchReason(
-                        MismatchKind::NotContained,
-                        0,
-                        $input_type_part,
-                        $container_type_part->return_type,
-                        $input_return,
-                        $return_comparison_result->mismatch_reasons === []
-                            ? null
-                            : $return_comparison_result->mismatch_reasons,
-                        false,
-                        MismatchPart::CallableReturn,
-                    );
+                    $atomic_comparison_result,
+                )
+            ) {
+                if ($reasons === null) {
+                    return false;
                 }
+
+                $reasons[] = new MismatchReason(
+                    MismatchKind::NotContained,
+                    0,
+                    $input_type_part,
+                    $container_type_part->return_type,
+                    $input_return,
+                    null,
+                    false,
+                    MismatchPart::CallableReturn,
+                );
             }
         }
 
@@ -367,8 +357,8 @@ final class CallableTypeComparator
     }
 
     /**
-     * The reason a param of the callable given does not take what the expected callable passes for it, compared into
-     * a result of its own; null when it takes it
+     * The reason a param of the callable given does not take what the expected callable passes for it; null when it
+     * takes it
      */
     private static function getParamReason(
         Codebase $codebase,
@@ -377,46 +367,22 @@ final class CallableTypeComparator
         int $offset,
         Union $container_param_type,
     ): ?MismatchReason {
-        $param_comparison_result = new TypeComparisonResult();
-        $param_comparison_result->mismatch_reasons = [];
         $input_param_type = $input_param->type ?: Type::getMixed();
 
-        if (self::isParamContainedBy($codebase, $container_param_type, $input_param_type, $param_comparison_result)) {
+        if (self::isParamContainedBy($codebase, $container_param_type, $input_param_type, null)) {
             return null;
         }
 
         return new MismatchReason(
             MismatchKind::NotContained,
-            self::getParamName($input_type_part, $input_param, $offset),
+            $offset + 1,
             $input_type_part,
             $input_param_type,
             $container_param_type,
-            $param_comparison_result->mismatch_reasons === [] ? null : $param_comparison_result->mismatch_reasons,
+            null,
             false,
             MismatchPart::CallableParam,
         );
-    }
-
-    /**
-     * The name of a param of a closure made from a closure literal or a function, else its position from 1: a
-     * callable type keeps the names of one of the callables of a union it was combined from, and a method may be
-     * called through another one that names its params otherwise (an override, a trait alias, `static::`)
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function getParamName(
-        TClosure|TCallable $callable,
-        FunctionLikeParameter $param,
-        int $offset,
-    ): int|string {
-        $callable_id = $callable instanceof TClosure ? $callable->callable_id : null;
-
-        // the id of a closure literal ends with `:-:closure`, the id of a method has `::`
-        return $param->name !== ''
-            && $callable_id !== null
-            && (str_ends_with($callable_id, ':-:closure') || !str_contains($callable_id, ':'))
-            ? $param->name
-            : $offset + 1;
     }
 
     /**
