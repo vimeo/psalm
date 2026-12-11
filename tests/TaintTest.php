@@ -4625,6 +4625,16 @@ final class TaintTest extends TestCase
                 hash_init("sha256");
                 hmacContext("0123456789abcdef");
                 hmacContext((string) getenv("KEY"));',
+            // what is sent to a generator is only linked to what it receives once the graph is built
+            'generatorSends' => '
+                /** @return Generator<int, int, string, void> */
+                function encrypter(): Generator {
+                    $key = yield 1;
+                    echo openssl_encrypt("data", "aes-256-cbc", $key, 0, random_bytes(16)); // TaintedHardcodedSecret
+                }
+                $encrypter = encrypter();
+                $encrypter->current();
+                $encrypter->send("0123456789abcdef0123456789abcdef");',
         ];
 
         $data = [];

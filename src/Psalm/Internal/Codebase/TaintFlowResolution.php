@@ -1056,6 +1056,13 @@ final class TaintFlowResolution
     private array $reported_pointers = [];
 
     /**
+     * The nodes from which a sink is reachable, when the graph was prepared before the resolution (see prepare())
+     *
+     * @var array<string, true>|null
+     */
+    private ?array $sink_reachable = null;
+
+    /**
      * Sink id => predecessor id => origin id => taints already reported for that flow
      *
      * @var array<string, array<string, array<string, int>>>
@@ -1139,7 +1146,8 @@ final class TaintFlowResolution
 
     public function resolve(Progress $progress): void
     {
-        $sink_reachable = $this->prepareGraph();
+        $sink_reachable = $this->sink_reachable ?? $this->prepareGraph();
+        $this->sink_reachable = null;
 
         $sources = $this->sources;
         ksort($sources);
@@ -1221,6 +1229,17 @@ final class TaintFlowResolution
         $this->reported_pointers = [];
 
         $this->reportFlows();
+    }
+
+    /**
+     * Prepares the graph (see prepareGraph()) before the resolution, so that the edges it leaves out can be freed
+     * before it starts.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function prepare(): void
+    {
+        $this->sink_reachable = $this->prepareGraph();
     }
 
     /**
@@ -1316,17 +1335,14 @@ final class TaintFlowResolution
                 continue;
             }
 
-            // Only the edges a flow can take, in the same order whichever order the analysis of the files
-            // added them in: the traces of the flows reported depend on the order the states are walked in.
+            // Only the edges a flow can take, which the graph sorted (see TaintFlowGraph::connectSinksAndSources()):
+            // the same array unless some are left out.
             foreach ($destinations as $to_id => $_) {
                 if (!isset($sink_reachable[$to_id]) || !isset($this->nodes[$to_id])) {
                     unset($destinations[$to_id]);
                 }
             }
 
-            if (count($destinations) > 1) {
-                ksort($destinations, SORT_STRING);
-            }
             $forward_edges[$from_id] = $destinations;
         }
 
