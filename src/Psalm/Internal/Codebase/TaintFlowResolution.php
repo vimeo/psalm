@@ -1044,8 +1044,10 @@ final class TaintFlowResolution
      * @param array<string, true> $shared_state see TaintFlowGraph::addSharedState()
      * @param int $followed_taints the taints of the sources and sinks the resolution follows, and those the paths add
      *                             (see TaintFlowGraph::connectSinksAndSources())
-     * @param bool $forgets_open_assignments whether the flows forget their open assignments at each node, as at a node
-     *                                       with FORGETTING_STATES states (see reach())
+     * @param bool $is_coarse whether the flows forget their open assignments at each node, as at a node with
+     *                        FORGETTING_STATES states (see reach()), and leave the calls at each property and global
+     *                        variable, as at shared state (see walk()): they go on through more fetches and to more
+     *                        calls, in far fewer states
      * @psalm-capabilities read-props
      */
     public function __construct(
@@ -1064,7 +1066,7 @@ final class TaintFlowResolution
         private readonly ProjectAnalyzer $project_analyzer,
         private readonly Codebase $codebase,
         private readonly int $followed_taints,
-        private readonly bool $forgets_open_assignments,
+        private readonly bool $is_coarse,
     ) {
         // NO_OPEN_ASSIGNMENTS and CALL_OPEN_ASSIGNMENTS
         $this->internOpenAssignments([[], []], [self::NO_CALL, self::NO_CALL]);
@@ -2289,7 +2291,7 @@ final class TaintFlowResolution
 
         $copied_position = $this->copied_position;
 
-        if ($this->forgets_open_assignments) {
+        if ($this->is_coarse) {
             $open_assignments = $this->forgetOpenAssignments($this->widenOpenAssignments($open_assignments));
         } elseif (isset($this->state_ids[$node_id])
             && count($this->state_ids[$node_id]) >= self::WIDENING_STATES
@@ -2393,7 +2395,10 @@ final class TaintFlowResolution
         $context = (($this->state_keys[$state] >> 32) - 1);
 
         if (isset($this->forward_edges[$id]) && !$this->isOutsideOfCalls($context)) {
-            if (isset($this->shared_state[$id])) {
+            if (isset($this->shared_state[$id])
+                || ($this->is_coarse
+                    && ($this->properties_and_globals[$id] ??= DataFlowNode::isPropertyOrGlobal($id)))
+            ) {
                 // What a specialized call leaves in shared state (see TaintFlowGraph::addSharedState()), any other
                 // call may read: the flow leaves the calls there (see leaveCalls()), rather than staying in the call
                 // until it reaches an exit of it, which would then only lead back to the call site.

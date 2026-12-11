@@ -1808,10 +1808,10 @@ final class TaintFlowGraph extends DataFlowGraph
         // Each string written in the code is a source of HARDCODED_SECRET, which only the few sinks of keys take (see
         // HardcodedSecrets). Those flows are resolved on their own, before the others: else they would reach the
         // states the others share, changing how they converge, and walk the whole graph in the contexts of their
-        // calls. Their sources are many, mostly with array keys of their own: their resolution forgets the open
-        // assignments of the flows, as one past FORGETTING_STATES does (see TaintFlowResolution::reach()), which only
-        // lets them on through more fetches. One resolution is gone when the next starts, and the second doesn't
-        // keep the paths of the sources only the first takes.
+        // calls. Their sources are many, mostly with array keys of their own, and in the bodies of calls writing them
+        // to properties: their resolution is coarse, which only lets them on through more fetches and to more calls
+        // (see TaintFlowResolution::__construct()). One resolution is gone when the next starts, and the second
+        // doesn't keep the paths of the sources only the first takes.
         $sources = [TaintKind::HARDCODED_SECRET => [], ~TaintKind::HARDCODED_SECRET => []];
         $sinks = $sources;
         $hardcoded_only = [];
