@@ -1113,8 +1113,9 @@ final class MethodComparator
                         && (!$or_null_guide_param_signature_type
                             || strtolower($implementer_param_type->getId())
                                 !== strtolower($or_null_guide_param_signature_type->getId()))
-                        // a param may take more than the overridden method's one
+                        // a param may take more than the overridden method's one, from PHP 7.4 on
                         && (!$guide_param_signature_type
+                            || $codebase->analysis_php_version_id < 7_04_00
                             || !UnionTypeComparator::isContainedBy(
                                 $codebase,
                                 $guide_param_signature_type,
