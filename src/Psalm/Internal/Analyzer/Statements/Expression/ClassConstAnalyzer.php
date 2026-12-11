@@ -1000,7 +1000,7 @@ final class ClassConstAnalyzer
             }
 
             $visited[$id] = true;
-            $value_storage = $codebase->classlikes->getStorageFor($class)?->constants[$name] ?? null;
+            $value_storage = $codebase->classlikes->getStorageFor($class)->constants[$name] ?? null;
 
             if ($value_storage !== null) {
                 $taints |= self::getTaints($codebase, $value_storage, $visited);
@@ -1040,10 +1040,10 @@ final class ClassConstAnalyzer
 
         foreach ($stmt->consts as $const) {
             ExpressionAnalyzer::analyze($statements_analyzer, $const->value, $context);
-            $const_storage = $class_storage->constants[$const->name->name];
 
             // Check assigned type matches docblock type
             if ($assigned_type = $statements_analyzer->node_data->getType($const->value)) {
+                $const_storage = $class_storage->constants[$const->name->name];
                 $const_storage_type = $const_storage->type;
 
                 if ($const_storage_type !== null
@@ -1300,7 +1300,7 @@ final class ClassConstAnalyzer
 
             foreach ($class_storage->used_traits as $used_trait) {
                 $trait_const_location = $codebase->classlikes->getStorageFor($used_trait)
-                    ?->constants[$const_name]->location ?? null;
+                    ->constants[$const_name]->location ?? null;
 
                 if ($trait_const_location !== null
                     && $trait_const_location->getHash() === $const_storage->location->getHash()
@@ -1395,7 +1395,7 @@ final class ClassConstAnalyzer
             ...$class_storage->class_implements,
             ...$class_storage->parent_interfaces,
         ] as $ancestor) {
-            $inherited = $codebase->classlikes->getStorageFor($ancestor)?->constants[$const_name] ?? null;
+            $inherited = $codebase->classlikes->getStorageFor($ancestor)->constants[$const_name] ?? null;
 
             if ($inherited === null) {
                 continue;
@@ -1429,7 +1429,7 @@ final class ClassConstAnalyzer
             ...$class_storage->class_implements,
             ...$class_storage->parent_interfaces,
         ] as $ancestor) {
-            $inherited = $codebase->classlikes->getStorageFor($ancestor)?->constants[$const_name] ?? null;
+            $inherited = $codebase->classlikes->getStorageFor($ancestor)->constants[$const_name] ?? null;
 
             if ($inherited !== null
                 && ($inherited === $const_storage || $inherited->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)

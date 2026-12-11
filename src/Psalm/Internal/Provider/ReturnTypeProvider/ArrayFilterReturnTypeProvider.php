@@ -59,7 +59,6 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
         $context = $event->getContext();
-        $code_location = $event->getCodeLocation();
         if (!$statements_source instanceof StatementsAnalyzer
             || !$call_args
         ) {
@@ -295,7 +294,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                     IssueBuffer::maybeAdd(
                         new InvalidReturnType(
                             'No return type could be found in the closure passed to array_filter',
-                            $code_location,
+                            $event->getCodeLocation(),
                         ),
                         $statements_source->getSuppressedIssues(),
                     );
@@ -316,8 +315,6 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                         && $stmt instanceof PhpParser\Node\Stmt\Return_
                         && $stmt->expr
                     ) {
-                        $codebase = $statements_source->getCodebase();
-
                         $cond_object_id = spl_object_id($stmt->expr);
 
                         try {
@@ -327,7 +324,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                                 $stmt->expr,
                                 $context->self,
                                 $statements_source,
-                                $codebase,
+                                $statements_source->getCodebase(),
                             );
                         } catch (ComplicatedExpressionException) {
                             $filter_clauses = [];

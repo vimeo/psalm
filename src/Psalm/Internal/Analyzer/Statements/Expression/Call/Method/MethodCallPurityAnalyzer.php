@@ -27,6 +27,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
@@ -79,6 +80,12 @@ final class MethodCallPurityAnalyzer
 
     /** Set on a method call that gives back the caller's own `$this` */
     private const RETURNS_THIS = 'returns_this';
+
+    /**
+     * Set on a call on the caller's own `$this` of a method with `$this` as a member of its return type, as `?$this`.
+     * Callers don't treat the result as their receiver.
+     */
+    public const RETURNS_THIS_MEMBER = 'returns_this_member';
 
     /** Stands in for a template that a conditional return type gives back as it is */
     private const RETURNED_TEMPLATE = 'returned ';
@@ -595,7 +602,7 @@ final class MethodCallPurityAnalyzer
     public static function resetReturnsThis(Expr\StaticCall $stmt): void
     {
         $attributes = $stmt->getAttributes();
-        unset($attributes[self::RETURNS_THIS]);
+        unset($attributes[self::RETURNS_THIS], $attributes[self::RETURNS_THIS_MEMBER]);
         $stmt->setAttributes($attributes);
     }
 
@@ -605,6 +612,7 @@ final class MethodCallPurityAnalyzer
     public static function forwardReturnsThis(Expr\MethodCall $forwarded_call, Expr\StaticCall $stmt): void
     {
         $stmt->setAttribute(self::RETURNS_THIS, $forwarded_call->getAttribute(self::RETURNS_THIS, false) === true);
+        $stmt->setAttribute(self::RETURNS_THIS_MEMBER, $forwarded_call->getAttribute(self::RETURNS_THIS_MEMBER));
     }
 
     /**
@@ -633,6 +641,18 @@ final class MethodCallPurityAnalyzer
                         $stmt->getArgs(),
                         $template_result,
                     )),
+        );
+
+        $stmt->setAttribute(
+            self::RETURNS_THIS_MEMBER,
+            $stmt->getAttribute(self::RETURNS_THIS_MEMBER, true) === true
+                && $stmt->class instanceof PhpParser\Node\Name
+                && strtolower($stmt->class->getFirst()) === 'parent'
+                && ReturnAnalyzer::findThisMemberStorage(
+                    $statements_analyzer->getCodebase(),
+                    $method_storage,
+                    $method_id,
+                ) !== null,
         );
     }
 
@@ -688,6 +708,13 @@ final class MethodCallPurityAnalyzer
                 && ((ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
                         && self::isReceiverThis($stmt->var))
                     || self::returnsThisArgument($codebase, $method_storage, $stmt->getArgs(), $template_result)),
+        );
+
+        $stmt->setAttribute(
+            self::RETURNS_THIS_MEMBER,
+            $stmt->getAttribute(self::RETURNS_THIS_MEMBER, true) === true
+                && self::isReceiverThis($stmt->var)
+                && ReturnAnalyzer::findThisMemberStorage($codebase, $method_storage, $method_id) !== null,
         );
 
         $receiver_capabilities = $method_capabilities;
@@ -911,7 +938,7 @@ final class MethodCallPurityAnalyzer
             $context->resetMutatedStaticProperties(
                 $method_storage->static_property_mutations,
                 $method_id->fq_class_name,
-                $codebase->methods->getAppearingMethodId($method_id)?->fq_class_name ?? $method_id->fq_class_name,
+                $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
                 $codebase,
             );
         }
@@ -1198,6 +1225,18 @@ final class MethodCallPurityAnalyzer
                     // the template types of the parent class are not those of the receiver
                     return $declared_type?->hasTemplate() ? null : $declared_type;
                 }
+            }
+
+            if (isset($class_storage->pseudo_property_get_types['$' . $name])) {
+                // a property of `@property` or `@property-read`, written through `__set`: a read gives the type
+                // the docblock declares
+                $declared_type = TypeExpander::expandUnion(
+                    $codebase,
+                    $class_storage->pseudo_property_get_types['$' . $name],
+                    $class_storage->name,
+                    $class_storage->name,
+                    $class_storage->parent_class,
+                );
             }
         }
 
