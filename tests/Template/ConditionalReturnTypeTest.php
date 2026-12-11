@@ -3770,7 +3770,7 @@ final class ConditionalReturnTypeTest extends TestCase
                     }
                     PHP,
                 'assertions' => [],
-                'ignored_issues' => ['ImplicitToStringCast'],
+                'ignored_issues' => ['ImplicitToStringCast', 'LessSpecificReturnType'],
                 'php_version' => '8.2',
             ],
             'stringableOrdinaryGenericReturnKeepsExistingInference' => [

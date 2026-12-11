@@ -450,6 +450,11 @@ final class Psalm
             $is_diff = false;
         }
 
+        $taint_flow_graph = $project_analyzer->getCodebase()->taint_flow_graph;
+        if ($taint_flow_graph !== null && isset($options['dump-taint-graph'])) {
+            $taint_flow_graph->keep_edges = true;
+        }
+
         // Prime cache
         InternalCallMapHandler::getCallMap();
 
