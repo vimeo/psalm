@@ -874,6 +874,26 @@ final class IssetTest extends TestCase
                     '$a===' => 'array{k?: null|string, ...<string, int|null|string>}',
                 ],
             ],
+            'negatedIssetAndEmptyOfAnOffsetKeepsTheObjectOfAUnion' => [
+                'code' => '<?php
+                    final class Failure {}
+
+                    /** @return array|Failure */
+                    function prepare() {
+                        return [];
+                    }
+
+                    function f(): void {
+                        $prepared = prepare();
+                        if (isset($prepared["content"]) && empty($prepared["content"])) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $prepared = Failure|array<array-key, mixed> */
+                        echo 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
             'negatedIssetAlternativeOnPropertyOffset' => [
                 'code' => '<?php
                     final class C {
