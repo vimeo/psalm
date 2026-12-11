@@ -35102,6 +35102,35 @@ final class TaintTest extends TestCase
                 ',
                 'error_message' => 'TaintedHtml',
             ],
+            'propertiesOfObjectsInArraysOfManyCallSitesInAPropertyKeepTheirTaints' => [
+                // The arrays of objects of the calls of many functions, each with its own keys, converge at the
+                // property, past MAX_CONVERGENCE_KEYS: a fetch of a property of a value under a key takes what was
+                // assigned to it.
+                'code' => '<?php
+                    final class Rows {
+                        /** @param array<string, stdClass> $rows */
+                        public function __construct(private array $rows) {}
+
+                        public function render(): string {
+                            return "<dd>" . (string) ($this->rows["a"]->title ?? "") . "</dd>";
+                        }
+                    }
+
+                    function a(): void { $o = new stdClass(); $o->title = (string)($_GET["a"] ?? ""); echo (new Rows(["a" => $o]))->render(); }
+                    function b(): void { $o = new stdClass(); $o->title = (string)($_GET["b"] ?? ""); echo (new Rows(["b" => $o]))->render(); }
+                    function c(): void { $o = new stdClass(); $o->title = (string)($_GET["c"] ?? ""); echo (new Rows(["c" => $o]))->render(); }
+                    function d(): void { $o = new stdClass(); $o->title = (string)($_GET["d"] ?? ""); echo (new Rows(["d" => $o]))->render(); }
+                    function e(): void { $o = new stdClass(); $o->title = (string)($_GET["e"] ?? ""); echo (new Rows(["e" => $o]))->render(); }
+                    function f(): void { $o = new stdClass(); $o->title = (string)($_GET["f"] ?? ""); echo (new Rows(["f" => $o]))->render(); }
+                    function g(): void { $o = new stdClass(); $o->title = (string)($_GET["g"] ?? ""); echo (new Rows(["g" => $o]))->render(); }
+                    function h(): void { $o = new stdClass(); $o->title = (string)($_GET["h"] ?? ""); echo (new Rows(["h" => $o]))->render(); }
+                    function i(): void { $o = new stdClass(); $o->title = (string)($_GET["i"] ?? ""); echo (new Rows(["i" => $o]))->render(); }
+                    function j(): void { $o = new stdClass(); $o->title = (string)($_GET["j"] ?? ""); echo (new Rows(["j" => $o]))->render(); }
+                    function k(): void { $o = new stdClass(); $o->title = (string)($_GET["k"] ?? ""); echo (new Rows(["k" => $o]))->render(); }
+                    function l(): void { $o = new stdClass(); $o->title = (string)($_GET["l"] ?? ""); echo (new Rows(["l" => $o]))->render(); }
+                ',
+                'error_message' => 'TaintedHtml',
+            ],
         ];
     }
 
