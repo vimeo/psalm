@@ -2217,6 +2217,26 @@ final class ClassLikeStringTest extends TestCase
                     '$single===' => 'list<A>',
                 ],
             ],
+            'templateOfAUnionBoundWithAnIntersectionTakesTheClassesOfTheBound' => [
+                'code' => '<?php
+                    interface L {}
+                    class C {}
+                    final class D {}
+
+                    /**
+                     * @template T of (C&L)|D
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function f(string $id): array {
+                        return [];
+                    }
+
+                    $found = f("foo");',
+                'assertions' => [
+                    '$found===' => 'list<C&L|D>',
+                ],
+            ],
             'templateOfAUnionBoundNotBoundByAClassStringTakesTheWholeBound' => [
                 'code' => '<?php
                     interface A {}
@@ -2297,6 +2317,25 @@ final class ClassLikeStringTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'classStringOfAUnionBoundWithAMemberThatIsNotAClassAcceptsEveryClassOfTheBound' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T as A|B|null
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function test(string $class): string {
+                        return $class;
+                    }
+
+                    $r = test(B::class);',
+                'assertions' => [
+                    '$r===' => 'class-string<B>',
+                ],
             ],
             'classStringOfAClassTemplateWithAUnionBound' => [
                 'code' => '<?php
