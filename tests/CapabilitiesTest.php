@@ -2148,6 +2148,45 @@ final class CapabilitiesTest extends TestCase
                         return "hello $n" . (string) $n;
                     }',
             ],
+            'toStringReadingItsReceiverIsFreeInEveryImplicitCall' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __construct(private string $name) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function __toString(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function greet(Name $n): string {
+                        return (string) $n . "$n" . $n . ($n == "a" ? "!" : "") . $n->__toString();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImplicitToStringCast'],
+                'php_version' => '8.0',
+            ],
+            'toStringWritingAFreshReceiverIsFreeInEveryImplicitCall' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $calls = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->calls++;
+                            return (string) $this->calls;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function count_twice(): string {
+                        $c = new Counter();
+                        return (string) $c . $c;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImplicitToStringCast'],
+            ],
             'noToStringInStrictOrNonStringSearch' => [
                 'code' => '<?php
                     final class Name {
@@ -8560,6 +8599,43 @@ final class CapabilitiesTest extends TestCase
                         return (string) $n;
                     }',
                 'error_message' => 'ImpureMethodCall',
+            ],
+            'toStringWritingItsReceiverWritesPropsInACast' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $calls = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->calls++;
+                            return (string) $this->calls;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function show(Counter $c): string {
+                        return (string) $c;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:41 - The context is pure but possibly-mutating method Counter::__toString requires write-props',
+            ],
+            'toStringWritingItsReceiverWritesPropsInAConcatenation' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $calls = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->calls++;
+                            return (string) $this->calls;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function show(Counter $c): string {
+                        return "" . $c;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:37 - The context is pure but possibly-mutating method Counter::__toString requires write-props',
+                'error_levels' => ['ImplicitToStringCast'],
             ],
             'impureToStringInEcho' => [
                 'code' => '<?php

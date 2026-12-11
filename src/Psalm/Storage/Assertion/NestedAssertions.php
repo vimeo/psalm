@@ -43,6 +43,7 @@ final class NestedAssertions extends Assertion
      *
      * @internal
      * @param array<string, list<list<Assertion>>> $assertions
+     * @psalm-pure
      */
     public static function getFormulaString(array $assertions): string
     {

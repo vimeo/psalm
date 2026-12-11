@@ -2706,10 +2706,10 @@ final class PurityTemplateTest extends TestCase
                      * @param \\Stringable[pure] $str
                      */
                     function cast(\\Stringable $str): string {
-                        return (string) $str . "$str" . $str->__toString();
+                        return (string) $str . "$str" . $str->__toString() . $str . ($str == "" ? "!" : "");
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['ImplicitToStringCast'],
                 'php_version' => '8.0',
             ],
             'classImplementingPureStringableIsAPureStringable' => [
