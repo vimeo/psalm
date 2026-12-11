@@ -4046,13 +4046,6 @@ final class ConstantTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'relativeUppercaseTrueIsAConstantOfTheNamespace' => [
-                'code' => '<?php
-                    namespace Foo;
-
-                    echo (string) namespace\\TRUE;',
-                'error_message' => 'UndefinedConstant',
-            ],
             'operationWithoutOverflowInClassConstantIsNotAFloat' => [
                 'code' => '<?php
                     final class A {
@@ -4691,6 +4684,13 @@ final class ConstantTest extends TestCase
                     namespace B {
                         echo \A\FOO;
                     }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'relativeUppercaseTrueIsAConstantOfTheNamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    echo (string) namespace\\TRUE;',
                 'error_message' => 'UndefinedConstant',
             ],
             'preventStaticClassConstWithoutRef' => [
