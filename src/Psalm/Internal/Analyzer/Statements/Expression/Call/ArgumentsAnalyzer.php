@@ -271,6 +271,7 @@ final class ArgumentsAnalyzer
             && isset($args[1])
         ) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $args[0]->value);
+            AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $args[0]->value, null);
 
             if (ArrayFunctionArgumentsAnalyzer::handleAddition(
                 $statements_analyzer,
@@ -287,6 +288,7 @@ final class ArgumentsAnalyzer
 
         if ($method_id === 'array_splice' && $function_params && count($args) > 1) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $args[0]->value);
+            AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $args[0]->value, null);
 
             if (ArrayFunctionArgumentsAnalyzer::handleSplice($statements_analyzer, $args, $context) === false) {
                 return false;
@@ -350,6 +352,7 @@ final class ArgumentsAnalyzer
                 $by_ref_type = $param->type ?: Type::getMixed();
 
                 AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $arg->value);
+                AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $arg->value, null);
             }
 
             if ($by_ref
