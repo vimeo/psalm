@@ -95,6 +95,24 @@ final class ArgTest extends TestCase
                         takesNumericParts($n);
                     }',
             ],
+            'numericForAnArrayKeyOrAFloat' => [
+                'code' => '<?php
+                    /** @param array-key|float $x */
+                    function takesArrayKeyOrFloat($x): void { echo $x; }
+
+                    /** @param array-key|float|null $x */
+                    function takesArrayKeyFloatOrNull($x): void { echo (string) $x; }
+
+                    /** @param int|float|non-empty-string $x */
+                    function takesIntFloatOrNonEmptyString($x): void { echo $x; }
+
+                    /** @param numeric $n */
+                    function f($n): void {
+                        takesArrayKeyOrFloat($n);
+                        takesArrayKeyFloatOrNull($n);
+                        takesIntFloatOrNonEmptyString($n);
+                    }',
+            ],
             'namedArgumentsOfAVariadicParamOfAUserFunctionOrMethodAreCollected' => [
                 'code' => '<?php
                     function collect(int ...$named): int {
@@ -946,6 +964,17 @@ final class ArgTest extends TestCase
             'arrayKeyForAnIntRangeOrAString' => [
                 'code' => '<?php
                     /** @param positive-int|string $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param array-key $k */
+                    function f($k): void {
+                        takes($k);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'arrayKeyForAnIntOrANonEmptyString' => [
+                'code' => '<?php
+                    /** @param int|non-empty-string $x */
                     function takes($x): void { echo $x; }
 
                     /** @param array-key $k */
