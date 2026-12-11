@@ -4900,6 +4900,73 @@ final class ArrayAssignmentTest extends TestCase
                     '$e===' => 'non-empty-array<string, list<int>>',
                 ],
             ],
+            'offsetWriteKeepsTheEmptyArraysOfTheOtherKeys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<int, array{}> */
+                    function getEmptyArrays(): array {
+                        return [];
+                    }
+                    /** @return array<string, array{}> */
+                    function getEmptyArraysByString(): array {
+                        return [];
+                    }
+                    /** @return list<array{}> */
+                    function getListOfEmptyArrays(): array {
+                        return [];
+                    }
+                    /** @return array{a: array{}, ...<string, array{}>} */
+                    function getShapeOfEmptyArrays(): array {
+                        return ['a' => []];
+                    }
+                    /** @return array{a: array{}} */
+                    function getSealedShape(): array {
+                        return ['a' => []];
+                    }
+                    /** @return array<int, array<string, array{}>> */
+                    function getNestedEmptyArrays(): array {
+                        return [];
+                    }
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+
+                    $a = getEmptyArrays();
+                    $a[$i] = ['c' => true];
+
+                    $b = getEmptyArraysByString();
+                    $b[$k] = ['c' => true];
+
+                    $c = getListOfEmptyArrays();
+                    $c[] = [1];
+
+                    $d = getShapeOfEmptyArrays();
+                    $d[$k] = [1];
+
+                    $e = getSealedShape();
+                    $e[$k] = [1];
+
+                    $f = getNestedEmptyArrays();
+                    $f[$i][$k] = ['c' => true];
+
+                    $o = [];
+                    $o[$k] = [];
+                    $o[$j] = [];
+                    $o[$k] = [1];
+                PHP,
+                'assertions' => [
+                    '$a===' => 'non-empty-array<int, array{c?: true}>',
+                    '$b===' => 'non-empty-array<string, array{c?: true}>',
+                    '$c===' => 'non-empty-list<list{0?: 1}>',
+                    '$d===' => 'array{a: list{0?: 1}, ...<string, list{0?: 1}>}',
+                    '$e===' => 'array{a: list{0?: 1}, ...<string, list{1}>}',
+                    '$f===' => 'non-empty-array<int, non-empty-array<string, array{c?: true}>>',
+                    '$o===' => 'non-empty-array<string, list{0?: 1}>',
+                ],
+            ],
             'nestedWritesUnderAComputedKeyKeepTheWrittenKeysOptionalInTheOtherItems' => [
                 'code' => <<<'PHP'
                     <?php
