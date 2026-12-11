@@ -855,7 +855,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 'Property $' . $property_name . ' does not match any parent property',
                                 $attribute->name_location,
                             ),
-                            [...$property_storage->suppressed_issues, ...$storage->suppressed_issues],
+                            $property_storage->suppressed_issues + $storage->suppressed_issues,
                         );
                     }
                 }
@@ -911,12 +911,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         );
                     }
 
-                    // a readonly property may implement an abstract (get-only hooked) one
                     if ($guide_property_storage->deprecated
                         && !$guide_property_storage->is_abstract
                         && !$property_storage->deprecated
                         && !$storage->deprecated
-                        && $property_class_name === $fq_class_name
+                        // declared by the class or a trait it uses
+                        && explode('::$', $appearing_property_id)[0] === $fq_class_name
                         && $property_storage->location
                         && $storage->parent_class !== null
                         && strtolower($guide_class_name) === strtolower(
@@ -932,10 +932,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 $property_storage->location,
                                 $guide_class_name . '::$' . $property_name,
                             ),
-                            [...$property_storage->suppressed_issues, ...$storage->suppressed_issues],
+                            $property_storage->suppressed_issues + $storage->suppressed_issues,
                         );
                     }
 
+                    // a readonly property may implement an abstract (get-only hooked) one
                     if ($property_storage->native_readonly !== $guide_property_storage->native_readonly
                         && !$guide_property_storage->is_abstract
                         && $property_class_name === $fq_class_name
