@@ -1358,7 +1358,7 @@ final class ArrayFunctionArgumentsAnalyzer
             if ($method_id === 'array_map'
                 && $i === 0
                 && $closure_type->return_type
-                && $closure_param_type->hasTemplate()
+                && $closure_param_type->getTemplateTypes()
             ) {
                 $template_result = new TemplateResult(
                     [],

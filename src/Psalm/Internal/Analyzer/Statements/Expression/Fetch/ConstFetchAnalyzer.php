@@ -31,6 +31,7 @@ use Psalm\Issue\UndefinedConstant;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Union;
 
 use function array_change_key_case;
@@ -601,8 +602,15 @@ final class ConstFetchAnalyzer
                 case 'PHP_FLOAT_DIG':
                     return Type::getInt();
 
+                // 32 or 64 bit
                 case 'PHP_INT_MIN':
-                    return Type::getIntRange(null, -1);
+                    return Type::getIntRange(null, -2_147_483_648);
+
+                case 'PHP_INT_MAX':
+                    return Type::getIntRange(2_147_483_647, null);
+
+                case 'PHP_INT_SIZE':
+                    return new Union([new TLiteralInt(4), new TLiteralInt(8)]);
 
                 case 'PHP_DEBUG':
                 case 'PHP_ZTS':
@@ -610,8 +618,6 @@ final class ConstFetchAnalyzer
                         ? Type::getBool()
                         : Type::getIntRange(0, 1);
 
-                case 'PHP_INT_MAX':
-                case 'PHP_INT_SIZE':
                 case 'PHP_MAXPATHLEN':
                 case 'PHP_VERSION_ID':
                     return Type::getIntRange(1, null);

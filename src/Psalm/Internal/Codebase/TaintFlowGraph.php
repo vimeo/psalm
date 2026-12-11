@@ -171,6 +171,11 @@ final class TaintFlowGraph extends DataFlowGraph
     private NodeTable $table;
 
     /**
+     * Whether the graph keeps its edges once resolved, for --dump-taint-graph to print them
+     */
+    public bool $keep_edges = false;
+
+    /**
      * Unspecialized ID => (Specialization key => Specialized ID)
      *
      * @var array<string, array<string, string>>
@@ -229,12 +234,6 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, true>
      */
     private array $shared_state = [];
-
-    /**
-     * Whether the graph is dumped once its flows are resolved (`--dump-taint-graph`): it keeps the edges of the
-     * sources it would drop after their resolution (see connectSinksAndSources())
-     */
-    public bool $is_dumped = false;
 
     /**
      * The ids of the nodes of variables assigned a string the analysis knows the start of => that start, for the names
@@ -1420,6 +1419,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['forward_edges'],
             $data['call_specialized_dispatches'],
             $data['memory_streams'],
+            $data['keep_edges'],
         );
 
         $ids = [];
@@ -1898,7 +1898,7 @@ final class TaintFlowGraph extends DataFlowGraph
         // calls. Their sources are many, mostly with array keys of their own, and in the bodies of calls writing them
         // to properties: their resolution is coarse, which only lets them on through more fetches and to more calls
         // (see TaintFlowResolution::__construct()). One resolution is gone when the next starts, and the second
-        // doesn't keep the paths of the sources only the first takes, unless the graph is dumped.
+        // doesn't keep the paths of the sources only the first takes, unless the graph keeps its edges.
         $sources = [TaintKind::HARDCODED_SECRET => [], ~TaintKind::HARDCODED_SECRET => []];
         $sinks = $sources;
         $hardcoded_only = [];
@@ -1960,19 +1960,29 @@ final class TaintFlowGraph extends DataFlowGraph
                 );
                 $sinks[$followed_taints] = [];
 
+                // the resolution changes its own copy of the edges: kept here too, both would stay in memory for the
+                // whole resolution; the first one leaves them for the second
+                if ($followed_taints !== TaintKind::HARDCODED_SECRET && !$this->keep_edges) {
+                    $this->forward_edges = [];
+                }
+
                 $resolution->resolve($progress);
                 unset($resolution);
             }
 
             unset($followed_sources);
 
-            if (!$this->is_dumped) {
+            if (!$this->keep_edges) {
                 foreach ($hardcoded_only as $id => $_) {
                     unset($this->forward_edges[$id]);
                 }
             }
 
             $hardcoded_only = [];
+        }
+
+        if (!$this->keep_edges) {
+            $this->forward_edges = [];
         }
 
         $this->reportTimingComparisons();

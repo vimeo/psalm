@@ -2481,6 +2481,7 @@ final class UnusedCodeTest extends TestCase
 
                         return $foo;
                     }',
+                'ignored_issues' => ['LessSpecificReturnType'],
             ],
             'suppressUnusedMethod' => [
                 'code' => '<?php

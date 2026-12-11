@@ -680,7 +680,7 @@ abstract class CallAnalyzer
             );
         }
 
-        if (ArgumentsAnalyzer::checkArgumentsMatch(
+        ArgumentsAnalyzer::checkArgumentsMatch(
             $statements_analyzer,
             $args,
             $method_id,
@@ -691,9 +691,7 @@ abstract class CallAnalyzer
             $code_location,
             $context,
             $static_is_called_class,
-        ) === false) {
-            return false;
-        }
+        );
 
         if ($template_result->template_types) {
             self::checkTemplateResult(
