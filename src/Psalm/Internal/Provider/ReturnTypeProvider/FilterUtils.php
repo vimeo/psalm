@@ -1645,9 +1645,8 @@ final class FilterUtils
                 $sanitize_flags = $filter_int_used === FILTER_SANITIZE_NUMBER_FLOAT
                     ? FILTER_FLAG_ALLOW_FRACTION | FILTER_FLAG_ALLOW_THOUSAND | FILTER_FLAG_ALLOW_SCIENTIFIC
                     : FILTER_FLAG_NONE;
-                // only digits and signs are kept, and with them '1.5e-3' becomes '15-3' and INF becomes ''
+                // without the exponent marker, a sign stays inside the number: '1.5e-3' becomes '15-3'
                 $keeps_numbers = $filter_int_used === FILTER_SANITIZE_NUMBER_FLOAT
-                    && self::hasFlag($flags_int_used, FILTER_FLAG_ALLOW_FRACTION)
                     && self::hasFlag($flags_int_used, FILTER_FLAG_ALLOW_SCIENTIFIC);
 
                 foreach ($input_type->getAtomicTypes() as $atomic_type) {
@@ -1681,13 +1680,8 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TFloat || $atomic_type instanceof TNumeric) {
-                        if ($keeps_numbers) {
-                            $filter_types[] = new TNumericString();
-                            $filter_types[] = Type::getAtomicStringFromLiteral('');
-                        } else {
-                            $filter_types[] = new TString();
-                        }
-
+                        // whatever the flags, INF becomes '' and -INF '-'
+                        $filter_types[] = new TString();
                         continue;
                     }
 
