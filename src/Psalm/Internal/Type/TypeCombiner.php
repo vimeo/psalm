@@ -3114,11 +3114,39 @@ final class TypeCombiner
             && $combination->array_type_params[0]->allStringLiterals()
             && $combination->array_always_filled
         ) {
-            foreach ($combination->array_type_params[0]->getAtomicTypes() as $atomic_key_type) {
-                if ($atomic_key_type instanceof TLiteralString) {
-                    $combination->objectlike_entries[$atomic_key_type->value]
-                        = $combination->array_type_params[1];
+            $array_value_type = $combination->array_type_params[1];
+
+            $literal_keys = [];
+            foreach ($combination->array_type_params[0]->getLiteralStrings() as $literal_key_type) {
+                $key = $literal_key_type->value;
+                $literal_keys[$key] = true;
+                // a key is a class-string only when each array has it as one
+                $combination->objectlike_class_string_keys[$key]
+                    = ($combination->objectlike_class_string_keys[$key] ?? true)
+                        && $literal_key_type instanceof TLiteralClassString;
+            }
+
+            // the array holds a key of its own for sure only when it has a single one
+            $array_may_lack_each_key = count($literal_keys) > 1;
+
+            // the array holds no key outside its key type: the other keys of the shapes may be missing
+            foreach ($combination->objectlike_entries as $key => $objectlike_entry) {
+                if (!isset($literal_keys[$key])) {
+                    $combination->objectlike_entries[$key] = $objectlike_entry->setPossiblyUndefined(true);
                 }
+            }
+
+            foreach ($literal_keys as $key => $_) {
+                $objectlike_entry = $combination->objectlike_entries[$key] ?? null;
+                // a shape that lists no such key may still hold it in its fallback
+                if ($objectlike_entry === null && $combination->fallbackKeyContains($key)) {
+                    $objectlike_entry = $combination->objectlike_value_type->setPossiblyUndefined(true);
+                }
+
+                $combination->objectlike_entries[$key] = $objectlike_entry !== null
+                    ? Type::combineUnionTypes($objectlike_entry, $array_value_type)
+                        ->setPossiblyUndefined($objectlike_entry->possibly_undefined || $array_may_lack_each_key)
+                    : $array_value_type->setPossiblyUndefined(true);
             }
 
             $combination->array_type_params = [];
