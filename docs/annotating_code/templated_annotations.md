@@ -244,7 +244,7 @@ IntRegistry::sorted(['a']); // InvalidArgument
 $sorted = Registry::sorted(['b', 'a']); // list<'a'|'b'>
 ```
 
-A static property can't have a class template in its type (`UndefinedDocblockClass`): it is shared by every class extending the templated one, so no single binding holds for it.
+A static property can't have a class template in its type (`InvalidDocblock`): it is shared by every class extending the templated one, so no single binding holds for it. Psalm uses the template's bound there instead.
 
 ## Template constraints
 

@@ -3596,6 +3596,32 @@ final class ClassTemplateTest extends TestCase
                         public static function fromName() { return Box::make(); }
                     }',
             ],
+            'staticPropertyNamingAClassTemplateTakesTheBoundOfTheTemplate' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template TModel of Model */
+                    abstract class Factory
+                    {
+                        /** @var array<class-string, callable(self): class-string<TModel>> */
+                        protected static $resolvers = [];
+
+                        /** @var TModel|null */
+                        public static $last = null;
+
+                        /** @param callable(self): class-string<TModel> $callback */
+                        public static function guessUsing(callable $callback): void
+                        {
+                            static::$resolvers[static::class] = $callback;
+                        }
+                    }
+
+                    $last = Factory::$last;',
+                'assertions' => [
+                    '$last===' => 'Model|null',
+                ],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
             'classTemplateOfStaticMethodIsInferredFromTheArgumentsOfACallNamingTheClass' => [
                 'code' => '<?php
                     /** @template T */
@@ -8674,7 +8700,7 @@ final class ClassTemplateTest extends TestCase
                         /** @var T|null */
                         public static $last = null;
                     }',
-                'error_message' => 'UndefinedDocblockClass',
+                'error_message' => 'A class template cannot be used in the type of a static property',
             ],
             'newGenericBecomesPropertyTypeInvalidArg' => [
                 'code' => '<?php

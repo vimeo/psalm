@@ -38,6 +38,8 @@ use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\TemplateDefaults;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
 use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
@@ -2214,11 +2216,31 @@ final class ClassLikeNodeScanner
                     $comment,
                     $this->file_scanner,
                     $this->aliases,
-                    !$stmt->isStatic() ? $this->class_template_types : [],
+                    $this->class_template_types,
                     $this->type_aliases,
                 );
 
                 $var_comment = array_pop($var_comments);
+
+                // a static property is one slot for a class and its children, so no binding of a class template
+                // holds for it
+                if ($stmt->isStatic() && $var_comment?->type && $this->class_template_types) {
+                    $bound_type = TemplateInferredTypeReplacer::replace(
+                        $var_comment->type,
+                        new TemplateResult([], $this->class_template_types),
+                        null,
+                    );
+
+                    if ($bound_type->getId() !== $var_comment->type->getId()) {
+                        $storage->docblock_issues[] = new InvalidDocblock(
+                            'A class template cannot be used in the type of a static property: '
+                                . 'the class declaring it shares it with its child classes',
+                            new CodeLocation($this->file_scanner, $stmt, null, true),
+                        );
+
+                        $var_comment->type = $bound_type;
+                    }
+                }
             } catch (IncorrectDocblockException $e) {
                 $storage->docblock_issues[] = new MissingDocblockType(
                     $e->getMessage(),
