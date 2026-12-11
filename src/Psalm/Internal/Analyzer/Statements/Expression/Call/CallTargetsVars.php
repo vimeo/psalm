@@ -6,10 +6,13 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\ReferenceConstraint;
 use Psalm\Type;
 use Psalm\Type\Union;
 
 use function array_shift;
+use function array_unique;
+use function array_values;
 use function count;
 use function strpbrk;
 
@@ -37,11 +40,16 @@ final class CallTargetsVars
 
     private int $target_count = 0;
 
+    /** @var list<array<string, ReferenceConstraint>> */
+    private array $targets_byref_constraints = [];
+
     /**
      * @param array<string, Union> $call_vars
+     * @param array<string, ReferenceConstraint> $call_byref_constraints
      */
     private function __construct(
         private readonly array $call_vars,
+        private readonly array $call_byref_constraints,
         private readonly bool $intersection,
     ) {
     }
@@ -57,13 +65,18 @@ final class CallTargetsVars
             return null;
         }
 
-        return new self(Context::copyVarsInScope($context->vars_in_scope), $intersection);
+        return new self(
+            Context::copyVarsInScope($context->vars_in_scope),
+            $context->byref_constraints,
+            $intersection,
+        );
     }
 
     public function startTarget(Context $context): void
     {
         if ($this->target_count++ > 0) {
             $context->vars_in_scope = Context::copyVarsInScope($this->call_vars);
+            $context->byref_constraints = $this->call_byref_constraints;
         }
     }
 
@@ -79,6 +92,7 @@ final class CallTargetsVars
         }
 
         $this->first_target_vars ??= $context->vars_in_scope;
+        $this->targets_byref_constraints[] = $context->byref_constraints;
     }
 
     public function endCall(Context $context, Codebase $codebase): void
@@ -90,6 +104,57 @@ final class CallTargetsVars
         } elseif ($this->first_target_vars !== null && !$this->intersection) {
             $context->vars_in_scope = $this->first_target_vars;
         }
+
+        if ($this->targets_byref_constraints) {
+            $context->byref_constraints = self::combineByRefConstraints($this->targets_byref_constraints, $codebase);
+        }
+    }
+
+    /**
+     * A variable the targets pass by reference is limited to what any of their constraints allows
+     *
+     * @param non-empty-list<array<string, ReferenceConstraint>> $targets_constraints
+     * @return array<string, ReferenceConstraint>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function combineByRefConstraints(array $targets_constraints, Codebase $codebase): array
+    {
+        $constraints = array_shift($targets_constraints);
+        $unconstrained_var_ids = [];
+
+        foreach ($targets_constraints as $target_constraints) {
+            foreach ($target_constraints as $var_id => $target_constraint) {
+                $constraint = $constraints[$var_id] ?? null;
+
+                if (isset($unconstrained_var_ids[$var_id])) {
+                    continue;
+                }
+
+                if ($constraint === null) {
+                    $constraints[$var_id] = $target_constraint;
+                } elseif ($constraint !== $target_constraint) {
+                    if ($constraint->type === null || $target_constraint->type === null) {
+                        unset($constraints[$var_id]);
+                        $unconstrained_var_ids[$var_id] = true;
+                        continue;
+                    }
+
+                    $constraints[$var_id] = new ReferenceConstraint(
+                        Type::combineUnionTypes($constraint->type, $target_constraint->type, $codebase),
+                        false,
+                        // a reference to a property, or to one of them, only if it is one in every target
+                        $constraint->referenced_properties && $target_constraint->referenced_properties
+                            ? array_values(array_unique([
+                                ...$constraint->referenced_properties,
+                                ...$target_constraint->referenced_properties,
+                            ]))
+                            : [],
+                    );
+                }
+            }
+        }
+
+        return $constraints;
     }
 
     /**
