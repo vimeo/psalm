@@ -2864,24 +2864,12 @@ final class SimpleAssertionReconciler extends Reconciler
             ) {
                 $callable_types[] = $callable_object;
                 $redundant = $redundant && $callable_object === $type;
-            } elseif ($type instanceof TString
-                && !$type instanceof TLiteralString
-                // the name of a function is never numeric, but it can be lowercase and a literal
-                && ($string_refinements = StringRefinement::get($type)) !== null
-                && ($string_refinements & StringRefinement::NUMERIC) === 0
-            ) {
-                $callable_types[] = new TCallableString();
-                $redundant = false;
-            } elseif ($type::class === TLiteralString::class
-                && InternalCallMapHandler::inCallMap($type->value)
-            ) {
-                $callable_types[] = $type;
-                $redundant = false;
-            } elseif ($type::class === TLiteralString::class
-                && $code_location !== null
-                && self::isUserFunction($codebase, $type->value, $code_location)
-            ) {
-                $callable_types[] = $type;
+            } elseif (($callable_string = self::reconcileCallableString(
+                $codebase,
+                $type,
+                $code_location,
+            )) !== null) {
+                $callable_types[] = $callable_string;
                 $redundant = false;
             } elseif ($type instanceof TArray || $type instanceof TKeyedArray) {
                 $callable_array = self::getCallableArray($codebase, $type);
@@ -2956,13 +2944,43 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
+     * The callable a string narrows to, null when this assertion does not keep $type.
+     */
+    private static function reconcileCallableString(
+        Codebase $codebase,
+        Atomic $type,
+        ?CodeLocation $code_location,
+    ): ?Atomic {
+        if ($type instanceof TString
+            && !$type instanceof TLiteralString
+            // the name of a function is never numeric, but it can be lowercase and a literal
+            && ($string_refinements = StringRefinement::get($type)) !== null
+            && ($string_refinements & StringRefinement::NUMERIC) === 0
+        ) {
+            return new TCallableString();
+        }
+
+        if ($type::class === TLiteralString::class
+            && (InternalCallMapHandler::inCallMap($type->value)
+                || ($code_location !== null
+                    && self::isUserFunction($codebase, $type->value, $code_location)))
+        ) {
+            return $type;
+        }
+
+        return null;
+    }
+
+    /**
      * Whether the string names a function declared in userland that is visible from the given location
      */
     private static function isUserFunction(Codebase $codebase, string $name, CodeLocation $code_location): bool
     {
         $function_id = strtolower($name);
+
         if (str_starts_with($function_id, '\\')) {
-            $function_id = substr($function_id, 1);
+            // substr() returns string and drops lowercase-string; strtolower() restores it for getStorage()
+            $function_id = strtolower(substr($function_id, 1));
         }
 
         if ($function_id === '' || str_contains($function_id, '::')) {
