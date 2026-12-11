@@ -73,7 +73,6 @@ use Psalm\Storage\Assertion\NonEmptyCountable;
 use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
-use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassStringMap;
@@ -2353,9 +2352,11 @@ class Reconciler
                             if ($reads_fallback && $new_base_type_candidate !== null) {
                                 $new_base_type_candidate = $new_base_type_candidate->setProperties([
                                     'different' => true,
-                                    // the shape may have none of the keys
+                                    // the shape may have none of the keys, and empty() is true for a key it
+                                    // doesn't list, as for an offset of a generic array
                                     'possibly_undefined' => $new_base_type_candidate->possibly_undefined
-                                        || count($lookup_keys) > 1,
+                                        || count($lookup_keys) > 1
+                                        || $has_empty,
                                 ]);
                             }
 
