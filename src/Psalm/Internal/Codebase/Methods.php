@@ -47,6 +47,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_map;
 use function array_pop;
 use function assert;
 use function count;
@@ -837,7 +838,13 @@ final class Methods
                     if ($attempted_intersection) {
                         $self_class = $overridden_method_id->fq_class_name;
 
-                        return $attempted_intersection;
+                        // `static` in it is left for the call to bind, to its receiver
+                        return $attempted_intersection->setTypes(array_map(
+                            static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject && $atomic->is_static
+                                ? $atomic->setIsStatic(true, false)
+                                : $atomic,
+                            $attempted_intersection->getAtomicTypes(),
+                        ));
                     }
 
                     $self_class = $appearing_fq_class_storage->name;
@@ -853,7 +860,16 @@ final class Methods
 
                 $self_class = $overridden_method_id->fq_class_name;
 
-                return $overridden_storage_return_type;
+                // `static` in it is left for the call to bind, to its receiver
+                return TypeExpander::expandUnion(
+                    $codebase,
+                    $overridden_return_type,
+                    $overridden_method_id->fq_class_name,
+                    null,
+                    $overridden_class_storage->parent_class,
+                    true,
+                    false,
+                );
             }
         }
 
