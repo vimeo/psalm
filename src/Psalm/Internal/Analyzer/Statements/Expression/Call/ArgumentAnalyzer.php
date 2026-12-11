@@ -94,7 +94,6 @@ use function is_string;
 use function max;
 use function mb_ord;
 use function preg_split;
-use function reset;
 use function str_contains;
 use function str_starts_with;
 use function strpos;
@@ -1045,35 +1044,22 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * The bound of a template: a class-string<T> keeps only the first class of a bound like `T of A|B`, so take the
-     * declared one
+     * The bound of a template, with every class of a bound a class-string<T> named
      *
      * @psalm-capabilities read-props
      */
     private static function getBound(TemplateResult $template_result, TTemplateParam $template_type): Union
     {
-        $declared_bound = $template_result->template_types[$template_type->param_name][$template_type->defining_class]
-            ?? null;
+        $kept_class = $template_type->as->isSingleAtomic() ? $template_type->as->getSingleAtomic() : null;
 
-        if ($declared_bound === null || !$template_type->as->isSingleAtomic()) {
+        if (!$kept_class instanceof TNamedObject) {
             return $template_type->as;
         }
 
-        $kept_class = $template_type->as->getSingleAtomic();
-        // a class-string names none of the other members of the bound (`null`)
-        $classes = array_filter(
-            $declared_bound->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject,
-        );
-
-        if (count($classes) > 1
-            && $kept_class instanceof TNamedObject
-            && reset($classes)->getKey() === $kept_class->getKey()
-        ) {
-            return new Union($classes);
-        }
-
-        return $template_type->as;
+        return TemplateStandinTypeReplacer::getClassesOfBound(
+            $template_result->template_types[$template_type->param_name][$template_type->defining_class] ?? null,
+            $kept_class,
+        ) ?? $template_type->as;
     }
 
     /**
