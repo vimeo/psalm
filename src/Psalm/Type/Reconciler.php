@@ -2189,6 +2189,8 @@ class Reconciler
 
                     $lookup_key = $lookup_keys[0];
 
+                    $array_may_be_unset = $existing_keys[$base_key]->possibly_undefined;
+
                     $atomic_types = AtomicParts::splitIterables(
                         $existing_keys[$base_key]->getAtomicTypes(),
                         $codebase,
@@ -2410,6 +2412,14 @@ class Reconciler
                     }
 
                     $all_offsets_are_set = $all_offsets_are_set && $offset_is_set;
+
+                    // empty() is true for an offset of an array that is not there, whatever the array holds
+                    if ($has_empty
+                        && isset($existing_keys[$new_base_key])
+                        && ($array_may_be_unset || ($new_base_key !== $key && !$offset_is_set))
+                    ) {
+                        $existing_keys[$new_base_key] = $existing_keys[$new_base_key]->setPossiblyUndefined(true);
+                    }
                 } else {
                     // it is not known where the type of the offset comes from
                     $all_offsets_are_set = false;
