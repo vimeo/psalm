@@ -1095,6 +1095,72 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'instanceMethodTagOfTheClassDoesNotTypeAStaticCallThroughItsMixin' => [
+                'code' => '<?php
+                    class Mx
+                    {
+                        public function foo(): string
+                        {
+                            return "";
+                        }
+                    }
+
+                    /** @template T */
+                    class GenericMx
+                    {
+                        public function foo(): string
+                        {
+                            return "";
+                        }
+                    }
+
+                    /**
+                     * @method int foo()
+                     * @mixin Mx
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return 1;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return (new Mx())->$name(...$args);
+                        }
+                    }
+
+                    /**
+                     * @method int foo()
+                     * @mixin GenericMx<int>
+                     */
+                    final class GenericHost
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return 1;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return (new GenericMx())->$name(...$args);
+                        }
+                    }
+
+                    $a = Host::foo();
+                    $b = GenericHost::foo();',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallThroughAMixinIsTheInstanceCall' => [
                 'code' => '<?php
                     /** @template TModel of Model */
@@ -1127,6 +1193,225 @@ final class MixinAnnotationTest extends TestCase
                     '$a===' => 'Customer&static|null',
                     '$b===' => 'Customer&static|null',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfAMixinMethodIsTheMixinForAnInstanceAndAStaticCall' => [
+                'code' => '<?php
+                    class Mx
+                    {
+                        /** @return static */
+                        public function self(): static
+                        {
+                            return $this;
+                        }
+
+                        /** @return $this */
+                        public function fluent(): static
+                        {
+                            return $this;
+                        }
+                    }
+
+                    /** @mixin Mx */
+                    class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return (new Mx())->$name(...$args);
+                        }
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return (new Mx())->$name(...$args);
+                        }
+
+                        public function run(): void
+                        {
+                            $this_call = $this->self();
+                            /** @psalm-check-type-exact $this_call = Mx */
+                        }
+                    }
+
+                    final class Child extends Host {}
+
+                    /**
+                     * @template T of Host
+                     * @param T $host
+                     */
+                    function viaTemplate(Host $host): void
+                    {
+                        $template_call = $host->self();
+                        /** @psalm-check-type-exact $template_call = Mx */
+                    }
+
+                    $a = (new Host())->self();
+                    $b = Host::self();
+                    $c = (new Child())->self();
+                    $d = Child::self();
+                    $e = (new Child())->fluent();
+                    $f = Child::fluent();
+                    $g = (new Host())->self(...);
+                    $h = Host::self(...);',
+                'assertions' => [
+                    '$a===' => 'Mx',
+                    '$b===' => 'Mx',
+                    '$c===' => 'Mx',
+                    '$d===' => 'Mx',
+                    '$e===' => 'Mx',
+                    '$f===' => 'Mx',
+                    '$g===' => 'Closure[impure]():Mx',
+                    '$h===' => 'Closure[impure]():Mx',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfAGenericMixinMethodKeepsTheTypeArgumentsOfTheMixin' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Collection
+                    {
+                        /** @return static<array-key, TValue> */
+                        public function keyBy(string $key): static
+                        {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @mixin Collection<TKey, TValue>
+                     */
+                    final class Paginator
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return (new Collection())->$name(...$args);
+                        }
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return (new Collection())->$name(...$args);
+                        }
+                    }
+
+                    /**
+                     * @template TValue
+                     * @template TKey of array-key
+                     * @mixin Collection<TKey, TValue>
+                     */
+                    final class Reversed
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return (new Collection())->$name(...$args);
+                        }
+                    }
+
+                    /**
+                     * @template TValue
+                     * @mixin Collection<int, TValue>
+                     */
+                    final class OneParam
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return (new Collection())->$name(...$args);
+                        }
+                    }
+
+                    /** @var Paginator<int, string> $paginator */
+                    $paginator = new Paginator();
+                    $a = $paginator->keyBy("id");
+                    $b = Paginator::keyBy("id");
+
+                    /** @var Reversed<string, int> $reversed */
+                    $reversed = new Reversed();
+                    $c = $reversed->keyBy("id");
+
+                    /** @var OneParam<string> $one */
+                    $one = new OneParam();
+                    $d = $one->keyBy("id");',
+                'assertions' => [
+                    '$a===' => 'Collection<array-key, string>',
+                    '$b===' => 'Collection<array-key, mixed>',
+                    '$c===' => 'Collection<array-key, string>',
+                    '$d===' => 'Collection<array-key, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionAboutThisOfAMixinMethodLeavesTheClassUsingTheMixin' => [
+                'code' => '<?php
+                    class Mx
+                    {
+                        /** @psalm-assert-if-true SubMx $this */
+                        public function isSub(): bool
+                        {
+                            return $this instanceof SubMx;
+                        }
+
+                        /** @psalm-self-out SubMx */
+                        public function narrow(): void {}
+                    }
+
+                    final class SubMx extends Mx {}
+
+                    /** @mixin Mx */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return (new Mx())->$name(...$args);
+                        }
+                    }
+
+                    $host = new Host();
+                    $host->narrow();
+                    $a = $host;
+                    $b = $host->isSub() ? $host : null;',
+                'assertions' => [
+                    '$a===' => 'Host',
+                    '$b===' => 'Host|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionAboutThisOfAMixinMethodLeavesAnInterfaceUsingTheMixin' => [
+                'code' => '<?php
+                    /** @mixin Impl */
+                    interface Contract {}
+
+                    class Impl implements Contract
+                    {
+                        /** @psalm-assert-if-true SubImpl $this */
+                        public function isSub(): bool
+                        {
+                            return $this instanceof SubImpl;
+                        }
+                    }
+
+                    final class SubImpl extends Impl {}
+
+                    // the object implementing the interface may hand back itself rather than be the mixin
+                    function f(Contract $contract): void
+                    {
+                        if ($contract->isSub()) {
+                            /** @psalm-check-type-exact $contract = Contract */
+                        }
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -1262,6 +1547,67 @@ final class MixinAnnotationTest extends TestCase
                     /** @psalm-pure */
                     function send(Wrapper $wrapper): int {
                         return $wrapper->send("x");
+                    }',
+            ],
+            'staticCallOfAMixinMethodChargesWhatCallStaticDoes' => [
+                'code' => '<?php
+                    class Mx
+                    {
+                        /** @psalm-mutation-free */
+                        public function val(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @template T */
+                    class GenericMx
+                    {
+                        /** @psalm-mutation-free */
+                        public function val(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @mixin Mx */
+                    final class Host
+                    {
+                        public function __call(string $name, array $args): int
+                        {
+                            echo $name;
+
+                            return 1;
+                        }
+
+                        /** @psalm-pure */
+                        public static function __callStatic(string $name, array $args): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @mixin GenericMx<int> */
+                    final class GenericHost
+                    {
+                        public function __call(string $name, array $args): int
+                        {
+                            echo $name;
+
+                            return 1;
+                        }
+
+                        /** @psalm-pure */
+                        public static function __callStatic(string $name, array $args): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function val(): int
+                    {
+                        return Host::val() + GenericHost::val();
                     }',
             ],
             'validSimpleAnnotations' => [
@@ -2598,6 +2944,38 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => ['UndefinedMagicMethod'],
                 'php_version' => '8.0',
             ],
+            'assertionAboutAnArgumentOfAMixinMethodNarrowsIt' => [
+                'code' => '<?php
+                    class Validator
+                    {
+                        /** @psalm-assert string $value */
+                        public function assertString(mixed $value): void
+                        {
+                            if (!is_string($value)) {
+                                throw new InvalidArgumentException();
+                            }
+                        }
+                    }
+
+                    /** @mixin Validator */
+                    final class Assert
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return (new Validator())->$name(...$args);
+                        }
+                    }
+
+                    function f(mixed $a): void
+                    {
+                        (new Assert())->assertString($a);
+                        /** @psalm-check-type-exact $a = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'selfAndStaticInTheMixinOfATraitMeanTheClassUsingIt' => [
                 'code' => '<?php
                     /** @template T */
@@ -2805,6 +3183,48 @@ final class MixinAnnotationTest extends TestCase
                     '$a===' => 'int',
                     '$b===' => 'string',
                 ],
+            ],
+            'staticCallOnAnAliasOfAClassWithAGenericMixin' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Builder
+                    {
+                        /** @return $this */
+                        public function where(): static
+                        {
+                            return $this;
+                        }
+
+                        /** @return T|null */
+                        public function first(): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin Builder<int> */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return (new Builder())->$name(...$args);
+                        }
+                    }
+
+                    class_alias(Host::class, "HostAlias");
+
+                    function f(): void
+                    {
+                        $a = HostAlias::where();
+                        /** @psalm-check-type-exact $a = Builder<int> */
+
+                        $b = HostAlias::first();
+                        /** @psalm-check-type-exact $b = int|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'mixinDeclaredFirstWinsBetweenANamedAndATemplatedMixin' => [
                 'code' => '<?php

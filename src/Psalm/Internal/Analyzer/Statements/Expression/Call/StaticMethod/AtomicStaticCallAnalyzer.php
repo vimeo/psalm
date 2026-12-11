@@ -477,13 +477,25 @@ final class AtomicStaticCallAnalyzer
                 }
             }
 
-            // the call goes to the mixin; through a generic mixin it is analysed as the instance call on the class,
-            // which binds the mixin's type arguments (`Builder<static>`) for the class and asks the providers of the
-            // class and of the mixin, through the mixin found here
-            if ($mixin !== null && $mixin['declared'] instanceof TGenericObject) {
+            // the call goes to the mixin: it is analysed as the instance call on the class, which binds the mixin's
+            // type arguments (`Builder<static>`) for the class and asks the providers of the class and of the mixin,
+            // through the mixin found here
+            if ($mixin !== null) {
+                // for a static call of the class of `$this` or of one of its parents, PHP calls the __call() of `$this`
+                $this_class = !$statements_analyzer->isStatic()
+                    && isset($class_storage->declaring_method_ids['__call'])
+                    && $context->self !== null
+                    && (strtolower($context->self) === strtolower($class_storage->name)
+                        || $codebase->classExtends($context->self, $class_storage->name))
+                        ? $context->self
+                        : null;
+
                 $mixin_context = clone $context;
+                // the instance call looks the class up by the name of its storage, which an alias isn't
                 $mixin_context->vars_in_scope['$__tmp_mixin_var__'] = new Union([
-                    $receiver instanceof TNamedObject ? $receiver : new TNamedObject($fq_class_name),
+                    $receiver instanceof TNamedObject
+                        ? $receiver->setValue($codebase->classlikes->getUnAliasedName($receiver->value))
+                        : new TNamedObject($class_storage->name),
                 ]);
 
                 return self::forwardCallToInstanceMethod(
@@ -493,29 +505,13 @@ final class AtomicStaticCallAnalyzer
                     $mixin_context,
                     '__tmp_mixin_var__',
                     true,
-                    [CallAnalyzer::STATIC_MIXIN_ATTRIBUTE => ['class' => $fq_class_name, 'mixin' => $mixin]],
-                );
-            }
-
-            if ($mixin !== null) {
-                $mixin_context = clone $context;
-                $mixin_context->vars_in_scope['$__tmp_mixin_var__'] = new Union([$mixin['type']]);
-
-                return self::forwardCallToInstanceMethod(
-                    $statements_analyzer,
-                    $stmt,
-                    $stmt_name,
-                    $mixin_context,
-                    '__tmp_mixin_var__',
-                    true,
-                    // as for an instance call, a provider of the class types the call before the mixin does
-                    !$return_type_provider_asked && $codebase->methods->return_type_provider->has($fq_class_name)
-                        ? [
-                            CallAnalyzer::STATIC_MIXIN_HOST_ATTRIBUTE => $type_params !== null
-                                ? new TGenericObject($fq_class_name, $type_params)
-                                : new TNamedObject($fq_class_name),
-                        ]
-                        : [],
+                    [CallAnalyzer::STATIC_MIXIN_ATTRIBUTE => [
+                        'class' => $class_storage->name,
+                        'mixin' => $mixin,
+                        'magic' => $this_class !== null
+                            ? new MethodIdentifier($this_class, '__call')
+                            : new MethodIdentifier($class_storage->name, '__callstatic'),
+                    ]],
                 );
             }
         }

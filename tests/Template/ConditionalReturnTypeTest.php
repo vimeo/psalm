@@ -2921,7 +2921,7 @@ final class ConditionalReturnTypeTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidArgument', 'MissingClosureParamType'],
             ],
-            'paramConditionalOnUntypedCallableOfStaticThroughMixinKeepsMastersResult' => [
+            'paramConditionalOnUntypedCallableOfStaticThroughMixinIsTheMixin' => [
                 'code' => '<?php
                     class MixTarget {
                         /**
@@ -2946,9 +2946,9 @@ final class ConditionalReturnTypeTest extends TestCase
 
                     $tapped = (new MixUser())->tap(fn ($_t): int => 1);',
                 'assertions' => [
-                    '$tapped===' => 'MixUser',
+                    '$tapped===' => 'MixTarget',
                 ],
-                'ignored_issues' => ['InvalidArgument', 'MissingClosureParamType'],
+                'ignored_issues' => ['MissingClosureParamType'],
             ],
             'typedClosureParamOfCallableOfStaticInTraitKeepsItsDeclaredType' => [
                 'code' => '<?php

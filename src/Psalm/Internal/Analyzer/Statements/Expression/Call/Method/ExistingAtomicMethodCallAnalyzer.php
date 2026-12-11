@@ -72,6 +72,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  list<MethodIdentifier> $intersection_method_ids the method as the other members of an intersection
      *                                                         receiver declare it
      * @param  ?non-empty-list<Union> $mixin_user_type_params the template params of `$mixin_user_class` on the receiver
+     * @param  ?MethodIdentifier $mixin_magic_method_id the magic method PHP runs for a call through `$mixin_user_class`
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -90,7 +91,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         ?string $mixin_user_class = null,
         array $intersection_method_ids = [],
         ?array $mixin_user_type_params = null,
+        ?MethodIdentifier $mixin_magic_method_id = null,
     ): Union {
+        // a method of a mixin runs on an object no variable holds
+        $receiver_var_id = $mixin_user_class !== null ? null : $lhs_var_id;
         $fq_class_name = $lhs_type_part->value;
 
         if ($fq_class_name === 'static') {
@@ -347,17 +351,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         // the template params of that class
         $premixin_method_id = $method_id;
         $premixin_type_params = $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null;
-        /** @var TNamedObject|null $static_mixin_host set by AtomicStaticCallAnalyzer */
-        $static_mixin_host = $stmt->getAttribute(self::STATIC_MIXIN_HOST_ATTRIBUTE);
 
         if ($mixin_user_class !== null) {
             $premixin_method_id = new MethodIdentifier($mixin_user_class, $method_name_lc);
             $premixin_type_params = $mixin_user_type_params;
-        } elseif ($static_mixin_host !== null && $method_name_lc === strtolower($stmt_name->name)) {
-            $premixin_method_id = new MethodIdentifier($static_mixin_host->value, $method_name_lc);
-            $premixin_type_params = $static_mixin_host instanceof TGenericObject
-                ? $static_mixin_host->type_params
-                : null;
         }
 
         $return_type_candidate = MethodCallReturnTypeFetcher::fetch(
@@ -456,7 +453,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($method_storage->self_out_type && ($lhs_var_id !== null || $method_storage->returns_this)) {
+            if ($method_storage->self_out_type && ($receiver_var_id !== null || $method_storage->returns_this)) {
                 $self_out_candidate = $method_storage->self_out_type;
 
                 if ($template_result->lower_bounds) {
@@ -493,8 +490,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     true,
                 );
 
-                if ($lhs_var_id !== null) {
-                    $context->vars_in_scope[$lhs_var_id] = $self_out_candidate;
+                if ($receiver_var_id !== null) {
+                    $context->vars_in_scope[$receiver_var_id] = $self_out_candidate;
                 }
 
                 // the object returned is the one the method changed
@@ -504,18 +501,20 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             if (!$context->collect_initializations) {
-                // a method of a mixin runs through the __call() of the class using the mixin
-                $magic_method_id = $mixin_user_class !== null
-                    ? $codebase->methods->getDeclaringMethodId(new MethodIdentifier($mixin_user_class, '__call'))
+                // a method of a mixin runs through the magic method of the class using the mixin
+                $magic_method_id = $mixin_magic_method_id !== null
+                    ? $codebase->methods->getDeclaringMethodId($mixin_magic_method_id)
                     : null;
                 $purity_method_storage = $method_storage;
                 $purity_class_storage = $class_storage;
 
-                if ($magic_method_id !== null && $mixin_user_class !== null) {
+                if ($magic_method_id !== null && $mixin_magic_method_id !== null) {
                     $purity_method_storage = clone $codebase->methods->getStorage($magic_method_id);
                     $purity_method_storage->setParams($method_storage->params);
                     $purity_method_storage->purity_from_templates = $method_storage->purity_from_templates;
-                    $purity_class_storage = $codebase->classlike_storage_provider->get($mixin_user_class);
+                    $purity_class_storage = $codebase->classlike_storage_provider->get(
+                        $mixin_magic_method_id->fq_class_name,
+                    );
                 }
 
                 MethodCallPurityAnalyzer::analyze(
@@ -568,7 +567,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
             // `static` in the called method: the caller's on `$this` or on an object of type `static`, the class of the
             // object when it has no subclass
-            $assertion_static_class = $lhs_var_id === '$this'
+            $assertion_static_class = $receiver_var_id === '$this'
                 || ($lhs_type_part->is_static && $lhs_type_part->value === $context->self)
                 ? 'static'
                 : ($class_storage->final || $class_storage->is_enum ? $fq_class_name : null);
@@ -598,8 +597,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $template_result,
                 $context,
                 $fq_class_name,
-                $lhs_var_id,
-                ExpressionIdentifier::getExtendedVarId($stmt->var, null, $statements_analyzer),
+                $receiver_var_id,
+                $mixin_user_class !== null
+                    ? null
+                    : ExpressionIdentifier::getExtendedVarId($stmt->var, null, $statements_analyzer),
                 $assertion_static_class,
                 $assertion_static_type,
                 $assertion_static_type ?? $fq_class_name,
