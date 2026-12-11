@@ -53,6 +53,24 @@ trait HasIntersectionTrait
     }
 
     /**
+     * The ids of the intersected types, and the key of a callable-object: its id abbreviates long literal strings
+     *
+     * @psalm-mutation-free
+     */
+    protected function getIntersectionTypesKey(): string
+    {
+        return implode(
+            '&',
+            array_map(
+                static fn(Atomic $extra_type): string => $extra_type instanceof TCallableObject
+                    ? $extra_type->getKey()
+                    : $extra_type->getId(),
+                $this->extra_types,
+            ),
+        );
+    }
+
+    /**
      * The intersected types are compared in order, like the ids that Union::equals() compares when they are cached,
      * and by key like the atomic types of a union
      *
