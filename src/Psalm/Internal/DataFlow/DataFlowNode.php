@@ -316,29 +316,22 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * The return node of a builtin function or method.
+     *
      * @psalm-pure
-     * @param CallableKind $kind
      *
      * See {@see self::getForCallableArg()} for why the node location is derived from
      * $specialization_location rather than accepted as an independent argument.
      */
     public static function getForCallableReturn(
-        string $kind,
         string $cased_function_id,
         ?CodeLocation $specialization_location = null,
-        int $taints = 0,
-        ?string $specialization_key = null,
     ): self {
-        if ($specialization_key === null && $specialization_location) {
-            $specialization_key = self::getSpecializationKey($specialization_location);
-        }
-
         return self::make(
             strtolower($cased_function_id),
-            $kind . ' ' . $cased_function_id,
+            'builtin ' . $cased_function_id,
             $specialization_location,
-            $specialization_key,
-            $taints,
+            $specialization_location ? self::getSpecializationKey($specialization_location) : null,
         );
     }
 

@@ -48,7 +48,6 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
             $code_location = $event->getCodeLocation();
 
             $function_return_sink = DataFlowNode::getForCallableReturn(
-                'builtin',
                 $function_id,
                 $code_location,
             );
