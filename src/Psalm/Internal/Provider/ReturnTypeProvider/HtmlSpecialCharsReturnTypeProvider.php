@@ -13,6 +13,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Union;
 
 use function preg_match;
+use function strtolower;
 
 use const ENT_SUBSTITUTE;
 
@@ -21,6 +22,31 @@ use const ENT_SUBSTITUTE;
  */
 final class HtmlSpecialCharsReturnTypeProvider implements FunctionReturnTypeProviderInterface
 {
+    /**
+     * The encodings htmlspecialchars() supports in which every byte is a character, so no sequence is invalid
+     */
+    private const SINGLE_BYTE_ENCODINGS = [
+        'iso-8859-1' => true,
+        'iso8859-1' => true,
+        'iso-8859-5' => true,
+        'iso8859-5' => true,
+        'iso-8859-15' => true,
+        'iso8859-15' => true,
+        'cp866' => true,
+        '866' => true,
+        'ibm866' => true,
+        'cp1251' => true,
+        'windows-1251' => true,
+        'win-1251' => true,
+        'cp1252' => true,
+        'windows-1252' => true,
+        '1252' => true,
+        'koi8-r' => true,
+        'koi8-ru' => true,
+        'koi8r' => true,
+        'macroman' => true,
+    ];
+
     /**
      * @return array<lowercase-string>
      * @psalm-pure
@@ -40,6 +66,7 @@ final class HtmlSpecialCharsReturnTypeProvider implements FunctionReturnTypeProv
         $string_type = null;
         $flags_type = null;
         $has_flags = false;
+        $encoding_type = null;
         foreach ($event->getCallArgs() as $i => $call_arg) {
             if ($call_arg->unpack) {
                 return Type::getString();
@@ -51,6 +78,8 @@ final class HtmlSpecialCharsReturnTypeProvider implements FunctionReturnTypeProv
             } elseif ($name === 'flags' || ($name === null && $i === 1)) {
                 $has_flags = true;
                 $flags_type = $node_type_provider->getType($call_arg->value);
+            } elseif ($name === 'encoding' || ($name === null && $i === 2)) {
+                $encoding_type = $node_type_provider->getType($call_arg->value);
             }
         }
 
@@ -68,6 +97,18 @@ final class HtmlSpecialCharsReturnTypeProvider implements FunctionReturnTypeProv
         }
 
         if ($is_ascii) {
+            return Type::getNonEmptyString();
+        }
+
+        $single_byte = $encoding_type !== null;
+        foreach ($encoding_type?->getAtomicTypes() ?? [] as $atomic) {
+            if (!$atomic instanceof TLiteralString || !isset(self::SINGLE_BYTE_ENCODINGS[strtolower($atomic->value)])) {
+                $single_byte = false;
+                break;
+            }
+        }
+
+        if ($single_byte) {
             return Type::getNonEmptyString();
         }
 
