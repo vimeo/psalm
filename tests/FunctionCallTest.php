@@ -6261,6 +6261,36 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'negatedArrayIsListOfADocblockListWithAClassConstantContradictsTheDocblock' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = 1;
+
+                        /** @param list{int, self::FOO} $items */
+                        public function guardList(array $items): void {
+                            if (!array_is_list($items)) {
+                                throw new InvalidArgumentException("Expected a list.");
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34 - Docblock-defined type list{int, 1} for $items is always list',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayIsListOfADocblockListWithStaticContradictsTheDocblock' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param list{int, static} $items */
+                        public function guardList(array $items): void {
+                            if (!array_is_list($items)) {
+                                throw new InvalidArgumentException("Expected a list.");
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34 - Docblock-defined type list{int, A} for $items is always list',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'negatedIsArrayOfADocblockListOverANativeArrayContradictsTheSignature' => [
                 'code' => '<?php
                     /** @param list<string> $items */

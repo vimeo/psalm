@@ -1141,6 +1141,15 @@ abstract class CallAnalyzer
 
         foreach ($object_type->getAtomicTypes() as $type_part) {
             if ($type_part instanceof TNamedObject) {
+                // the method method_exists() asserts on an object is none the class declares
+                foreach ($type_part->extra_types as $extra_type) {
+                    if ($extra_type instanceof TObjectWithProperties
+                        && isset($extra_type->methods[strtolower($method_name)])
+                    ) {
+                        continue 2;
+                    }
+                }
+
                 $method_id = $type_part->value . '::' . $method_name;
 
                 foreach (CallableTypeComparator::getIntersectionClassNames($type_part->extra_types) as $class_name) {
