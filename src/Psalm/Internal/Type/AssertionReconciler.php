@@ -1233,7 +1233,7 @@ final class AssertionReconciler extends Reconciler
                     || !$assertion->strict_subclass
                     || !array_filter(
                         $existing_var_type->getAtomicTypes(),
-                        static fn(Atomic $type): bool => self::mayBeOfTheClassItself($type, $new_type_part),
+                        static fn(Atomic $type): bool => self::mayBeOfTheClassItself($codebase, $type, $new_type_part),
                     ))
                 && UnionTypeComparator::isContainedBy(
                     $codebase,
@@ -3796,13 +3796,13 @@ final class AssertionReconciler extends Reconciler
      * rejects: only its subclasses pass
      *
      * @internal
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
-    public static function mayBeOfTheClassItself(Atomic $type, TNamedObject $class): bool
+    public static function mayBeOfTheClassItself(Codebase $codebase, Atomic $type, TNamedObject $class): bool
     {
         if ($type instanceof TTemplateParam) {
             foreach ($type->as->getAtomicTypes() as $as_type) {
-                if (self::mayBeOfTheClassItself($as_type, $class)) {
+                if (self::mayBeOfTheClassItself($codebase, $as_type, $class)) {
                     return true;
                 }
             }
@@ -3810,11 +3810,28 @@ final class AssertionReconciler extends Reconciler
             return false;
         }
 
+        $is_name = $type instanceof TClassString;
         if ($type instanceof TClassString) {
             $type = $type->as_type;
         }
 
-        return $type instanceof TNamedObject && strtolower($type->value) === strtolower($class->value);
+        if (!$type instanceof TNamedObject) {
+            return false;
+        }
+
+        $class_name = $codebase->classlikes->getUnAliasedName($type->value);
+        if (strtolower($class_name) !== strtolower($codebase->classlikes->getUnAliasedName($class->value))) {
+            return false;
+        }
+
+        // no object is of exactly an abstract class or an interface, but their names can be given
+        if (!$is_name && $codebase->classlike_storage_provider->has($class_name)) {
+            $storage = $codebase->classlike_storage_provider->get($class_name);
+
+            return !$storage->abstract && !$storage->is_interface;
+        }
+
+        return true;
     }
 
     /**
