@@ -65,6 +65,38 @@ final class AssignmentInConditionalTest extends TestCase
         );
     }
 
+    public function testAnOffsetAssignedInAnAndOperandIsNotCheckedAgainstWhatEarlierOperandsSaidOfItsArray(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function nextId(): int {
+                    return rand(1, 100);
+                }
+
+                function f(?array $row): void {
+                    if ($row === null && ($row["id"] = nextId()) && $row !== null) {
+                        echo 1;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['RedundantCondition 7:69: array{id: int} can never be null'],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -111,6 +143,40 @@ final class AssignmentInConditionalTest extends TestCase
                             /** @psalm-check-type-exact $row = array{id: int} */
                             echo 2;
                         }
+                    }',
+            ],
+            'offsetAssignedInAnOperandReplacesWhatEarlierOperandsSaidOfItsArray' => [
+                'code' => '<?php
+                    function nextId(): int {
+                        return rand(1, 100);
+                    }
+
+                    /** @param array{id: int} $row */
+                    function isSaved(array $row): bool {
+                        return $row["id"] > 0;
+                    }
+
+                    function emptyBefore(array $row): void {
+                        if ($row === [] && ($row["id"] = nextId()) && rand(0, 1)) {
+                            /** @psalm-check-type-exact $row = array{id: int} */
+                            echo 1;
+                        }
+                    }
+
+                    function orRightOperand(): bool {
+                        $row = [];
+
+                        return !($row["id"] = nextId()) || isSaved($row);
+                    }
+
+                    function assignedOnlyWhenTheLeftHolds(bool $c): void {
+                        $row = [];
+                        if ($c && ($row["id"] = nextId())) {
+                            /** @psalm-check-type-exact $row = array{id: int} */
+                            echo 1;
+                        }
+                        /** @psalm-check-type-exact $row = array{id?: int} */
+                        echo 2;
                     }',
             ],
             'variableAssignedInThePossiblySkippedOperandOfAnAndHasItsType' => [
