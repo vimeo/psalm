@@ -2089,6 +2089,18 @@ final class InterfaceTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'propertyFetchOnAnIntersectionWithAMissingClass' => [
+                'code' => '<?php
+                    interface Manager {}
+
+                    /** @psalm-suppress UndefinedClass */
+                    function f(Manager $m): void {
+                        if ($m instanceof MissingEm) {
+                            echo $m->prop;
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties',
+            ],
             'hookedInvalidDirectWrite' => [
                 'code' => '<?php
 

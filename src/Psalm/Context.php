@@ -25,7 +25,6 @@ use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
-use Psalm\Type;
 use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TNull;
@@ -580,6 +579,16 @@ final class Context
      */
     public array $list_key_bound_lists = [];
 
+    /**
+     * The type an array had before the first write under a computed key, by the written item (`$a[$k]`), with the id
+     * of the type the last such write gave the array. A later write under the key combines with it while the item
+     * stays known and the array keeps that type.
+     *
+     * @internal
+     * @var array<string, array{Union, string}>
+     */
+    public array $arrays_before_item_writes = [];
+
     private static int $clause_removal_count = 0;
 
     /**
@@ -920,6 +929,38 @@ final class Context
                     new CodeLocation($statements_analyzer, $rebinding);
             }
         }
+    }
+
+    /**
+     * What is known of the variable is forgotten, but it is still bound where the code goes on: the references to or
+     * from it become possibly bound
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetKeepingReferencesPossiblyBound(string $var_id): void
+    {
+        foreach ($this->references_in_scope as $reference_id => $referenced_id) {
+            if ($reference_id !== $var_id && $referenced_id !== $var_id) {
+                continue;
+            }
+
+            if (isset($this->referenced_counts[$referenced_id])) {
+                $this->decrementReferenceCount($reference_id);
+            }
+
+            unset($this->references_in_scope[$reference_id]);
+            $this->references_possibly_bound_to[$reference_id][$referenced_id] = true;
+            $this->references_possibly_bound_to[$referenced_id][$reference_id] = true;
+
+            if (isset($this->vars_in_scope[$reference_id])) {
+                // the entry is a PHP reference to the one of the variable it was bound to
+                $type = $this->vars_in_scope[$reference_id];
+                unset($this->vars_in_scope[$reference_id]);
+                $this->vars_in_scope[$reference_id] = $type;
+            }
+        }
+
+        unset($this->vars_in_scope[$var_id], $this->referenced_counts[$var_id]);
     }
 
     /**
