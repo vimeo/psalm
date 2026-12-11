@@ -13,6 +13,7 @@ use function array_unique;
 use function array_values;
 use function assert;
 use function explode;
+use function file;
 use function file_get_contents;
 use function file_put_contents;
 use function glob;
@@ -25,6 +26,7 @@ use function tempnam;
 use function trim;
 use function unlink;
 
+use const FILE_IGNORE_NEW_LINES;
 use const GLOB_BRACE;
 use const PHP_BINARY;
 
@@ -97,13 +99,29 @@ final class AutoloaderIniSettingTest extends TestCase
 
     public function testTheRestartedProcessStartsWithTheIniSettingsTheAutoloaderFound(): void
     {
-        $result = $this->runPsalm(['--no-cache', '--threads=1'], $this->project_dir, false, false);
-
-        self::assertStringContainsString('No errors found!', $result['STDOUT']);
-        self::assertStringNotContainsString(
-            'set by the autoloader',
-            (string) file_get_contents($this->project_dir . '/user_agents.txt'),
+        // opcache.enable_cli=0 makes Psalm restart whether or not opcache is loaded
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                '-d',
+                'opcache.enable_cli=0',
+                $this->psalm,
+                '--output-format=console',
+                '--no-cache',
+                '--threads=1',
+            ],
+            $this->project_dir,
+            self::agentEnvVarsToUnset(),
         );
+        $process->mustRun();
+
+        self::assertStringContainsString('No errors found!', $process->getOutput());
+        // the autoloader ran before the restart and in the restarted process, both times with the setting before it
+        $user_agents = file($this->project_dir . '/user_agents.txt', FILE_IGNORE_NEW_LINES);
+        self::assertIsArray($user_agents);
+        self::assertCount(2, $user_agents);
+        self::assertSame($user_agents[0], $user_agents[1]);
+        self::assertNotSame('set by the autoloader', $user_agents[0]);
     }
 
     public function testTheRestartedProcessKeepsAnIniSettingOfTheCommandLine(): void
