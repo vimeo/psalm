@@ -2407,8 +2407,13 @@ class Reconciler
                     if ($is_root) {
                         // the assertions of the offset have removed null and whatever else cannot have the offset
                         // from the array by now: what counts is the type it had before
-                        $offset_is_set = isset($types_before_reconciling[$base_key])
-                            && self::hasOffsetThatIsAlwaysSet($types_before_reconciling[$base_key], $array_key);
+                        $offset_is_set = isset($types_before_reconciling[$base_key]);
+
+                        // for empty(), a key variable that holds literals is one of those keys
+                        foreach ($has_empty ? $lookup_keys : [$array_key] as $root_key) {
+                            $offset_is_set = $offset_is_set
+                                && self::hasOffsetThatIsAlwaysSet($types_before_reconciling[$base_key], $root_key);
+                        }
                     }
 
                     $all_offsets_are_set = $all_offsets_are_set && $offset_is_set;

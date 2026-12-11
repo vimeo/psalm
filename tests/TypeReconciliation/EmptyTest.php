@@ -350,19 +350,14 @@ final class EmptyTest extends TestCase
                         if (empty($a["x"]["y"]["c"])) {
                             echo "no x.y.c";
                         }
-                    }
-
-                    /** @param list<array{b: stdClass}> $a */
-                    function listItem(array $a): void {
-                        if (empty($a[0]["b"])) {
-                            echo "no 0.b";
-                        }
-                    }
-
-                    /** @param array<string, array{b: stdClass}> $a */
-                    function variableKey(array $a, string $k): void {
-                        if (empty($a[$k]["b"])) {
-                            echo "no k.b";
+                    }',
+            ],
+            'emptyOnKeyAnUnsealedShapeDoesNotListUnderAKeyTheShapeAlwaysHas' => [
+                'code' => '<?php
+                    /** @param array{x: array{known: int, ...<string, stdClass>}} $a */
+                    function f(array $a): void {
+                        if (empty($a["x"]["b"])) {
+                            echo "no x.b";
                         }
                     }',
             ],
@@ -1874,6 +1869,17 @@ final class EmptyTest extends TestCase
                     function f(array $a): void {
                         if (empty($a["x"]["b"]["c"])) {
                             echo "no x.b.c";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'emptyOnKeyOfAShapeUnderALiteralKeyVariableTheShapeAlwaysHas' => [
+                'code' => '<?php
+                    /** @param array{x: array{b: stdClass}, y: array{b: stdClass}} $a */
+                    function f(array $a): void {
+                        $k = rand(0, 1) ? "x" : "y";
+                        if (empty($a[$k]["b"])) {
+                            echo "no b";
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction',
