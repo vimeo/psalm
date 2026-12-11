@@ -501,6 +501,15 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'arrayAnItemIsWrittenToInAForeachOverANonEmptyArrayIsDefinedAfterIt' => [
+                'code' => '<?php
+                    foreach ([1, 2, 3, 4] as $_b) {
+                        $array[] = "hello";
+                    }',
+                'assertions' => [
+                    '$array===' => "non-empty-list<'hello'>",
+                ],
+            ],
             'typeAssignedOnAReturningPathDoesNotStartTheNextIteration' => [
                 'code' => '<?php
                     /** @param list<string> $metas */
@@ -5626,12 +5635,12 @@ final class ForeachTest extends TestCase
             ],
             'possiblyUndefinedArrayInForeach' => [
                 'code' => '<?php
-                    foreach ([1, 2, 3, 4] as $b) {
+                    foreach ($_GET as $_b) {
                         $array[] = "hello";
                     }
 
                     echo $array;',
-                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Possibly undefined ' .
+                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Possibly undefined ' .
                     'global variable $array, first seen on line 3',
             ],
             'possibleUndefinedVariableInForeachAndIfWithBreak' => [
