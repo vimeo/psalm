@@ -197,19 +197,6 @@ final class TaintFlowResolution
     private const CONVERGING_STATES = 12;
 
     /**
-     * How many states a node must have for the flows reaching it in more to be widened (see
-     * widenOpenAssignments()). The flows reaching a node in a body walk differ by their open assignments, whose
-     * number can grow with the product of the keys and depths of the arrays they went through: recursive functions
-     * putting what they return for an element back under its key, components passing arrays of options on through
-     * many levels, ... Convergence (see enterConvergence()) doesn't help in a body walk the flows of a single call
-     * reach, since it leaves through all the call sites. A node that holds that many states lets the flows reaching
-     * it in more forget what they would only use to tell apart deeper fetches. On Psalm's own code, 1024 made
-     * 14M states, most of the 20 GB its self-analysis took: past 16, a fetch takes the flows of a node whose keys
-     * it would tell apart.
-     */
-    private const WIDENING_STATES = 16;
-
-    /**
      * How many states a node must have for the flows reaching it in more to forget all their open assignments (see
      * forgetOpenAssignments()). Widening keeps the innermost open assignment of each expression type, and arrays
      * with many literal keys, passed by reference through functions called from many places, still make a state
@@ -256,14 +243,6 @@ final class TaintFlowResolution
      * assignment of the calls entering it (see tracksClasses())
      */
     private const MAX_TRACKING_FILTER_FACTS = 1;
-
-    /**
-     * How many convergences of a node know the innermost open assignments of the flows entering them at most
-     * (see getConvergenceOpenAssignments()).
-     *
-     * 8 rather than 32: on Psalm's own code, 32 made 630k convergences, two thirds of the memory of the resolution.
-     */
-    private const MAX_CONVERGENCE_KEYS = 8;
 
     /**
      * The bits of a packed observable depth (see computeObservableDepths()) for each expression type
@@ -2377,10 +2356,10 @@ final class TaintFlowResolution
     }
 
     /**
-     * The open assignments $open_assignments of a flow reaching a node with WIDENING_STATES states: only their
-     * innermost open assignment of each expression type, and none of those of the call entering their context
-     * known. A fetch only ignores an open assignment the flow knows, so forgetting some only lets the flow go
-     * on through more fetches.
+     * The open assignments $open_assignments of a flow reaching a node with Config::$taint_widening_states states:
+     * only their innermost open assignment of each expression type, and none of those of the call entering their
+     * context known. A fetch only ignores an open assignment the flow knows, so forgetting some only lets the flow
+     * go on through more fetches.
      *
      * @psalm-external-mutation-free
      */
@@ -2534,7 +2513,7 @@ final class TaintFlowResolution
         $copied_position = $this->copied_position;
 
         if (isset($this->state_ids[$node_id])
-            && count($this->state_ids[$node_id]) >= self::WIDENING_STATES
+            && count($this->state_ids[$node_id]) >= $this->config->taint_widening_states
         ) {
             $open_assignments = $this->widenOpenAssignments($open_assignments);
 
@@ -3203,8 +3182,8 @@ final class TaintFlowResolution
      * object, each assigned to its own array key, converge at the array of all of them. A fetch past the
      * convergence ignores all of them but one there, and in any convergence their flows enter later on, where
      * the open assignments of the flows entering it are only known through those of the flows entering the
-     * first one (see getAssignmentClass()). Past MAX_CONVERGENCE_KEYS of them at a node, the flows share one
-     * convergence that knows none.
+     * first one (see getAssignmentClass()). Past Config::$taint_convergence_keys of them at a node, the flows share
+     * one convergence that knows none.
      *
      * @psalm-external-mutation-free
      */
@@ -3233,7 +3212,7 @@ final class TaintFlowResolution
         );
 
         if (!isset($this->convergence_open_assignments[$id][$open_assignments])) {
-            if (count($this->convergence_open_assignments[$id] ?? []) >= self::MAX_CONVERGENCE_KEYS) {
+            if (count($this->convergence_open_assignments[$id] ?? []) >= $this->config->taint_convergence_keys) {
                 Perf\Collector::cap('taint.convergence_keys');
 
                 return self::CALL_OPEN_ASSIGNMENTS;
@@ -4427,8 +4406,8 @@ final class TaintFlowResolution
      * at position $position of the calls entering that context, the copy only enters the filters of the walk of
      * the call that depend on it (see addEntryCaller()): the rest of the walk is the same for the calls of the
      * filter as for the others, and the state itself goes on through it. It is widened like any flow past
-     * WIDENING_STATES at its node (see reach()): it then loses what the state knows of those calls, which bounds
-     * the states the copies of many filters make at a node.
+     * Config::$taint_widening_states at its node (see reach()): it then loses what the state knows of those calls,
+     * which bounds the states the copies of many filters make at a node.
      *
      * @psalm-external-mutation-free
      */

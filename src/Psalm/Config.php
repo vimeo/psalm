@@ -573,6 +573,32 @@ final class Config
      */
     public int $max_disjoint_shapes = 8;
 
+    /**
+     * How many states a node of the taint graph must have for the flows reaching it in more to be widened (see
+     * TaintFlowResolution::widenOpenAssignments()): from the taintWideningStates attribute. The flows reaching a
+     * node in a body walk differ by their open assignments, whose number can grow with the product of the keys and
+     * depths of the arrays they went through: recursive functions putting what they return for an element back
+     * under its key, components passing arrays of options on through many levels, ... A node that holds that many
+     * states lets the flows reaching it in more forget what they would only use to tell apart deeper fetches, so
+     * the array keys of an object copied through more properties than that may be mixed up. On Psalm's own code,
+     * 1024 made 14M states, most of the 20 GB its self-analysis took: past 16, a fetch takes the flows of a node
+     * whose keys it would tell apart.
+     *
+     * @var positive-int
+     */
+    public int $taint_widening_states = 16;
+
+    /**
+     * How many convergences of a node of the taint graph know the innermost open assignments of the flows entering
+     * them at most (see TaintFlowResolution::getConvergenceOpenAssignments()): from the taintConvergenceKeys
+     * attribute. Past those, the flows share one convergence that knows none, so the array keys of the values of
+     * more properties than that, converging at one node, may be mixed up. 8 rather than 32 by default: on Psalm's
+     * own code, 32 made 630k convergences, two thirds of the memory of the resolution.
+     *
+     * @var positive-int
+     */
+    public int $taint_convergence_keys = 8;
+
     public float $long_scan_warning = 10.0;
 
     /**
@@ -1660,6 +1686,14 @@ final class Config
         if (isset($config_xml['maxShapedArraySize'])) {
             $attribute_text = (int)$config_xml['maxShapedArraySize'];
             $config->max_shaped_array_size = $attribute_text;
+        }
+
+        if (isset($config_xml['taintWideningStates'])) {
+            $config->taint_widening_states = max(1, (int) $config_xml['taintWideningStates']);
+        }
+
+        if (isset($config_xml['taintConvergenceKeys'])) {
+            $config->taint_convergence_keys = max(1, (int) $config_xml['taintConvergenceKeys']);
         }
 
         if (isset($config_xml['maxDisjointShapes'])) {

@@ -364,6 +364,86 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * @return array<string, array{int, int, bool}>
+     * @psalm-pure
+     */
+    public static function providerTaintKeyLimits(): array
+    {
+        return [
+            'defaults' => [16, 8, true],
+            'more convergence keys' => [16, 32, false],
+        ];
+    }
+
+    /**
+     * The values of 24 properties, each set under its own key from its own function, converge at the array an
+     * object copied property by property is built from: past taintConvergenceKeys of them, they converge without
+     * their keys and reach all the properties of the copy, a false positive that a higher value avoids.
+     */
+    #[DataProvider('providerTaintKeyLimits')]
+    public function testTaintKeyLimitsKeepTheKeysOfACopiedObjectApart(
+        int $widening_states,
+        int $convergence_keys,
+        bool $is_reported,
+    ): void {
+        $properties = '';
+        $setters = '';
+        for ($i = 0; $i < 24; $i++) {
+            $properties .= "    public string \$p{$i} = '';\n";
+            $setters .= "function save{$i}(Model \$model): void {\n"
+                . "    \$model->setProperties(['p{$i}' => (string) \$_GET['x']]);\n"
+                . "}\n";
+        }
+
+        $code = <<<PHP
+            <?php
+            final class Model {
+                public string \$body = '';
+            {$properties}
+                /** @psalm-flow (\$values) -> \$this->{key} */
+                public function setProperties(array \$values): void {}
+
+                /**
+                 * @return array<string, string>
+                 * @psalm-flow \$this->{key} -> return[key]
+                 */
+                public function toArray(): array {
+                    return [];
+                }
+            }
+
+            {$setters}
+            function copyModel(Model \$from, Model \$to): void {
+                \$to->setProperties(\$from->toArray());
+            }
+
+            function show(Model \$model): void {
+                echo \$model->body;
+            }
+            PHP;
+
+        if ($is_reported) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessageMatches('/\bTaintedHtml\b/');
+        }
+
+        $config = Config::getInstance();
+        $config->taint_widening_states = $widening_states;
+        $config->taint_convergence_keys = $convergence_keys;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+
+        foreach (self::IGNORE as $issue_name) {
+            $config->setCustomErrorLevel($issue_name, Config::REPORT_SUPPRESS);
+        }
+
+        $this->analyzeFile($file_path, new Context(), false);
+    }
+
+    /**
      * A taint flow longer than the old hard-coded resolution depth of 40 hops is
      * now detected: resolution runs to a fixed point rather than stopping at an
      * arbitrary nesting level.
@@ -7245,7 +7325,7 @@ final class TaintTest extends TestCase
             'keysFetchInASpecializedCallWhereManyKeyedArraysConvergeTakesNoValue' => [
                 // The calls entering the convergence of $row with a value under an exact key of "wrapper" share a filter,
                 // told apart per fetched key: a fetch of the keys under "wrapper" passes none of them. (More keyed
-                // arrays than MAX_CONVERGENCE_KEYS, fewer flows than WIDENING_STATES at a node.)
+                // arrays than taintConvergenceKeys, fewer flows than taintWideningStates at a node.)
                 'code' => '<?php
                     /** @psalm-taint-specialize */
                     function getKeys(array $p): string {
@@ -7278,7 +7358,7 @@ final class TaintTest extends TestCase
             'fetchOfAKeyOfAWrapperWhereManyDifferentlyWrappedArraysConverge' => [
                 // The calls entering the convergence of $row are told apart per fetched key at both levels of the
                 // arrays: the fetch of key "name" of key "wrapper" ignores the values under other keys at either.
-                // (More keyed arrays than MAX_CONVERGENCE_KEYS, fewer flows than WIDENING_STATES at a node.)
+                // (More keyed arrays than taintConvergenceKeys, fewer flows than taintWideningStates at a node.)
                 'code' => '<?php
                     /** @psalm-taint-specialize */
                     function getName(array $p): string { return (string) ($p["wrapper"]["name"] ?? ""); }

@@ -797,6 +797,22 @@ function f(array $item): void {
 ```
 A union with more shapes than this (8 by default) combines them into one shape, whose keys hold the types of all of them. A higher value lets bigger tagged unions narrow, at the cost of analysis time.
 
+#### taintWideningStates
+```xml
+<psalm
+  taintWideningStates="16"
+>
+```
+How many different states (sets of array keys and calls it was reached through) a node of the [taint analysis](../security_analysis/index.md) graph tracks before the flows reaching it in more forget their array keys but the innermost one. A value copied through an object or an array with more keys than this, such as `$to->setProperties($from->toArray())` on an object with many properties, may then reach the other keys too: a false positive, never a false negative. A higher value keeps the keys apart in bigger objects, at the cost of the memory and time of the taint analysis. Defaults to 16.
+
+#### taintConvergenceKeys
+```xml
+<psalm
+  taintConvergenceKeys="8"
+>
+```
+How many array keys the flows converging at a node of the [taint analysis](../security_analysis/index.md) graph (those reaching it from many places, such as a property set all over the code) are told apart by. Past this many, they converge without their keys, and may reach the other keys too: a false positive, never a false negative. A higher value keeps the keys apart in bigger objects, at the cost of the memory and time of the taint analysis. Defaults to 8.
+
 #### longScanWarning
 ```xml
 <psalm
