@@ -5284,6 +5284,18 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
+            'nestedWriteUnderTwoComputedKeysDoesNotDefineTheWrittenKeyInTheOtherItems' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, array{x: int}|array{}>> $ary */
+                    function f(array $ary, string $k, string $m): void {
+                        $ary[$k][$m]["a"] = 1;
+                        $ary[$k][$m]["b"] = 2;
+                        if (isset($ary[$k]["other"])) {
+                            echo $ary[$k]["other"]["a"];
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
             'nestedWriteUnderAComputedKeyInALoopDoesNotDefineTheWrittenKeyInTheOtherItems' => [
                 'code' => '<?php
                     /**

@@ -593,17 +593,19 @@ final class ArrayAssignmentAnalyzer
         Context $context,
         array $child_stmts,
     ): void {
-        $item_var_id = ExpressionIdentifier::getExtendedVarId(
-            $child_stmts[count($child_stmts) - 1],
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
+        foreach ($child_stmts as $child_stmt) {
+            $item_var_id = ExpressionIdentifier::getExtendedVarId(
+                $child_stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
 
-        if ($item_var_id !== null
-            && (!isset($context->vars_in_scope[$item_var_id])
-                || $context->vars_in_scope[$item_var_id]->possibly_undefined)
-        ) {
-            unset($context->arrays_before_item_writes[$item_var_id]);
+            if ($item_var_id !== null
+                && (!isset($context->vars_in_scope[$item_var_id])
+                    || $context->vars_in_scope[$item_var_id]->possibly_undefined)
+            ) {
+                unset($context->arrays_before_item_writes[$item_var_id]);
+            }
         }
     }
 
@@ -631,13 +633,8 @@ final class ArrayAssignmentAnalyzer
             $statements_analyzer,
         );
 
-        [$array_before_item_writes, $array_type_id] = $item_var_id !== null
-            ? $context->arrays_before_item_writes[$item_var_id] ?? [null, null]
-            : [null, null];
-        $item_written_before = $array_type_id === $root_type->getId();
-        $array_before_item_writes = $item_written_before && $array_before_item_writes !== null
-            ? $array_before_item_writes->addParentNodes($root_type->parent_nodes)
-            : $root_type;
+        $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $root_type);
+        $array_type = $array_before_item_writes ?? $root_type;
 
         $new_child_type = self::updateArrayAssignmentChildType(
             $statements_analyzer,
@@ -645,22 +642,46 @@ final class ArrayAssignmentAnalyzer
             $current_dim,
             $context,
             $current_type,
-            $array_before_item_writes,
+            $array_type,
             $offset_already_existed,
             $parent_var_id,
-            !$item_written_before && $is_nested_write,
+            $array_before_item_writes === null && $is_nested_write,
         );
-        $new_child_type = self::withoutDisjointShapesOfAWrite(
-            $new_child_type,
-            $array_before_item_writes,
-            $current_type,
-        );
+        $new_child_type = self::withoutDisjointShapesOfAWrite($new_child_type, $array_type, $current_type);
 
-        if ($item_var_id !== null) {
-            $context->arrays_before_item_writes[$item_var_id] = [$array_before_item_writes, $new_child_type->getId()];
-        }
+        self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_type, $new_child_type);
 
         return $new_child_type;
+    }
+
+    /**
+     * The array before the first write under the key of an item, while the item was written under it since and the
+     * array has the type the last write gave it, with what was written since
+     *
+     * @psalm-mutation-free
+     */
+    private static function getArrayBeforeItemWrites(Context $context, ?string $item_var_id, Union $array_type): ?Union
+    {
+        if ($item_var_id === null || !isset($context->arrays_before_item_writes[$item_var_id])) {
+            return null;
+        }
+
+        [$array_before_item_writes, $array_type_id] = $context->arrays_before_item_writes[$item_var_id];
+
+        return $array_type_id === $array_type->getId()
+            ? $array_before_item_writes->addParentNodes($array_type->parent_nodes)
+            : null;
+    }
+
+    private static function rememberArrayBeforeItemWrites(
+        Context $context,
+        ?string $item_var_id,
+        Union $array_before_item_writes,
+        Union $array_type,
+    ): void {
+        if ($item_var_id !== null) {
+            $context->arrays_before_item_writes[$item_var_id] = [$array_before_item_writes, $array_type->getId()];
+        }
     }
 
     /**
@@ -2644,11 +2665,17 @@ final class ArrayAssignmentAnalyzer
                     ]);
                 }
 
+                $item_var_id = $root_var_id !== null && $current_dim
+                    ? $root_var_id . implode('', $var_id_additions)
+                    : null;
+                $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $child_stmt_type);
+                $array_type = $array_before_item_writes ?? $child_stmt_type;
+
                 $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
                 $child_shape = $current_dim && !$written_key_type
                     ? null
                     : self::writeUnknownKeyOfTheRootShape(
-                        $child_stmt_type,
+                        $array_type,
                         $written_key_type
                             ? ($written_key_type->hasMixed()
                                 ? Type::getArrayKey()
@@ -2661,18 +2688,20 @@ final class ArrayAssignmentAnalyzer
                     );
 
                 $new_child_type = $child_shape
-                    ? $child_stmt_type->setTypes([$child_shape])
+                    ? $array_type->setTypes([$child_shape])
                     // the deepest array holds the written value, as the root of a write that is not nested does
                     : self::withoutDisjointShapesOfAWrite(
                         Type::combineArrayWithWrite(
-                            $child_stmt_type,
+                            $array_type,
                             $array_assignment_type,
                             $codebase,
-                            $previous_child_stmt !== null,
+                            $array_before_item_writes === null && $previous_child_stmt !== null,
                         ),
-                        $child_stmt_type,
+                        $array_type,
                         $array_assignment_type,
                     );
+
+                self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_type, $new_child_type);
             }
             if ($new_child_type->hasNull() || $new_child_type->possibly_undefined) {
                 $new_child_type = $new_child_type->getBuilder();
