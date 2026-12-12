@@ -43,6 +43,7 @@ use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
+use function array_pop;
 use function array_search;
 use function array_shift;
 use function array_slice;
@@ -1629,19 +1630,30 @@ final class Context
             return [];
         }
 
-        $referenced_var_id = $this->references_in_scope[$var_id] ?? $var_id;
-        $bound_var_ids = $referenced_var_id !== $var_id ? [$referenced_var_id] : [];
+        // a reference can be bound to another reference (`$s = &$r;` after `$r = &$a;`),
+        // so collect every variable linked to it through a chain of references
+        $linked_var_ids = [$var_id => true];
+        $pending_var_ids = [$var_id];
 
-        foreach ($this->references_in_scope as $reference_id => $target_id) {
-            if ($target_id === $referenced_var_id
-                && $reference_id !== $var_id
-                && $reference_id !== $referenced_var_id
-            ) {
-                $bound_var_ids[] = $reference_id;
+        while (($current_var_id = array_pop($pending_var_ids)) !== null) {
+            $target_id = $this->references_in_scope[$current_var_id] ?? null;
+
+            if ($target_id !== null && !isset($linked_var_ids[$target_id])) {
+                $linked_var_ids[$target_id] = true;
+                $pending_var_ids[] = $target_id;
+            }
+
+            foreach ($this->references_in_scope as $reference_id => $reference_target_id) {
+                if ($reference_target_id === $current_var_id && !isset($linked_var_ids[$reference_id])) {
+                    $linked_var_ids[$reference_id] = true;
+                    $pending_var_ids[] = $reference_id;
+                }
             }
         }
 
-        return $bound_var_ids;
+        unset($linked_var_ids[$var_id]);
+
+        return array_keys($linked_var_ids);
     }
 
     public function removeVarFromConflictingClauses(
