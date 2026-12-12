@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FakeFileProvider;
@@ -20,6 +21,7 @@ use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
+use Psalm\Progress\VoidProgress;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
@@ -324,11 +326,14 @@ final class CacheTest extends TestCase
         self::assertNull($cache->getItem(self::KEY, 'other hash'));
         self::assertSame($packed, $packed_items->getValue($cache) !== []);
 
-        // read again, it is unpacked
         self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, 'hash'));
+        self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, null));
+        // each read got a copy of its own
+        self::assertSame($packed, $packed_items->getValue($cache) !== []);
+
+        $cache->unpackItem(self::KEY);
         self::assertSame([], $packed_items->getValue($cache));
         self::assertSame([self::KEY => ['hash', ['item' => 0.1]]], $in_memory->getValue($cache));
-        self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, null));
 
         // packed again, then the file changes
         $cache->packItem(self::KEY);
@@ -387,7 +392,17 @@ final class CacheTest extends TestCase
         $file_path = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
         $file_provider = new FakeFileProvider();
         $file_provider->registerFile($file_path, '<?php function f(): float { return 0.1; }');
-        $parser_cache_provider = new ParserCacheProvider($config, '', CacheMode::Memory);
+        $parser_cache_provider = new class ($config, '', CacheMode::Memory) extends ParserCacheProvider {
+            /** @var list<string> */
+            public array $unpacked = [];
+
+            #[Override]
+            public function unpackStatements(string $file_path): void
+            {
+                $this->unpacked[] = $file_path;
+                parent::unpackStatements($file_path);
+            }
+        };
 
         RuntimeCaches::clearAll();
         $codebase = (new ProjectAnalyzer($config, new Providers(
@@ -415,6 +430,10 @@ final class CacheTest extends TestCase
             isset((new ReflectionProperty(Cache::class, 'cache'))->getValue($stmt_cache)[$file_path]),
         );
         self::assertCount(1, $codebase->getStatementsForFile($file_path));
+
+        // the analysis of the file reads them unpacked
+        Analyzer::analysisWorker($config, new VoidProgress(), $file_path);
+        self::assertSame([$file_path], $parser_cache_provider->unpacked);
     }
 
     /**

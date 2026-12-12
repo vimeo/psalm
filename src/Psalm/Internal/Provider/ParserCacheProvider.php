@@ -84,6 +84,14 @@ class ParserCacheProvider
         $this->stmtCache->packItem($file_path);
     }
 
+    /**
+     * Unserializes the packed statements of a file, for the reads of its analysis to share them
+     */
+    public function unpackStatements(string $file_path): void
+    {
+        $this->stmtCache->unpackItem($file_path);
+    }
+
     public function getHash(string $file_path): ?string
     {
         return $this->stmtCache->getHash($file_path);

@@ -486,13 +486,8 @@ final class Cache
         if (isset($this->packed[$key])) {
             $packed_hash = $this->packed_hashes[$key];
             if ($hash === null || $packed_hash === $hash) {
-                /** @var T $item */
-                $item = $this->serializer->unserialize($this->packed[$key]);
-                // the next reads share it rather than each unserializing a copy of their own
-                unset($this->packed[$key], $this->packed_hashes[$key]);
-                $this->cache[$key] = [$packed_hash, $item];
-
-                return $item;
+                /** @var T */
+                return $this->serializer->unserialize($this->packed[$key]);
             }
         }
 
@@ -552,8 +547,9 @@ final class Cache
     }
 
     /**
-     * Keeps the item in memory only serialized (and compressed, if the cache compresses), until it is read again: it
-     * then takes a fraction of the memory. An item that the disk cache holds is read again from there instead.
+     * Keeps the item in memory only serialized (and compressed, if the cache compresses), until unpackItem(): it then
+     * takes a fraction of the memory, and each read meanwhile unserializes a copy of its own. An item that the disk
+     * cache holds is read again from there instead.
      */
     public function packItem(string $key): void
     {
@@ -575,6 +571,21 @@ final class Cache
         $payload = $this->serializer->serialize($item);
         $this->packed[$key] = $payload;
         $this->packed_hashes[$key] = $hash;
+    }
+
+    /**
+     * Puts a packed item back in the array, for the reads that follow to share it until it is evicted
+     */
+    public function unpackItem(string $key): void
+    {
+        if (!isset($this->packed[$key])) {
+            return;
+        }
+
+        /** @var T $item */
+        $item = $this->serializer->unserialize($this->packed[$key]);
+        $this->cache[$key] = [$this->packed_hashes[$key], $item];
+        unset($this->packed[$key], $this->packed_hashes[$key]);
     }
 
     /** @param T $item */
