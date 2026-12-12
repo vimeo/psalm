@@ -21,11 +21,11 @@ final class ContainsClassLikeVisitor extends TypeVisitor
     private bool $contains_classlike = false;
 
     /**
-     * @param lowercase-string $fq_classlike_name
+     * @param lowercase-string|null $fq_classlike_name null for any class-like
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly string $fq_classlike_name,
+        private readonly ?string $fq_classlike_name = null,
     ) {
     }
 
@@ -36,21 +36,23 @@ final class ContainsClassLikeVisitor extends TypeVisitor
     protected function enterNode(TypeNode $type): ?int
     {
         if ($type instanceof TNamedObject) {
-            if (strtolower($type->value) === $this->fq_classlike_name) {
+            if ($this->fq_classlike_name === null || strtolower($type->value) === $this->fq_classlike_name) {
                 $this->contains_classlike = true;
                 return self::STOP_TRAVERSAL;
             }
         }
 
         if ($type instanceof TClassConstant) {
-            if (strtolower($type->fq_classlike_name) === $this->fq_classlike_name) {
+            if ($this->fq_classlike_name === null
+                || strtolower($type->fq_classlike_name) === $this->fq_classlike_name
+            ) {
                 $this->contains_classlike = true;
                 return self::STOP_TRAVERSAL;
             }
         }
 
         if ($type instanceof TLiteralClassString) {
-            if (strtolower($type->value) === $this->fq_classlike_name) {
+            if ($this->fq_classlike_name === null || strtolower($type->value) === $this->fq_classlike_name) {
                 $this->contains_classlike = true;
                 return self::STOP_TRAVERSAL;
             }

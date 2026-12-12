@@ -395,7 +395,12 @@ final class DynamicPropertyTaints
         $nodes = [];
         $self_storage = $codebase->classlike_storage_provider->get($context->self);
 
-        foreach ($self_storage->properties as $prop_name => $_) {
+        foreach ($self_storage->properties as $prop_name => $property) {
+            // `$this->$name` is never a static property
+            if ($property->is_static) {
+                continue;
+            }
+
             foreach ($names as [$is_exact, $known]) {
                 if (($is_exact ? $prop_name === $known : str_starts_with($prop_name, $known))
                     && InheritedMethodTaints::isPrivateIn($codebase, $context->self, $prop_name)

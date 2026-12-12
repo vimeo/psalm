@@ -71,6 +71,36 @@ final class ValueTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'looseEqualityOfAStringWithAStringableObjectKeepsTheString' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-pure */
+                        public function __toString(): string {
+                            return "bar";
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function foo(string $s, A $a) : string {
+                        if ($a == $s) {
+                            return $s;
+                        }
+                        return $s;
+                    }',
+            ],
+            'looseEqualityOfAStringWithAnObjectKeepsTheString' => [
+                'code' => '<?php
+                    /**
+                     * @var string $s
+                     * @var object $o
+                     */
+                    $result = $o == $s ? $s : null;',
+                'assertions' => [
+                    '$result===' => 'null|string',
+                ],
+            ],
             'looseInequalityWithAStringKeepsTheStringableObjectInTheElseBranch' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1592,6 +1622,139 @@ final class ValueTest extends TestCase
                     }
                     PHP,
             ],
+            'literalStringMayBeIdenticalToARefinedString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param literal-string $a
+                     * @param lowercase-string $b
+                     */
+                    function lowercase(string $a, string $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = literal-string */
+                            /** @psalm-check-type-exact $b = lowercase-string */
+                        }
+                    }
+                    /**
+                     * @param literal-string $a
+                     * @param non-empty-lowercase-string $b
+                     */
+                    function nonEmptyLowercase(string $a, string $b): void {
+                        if ($b === $a) {
+                            /** @psalm-check-type-exact $a = non-empty-literal-string */
+                            /** @psalm-check-type-exact $b = non-empty-lowercase-string */
+                        }
+                    }
+                    /**
+                     * @param literal-string $a
+                     * @param non-falsy-string $b
+                     */
+                    function nonFalsy(string $a, string $b): void {
+                        if ($a !== $b) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = non-empty-literal-string */
+                        /** @psalm-check-type-exact $b = non-falsy-string */
+                    }
+                    /**
+                     * @param literal-string $a
+                     * @param numeric-string $b
+                     */
+                    function numeric(string $a, string $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-literal-string */
+                            /** @psalm-check-type-exact $b = numeric-string */
+                        }
+                    }
+                    /**
+                     * @param non-empty-literal-string $a
+                     * @param lowercase-string&non-falsy-string $b
+                     */
+                    function nonFalsyLowercase(string $a, string $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-literal-string */
+                            /** @psalm-check-type-exact $b = lowercase-string&non-falsy-string */
+                        }
+                    }
+                    /**
+                     * @param literal-string $a
+                     * @param non-falsy-string|null $b
+                     */
+                    function nullable(string $a, ?string $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-literal-string */
+                            /** @psalm-check-type-exact $b = non-falsy-string */
+                        }
+                    }
+                    /** @param literal-string $a */
+                    function notAVariable(string $a, string $b): string {
+                        return $a === strtolower($b) ? $a : 'other';
+                    }
+                    /**
+                     * @param list<literal-string> $names
+                     * @return literal-string|null
+                     */
+                    function inLoop(array $names, string $search): ?string {
+                        $search = strtolower($search);
+                        foreach ($names as $name) {
+                            if ($name === $search) {
+                                return $name;
+                            }
+                        }
+                        return null;
+                    }
+                    PHP,
+            ],
+            'nonEmptyLiteralStringIdenticalToALowercaseStringStaysALiteralString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param non-empty-literal-string $a
+                     * @param lowercase-string $b
+                     */
+                    function f(string $a, string $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-literal-string */
+                            /** @psalm-check-type-exact $b = non-empty-lowercase-string */
+                        }
+                    }
+                    PHP,
+            ],
+            'literalStringIdenticalToANullableLowercaseStringIsNotNull' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param literal-string $a
+                     * @param lowercase-string|null $b
+                     */
+                    function f(string $a, ?string $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = literal-string */
+                            /** @psalm-check-type-exact $b = lowercase-string */
+                        }
+                    }
+                    PHP,
+            ],
+            'literalIntMayBeIdenticalToAnIntRange' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param literal-int $a
+                     * @param int<0, 10> $b
+                     * @param positive-int|null $c
+                     */
+                    function f(int $a, int $b, ?int $c): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = literal-int */
+                            /** @psalm-check-type-exact $b = int<0, 10> */
+                        }
+                        if ($c === $a) {
+                            /** @psalm-check-type-exact $a = literal-int */
+                            /** @psalm-check-type-exact $c = int<1, max> */
+                        }
+                    }
+                    PHP,
+            ],
             'nonEmptyScalarMayBeIdenticalToTruthyScalars' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2223,6 +2386,28 @@ final class ValueTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'looseEqualityOfAnIntWithAnEnumIsImpossible' => [
+                'code' => '<?php
+                    enum E {
+                        case X;
+                    }
+
+                    function f(int $i): void {
+                        if ($i == E::X) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'looseEqualityOfAStringWithAnObjectWithoutToStringIsImpossible' => [
+                'code' => '<?php
+                    final class Plain {}
+
+                    function f(string $s, Plain $p): void {
+                        if ($s == $p) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'stringCastFromFloatMayBeInfOrNan' => [
                 'code' => '<?php
                     /**
