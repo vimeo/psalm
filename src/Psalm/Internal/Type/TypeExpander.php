@@ -350,6 +350,11 @@ final class TypeExpander
             return false;
         }
 
+        // an int-mask of literals is parsed into its values, with its bits kept beside them
+        if ($type_aliases[$atomic->alias_name]->int_mask_bits !== null) {
+            return true;
+        }
+
         $replacement_atomic_types = $type_aliases[$atomic->alias_name]->replacement_atomic_types;
 
         return $replacement_atomic_types !== [] && array_all(

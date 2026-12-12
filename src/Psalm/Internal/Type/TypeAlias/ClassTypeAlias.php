@@ -18,9 +18,11 @@ final class ClassTypeAlias implements TypeAlias
 
     /**
      * @param list<Atomic> $replacement_atomic_types
+     * @param ?int $int_mask_bits the bits of an `int-mask<...>` of literals, which the replacement types no longer show
+     *                            (see Union::$int_mask_bits)
      * @psalm-mutation-free
      */
-    public function __construct(public array $replacement_atomic_types)
+    public function __construct(public array $replacement_atomic_types, public ?int $int_mask_bits = null)
     {
     }
 }
