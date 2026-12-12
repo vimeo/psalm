@@ -59,6 +59,14 @@ final class TypeLocalizer extends MutableTypeVisitor
                 && isset($this->extends[$atomic_type->defining_class][$atomic_type->param_name])
             ) {
                 $types_to_add = self::getExtendedClassStrings($atomic_type, $this->extends);
+            } elseif ($atomic_type instanceof TTemplateParamClass
+                && ($template_bound = $atomic_type->template_bound)
+                && ($template_bound->defining_class === $this->base_fq_class_name
+                    || isset($this->extends[$template_bound->defining_class]))
+                && ($extended_bound = Methods::getExtendedTemplatedTypes($template_bound, $this->extends)) !== []
+            ) {
+                // `@template C of U`, with U of the class
+                $types_to_add = [$atomic_type->replaceTemplateBound(new Union($extended_bound))];
             }
 
             if ($types_to_add) {
@@ -101,13 +109,14 @@ final class TypeLocalizer extends MutableTypeVisitor
             } elseif ($type instanceof TTemplateParam) {
                 $bound = $type->as->getSingleAtomic();
 
-                $class_strings[] = new TTemplateParamClass(
-                    $type->param_name,
-                    $type->as->hasMixed() ? 'object' : $type->as->getId(),
-                    $bound instanceof TNamedObject ? $bound : null,
-                    $type->defining_class,
-                    $class_string->from_docblock,
-                );
+                $class_strings[] = TTemplateParamClass::ofTemplateBoundedByTemplate($type, $class_string->from_docblock)
+                    ?? new TTemplateParamClass(
+                        $type->param_name,
+                        $type->as->hasMixed() ? 'object' : $type->as->getId(),
+                        $bound instanceof TNamedObject ? $bound : null,
+                        $type->defining_class,
+                        $class_string->from_docblock,
+                    );
             } elseif ($type instanceof TObject || $type instanceof TMixed) {
                 $class_strings[] = new TClassString(from_docblock: $class_string->from_docblock);
             }

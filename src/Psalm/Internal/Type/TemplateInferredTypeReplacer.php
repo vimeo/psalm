@@ -560,6 +560,21 @@ final class TemplateInferredTypeReplacer
 
         $class_template_types = [];
 
+        $template_bound = $atomic_type->template_bound;
+
+        // the template is not known, but the template it is bounded by is
+        if (!$template_type
+            && $template_bound
+            && isset($inferred_lower_bounds[$template_bound->param_name][$template_bound->defining_class])
+        ) {
+            return [
+                $atomic_type->replaceTemplateBound(TemplateStandinTypeReplacer::getReadTypeFromBounds(
+                    $inferred_lower_bounds[$template_bound->param_name][$template_bound->defining_class],
+                    $codebase,
+                )),
+            ];
+        }
+
         if ($template_type) {
             foreach ($template_type->getAtomicTypes() as $template_type_part) {
                 if ($template_type_part instanceof TMixed
@@ -574,12 +589,13 @@ final class TemplateInferredTypeReplacer
                 } elseif ($template_type_part instanceof TTemplateParam) {
                     $first_atomic_type = $template_type_part->as->getSingleAtomic();
 
-                    $class_template_types[] = new TTemplateParamClass(
-                        $template_type_part->param_name,
-                        $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
-                        $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
-                        $template_type_part->defining_class,
-                    );
+                    $class_template_types[] = TTemplateParamClass::ofTemplateBoundedByTemplate($template_type_part)
+                        ?? new TTemplateParamClass(
+                            $template_type_part->param_name,
+                            $template_type_part->as->hasMixed() ? 'object' : $template_type_part->as->getId(),
+                            $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
+                            $template_type_part->defining_class,
+                        );
                 }
             }
         }

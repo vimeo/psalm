@@ -569,6 +569,23 @@ final class TemplateStandinTypeReplacer
             );
         }
 
+        if ($replace
+            && $atomic_type instanceof TTemplateParamClass
+            && ($class_string = self::replaceTemplateBound(
+                $atomic_type,
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $bound_equality_classlike,
+                $depth,
+            ))
+        ) {
+            return [$class_string];
+        }
+
         if ($atomic_type instanceof TTemplateIndexedAccess) {
             $replacement_type = $replace
                 ? TemplateInferredTypeReplacer::resolveIndexedAccess($atomic_type, $template_result, $codebase)
@@ -2050,17 +2067,7 @@ final class TemplateStandinTypeReplacer
                         true,
                     );
                 } elseif ($input_atomic_type instanceof TTemplateParamClass) {
-                    $valid_input_atomic_types[] = new TTemplateParam(
-                        $input_atomic_type->param_name,
-                        $input_atomic_type->as_type
-                            ? new Union([$input_atomic_type->as_type])
-                            : ($input_atomic_type->as === 'object'
-                                ? Type::getObject()
-                                : Type::getMixed()),
-                        $input_atomic_type->defining_class,
-                        [],
-                        true,
-                    );
+                    $valid_input_atomic_types[] = self::getObjectOfTemplateClassString($input_atomic_type);
                 } elseif ($input_atomic_type instanceof TClassString) {
                     if ($input_atomic_type->as_type) {
                         $valid_input_atomic_types[] = $input_atomic_type->as_type->setFromDocblock(true);
@@ -2093,6 +2100,20 @@ final class TemplateStandinTypeReplacer
                 $generic_param = new Union($valid_input_atomic_types);
             } elseif ($was_single) {
                 $generic_param = Type::getMixed();
+            }
+
+            if ($generic_param) {
+                self::bindTemplateBound(
+                    $atomic_type,
+                    $generic_param,
+                    $template_result,
+                    $codebase,
+                    $statements_analyzer,
+                    [$input_arg_offset, $calling_class, $calling_function, $bound_equality_classlike],
+                    $replace,
+                    $add_lower_bound,
+                    $depth,
+                );
             }
 
             if ($as_type) {
@@ -2168,12 +2189,13 @@ final class TemplateStandinTypeReplacer
                     // that template, as TemplateInferredTypeReplacer gives it
                     $first_atomic_type = $template_atomic_type->as->getSingleAtomic();
 
-                    $atomic_types[] = new TTemplateParamClass(
-                        $template_atomic_type->param_name,
-                        $template_atomic_type->as->hasMixed() ? 'object' : $template_atomic_type->as->getId(),
-                        $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
-                        $template_atomic_type->defining_class,
-                    );
+                    $atomic_types[] = TTemplateParamClass::ofTemplateBoundedByTemplate($template_atomic_type)
+                        ?? new TTemplateParamClass(
+                            $template_atomic_type->param_name,
+                            $template_atomic_type->as->hasMixed() ? 'object' : $template_atomic_type->as->getId(),
+                            $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
+                            $template_atomic_type->defining_class,
+                        );
                 }
             }
         }
@@ -2194,6 +2216,106 @@ final class TemplateStandinTypeReplacer
         }
 
         return $atomic_types;
+    }
+
+    /**
+     * Binds the template a template is bounded by (`@template C of U`) to the class of its class-string too
+     *
+     * @param array{?int, ?string, ?string, ?string} $call the offset of the argument, the calling class and function,
+     *     and the class whose templates are bound by equality
+     */
+    private static function bindTemplateBound(
+        TTemplateParamClass $class_string,
+        Union $input_type,
+        TemplateResult $template_result,
+        Codebase $codebase,
+        ?StatementsAnalyzer $statements_analyzer,
+        array $call,
+        bool $replace,
+        bool $add_lower_bound,
+        int $depth,
+    ): void {
+        if ($class_string->template_bound === null) {
+            return;
+        }
+
+        [$input_arg_offset, $calling_class, $calling_function, $bound_equality_classlike] = $call;
+
+        self::replace(
+            new Union([$class_string->template_bound]),
+            $template_result,
+            $codebase,
+            $statements_analyzer,
+            $input_type,
+            $input_arg_offset,
+            $calling_class,
+            $calling_function,
+            $replace,
+            $add_lower_bound,
+            $bound_equality_classlike,
+            $depth + 1,
+        );
+    }
+
+    /**
+     * The type of an object of the class a class-string of a template holds
+     *
+     * @psalm-pure
+     */
+    private static function getObjectOfTemplateClassString(TTemplateParamClass $class_string): TTemplateParam
+    {
+        return new TTemplateParam(
+            $class_string->param_name,
+            match (true) {
+                $class_string->template_bound !== null => new Union([$class_string->template_bound]),
+                $class_string->as_type !== null => new Union([$class_string->as_type]),
+                $class_string->as === 'object' => Type::getObject(),
+                default => Type::getMixed(),
+            },
+            $class_string->defining_class,
+            [],
+            true,
+        );
+    }
+
+    /**
+     * The class-string of a template that is not replaced, with the template it is bounded by replaced
+     * (`@template C of T`, T of the receiver)
+     */
+    private static function replaceTemplateBound(
+        TTemplateParamClass $atomic_type,
+        TemplateResult $template_result,
+        Codebase $codebase,
+        ?StatementsAnalyzer $statements_analyzer,
+        ?int $input_arg_offset,
+        ?string $calling_class,
+        ?string $calling_function,
+        ?string $bound_equality_classlike,
+        int $depth,
+    ): ?TTemplateParamClass {
+        $template_bound = $atomic_type->template_bound;
+
+        if ($template_bound === null
+            || isset($template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class])
+            || !isset($template_result->template_types[$template_bound->param_name][$template_bound->defining_class])
+        ) {
+            return null;
+        }
+
+        return $atomic_type->replaceTemplateBound(self::replace(
+            new Union([$template_bound]),
+            $template_result,
+            $codebase,
+            $statements_analyzer,
+            null,
+            $input_arg_offset,
+            $calling_class,
+            $calling_function,
+            true,
+            false,
+            $bound_equality_classlike,
+            $depth + 1,
+        ));
     }
 
     /**

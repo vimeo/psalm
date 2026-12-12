@@ -2276,15 +2276,7 @@ final class ArrayFetchAnalyzer
                         [],
                         [
                             $type->param_name => [
-                                'class-string-map' => new Union([
-                                    new TTemplateParam(
-                                        $offset_type_part->param_name,
-                                        $offset_type_part->as_type
-                                            ? new Union([$offset_type_part->as_type])
-                                            : Type::getObject(),
-                                        $offset_type_part->defining_class,
-                                    ),
-                                ]),
+                                'class-string-map' => new Union([$offset_type_part->getTemplateParam()]),
                             ],
                         ],
                     );

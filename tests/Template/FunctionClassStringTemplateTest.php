@@ -21,6 +21,187 @@ final class FunctionClassStringTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classStringOfATemplateBoundedByATemplateIsForwardedToAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function same(string $class): string {
+                        return $class;
+                    }
+
+                    /** @template U of object */
+                    abstract class Factory {
+                        /**
+                         * @template C of U
+                         * @param class-string<C> $class
+                         * @return C
+                         */
+                        public function direct(string $class): object {
+                            return $this->build($class);
+                        }
+
+                        /**
+                         * @template C of U
+                         * @param class-string<C> $class
+                         * @return C
+                         */
+                        public function throughAFunction(string $class): object {
+                            return $this->build(same($class));
+                        }
+
+                        /**
+                         * @template C2 of U
+                         * @param class-string<C2> $class
+                         * @return C2
+                         */
+                        abstract public function build(string $class): object;
+                    }',
+            ],
+            'classStringOfATemplateBoundedByAnotherTemplateNamesItsOwnTemplate' => [
+                'code' => '<?php
+                    class Animal {
+                        /** @return static */
+                        public static function make(): static {
+                            return new static();
+                        }
+                    }
+
+                    final class Dog extends Animal {}
+
+                    /**
+                     * @template U of Animal
+                     * @template C of U
+                     * @param class-string<C> $class
+                     * @return C
+                     */
+                    function create(string $class): Animal {
+                        return new $class();
+                    }
+
+                    /**
+                     * @template U of Animal
+                     * @template C of U
+                     * @param class-string<C> $class
+                     * @return U
+                     */
+                    function createAsTheBound(string $class): Animal {
+                        return new $class();
+                    }
+
+                    /**
+                     * @template U of Animal
+                     * @template C of U
+                     * @param class-string<C> $class
+                     * @return C
+                     */
+                    function make(string $class): Animal {
+                        return $class::make();
+                    }
+
+                    /**
+                     * @template U of object
+                     * @template C of U
+                     * @param class-string<C> $class
+                     * @return array{C, U}
+                     */
+                    function both(string $class): array {
+                        throw new RuntimeException();
+                    }
+
+                    $dog = create(Dog::class);
+                    $animal = createAsTheBound(Dog::class);
+                    $both = both(Dog::class);
+                    $made = make(Dog::class);',
+                'assertions' => [
+                    '$dog===' => 'Dog',
+                    '$animal===' => 'Dog',
+                    '$both===' => 'list{Dog, Dog}',
+                    '$made===' => 'Dog',
+                ],
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'classStringOfAMethodTemplateBoundedByAClassTemplateOfTheReceiver' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T of Animal */
+                    interface Shelter {
+                        /**
+                         * @template C of T
+                         * @param class-string<C> $class
+                         * @return C
+                         */
+                        public function adopt(string $class): Animal;
+                    }
+
+                    /** @param Shelter<Dog> $shelter */
+                    function test(Shelter $shelter): Dog {
+                        return $shelter->adopt(Dog::class);
+                    }',
+            ],
+            'objectOfAClassStringOfATemplateBoundedByAnotherTemplateIsOfThatTemplate' => [
+                'code' => '<?php
+                    class Animal {}
+
+                    /**
+                     * @template U of object
+                     * @template C of U
+                     * @param class-string<C> $class
+                     * @return array{C, U}
+                     */
+                    function both(string $class): array {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template U of Animal
+                     * @template C of U
+                     * @param class-string<C> $class
+                     * @return U
+                     */
+                    function passedOn(string $class): Animal {
+                        [, $u] = both($class);
+                        return $u;
+                    }
+
+                    /**
+                     * @template U of Animal
+                     * @template C of U
+                     * @param class-string<C> $class
+                     * @return U|null
+                     */
+                    function checkedByInstanceof(object $o, string $class): ?Animal {
+                        return $o instanceof $class ? $o : null;
+                    }
+
+                    /**
+                     * @template U of Animal
+                     * @template C of U
+                     * @param class-string<C> $class
+                     * @return U|null
+                     */
+                    function checkedByClassName(object $o, string $class): ?Animal {
+                        return $o::class === $class ? $o : null;
+                    }
+
+                    /**
+                     * @template U of Animal
+                     * @template C of U
+                     * @param class-string-map<T of Animal, T> $map
+                     * @param class-string<C> $class
+                     * @return U
+                     */
+                    function fetchedFromAClassStringMap(array $map, string $class): Animal {
+                        return $map[$class];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'getClassOfAUnionFitsWhatEveryMemberFits' => [
                 'code' => '<?php
                     class P {}
@@ -1379,6 +1560,27 @@ final class FunctionClassStringTemplateTest extends TestCase
                         $m->create(MusicFile::class);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'classStringOfAMethodTemplateBoundedByAClassTemplateTakesTheClassOfTheReceiver' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T of Animal */
+                    interface Shelter {
+                        /**
+                         * @template C of T
+                         * @param class-string<C> $class
+                         * @return C
+                         */
+                        public function adopt(string $class): Animal;
+                    }
+
+                    /** @param Shelter<Dog> $shelter */
+                    function test(Shelter $shelter): void {
+                        $shelter->adopt(Animal::class);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
         ];
     }

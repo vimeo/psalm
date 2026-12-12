@@ -215,6 +215,7 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                 $type->as_type,
                 $defining_class,
                 $type->from_docblock,
+                $type->template_bound,
             );
 
             if (isset($this->own_signature->template_types[$name])) {
