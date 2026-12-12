@@ -404,15 +404,7 @@ final class AtomicStaticCallAnalyzer
             && isset($class_storage->declaring_method_ids['__callstatic'])
             && $stmt->getAttribute(ClassAnalyzer::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE) !== true;
 
-        // the class a `class-string<Host<int>>` names, with its template params; a `class-string<T>` holds only the
-        // first class of the bound of `T` (`T of A<int>|B`), and the method of an intersection can be found on another
-        // of its classes
-        $receiver = $lhs_type_part instanceof TClassString
-            && !$lhs_type_part instanceof TTemplateParamClass
-            && $lhs_type_part->as_type !== null
-            && strtolower($lhs_type_part->as_type->value) === strtolower($fq_class_name)
-                ? $lhs_type_part->as_type->setIntersectionTypes([])
-                : $lhs_type_part;
+        $receiver = self::getReceiver($lhs_type_part, $fq_class_name);
         $type_params = $receiver instanceof TGenericObject
             && strtolower($receiver->value) === strtolower($fq_class_name)
                 ? $receiver->type_params
@@ -1222,7 +1214,7 @@ final class AtomicStaticCallAnalyzer
             return false;
         }
 
-        if (ArgumentsAnalyzer::checkArgumentsMatch(
+        ArgumentsAnalyzer::checkArgumentsMatch(
             $statements_analyzer,
             $args,
             $method_id,
@@ -1232,9 +1224,7 @@ final class AtomicStaticCallAnalyzer
             $template_result,
             new CodeLocation($statements_analyzer, $stmt),
             $context,
-        ) === false) {
-            return false;
-        }
+        );
 
         ClassTemplateParamCollector::markStarBindings(
             $template_result,
@@ -1523,6 +1513,34 @@ final class AtomicStaticCallAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * The class a static call is made on, with its template params: the one a `class-string<Host<int>>` names, or the
+     * class of an object (`get_class($host)`) or of a template (`T of Host<int>`) bound to it. A template, and a
+     * `class-string<T>`, holds only the first class of the bound of `T` (`T of A<int>|B`), and the method of an
+     * intersection can be found on another of its classes.
+     *
+     * @psalm-pure
+     */
+    private static function getReceiver(Atomic $lhs_type_part, string $fq_class_name): Atomic
+    {
+        $bound = match (true) {
+            $lhs_type_part instanceof TTemplateParamClass => [],
+            $lhs_type_part instanceof TClassString => $lhs_type_part->as_type !== null ? [$lhs_type_part->as_type] : [],
+            $lhs_type_part instanceof TDependentGetClass => $lhs_type_part->as_type->getAtomicTypes(),
+            $lhs_type_part instanceof TTemplateParam && $lhs_type_part->as->isSingleAtomic()
+                => $lhs_type_part->as->getAtomicTypes(),
+            default => [],
+        };
+
+        foreach ($bound as $atomic) {
+            if ($atomic instanceof TNamedObject && strtolower($atomic->value) === strtolower($fq_class_name)) {
+                return $atomic->setIntersectionTypes([]);
+            }
+        }
+
+        return $lhs_type_part;
     }
 
     /**

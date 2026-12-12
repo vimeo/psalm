@@ -18,6 +18,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
@@ -362,6 +363,18 @@ final class ProjectAnalyzer
         return $report_options;
     }
 
+    /**
+     * Preloads before the plugins and the autoloader of the project run: they can register another version of a
+     * package Psalm uses, which its workers must not load.
+     */
+    private function preloadForAnalysisWorkers(int $file_count): void
+    {
+        if ($this->threads > 1 && $file_count > $this->threads) {
+            Perf\Collector::step('preload');
+            Preloader::preload($this->progress);
+        }
+    }
+
     private function visitAutoloadFiles(): void
     {
         $start_time = microtime(true);
@@ -498,7 +511,8 @@ final class ProjectAnalyzer
             || $this->codebase->collect_locations;
 
         Perf\Collector::step('reference_cache.load');
-        $reference_cache = $this->file_reference_provider->loadReferenceCache(true);
+        // without a diff, every file is analysed again, which replaces what the cache holds about the previous run
+        $reference_cache = $is_diff && $this->file_reference_provider->loadReferenceCache(true);
 
         $this->codebase->diff_methods = $is_diff;
 
@@ -521,6 +535,8 @@ final class ProjectAnalyzer
             || $deleted_files === null
             || count($diff_files) > 200
         ) {
+            $this->preloadForAnalysisWorkers(count($project_files));
+
             Perf\Collector::step('stubs.preloaded');
             $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
             Perf\Collector::step('plugins.init');
@@ -549,8 +565,13 @@ final class ProjectAnalyzer
                 $file_list = array_diff($file_list, $deleted_files);
 
                 if ($file_list) {
+                    $this->preloadForAnalysisWorkers(count($file_list));
+
+                    Perf\Collector::step('stubs.preloaded');
                     $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
+                    Perf\Collector::step('plugins.init');
                     $this->config->initializePlugins($this);
+                    Perf\Collector::step('autoload');
                     $this->visitAutoloadFiles();
 
                     $this->checkDiffFilesWithConfig($this->config, $file_list);
@@ -1212,6 +1233,8 @@ final class ProjectAnalyzer
             }
         }
         $this->initExtraFiles();
+
+        $this->preloadForAnalysisWorkers(count($this->project_files ?? []));
 
         Perf\Collector::step('stubs.preloaded');
         $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
