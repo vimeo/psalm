@@ -104,7 +104,6 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TDecimalIntString;
-use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
@@ -115,7 +114,6 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
@@ -137,6 +135,7 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_filter;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_push;
@@ -4804,76 +4803,102 @@ final class AssertionFinder
         ) {
             $haystack = self::getOperandId($haystack_expr, $this_class_name, $source);
 
-            foreach ($second_arg_type->getAtomicTypes() as $atomic_type) {
-                if ($atomic_type instanceof TArray
-                    || $atomic_type instanceof TKeyedArray
+            $haystack_template = $is_array_template ? $second_arg_type->getSingleAtomic() : null;
+
+            if ($haystack_template instanceof TTemplateParam) {
+                $value_of_type = new Union([new TTemplateValueOf(
+                    $haystack_template->param_name,
+                    $haystack_template->defining_class,
+                    new Union([$haystack_template]),
+                )]);
+
+                // the values of two templates can't be intersected
+                if ($needle_type !== null
+                    && Type::intersectUnionTypes($value_of_type, $needle_type, $source->getCodebase()) !== null
                 ) {
-                    $is_sealed = false;
-                    if ($atomic_type instanceof TKeyedArray) {
-                        $value_type = $atomic_type->getGenericValueType();
-                        $is_sealed = $atomic_type->fallback_params === null;
-                    } else {
-                        $value_type = $atomic_type->type_params[1];
-                    }
+                    $if_types[$first_var_name] = [[new InArray($value_of_type, $haystack)]];
+                }
+            } else {
+                $assertions = self::getInArrayNeedleAssertions($second_arg_type, $haystack);
 
-                    $assertions = [];
-
-                    if (!$is_sealed) {
-                        // `in-array-*` has special handling in the detection of paradoxical
-                        // conditions and the fact the negation doesn't imply anything.
-                        //
-                        // In the vast majority of cases, the negation of `in-array-*`
-                        // (`Algebra::negateType`) doesn't imply anything because:
-                        // - The array can be empty, or
-                        // - The array may have one of the types but not the others.
-                        //
-                        // NOTE: the negation of the negation is the original assertion.
-                        if (!$value_type->isUnionEmpty() && !$value_type->isMixed() && !$value_type->hasTemplate()) {
-                            $assertions[] = new InArray($value_type, $haystack);
-                        }
-                    } else {
-                        foreach ($value_type->getAtomicTypes() as $atomic_value_type) {
-                            if ($atomic_value_type instanceof TLiteralInt
-                                || $atomic_value_type instanceof TLiteralString
-                                || $atomic_value_type instanceof TLiteralFloat
-                                || $atomic_value_type instanceof TEnumCase
-                            ) {
-                                $assertions[] = new IsIdentical($atomic_value_type);
-                            } elseif ($atomic_value_type instanceof TFalse
-                                || $atomic_value_type instanceof TTrue
-                                || $atomic_value_type instanceof TNull
-                            ) {
-                                $assertions[] = new IsType($atomic_value_type);
-                            } elseif (!$atomic_value_type instanceof TMixed) {
-                                // mixed doesn't tell us anything and can be omitted.
-                                //
-                                // For the meaning of in-array, see the above comment.
-                                $assertions[] = new InArray($value_type, $haystack);
-                            }
-                        }
-                    }
-
-                    if ($assertions !== []) {
-                        $if_types[$first_var_name] = [$assertions];
-                    }
-                } elseif ($second_arg_type->isSingleAtomic() && self::isArrayTemplate($atomic_type)) {
-                    $value_of_type = new Union([new TTemplateValueOf(
-                        $atomic_type->param_name,
-                        $atomic_type->defining_class,
-                        new Union([$atomic_type]),
-                    )]);
-
-                    // the values of two templates can't be intersected
-                    if ($needle_type !== null
-                        && Type::intersectUnionTypes($value_of_type, $needle_type, $source->getCodebase()) !== null
-                    ) {
-                        $if_types[$first_var_name] = [[new InArray($value_of_type, $haystack)]];
-                    }
+                if ($assertions !== []) {
+                    $if_types[$first_var_name] = [$assertions];
                 }
             }
         }
 
         return $if_types ? [$if_types] : [];
+    }
+
+    /**
+     * What a value strictly found in the haystack can be. The negation excludes the values that each of the arrays the
+     * haystack can be always holds: any other value may be missing from it.
+     *
+     * @return list<Assertion>
+     */
+    private static function getInArrayNeedleAssertions(Union $haystack_type, ?string $haystack): array
+    {
+        $value_type = null;
+        $held_values_by_shape = [];
+        $has_only_shapes = true;
+
+        foreach ($haystack_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TKeyedArray) {
+                $array_value_type = $atomic_type->getGenericValueType();
+                $has_only_shapes = $has_only_shapes && $atomic_type->fallback_params === null;
+
+                foreach ($atomic_type->getDisjointShapes() as $shape) {
+                    $held_values = [];
+
+                    foreach ($shape->properties as $property) {
+                        $held_value = $property->possibly_undefined ? null : self::getInArraySingletonNeedle($property);
+
+                        if ($held_value !== null) {
+                            $held_values[IsType::getTypeKey($held_value)] = true;
+                        }
+                    }
+
+                    $held_values_by_shape[] = $held_values;
+                }
+            } elseif ($atomic_type instanceof TArray) {
+                $array_value_type = $atomic_type->type_params[1];
+                $has_only_shapes = false;
+                $held_values_by_shape[] = [];
+            } elseif (AtomicKind::isNeverArray($atomic_type)) {
+                continue;
+            } else {
+                return [];
+            }
+
+            $value_type = Type::combineUnionTypes($array_value_type, $value_type);
+        }
+
+        if ($value_type === null
+            || $value_type->isUnionEmpty()
+            || $value_type->isMixed()
+            || (!$has_only_shapes && $value_type->hasTemplate())
+        ) {
+            return [];
+        }
+
+        $always_held_values = array_intersect_key(...$held_values_by_shape);
+        $assertions = [];
+
+        foreach ($value_type->getAtomicTypes() as $atomic_value_type) {
+            if (isset($always_held_values[IsType::getTypeKey($atomic_value_type)])) {
+                $assertions[] = $atomic_value_type instanceof TFalse
+                    || $atomic_value_type instanceof TTrue
+                    || $atomic_value_type instanceof TNull
+                    ? new IsType($atomic_value_type)
+                    : new IsIdentical($atomic_value_type);
+            }
+        }
+
+        // the negation of InArray implies nothing, but is redundant for a value that can't be in the array: it goes
+        // before the negations that exclude values the array holds
+        return count($assertions) === count($value_type->getAtomicTypes())
+            ? $assertions
+            : [new InArray($value_type, $haystack), ...$assertions];
     }
 
     /**

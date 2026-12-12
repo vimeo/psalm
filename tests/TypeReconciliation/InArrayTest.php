@@ -204,6 +204,133 @@ final class InArrayTest extends TestCase
                     '$name===' => '\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'f\'|\'g\'|\'h\'|\'i\'|\'j\'|\'k\'|\'l\'',
                 ],
             ],
+            'notInOneOfTwoLiteralLists' => [
+                'code' => '<?php
+                    /**
+                     * @param \'author\'|\'editor\'|\'title\' $field
+                     */
+                    function f(string $field, bool $isPage): void {
+                        $supported = $isPage ? [\'title\', \'editor\'] : [\'title\', \'author\'];
+
+                        if (!in_array($field, $supported, true)) {
+                            /** @psalm-check-type-exact $field = \'author\'|\'editor\' */;
+                        } else {
+                            /** @psalm-check-type-exact $field = \'author\'|\'editor\'|\'title\' */;
+                        }
+                    }',
+            ],
+            'notInOneOfTwoLiteralListsWithoutACommonValue' => [
+                'code' => '<?php
+                    /**
+                     * @param \'a\'|\'b\'|\'c\' $field
+                     */
+                    function f(string $field, bool $x): void {
+                        if (!in_array($field, $x ? [\'a\'] : [\'b\'], true)) {
+                            /** @psalm-check-type-exact $field = \'a\'|\'b\'|\'c\' */;
+                        } else {
+                            /** @psalm-check-type-exact $field = \'a\'|\'b\' */;
+                        }
+                    }',
+            ],
+            'notInOneOfTwoDistinctShapes' => [
+                'code' => '<?php
+                    /**
+                     * @param \'a\'|\'b\'|\'c\' $field
+                     * @param array{0: \'a\'}|array{0: \'b\', 1: \'a\'} $list
+                     */
+                    function f(string $field, array $list): void {
+                        if (!in_array($field, $list, true)) {
+                            /** @psalm-check-type-exact $field = \'b\'|\'c\' */;
+                        } else {
+                            /** @psalm-check-type-exact $field = \'a\'|\'b\' */;
+                        }
+                    }',
+            ],
+            'notInAShapeWithAnOptionalValue' => [
+                'code' => '<?php
+                    /**
+                     * @param \'a\'|\'b\'|\'c\' $field
+                     * @param array{0: \'a\', 1?: \'b\'} $list
+                     */
+                    function f(string $field, array $list): void {
+                        if (!in_array($field, $list, true)) {
+                            /** @psalm-check-type-exact $field = \'b\'|\'c\' */;
+                        } else {
+                            /** @psalm-check-type-exact $field = \'a\'|\'b\' */;
+                        }
+                    }',
+            ],
+            'notInAShapeWithANullableValue' => [
+                'code' => '<?php
+                    /**
+                     * @param \'a\'|\'b\'|\'c\'|null $field
+                     * @param array{\'a\', \'b\'|null} $list
+                     */
+                    function f(?string $field, array $list): void {
+                        if (!in_array($field, $list, true)) {
+                            /** @psalm-check-type-exact $field = \'b\'|\'c\'|null */;
+                        } else {
+                            /** @psalm-check-type-exact $field = \'a\'|\'b\'|null */;
+                        }
+                    }',
+            ],
+            'notInAShapeWithABoolValue' => [
+                'code' => '<?php
+                    /**
+                     * @param \'a\'|\'b\'|bool $field
+                     * @param array{\'a\', bool} $list
+                     */
+                    function f($field, array $list): void {
+                        if (!in_array($field, $list, true)) {
+                            /** @psalm-check-type-exact $field = \'b\'|bool */;
+                        } else {
+                            /** @psalm-check-type-exact $field = \'a\'|bool */;
+                        }
+                    }',
+            ],
+            'notInAShapeWithAValueOfAnUnrelatedType' => [
+                'code' => '<?php
+                    /**
+                     * @param \'a\'|\'b\'|\'c\' $field
+                     * @param array{\'a\', int} $list
+                     */
+                    function f(string $field, array $list): void {
+                        if (!in_array($field, $list, true)) {
+                            /** @psalm-check-type-exact $field = \'b\'|\'c\' */;
+                        } else {
+                            /** @psalm-check-type-exact $field = \'a\' */;
+                        }
+                    }',
+            ],
+            'notInAnOpenShapeWithALiteralValue' => [
+                'code' => '<?php
+                    /**
+                     * @param \'a\'|\'b\'|\'c\' $field
+                     * @param list{\'a\', ...<\'b\'>} $list
+                     */
+                    function f(string $field, array $list): void {
+                        if (!in_array($field, $list, true)) {
+                            /** @psalm-check-type-exact $field = \'b\'|\'c\' */;
+                        } else {
+                            /** @psalm-check-type-exact $field = \'a\'|\'b\' */;
+                        }
+                    }',
+            ],
+            'inAnArrayOrTheValuesOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string>
+                     * @param \'a\'|\'b\'|\'c\' $field
+                     * @param T|list{\'a\'} $list
+                     */
+                    function f(string $field, array $list): void {
+                        if (!in_array($field, $list, true)) {
+                            /** @psalm-check-type-exact $field = \'a\'|\'b\'|\'c\' */;
+                        } else {
+                            /** @psalm-check-type-exact $field = \'a\'|\'b\'|\'c\' */;
+                        }
+                    }',
+            ],
             'inTwoDifferentArraysOfTheSameType' => [
                 'code' => '<?php
                     class User {}
