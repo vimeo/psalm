@@ -122,9 +122,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private array $all_vars = [];
 
     /**
-     * The variables a closure of these statements captures by reference: any call may write them from then on
+     * The variables a closure of these statements captures by reference: any call may write them from then on, and
+     * read them when the value is true
      *
-     * @var array<string, true>
+     * @var array<string, bool>
      */
     private array $vars_captured_by_reference = [];
 
@@ -1492,9 +1493,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * @psalm-external-mutation-free
      */
-    public function markCapturedByReference(string $var_id): void
+    public function markCapturedByReference(string $var_id, bool $read): void
     {
-        $this->vars_captured_by_reference[$var_id] = true;
+        $this->vars_captured_by_reference[$var_id] = $read || ($this->vars_captured_by_reference[$var_id] ?? false);
     }
 
     /**
@@ -1503,6 +1504,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function isCapturedByReference(string $var_id): bool
     {
         return isset($this->vars_captured_by_reference[$var_id]);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function isReadThroughReference(string $var_id): bool
+    {
+        return $this->vars_captured_by_reference[$var_id] ?? false;
     }
 
     /**
