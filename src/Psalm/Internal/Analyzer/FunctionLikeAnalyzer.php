@@ -104,6 +104,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
@@ -121,6 +122,7 @@ use function implode;
 use function in_array;
 use function is_string;
 use function krsort;
+use function max;
 use function mb_strpos;
 use function preg_match;
 use function reset;
@@ -134,6 +136,7 @@ use function strval;
 use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
+use const PHP_INT_MAX;
 use const SORT_NUMERIC;
 
 /**
@@ -3243,36 +3246,113 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         ?PhpParser\Node $before_stmt,
     ): bool {
         $stmts = $this->function->getStmts() ?? [];
-        $end = null;
+        $start = $before_stmt?->getStartFilePos() ?? PHP_INT_MAX;
+        $end = $before_stmt?->getEndFilePos() ?? PHP_INT_MAX;
 
-        if ($before_stmt !== null) {
-            $start = $before_stmt->getStartFilePos();
-            $end = $before_stmt->getEndFilePos();
-
-            // the previous iterations of a loop run before the statement too
-            foreach ((new NodeFinder())->find(
-                $stmts,
-                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\For_
-                    || $node instanceof PhpParser\Node\Stmt\Foreach_
-                    || $node instanceof PhpParser\Node\Stmt\While_
-                    || $node instanceof PhpParser\Node\Stmt\Do_,
-            ) as $loop) {
-                if ($loop->getStartFilePos() <= $start && $loop->getEndFilePos() > $end) {
-                    $end = $loop->getEndFilePos();
-                }
+        // the previous iterations of a loop run before the statement too
+        foreach ((new NodeFinder())->find(
+            $stmts,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\For_
+                || $node instanceof PhpParser\Node\Stmt\Foreach_
+                || $node instanceof PhpParser\Node\Stmt\While_
+                || $node instanceof PhpParser\Node\Stmt\Do_,
+        ) as $loop) {
+            if ($loop->getStartFilePos() <= $start && $loop->getEndFilePos() >= $start) {
+                $end = max($end, $loop->getEndFilePos());
             }
         }
 
-        foreach (FormulaGenerator::getWrittenExprs($stmts, false, $statements_analyzer->node_data) as $target) {
+        $node_data = $statements_analyzer->node_data;
+        $skipped_stmts = self::getStmtsNotLeadingTo($stmts, $start, $end, $node_data);
+
+        foreach (FormulaGenerator::getWrittenExprs($stmts, false, $node_data) as $target) {
             if ($target instanceof PhpParser\Node\Expr
-                && ($end === null || $target->getStartFilePos() <= $end)
+                && $target->getStartFilePos() <= $end
                 && ExpressionIdentifier::getRootVarId($target, $this->source->getFQCLN()) === $var_id
+                && !array_any(
+                    $skipped_stmts,
+                    static fn(PhpParser\Node\Stmt $stmt): bool => self::containsPosition(
+                        $stmt,
+                        $target->getStartFilePos(),
+                    ),
+                )
             ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * The statements of the branches that leave the function before $position, or that are alternatives to the branch
+     * it is in, unless a loop that ends at $end runs the whole if again.
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @return list<PhpParser\Node\Stmt>
+     */
+    private static function getStmtsNotLeadingTo(
+        array $stmts,
+        int $position,
+        int $end,
+        NodeDataProvider $node_data,
+    ): array {
+        $finder = new NodeFinder();
+        $tries = $finder->findInstanceOf($stmts, PhpParser\Node\Stmt\TryCatch::class);
+        $skipped_stmts = [];
+
+        foreach ($finder->find(
+            $stmts,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\If_
+                || $node instanceof PhpParser\Node\Stmt\Switch_,
+        ) as $node) {
+            $branches = [];
+
+            if ($node instanceof PhpParser\Node\Stmt\If_) {
+                $branches = [$node->stmts, $node->else->stmts ?? []];
+
+                foreach ($node->elseifs as $elseif) {
+                    $branches[] = $elseif->stmts;
+                }
+            } elseif ($node instanceof PhpParser\Node\Stmt\Switch_) {
+                foreach ($node->cases as $case) {
+                    $branches[] = $case->stmts;
+                }
+            }
+
+            $holds_position = static fn(PhpParser\Node\Stmt $stmt): bool => self::containsPosition($stmt, $position);
+
+            $is_alternative = $node instanceof PhpParser\Node\Stmt\If_
+                && $end <= $node->getEndFilePos()
+                && array_any($branches, static fn(array $branch): bool => array_any($branch, $holds_position));
+
+            // what a try throws may be caught, and its finally runs after a return
+            $may_leave = !array_any(
+                $tries,
+                static fn(PhpParser\Node $try): bool => self::containsPosition($try, $node->getStartFilePos()),
+            );
+
+            foreach ($branches as $branch) {
+                if (!array_any($branch, $holds_position)
+                    && ($is_alternative
+                        || ($may_leave
+                            && ScopeAnalyzer::getControlActions($branch, $node_data, []) === [ScopeAnalyzer::ACTION_END]
+                        ))
+                ) {
+                    $skipped_stmts = [...$skipped_stmts, ...array_values($branch)];
+                }
+            }
+        }
+
+        return $skipped_stmts;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function containsPosition(PhpParser\Node $node, int $position): bool
+    {
+        return $node->getStartFilePos() <= $position && $node->getEndFilePos() >= $position;
     }
 
     /**

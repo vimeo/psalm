@@ -2049,7 +2049,9 @@ final class FormulaGenerator
                         $this->targets[] = $node->expr;
                     }
                 } elseif ($node instanceof PhpParser\Node\Stmt\Unset_) {
-                    $this->targets = [...$this->targets, ...$node->vars];
+                    foreach ($node->vars as $var) {
+                        $this->targets[] = $var;
+                    }
                 } elseif ($node instanceof PhpParser\Node\Stmt\Catch_ && $node->var !== null) {
                     $this->targets[] = $node->var;
                 }
@@ -2057,7 +2059,7 @@ final class FormulaGenerator
                 return null;
             }
 
-            /** @psalm-pure */
+            /** @psalm-capabilities read-props */
             private static function bindsItemByReference(PhpParser\Node\Expr $target): bool
             {
                 if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
