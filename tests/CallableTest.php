@@ -196,6 +196,20 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'callableObjectOrAClosureKeepsTheClosure' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    function handler(): object {
+                        return new Foo();
+                    }
+
+                    $handler = handler();
+                    $c = is_callable($handler) ? $handler : fn(Foo $foo): int => 1;',
+                'assertions' => [
+                    '$c===' => 'Closure[pure](Foo):1|callable-object',
+                ],
+            ],
             'isCallableKeepsALiteralNamingAUserFunction' => [
                 'code' => '<?php
                     function handle(int $x): int { return $x; }
@@ -6383,6 +6397,16 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callingACallableObjectOrAClassWithoutInvoke' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param Foo|callable-object $x */
+                    function f($x): void {
+                        $x();
+                    }',
+                'error_message' => 'PossiblyInvalidFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Cannot treat type Foo as callable',
+            ],
             'isCallableOnALiteralNamingNoFunctionIsNeverTrue' => [
                 'code' => '<?php
                     function handle(): void {}
