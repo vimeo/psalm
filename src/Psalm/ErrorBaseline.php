@@ -234,10 +234,10 @@ final class ErrorBaseline
         // Sort files first
         ksort($groupedIssues);
 
-        foreach ($groupedIssues as &$issues) {
-            ksort($issues);
+        foreach ($groupedIssues as &$fileIssues) {
+            ksort($fileIssues);
         }
-        unset($issues);
+        unset($fileIssues);
 
         return $groupedIssues;
     }
