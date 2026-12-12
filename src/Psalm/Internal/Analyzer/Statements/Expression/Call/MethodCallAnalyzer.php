@@ -650,6 +650,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $call_count);
 
+        $result->defer_arguments_analysis = $call_count > 1;
+
         foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
             foreach ($method_names as $method_name) {
                 $aside = $result->setAsideFoundMethods();
@@ -740,6 +742,15 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         $union_receiver_assertions?->endCall($context, $codebase);
+
+        $result->defer_arguments_analysis = false;
+
+        // no type of the receiver has the method: the arguments are evaluated once, without parameters
+        if ($result->arguments_analysis_deferred) {
+            $result->arguments_analysis_deferred = false;
+
+            AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+        }
 
         if ($targets_if_true_assertions && $targets_if_false_assertions) {
             $statements_analyzer->node_data->setIfTrueAssertions(
