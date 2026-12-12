@@ -405,6 +405,16 @@ final class ArgTest extends TestCase
                         return getId($counts) + (isset($checked["id"]) ? getId($checked) : 0);
                     }',
             ],
+            'iterablePartOfAUnionForItsArrayAndTraversableForms' => [
+                'code' => '<?php
+                    /** @param string|array<int>|Traversable<int> $x */
+                    function takes($x): void { echo count([$x]); }
+
+                    /** @param string|iterable<int> $a */
+                    function f($a): void {
+                        takes($a);
+                    }',
+            ],
             'arrayOfTheScalarsOfAnIterableIsAccepted' => [
                 'code' => '<?php
                     /** @param iterable<int, positive-int> $ids */
@@ -1298,6 +1308,39 @@ final class ArgTest extends TestCase
                     function g(array $x): void {}
                     function h(array $o): void { g($o + ["a" => 1]); }',
                 'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'coercibleIterablePartDoesNotHideAStringNoPartAccepts' => [
+                'code' => '<?php
+                    /** @param list<int>|Traversable<int> $x */
+                    function takes($x): void { echo count([$x]); }
+
+                    /** @param string|iterable<int> $a */
+                    function f($a): void {
+                        takes($a);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'coercibleIterablePartBeforeAStringNoPartAccepts' => [
+                'code' => '<?php
+                    /** @param list<int>|Traversable<int> $x */
+                    function takes($x): void { echo count([$x]); }
+
+                    /** @param iterable<int>|string $a */
+                    function f($a): void {
+                        takes($a);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'coercibleIterableAloneIsACoercion' => [
+                'code' => '<?php
+                    /** @param list<int>|Traversable<int> $x */
+                    function takes($x): void { echo count([$x]); }
+
+                    /** @param iterable<int> $a */
+                    function f($a): void {
+                        takes($a);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'splObjectStorageSubclassKeepingTheLegacyUnserializeParameterNameIsAMismatch' => [
                 'code' => '<?php
