@@ -886,7 +886,9 @@ final class SimpleTypeInferer
                     $array_creation_info->array_keys[$new_offset] = true;
                     $array_creation_info->property_types[$new_offset] = $property_value;
                 }
-                if ($unpacked_atomic_type->fallback_params !== null) {
+                if ($unpacked_atomic_type->fallback_params !== null
+                    && !$unpacked_atomic_type->fallback_params[0]->isNever()
+                ) {
                     $array_creation_info->can_create_objectlike = false;
 
                     if ($unpacked_atomic_type->fallback_params[0]->hasString()) {

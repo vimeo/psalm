@@ -4615,6 +4615,12 @@ final class ArrayAssignmentTest extends TestCase
                         /** @var array{5: int, ...<int, string>} */
                         public const UNSEALED = [5 => 1];
                         public const OUT_UNSEALED = [...self::UNSEALED];
+                        /** @var array{a: int, ...<never, never>} */
+                        public const NEVER_REST_STR = ["a" => 1];
+                        public const OUT_NEVER_REST_STR = [...self::NEVER_REST_STR, "z"];
+                        /** @var array{5: int, 3: string, ...<never, never>} */
+                        public const NEVER_REST_MULTI = [3 => "x", 5 => 1];
+                        public const OUT_NEVER_REST_MULTI = [...self::NEVER_REST_MULTI];
                     }
 
                     /**
@@ -4626,6 +4632,8 @@ final class ArrayAssignmentTest extends TestCase
                      * @param array{a: bool, 5: int} $singleIntWithString
                      * @param array{5: int, ...<string, bool>} $singleIntWithStringRest
                      * @param array{5: int, 3: string, ...<string, bool>} $multiIntWithStringRest
+                     * @param array{5: int, 3: string, ...<never, never>} $multiIntWithNeverRest
+                     * @param array{5: int, ...<never, never>} $singleIntWithNeverRest
                      * @param array{a: bool, 5: int, 3: string} $mixed
                      * @param array{a?: bool, 5: int, 3: string} $optionalStringWithMultiInt
                      * @param array{5: int, 3: string}|array{a: bool} $unionShape
@@ -4640,6 +4648,8 @@ final class ArrayAssignmentTest extends TestCase
                         array $singleIntWithString,
                         array $singleIntWithStringRest,
                         array $multiIntWithStringRest,
+                        array $multiIntWithNeverRest,
+                        array $singleIntWithNeverRest,
                         array $mixed,
                         array $optionalStringWithMultiInt,
                         array $unionShape,
@@ -4664,6 +4674,10 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $_multiIntWithStringRestFirst = int|string */
                         $_multiIntWithStringRestSecond = $_multiIntWithStringRest[1];
                         /** @psalm-check-type-exact $_multiIntWithStringRestSecond = int|string */
+                        $_multiIntWithNeverRest = [...$multiIntWithNeverRest];
+                        /** @psalm-check-type-exact $_multiIntWithNeverRest = list{int|string, int|string} */
+                        $_singleIntWithNeverRest = [...$singleIntWithNeverRest, "x"];
+                        /** @psalm-check-type-exact $_singleIntWithNeverRest = list{int, \'x\'} */
                         $_mixed = [...$mixed];
                         /** @psalm-check-type-exact $_mixed = array{0: int|string, 1: int|string, a: bool} */
                         $_optionalStringWithMultiInt = [...$optionalStringWithMultiInt];
@@ -4686,6 +4700,10 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $_constOutWithSuffix = list{int|string, int|string, \'last\'} */
                         $_constOutUnsealed = UnpackedConstShape::OUT_UNSEALED;
                         /** @psalm-check-type-exact $_constOutUnsealed = non-empty-list<int|string> */
+                        $_constOutNeverRestStr = UnpackedConstShape::OUT_NEVER_REST_STR;
+                        /** @psalm-check-type-exact $_constOutNeverRestStr = array{0: \'z\', a: int} */
+                        $_constOutNeverRestMulti = UnpackedConstShape::OUT_NEVER_REST_MULTI;
+                        /** @psalm-check-type-exact $_constOutNeverRestMulti = list{int|string, int|string} */
                     }
                 ',
                 'assertions' => [],

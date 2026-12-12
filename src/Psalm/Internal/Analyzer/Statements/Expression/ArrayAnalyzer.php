@@ -1358,6 +1358,7 @@ final class ArrayAnalyzer
         }
 
         $has_int_fallback = $shape->fallback_params !== null
+            && !$shape->fallback_params[0]->isNever()
             && self::canHoldAnInt($shape->fallback_params[0]);
         $has_optional_int_key = false;
 
