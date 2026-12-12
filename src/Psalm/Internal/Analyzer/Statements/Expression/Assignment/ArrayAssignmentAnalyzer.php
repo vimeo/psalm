@@ -85,7 +85,9 @@ use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function strlen;
+use function strpos;
 use function substr;
 
 /**
@@ -160,16 +162,6 @@ final class ArrayAssignmentAnalyzer
 
         $child_stmts[] = $root_array_expr;
         $root_array_expr = $root_array_expr->var;
-
-        // reading a variable that is possibly undefined reports it and leaves its type defined
-        $root_id_before = ExpressionIdentifier::getVarId(
-            $root_array_expr,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-        $root_was_possibly_undefined = $root_id_before !== null
-            && ($context->vars_in_scope[$root_id_before]->possibly_undefined ?? false)
-            && !$context->vars_in_scope[$root_id_before]->possibly_undefined_from_try;
 
         ExpressionAnalyzer::analyze(
             $statements_analyzer,
@@ -246,7 +238,6 @@ final class ArrayAssignmentAnalyzer
                 $root_type,
                 $current_type,
                 $key_values,
-                $root_was_possibly_undefined,
             );
         } elseif (!$root_is_string) {
             $new_child_type = self::writeUnderAComputedKey(
@@ -1193,15 +1184,12 @@ final class ArrayAssignmentAnalyzer
 
     /**
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
-     * @param bool $created_if_undefined whether the array is a variable that may not be defined, which the write
-     *     then creates holding only the assigned offset
      */
     private static function updateTypeWithKeyValues(
         Codebase $codebase,
         Union $child_stmt_type,
         Union $current_type,
         array $key_values,
-        bool $created_if_undefined = false,
     ): Union {
         foreach ($key_values as $key_value) {
             // the key written may be another one, and so may be what is there
@@ -1222,13 +1210,12 @@ final class ArrayAssignmentAnalyzer
         $has_matching_string = false;
 
         $changed = false;
-        // an array that is not defined becomes an array holding only the assigned offset, like a null one
-        $had_null = $created_if_undefined && $child_stmt_type->hasArray();
+        $had_null = false;
         $types = [];
         foreach ($child_stmt_type->getAtomicTypes() as $type) {
             $old_type = $type;
-            if ($type instanceof TNull && $child_stmt_type->hasArray()) {
-                // a null array becomes an array holding only the assigned offset
+            if ($type instanceof TNull) {
+                // null becomes an array holding only the assigned offset
                 $had_null = true;
                 $changed = true;
                 continue;
@@ -1590,8 +1577,10 @@ final class ArrayAssignmentAnalyzer
     ): array {
         $code_use_graph = $statements_analyzer->getCodebase()->code_use_graph;
         $record_edges = $code_use_graph->record_edges;
+        $recorded_targets = $code_use_graph->recorded_targets;
         // writing the property doesn't use it
         $code_use_graph->record_edges = false;
+        $code_use_graph->recorded_targets = null;
 
         $read_expr = clone $expr;
         $statements_analyzer->node_data->startTrial();
@@ -1608,6 +1597,7 @@ final class ArrayAssignmentAnalyzer
             IssueBuffer::stopRecording();
             $statements_analyzer->node_data->rollbackTrial();
             $code_use_graph->record_edges = $record_edges;
+            $code_use_graph->recorded_targets = $recorded_targets;
         }
     }
 
@@ -2554,6 +2544,7 @@ final class ArrayAssignmentAnalyzer
 
         if ($root_var_id !== null) {
             self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets);
+            self::removeOffsetsOfBoundArrays($codebase, $context, $root_var_id, $var_id_additions, $written_offsets);
         }
 
         self::markExternalReferenceAsUsed($statements_analyzer, $context, $root_var_id, $root_var);
@@ -2818,9 +2809,32 @@ final class ArrayAssignmentAnalyzer
     ): void {
         $key_types = [];
         $vars_in_scope = $context->vars_in_scope;
+        $offset_prefix = $root_var_id . '[';
+        $written_literal_keys = [];
+        $literal_keys = [];
 
         foreach ($vars_in_scope as $var_id => $_) {
-            if (!str_starts_with($var_id, $root_var_id . '[')) {
+            if (!str_starts_with($var_id, $offset_prefix)) {
+                $offset_position = strpos($var_id, '[' . $offset_prefix);
+
+                // the written item may be the offset of another array's item (`$b[$a['k']]`)
+                while ($offset_position !== false) {
+                    if (self::mayBeWritten(
+                        $codebase,
+                        $context,
+                        $var_id,
+                        $offset_position + strlen($offset_prefix),
+                        $written_offsets,
+                    )) {
+                        $context->remove($var_id, false);
+                        $context->removeVarFromConflictingClauses($var_id);
+
+                        break;
+                    }
+
+                    $offset_position = strpos($var_id, '[' . $offset_prefix, $offset_position + 1);
+                }
+
                 continue;
             }
 
@@ -2828,7 +2842,7 @@ final class ArrayAssignmentAnalyzer
             $is_written_path = true;
             $is_under_written_offset = true;
 
-            foreach ($written_offsets as $written_offset) {
+            foreach ($written_offsets as $depth => $written_offset) {
                 if ($written_offset === null) {
                     $key = self::getKeyAt($var_id, $position);
 
@@ -2866,8 +2880,17 @@ final class ArrayAssignmentAnalyzer
                 }
 
                 if ($key !== $written_key) {
-                    if (self::isDifferentLiteralKey($key, $written_key_type)) {
-                        continue 2;
+                    $written_literal_key = $written_literal_keys[$depth]
+                        ??= self::getOnlyLiteralKey($written_key_type) ?? false;
+
+                    if ($written_literal_key !== false) {
+                        $literal_key = $literal_keys[$key]
+                            ??= self::getLiteralKeyOfOffset(substr($key, 1, -1)) ?? false;
+
+                        // two different literal keys never alias, which spares comparing their types
+                        if ($literal_key !== false && $literal_key !== $written_literal_key) {
+                            continue 2;
+                        }
                     }
 
                     $key_types[$key] ??= self::getArrayKeysOfOffsetType(
@@ -2896,34 +2919,96 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * Whether the offset of a var id is a literal key that differs from the only key the written offset may be:
-     * those two never alias, which spares comparing their types
+     * Forgets the offsets (see removeAliasedOffsets()) of what is bound by reference to the arrays the written item is
+     * in: `$d['l']['k'] = 1` writes `$r['k']` with `$r = &$d['l']`
+     *
+     * @param list<string> $var_id_additions
+     * @param list<array{string, Union}|null> $written_offsets
+     */
+    private static function removeOffsetsOfBoundArrays(
+        Codebase $codebase,
+        Context $context,
+        string $array_id,
+        array $var_id_additions,
+        array $written_offsets,
+    ): void {
+        foreach ($var_id_additions as $depth => $var_id_addition) {
+            foreach ($context->getVarsBoundTo($array_id) as $bound_var_id) {
+                self::removeAliasedOffsets($codebase, $context, $bound_var_id, array_slice($written_offsets, $depth));
+            }
+
+            $array_id .= $var_id_addition;
+        }
+    }
+
+    /**
+     * Whether a write under $written_offsets (see removeAliasedOffsets()) may change the item whose keys start at
+     * $position in $var_id
+     *
+     * @param list<array{string, Union}|null> $written_offsets
+     */
+    private static function mayBeWritten(
+        Codebase $codebase,
+        Context $context,
+        string $var_id,
+        int $position,
+        array $written_offsets,
+    ): bool {
+        foreach ($written_offsets as $written_offset) {
+            $key = self::getKeyAt($var_id, $position);
+
+            if ($key === null) {
+                return true;
+            }
+
+            // an append creates an item
+            if ($written_offset === null) {
+                return false;
+            }
+
+            if ($key !== $written_offset[0]
+                && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $written_offset[1],
+                    self::getArrayKeysOfOffsetType(self::getTypeOfOffset($context, substr($key, 1, -1))),
+                )
+            ) {
+                return false;
+            }
+
+            $position += strlen($key);
+        }
+
+        return true;
+    }
+
+    /**
+     * The key a written offset is when it can only be one literal, null otherwise
      *
      * @psalm-pure
      */
-    private static function isDifferentLiteralKey(string $offset_key, Union $written_key_type): bool
+    private static function getOnlyLiteralKey(Union $written_key_type): int|string|null
     {
         // not isSingle(): that takes several literals of one kind for a single type
         $written_atomics = $written_key_type->getAtomicTypes();
 
         if (count($written_atomics) !== 1) {
-            return false;
+            return null;
         }
 
         $written_atomic = reset($written_atomics);
 
         if ($written_atomic instanceof TLiteralInt) {
-            $written_key = $written_atomic->value;
-        } elseif ($written_atomic instanceof TLiteralString) {
-            $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($written_atomic->value);
-            $written_key = $int_key === false ? $written_atomic->value : $int_key;
-        } else {
-            return false;
+            return $written_atomic->value;
         }
 
-        $literal_key = self::getLiteralKeyOfOffset(substr($offset_key, 1, -1));
+        if ($written_atomic instanceof TLiteralString) {
+            $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($written_atomic->value);
 
-        return $literal_key !== null && $literal_key !== $written_key;
+            return $int_key === false ? $written_atomic->value : $int_key;
+        }
+
+        return null;
     }
 
     /**
@@ -3053,8 +3138,25 @@ final class ArrayAssignmentAnalyzer
             return null;
         }
 
-        $depth = 0;
         $length = strlen($var_id);
+
+        // most keys are a literal, a variable or a quoted string without an escape: no need to walk them as the loop
+        // below does, which reads the same syntax
+        if (substr($var_id, $position + 1, 1) === "'") {
+            $end = $position + 2 + strcspn($var_id, "'\\", $position + 2);
+
+            if ($end + 1 < $length && $var_id[$end] === "'" && $var_id[$end + 1] === ']') {
+                return substr($var_id, $position, $end - $position + 2);
+            }
+        } else {
+            $end = $position + 1 + strcspn($var_id, "[]'", $position + 1);
+
+            if ($end < $length && $var_id[$end] === ']') {
+                return substr($var_id, $position, $end - $position + 1);
+            }
+        }
+
+        $depth = 0;
 
         for ($i = $position; $i < $length; $i++) {
             if ($var_id[$i] === "'") {
@@ -3243,6 +3345,22 @@ final class ArrayAssignmentAnalyzer
             $var_id_addition = '[' . $object_name . '::' . $child_stmt->dim->name->name . ']';
 
             return [null, $var_id_addition, true];
+        }
+
+        if ($child_stmt->dim instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && !$child_stmt_dim_type->isSingleStringLiteral()
+            && !$child_stmt_dim_type->isSingleIntLiteral()
+        ) {
+            $item_id = ExpressionIdentifier::getIdOfItemOffset(
+                $child_stmt,
+                $child_stmt->dim,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($item_id !== null) {
+                return [null, '[' . $item_id . ']', true];
+            }
         }
 
         $var_id_addition = '[' . $child_stmt_dim_type->getId(false) . ']';

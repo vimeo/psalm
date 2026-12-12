@@ -440,6 +440,43 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The graph frees its edges once the resolution holds its own copy, unless --dump-taint-graph is to print them
+     */
+    #[DataProvider('providerGraphKeepsItsEdgesOnlyForTheDump')]
+    public function testGraphKeepsItsEdgesOnlyForTheDump(bool $keep_edges, bool $edges_left): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(string $s): string { return $s; }
+                echo f((string) $_GET["x"]);',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $graph = $this->project_analyzer->getCodebase()->taint_flow_graph;
+        $this->assertNotNull($graph);
+        $graph->keep_edges = $keep_edges;
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame($edges_left, $graph->summarizeEdges() !== []);
+    }
+
+    /**
+     * @return iterable<string, array{bool, bool}>
+     * @psalm-pure
+     */
+    public static function providerGraphKeepsItsEdgesOnlyForTheDump(): iterable
+    {
+        yield 'freed' => [false, false];
+        yield 'kept for the dump' => [true, true];
+    }
+
+    /**
      * A flow skips the nodes it only passes through (see TaintFlowResolution::contractPassThroughNodes()): the traces
      * still show them, and what they decide still holds
      *
@@ -9364,6 +9401,71 @@ final class TaintTest extends TestCase
                     function findAny(Mapper $mapper, string $id): void {
                         $mapper->find($id);
                     }',
+            ],
+            'dontTaintAnOverrideOfTheTraitMethodThroughACallOfItsAlias' => [
+                'code' => '<?php // --taint-analysis
+                    trait Handles {
+                        public function handle(string $s): void {}
+                    }
+
+                    class Handler {
+                        use Handles { handle as run; }
+
+                        public function go(string $s): void {
+                            $this->run($s);
+                        }
+                    }
+
+                    final class EchoHandler extends Handler {
+                        #[Override]
+                        public function handle(string $s): void {
+                            echo $s;
+                        }
+                    }
+
+                    function handle(Handler $handler, string $s): void {
+                        $handler->go($s);
+                    }
+
+                    handle(new EchoHandler(), (string) $_GET["x"]);',
+            ],
+            'dontTaintAnOverrideOfAnAliasOfATraitMethodThroughACallOfTheAliasInAnotherClass' => [
+                'code' => '<?php // --taint-analysis
+                    trait Handles {
+                        public function handle(string $s): void {}
+                    }
+
+                    class EchoingHandler {
+                        use Handles { handle as run; }
+
+                        public function go(string $s): void {
+                            $this->run($s);
+                        }
+                    }
+
+                    final class EchoHandler extends EchoingHandler {
+                        public function run(string $s): void {
+                            echo $s;
+                        }
+                    }
+
+                    class SilentHandler {
+                        use Handles { handle as run; }
+
+                        public function go(string $s): void {
+                            $this->run($s);
+                        }
+                    }
+
+                    final class QuietHandler extends SilentHandler {
+                        public function run(string $s): void {}
+                    }
+
+                    function handle(SilentHandler $handler, string $s): void {
+                        $handler->go($s);
+                    }
+
+                    handle(new QuietHandler(), (string) $_GET["x"]);',
             ],
             'dontTaintAnOverrideThroughACallOnASiblingOfAnIntermediateClass' => [
                 'code' => '<?php // --taint-analysis
@@ -18841,6 +18943,17 @@ final class TaintTest extends TestCase
 
                     function f(): void {
                         show($_GET);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'superGlobalAssignedOnSomePathsIsTaintedAfterArrayPush' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $_GET = ["a" => "b"];
+                        }
+                        array_push($_GET, "x");
+                        echo (string) $_GET["zz"];
                     }',
                 'error_message' => 'TaintedHtml',
             ],
@@ -28533,6 +28646,57 @@ final class TaintTest extends TestCase
                         $value = "";
                         $reader->read($value);
                         echo $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOverrideOfAnAliasOfATraitMethodThroughACallOfTheAlias' => [
+                'code' => '<?php // --taint-analysis
+                    trait Handles {
+                        public function handle(string $s): void {}
+                    }
+
+                    class Handler {
+                        use Handles { handle as run; }
+
+                        public function go(string $s): void {
+                            $this->run($s);
+                        }
+                    }
+
+                    class EchoHandler extends Handler {
+                        public function run(string $s): void {
+                            echo $s;
+                        }
+                    }
+
+                    function handle(Handler $handler, string $s): void {
+                        $handler->go($s);
+                    }
+
+                    handle(new EchoHandler(), (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheReturnOfAnOverrideOfAnAliasOfATraitMethodCalledAfterTheMethodItAliases' => [
+                'code' => '<?php // --taint-analysis
+                    trait Reads {
+                        public function read(): string {
+                            return "";
+                        }
+                    }
+
+                    class Reader {
+                        use Reads { read as fetch; }
+                    }
+
+                    final class GetReader extends Reader {
+                        public function fetch(): string {
+                            return (string) $_GET["x"];
+                        }
+                    }
+
+                    function show(Reader $reader): void {
+                        $reader->read();
+                        echo $reader->fetch();
                     }',
                 'error_message' => 'TaintedHtml',
             ],

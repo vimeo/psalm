@@ -411,25 +411,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
 
-        if ($storage->template_types) {
-            foreach ($storage->template_types as $param_name => $_) {
-                $fq_classlike_name = Type::getFQCLNFromString(
-                    $param_name,
-                    $this->getAliases(),
-                );
-
-                if ($codebase->classOrInterfaceExists($fq_classlike_name)) {
-                    IssueBuffer::maybeAdd(
-                        new ReservedWord(
-                            'Cannot use ' . $param_name . ' as template name since the class already exists',
-                            new CodeLocation($this, $this->class),
-                            'resource',
-                        ),
-                        $this->getSuppressedIssues(),
-                    );
-                }
-            }
-        }
+        self::checkTemplateNames($this, $storage, new CodeLocation($this, $this->class), $this->getSuppressedIssues());
 
         self::checkMixins(
             $this,

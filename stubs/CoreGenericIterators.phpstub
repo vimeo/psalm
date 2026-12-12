@@ -1561,7 +1561,7 @@ class RecursiveDirectoryIterator extends FilesystemIterator implements Recursive
  * iteration calls (beginIteration(), callHasChildren(), nextElement(), ...) do nothing else, and
  * overrides have to keep it that way.
  *
- * @template TIterator as RecursiveIterator[TPurity]|IteratorAggregate[TPurity]
+ * @template-covariant TIterator as RecursiveIterator[TPurity]|IteratorAggregate[TPurity]
  * @psalm-purity-template TPurity(impure)
  *
  * @template-implements OuterIterator[TPurity]<mixed, mixed>
@@ -1762,8 +1762,8 @@ class RecursiveRegexIterator extends RegexIterator implements RecursiveIterator 
  * TPurity is what iterating over the wrapped iterator and its children may do. The entries are
  * converted to strings: their __toString() is assumed not to have side effects.
  *
- * @template TKey
- * @template TValue
+ * @template-covariant TKey
+ * @template-covariant TValue
  * @psalm-purity-template TPurity(impure)
  *
  * @template-extends RecursiveIteratorIterator[TPurity]<RecursiveIterator[TPurity]<TKey, TValue>|IteratorAggregate[TPurity]<TKey, TValue>>

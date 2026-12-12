@@ -66,6 +66,7 @@ use function count;
 use function ctype_digit;
 use function end;
 use function explode;
+use function gc_mem_caches;
 use function get_object_vars;
 use function implode;
 use function in_array;
@@ -168,6 +169,11 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $sinks = [];
 
     private NodeTable $table;
+
+    /**
+     * Whether the graph keeps its edges once resolved, for --dump-taint-graph to print them
+     */
+    public bool $keep_edges = false;
 
     /**
      * Unspecialized ID => (Specialization key => Specialized ID)
@@ -620,6 +626,8 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
         }
+
+        $this->speculative_calls = [];
     }
 
     /**
@@ -1381,6 +1389,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['forward_edges'],
             $data['call_specialized_dispatches'],
             $data['memory_streams'],
+            $data['keep_edges'],
         );
 
         $ids = [];
@@ -1870,8 +1879,21 @@ final class TaintFlowGraph extends DataFlowGraph
             $codebase,
         );
 
+        // the resolution changes its own copy of the edges and of the specializations: kept here too, both would stay
+        // in memory for the whole resolution
+        if (!$this->keep_edges) {
+            $this->forward_edges = [];
+        }
+
+        $this->specializations = [];
+
         $this->sinks = [];
         $this->sources = [];
+
+        // PHP keeps a page of small values assigned to their size even once all of them are freed. The analysis and
+        // the preparation above leave up to a few hundred MB of such pages, in sizes the walk hardly uses: handed back,
+        // the walk, where the run peaks, reuses them rather than taking new memory
+        gc_mem_caches();
 
         $resolution->resolve($progress);
 
