@@ -578,6 +578,24 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'objectWithPropertiesAcceptsAPrivatePropertyReadThroughGet' => [
+                'code' => '<?php
+                    /** @property-read int $id */
+                    final class Thing {
+                        private int $id = 1;
+
+                        public function __get(string $name): int {
+                            return $this->id;
+                        }
+                    }
+
+                    /** @param object{id: int} $object */
+                    function takesObject(object $object): int {
+                        return $object->id;
+                    }
+
+                    takesObject(new Thing());',
+            ],
             'objectWithPropertiesAcceptsAPseudoPropertyOfAClassThatAllowsDynamicProperties' => [
                 'code' => '<?php
                     /** @property int $id */
@@ -1514,6 +1532,48 @@ final class ArgTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'objectWithPropertiesRejectsAPrivateProperty' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(private int $foo) {}
+                    }
+
+                    /** @param object{foo: int} $o */
+                    function takesObject(object $o): int {
+                        return $o->foo;
+                    }
+
+                    takesObject(new A(1));',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'objectWithPropertiesRejectsAProtectedProperty' => [
+                'code' => '<?php
+                    final class Base {
+                        protected string $name = "x";
+                    }
+
+                    /** @return object{name: string} */
+                    function f(Base $b): object {
+                        return $b;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'objectWithPropertiesRejectsAStaticProperty' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $foo = 1;
+                    }
+
+                    /** @param object{foo: int} $o */
+                    function takesObject(object $o): int {
+                        return $o->foo;
+                    }
+
+                    takesObject(new A());',
+                'error_message' => 'InvalidArgument',
             ],
             'arrayOfAWiderScalarForAnIterableIsACoercion' => [
                 'code' => '<?php

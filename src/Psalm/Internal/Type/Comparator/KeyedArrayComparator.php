@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Config;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Type;
@@ -1024,11 +1025,19 @@ final class KeyedArrayComparator
                 continue;
             }
 
-            $property_type = $codebase->properties->hasStorage($property_id)
-                ? $codebase->properties->getStorage($property_id)->type
+            $property_storage = $codebase->properties->hasStorage($property_id)
+                ? $codebase->properties->getStorage($property_id)
                 : null;
 
-            $properties[$property_name] = $property_type ?? Type::getMixed();
+            // an object shape is read from outside the class: `$o->foo`
+            if ($property_storage !== null
+                && ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+                    || $property_storage->is_static)
+            ) {
+                continue;
+            }
+
+            $properties[$property_name] = $property_storage->type ?? Type::getMixed();
         }
 
         // a `@property` is readable as the fetch of the property finds it: through `__get()`, or where the
