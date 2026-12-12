@@ -785,6 +785,17 @@ final class ForTest extends TestCase
                     '$p===' => 'non-falsy-string',
                 ],
             ],
+            'forStringTransformedAndExtendedOnEveryIteration' => [
+                'code' => '<?php
+                    $d = "a";
+                    for ($i = 0; $i < 3; $i++) {
+                        $d = strtoupper($d) . "x";
+                    }
+                    $is_it = $d === "AXXx";',
+                'assertions' => [
+                    '$d===' => 'non-falsy-string',
+                ],
+            ],
             'forStringReassignedToALongerLiteralKeepsBoth' => [
                 'code' => '<?php
                     $m = "a";
