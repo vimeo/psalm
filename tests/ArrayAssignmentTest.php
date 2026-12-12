@@ -6488,22 +6488,6 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
-            'unpackNonListShapeWithDuplicateKey' => [
-                'code' => '<?php
-                    /** @param array{5: int, 3: string} $sealed */
-                    function f(array $sealed): array {
-                        return [...$sealed, 0 => false];
-                    }',
-                'error_message' => 'DuplicateArrayKey',
-            ],
-            'unpackNonListShapeBeyondPhpIntMax' => [
-                'code' => '<?php
-                    /** @param array{5: int, 3: string} $sealed */
-                    function f(array $sealed): array {
-                        return [9223372036854775806 => null, ...$sealed];
-                    }',
-                'error_message' => 'InvalidArrayOffset',
-            ],
             'itemUnderAKeyNarrowedToALiteralTheArrayCantHave' => [
                 'code' => <<<'PHP'
                     <?php

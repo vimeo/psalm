@@ -1706,8 +1706,6 @@ final class ArrayAssignmentAnalyzer
                         $old_parent_node,
                         '=',
                     );
-
-                    $taint_flow_graph?->unmarkNestedTaintNode($old_parent_node);
                 }
             }
 
