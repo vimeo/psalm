@@ -48,6 +48,8 @@ final class IncDecExpressionAnalyzer
         PhpParser\Node\Expr $stmt,
         Context $context,
     ): bool {
+        AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $stmt->var);
+
         // PHP evaluates the keys and the object of the incremented item once, in source order
         $operands = self::getOperands($stmt->var);
 

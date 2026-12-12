@@ -673,7 +673,7 @@ Whether or not to report issues only for files that were passed explicitly as ar
   cacheDirectory="[string]"
 >
 ```
-The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache.
+The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache. When it is inside the `<projectFiles>` or `<extraFiles>` directories, Psalm doesn't look for files in it.
 
 Defaults to `$XDG_CACHE_HOME/psalm`. If `$XDG_CACHE_HOME` is either not set or empty, `$HOME/.cache/psalm` is used (on Windows, `%HOMEDRIVE%%HOMEPATH%` is used when `$HOME` is not set). If no home directory is set, or it is not writable (for example `$HOME` is `/` or does not exist), `sys_get_temp_dir() . '/psalm'` is used.
 
@@ -751,6 +751,7 @@ Allows you to hard-code the number of threads Psalm will use during the scan pha
 ```
 This setting controls the maximum length of literal strings that will be transformed into a literal string type during Psalm analysis.
 Strings longer than this value (by default 1000 bytes) will be transformed in a generic `non-empty-string` type, instead.
+The type of `Foo::class` keeps the name of the class, whatever its length.
 
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
@@ -774,6 +775,8 @@ assert(count($c) < 3);   // $c: list{0?: int, 1?: int}
 $d = getList();
 assert(count($d) < 500); // $d: list<int>
 ```
+
+`array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key.
 
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 

@@ -248,6 +248,29 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'non-empty-array{a?: int, b?: int}',
                 ],
             ],
+            'nonEmptyShapeHoldingStaticGivenInExtendsStaysNonEmpty' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {
+                        /** @return T */
+                        public function get() { throw new RuntimeException(); }
+                    }
+
+                    /** @extends Doc<non-empty-array{a?: static, b?: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { return $doc->get(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'non-empty-array{a?: MyDoc, b?: int}',
+                ],
+            ],
             'shapesBesideTheEmptyArrayAreKeptApart' => [
                 'code' => '<?php
                     /** @return array<never, never>|array{b: 1, t: "b"}|array{c: 1, t: "c"} */
@@ -2472,7 +2495,7 @@ final class DisjointArrayShapesTest extends TestCase
                     $ary[$k][$m]["b"] = 2;
                     $ary[$k][$m]["c"] = 3;',
                 'assertions' => [
-                    '$ary===' => 'non-empty-array<string, non-empty-array<string, array{a: 1, b: 2, c?: 3}>>',
+                    '$ary===' => 'non-empty-array<string, non-empty-array<string, array{a: 1, b: 2, c: 3}>>',
                 ],
             ],
             'unionOfShapesOfAnArrayIsKeptWhenAnotherKeyIsWritten' => [
@@ -2494,7 +2517,30 @@ final class DisjointArrayShapesTest extends TestCase
                     $k = "x";
                     $ary[$k] = ["c" => true];',
                 'assertions' => [
-                    '$ary===' => 'non-empty-array<int<0, max>|string, array{a?: int, b?: string}|array{c: true}>',
+                    '$ary===' => 'non-empty-array<int<0, max>|string, array<never, never>|array{a: int, b: string}|array{c: true}>',
+                ],
+            ],
+            'shapesBesideTheEmptyArrayOfTheItemsOfAListAreKeptWhenAnIntKeyIsWritten' => [
+                'code' => '<?php
+                    /** @var list{array{a: int, b: string}|array{}, array{c: int, d: string}|array{}} $ary */
+                    $ary = [[], []];
+                    /** @var int $k */
+                    $k = 5;
+                    $ary[$k] = ["e" => true];',
+                'assertions' => [
+                    '$ary===' => 'non-empty-array<int, array<never, never>|array{a: int, b: string}|array{c: int, d: string}|array{e: true}>',
+                ],
+            ],
+            'shapesBesideTheEmptyArrayOfANestedListAreKeptWhenAnIntKeyIsWritten' => [
+                'code' => '<?php
+                    /** @var array<string, list<array{a: int, b: string}|array{}>> $ary */
+                    $ary = [];
+                    /** @var int $k */
+                    $k = 5;
+                    $ary["x"][$k] = ["c" => true];
+                    $x = $ary["x"];',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<int, array<never, never>|array{a: int, b: string}|array{c: true}>',
                 ],
             ],
             'countIsNotRedundantWhenOneShapeMayHaveFewerItems' => [
@@ -2594,7 +2640,20 @@ final class DisjointArrayShapesTest extends TestCase
                     function takes(array $x): void {}
 
                     takes(["type" => "a", "a" => 1, "c" => true]);',
-                'error_message' => 'with additional array shape fields (c) was provided',
+                'error_message' => 'c: true, type: \'a\'} provided' . "\n" . '  extra key \'c',
+            ],
+            'argumentWithAValueEveryShapeRejectsIsBlamedOnIt' => [
+                'code' => '<?php
+                    /** @param array{kind: "a", a: int, n: int}|array{kind: "b", n: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{kind: "b", a?: int, n: string, extra: int} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+                'error_message' => 'provided' . "\n"
+                    . '  offset \'n\' expects int, string provided' . "\n"
+                    . '  extra key \'extra',
             ],
             'shapeFittingTheShapesItsOptionalKeyPicksByACastStillNeedsTheCast' => [
                 'code' => '<?php
@@ -2623,6 +2682,17 @@ final class DisjointArrayShapesTest extends TestCase
                         takes(["url" => $url, "label" => $label, "page" => $page, "active" => false]);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'argumentWithANestedKeyNamedLikeAKeyOfTheShapeIsACoercion' => [
+                'code' => '<?php
+                    /** @param array{a: array{x: int}, y: int}|array{b: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: array{x: int, y?: int}, y: int} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'returnMixingTheKeysOfTwoShapesIsNotAccepted' => [
                 'code' => '<?php

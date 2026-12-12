@@ -27,7 +27,9 @@ use function max;
 use function memory_get_peak_usage;
 use function memory_get_usage;
 use function memory_reset_peak_usage;
+use function microtime;
 use function preg_match;
+use function round;
 use function str_contains;
 use function str_replace;
 use function str_starts_with;
@@ -207,6 +209,9 @@ final class Collector
 
     private static int $t0 = 0;
 
+    /** The wall-clock time of $t0, in nanoseconds since the Unix epoch (with the precision of microseconds) */
+    private static int $start_unix_ns = 0;
+
     private static int $pid = 0;
 
     private static int $start_sys_us = 0;
@@ -287,6 +292,7 @@ final class Collector
         self::$dump_path = $dump_path === null ? null : self::absolutePath($dump_path, (string) getcwd());
         self::$option_names = $option_names;
         self::$t0 = self::nowNs();
+        self::$start_unix_ns = (int) round(microtime(true) * 1e6) * 1_000;
         self::$pid = (int) getmypid();
         self::$start_sys_us = self::sysUs();
         self::$marks[] = self::mark('bootstrap');
@@ -339,6 +345,12 @@ final class Collector
     public static function optionNames(): array
     {
         return self::$option_names;
+    }
+
+    /** When the collection started: the time every `start_us` counts from, in nanoseconds since the Unix epoch */
+    public static function startUnixNs(): int
+    {
+        return self::$start_unix_ns;
     }
 
     /**
