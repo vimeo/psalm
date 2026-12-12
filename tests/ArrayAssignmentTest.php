@@ -2208,6 +2208,79 @@ final class ArrayAssignmentTest extends TestCase
                     $g = $d["back\\\\"]["y"];
                     /** @psalm-check-type-exact $g = 6 */;',
             ],
+            'writeUnderAKeyThatIsAnArrayItemInABranchKeepsTheOtherKeys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{theme: string} $def */
+                    function f(array $def, bool $file): array {
+                        $hooks = [];
+                        $hooks[$def['theme']] = ['v' => 'b'];
+                        $hooks[$def['theme']]['path'] = 'd';
+                        if ($file) {
+                            $hooks[$def['theme']]['file'] = 'f';
+                        }
+                        $hooks[$def['theme']]['path'] .= '/templates';
+                        return $hooks;
+                    }
+                    PHP,
+            ],
+            'writeUnderAKeyThatIsANestedArrayItemInABranchKeepsTheOtherKeys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a: array{b: string}} $def */
+                    function f(array $def, bool $file): string {
+                        $hooks = ['z' => ['file' => 'z']];
+                        $hooks[$def['a']['b']] = ['file' => 'f', 'path' => 'd'];
+                        if ($file) {
+                            $hooks[$def['a']['b']]['x'] = 'f';
+                        }
+                        return $hooks[$def['a']['b']]['path'];
+                    }
+                    PHP,
+            ],
+            'writeToAnotherKeyKeepsTheItemUnderAKeyThatIsAnArrayItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{theme: string, other: string} $def */
+                    function f(array $def, string $s): string {
+                        $hooks = ['z' => ['file' => 'z']];
+                        $hooks[$def['theme']] = ['file' => 'f', 'path' => 'd'];
+                        $def['other'] = $s;
+                        return $hooks[$def['theme']]['path'];
+                    }
+                    PHP,
+            ],
+            'issetNarrowsTheItemUnderAKeyThatIsAnArrayItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, array{x?: int}> $a
+                     * @param array{k: string} $d
+                     */
+                    function f(array $a, array $d): int {
+                        if (isset($a[$d['k']]['x'])) {
+                            return $a[$d['k']]['x'];
+                        }
+                        return 0;
+                    }
+                    PHP,
+            ],
+            'nullCheckNarrowsTheItemUnderAKeyThatIsAnItemOfAPropertyAndTheKeyIsNarrowedToo' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class O {
+                        /** @var array<string, string> */
+                        public array $keys = [];
+                    }
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, O $o): string {
+                        if ($o->keys['k'] === '' || $a[$o->keys['k']] === null) {
+                            return '';
+                        }
+                        return $a[$o->keys['k']];
+                    }
+                    PHP,
+            ],
             'nestedWriteComparesEachKeyWithTheOffsetAtItsOwnDepth' => [
                 'code' => '<?php
                     /** @var array<string, array<string, int|string>> $a */
@@ -5921,6 +5994,128 @@ final class ArrayAssignmentTest extends TestCase
                         return $a[$k]["x"];
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'twoKeysThatAreArrayItemsMayDiffer' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a: string, b: string} $def
+                     */
+                    function f(array $def): string {
+                        $hooks = ['z' => ['file' => 'z']];
+                        $hooks[$def['a']] = ['path' => 'd'];
+                        $hooks[$def['b']] = ['file' => 'f'];
+                        return $hooks[$def['a']]['path'];
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:12'
+                    . ' - Possibly undefined array key $hooks[$def[\'a\']][\'path\'] on array',
+            ],
+            'literalKeyAssignmentForgetsTheItemUnderTheKeyItWrites' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a: string} $def
+                     */
+                    function f(array $def, string $s): string {
+                        $hooks = ['z' => ['file' => 'z']];
+                        $hooks[$def['a']] = ['file' => 'f', 'path' => 'd'];
+                        $def['a'] = $s;
+                        return $hooks[$def['a']]['path'];
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:12'
+                    . ' - Possibly undefined array key $hooks[$def[\'a\']][\'path\'] on array',
+            ],
+            'unknownKeyAssignmentForgetsTheItemUnderTheKeyItMayWrite' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, string> $def
+                     */
+                    function f(array $def, string $k, string $s): string {
+                        $hooks = ['z' => ['file' => 'z']];
+                        $hooks[$def['a']] = ['file' => 'f', 'path' => 'd'];
+                        $def[$k] = $s;
+                        return $hooks[$def['a']]['path'];
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:12'
+                    . ' - Possibly undefined array key $hooks[$def[\'a\']][\'path\'] on array',
+            ],
+            'nestedUnknownKeyAssignmentForgetsTheItemUnderTheKeyItMayWrite' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{l: array<string, string>} $def
+                     */
+                    function f(array $def, string $k, string $s): string {
+                        $hooks = ['z' => ['file' => 'z']];
+                        $hooks[$def['l']['a']] = ['file' => 'f', 'path' => 'd'];
+                        $def['l'][$k] = $s;
+                        return $hooks[$def['l']['a']]['path'];
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:12'
+                    . ' - Possibly undefined array key $hooks[$def[\'l\'][\'a\']][\'path\'] on array',
+            ],
+            'arrayAssignmentForgetsTheItemUnderAKeyTakenFromIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a: string} $def
+                     * @param array{a: string} $other
+                     */
+                    function f(array $def, array $other): string {
+                        $hooks = ['z' => ['file' => 'z']];
+                        $hooks[$def['a']] = ['file' => 'f', 'path' => 'd'];
+                        $def = $other;
+                        return $hooks[$def['a']]['path'];
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:12'
+                    . ' - Possibly undefined array key $hooks[$def[\'a\']][\'path\'] on array',
+            ],
+            'itemUnderAKeyTakenFromAnArrayAccessIsNotRemembered' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param ArrayAccess<string, string> $def
+                     */
+                    function f(ArrayAccess $def): string {
+                        $hooks = ['z' => ['file' => 'z']];
+                        $hooks[(string) $def['a']] = ['file' => 'f'];
+                        $hooks[$def['a']] = ['file' => 'f', 'path' => 'd'];
+                        return $hooks[$def['a']]['path'];
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:12'
+                    . ' - Possibly undefined array key $hooks[$def[\'a\']][\'path\'] on array',
+                'error_levels' => ['PossiblyNullArrayOffset'],
+            ],
+            'assignmentUnderAKeyTakenFromTheSameArrayMayChangeThatKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, string> $a
+                     * @return non-empty-string
+                     */
+                    function f(array $a): string {
+                        $a[$a['k']] = 'z';
+                        return $a[$a['k']];
+                    }
+                    PHP,
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:12',
+            ],
+            'possiblyUndefinedKeyUnderAFunctionCallIsNamedInTheMessage' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, array{path?: string}> $a */
+                    function f(array $a, string $k): ?string {
+                        return $a[strrev($k)]['path'];
+                    }
+                    PHP,
+                'error_message' => 'Possibly undefined array key $a[strrev($k)][\'path\'] on array',
             ],
             'stringKeyAssignmentForgetsTheIntOffsetsItMayBe' => [
                 'code' => '<?php
