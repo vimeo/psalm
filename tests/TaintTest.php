@@ -4635,6 +4635,46 @@ final class TaintTest extends TestCase
                 $encrypter = encrypter();
                 $encrypter->current();
                 $encrypter->send("0123456789abcdef0123456789abcdef");',
+            // what a call returns only takes paths no other taint does
+            'returnsOnlyLiteralsTake' => '
+                /** @psalm-taint-specialize */
+                function key(): string {
+                    return "0123456789abcdef0123456789abcdef";
+                }
+                /**
+                 * @psalm-taint-specialize
+                 * @psalm-taint-escape ~secret_key
+                 */
+                function derive(string $key): string {
+                    return $key;
+                }
+                /**
+                 * @psalm-taint-specialize
+                 * @psalm-taint-escape ($raw is true ? "~secret_key" : null)
+                 * @psalm-pure
+                 */
+                function conditional(string $key, bool $raw): string {
+                    return $key;
+                }
+                /**
+                 * @psalm-taint-specialize
+                 * @return "0123456789abcdef"
+                 */
+                function literal(): string {
+                    return "0123456789abcdef";
+                }
+                final class Keys {
+                    public static function get(): string {
+                        return "0123456789abcdef";
+                    }
+                }
+                $iv = random_bytes(16);
+                openssl_encrypt("data", "aes-256-cbc", key(), 0, $iv); // TaintedHardcodedSecret
+                openssl_encrypt("data", "aes-256-cbc", derive("0123456789abcdef"), 0, $iv); // TaintedHardcodedSecret
+                openssl_encrypt("data", "aes-256-cbc", conditional("0123456789abcdef", true), 0, $iv); // TaintedHardcodedSecret
+                $literals = ["key" => literal()];
+                openssl_encrypt("data", "aes-256-cbc", $literals["key"], 0, $iv); // TaintedHardcodedSecret
+                openssl_encrypt("data", "aes-256-cbc", hash("xxh128", Keys::get()), 0, $iv); // TaintedHardcodedSecret',
         ];
 
         $data = [];
@@ -9805,6 +9845,71 @@ final class TaintTest extends TestCase
                     function findAny(Mapper $mapper, string $id): void {
                         $mapper->find($id);
                     }',
+            ],
+            'dontTaintAnOverrideOfTheTraitMethodThroughACallOfItsAlias' => [
+                'code' => '<?php // --taint-analysis
+                    trait Handles {
+                        public function handle(string $s): void {}
+                    }
+
+                    class Handler {
+                        use Handles { handle as run; }
+
+                        public function go(string $s): void {
+                            $this->run($s);
+                        }
+                    }
+
+                    final class EchoHandler extends Handler {
+                        #[Override]
+                        public function handle(string $s): void {
+                            echo $s;
+                        }
+                    }
+
+                    function handle(Handler $handler, string $s): void {
+                        $handler->go($s);
+                    }
+
+                    handle(new EchoHandler(), (string) $_GET["x"]);',
+            ],
+            'dontTaintAnOverrideOfAnAliasOfATraitMethodThroughACallOfTheAliasInAnotherClass' => [
+                'code' => '<?php // --taint-analysis
+                    trait Handles {
+                        public function handle(string $s): void {}
+                    }
+
+                    class EchoingHandler {
+                        use Handles { handle as run; }
+
+                        public function go(string $s): void {
+                            $this->run($s);
+                        }
+                    }
+
+                    final class EchoHandler extends EchoingHandler {
+                        public function run(string $s): void {
+                            echo $s;
+                        }
+                    }
+
+                    class SilentHandler {
+                        use Handles { handle as run; }
+
+                        public function go(string $s): void {
+                            $this->run($s);
+                        }
+                    }
+
+                    final class QuietHandler extends SilentHandler {
+                        public function run(string $s): void {}
+                    }
+
+                    function handle(SilentHandler $handler, string $s): void {
+                        $handler->go($s);
+                    }
+
+                    handle(new QuietHandler(), (string) $_GET["x"]);',
             ],
             'dontTaintAnOverrideThroughACallOnASiblingOfAnIntermediateClass' => [
                 'code' => '<?php // --taint-analysis
@@ -19292,6 +19397,17 @@ final class TaintTest extends TestCase
 
                     function f(): void {
                         show($_GET);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'superGlobalAssignedOnSomePathsIsTaintedAfterArrayPush' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $_GET = ["a" => "b"];
+                        }
+                        array_push($_GET, "x");
+                        echo (string) $_GET["zz"];
                     }',
                 'error_message' => 'TaintedHtml',
             ],
@@ -28984,6 +29100,57 @@ final class TaintTest extends TestCase
                         $value = "";
                         $reader->read($value);
                         echo $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOverrideOfAnAliasOfATraitMethodThroughACallOfTheAlias' => [
+                'code' => '<?php // --taint-analysis
+                    trait Handles {
+                        public function handle(string $s): void {}
+                    }
+
+                    class Handler {
+                        use Handles { handle as run; }
+
+                        public function go(string $s): void {
+                            $this->run($s);
+                        }
+                    }
+
+                    class EchoHandler extends Handler {
+                        public function run(string $s): void {
+                            echo $s;
+                        }
+                    }
+
+                    function handle(Handler $handler, string $s): void {
+                        $handler->go($s);
+                    }
+
+                    handle(new EchoHandler(), (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheReturnOfAnOverrideOfAnAliasOfATraitMethodCalledAfterTheMethodItAliases' => [
+                'code' => '<?php // --taint-analysis
+                    trait Reads {
+                        public function read(): string {
+                            return "";
+                        }
+                    }
+
+                    class Reader {
+                        use Reads { read as fetch; }
+                    }
+
+                    final class GetReader extends Reader {
+                        public function fetch(): string {
+                            return (string) $_GET["x"];
+                        }
+                    }
+
+                    function show(Reader $reader): void {
+                        $reader->read();
+                        echo $reader->fetch();
                     }',
                 'error_message' => 'TaintedHtml',
             ],
