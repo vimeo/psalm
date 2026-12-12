@@ -116,6 +116,24 @@ final class PsalmRestarterTest extends TestCase
         );
     }
 
+    public function testTheRestartPassesEverySettingOfPsalmWithTheValuesThatAreFine(): void
+    {
+        $settings_to_pass = '(fn(): array => $this->getOpcacheSettingsToPass())'
+            . '->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\'))';
+
+        $this->assertSame(
+            '{"enable":1,"enable_cli":1,"validate_timestamps":0,"file_update_protection":0,"max_accelerated_files":"1000000","interned_strings_buffer":"128","optimization_level":"0x7FFEBFFF","preload":"","log_verbosity_level":"1","save_comments":1,"restrict_api":"","jit":"off"}',
+            self::runWithOpcacheSettings(
+                [
+                    'validate_timestamps' => '1',
+                    'interned_strings_buffer' => '128',
+                    'log_verbosity_level' => '1',
+                ],
+                'json_encode(' . $settings_to_pass . ')',
+            ),
+        );
+    }
+
     /**
      * Prints an expression in a PHP process with Psalm's opcache settings, changed by the given ones
      *

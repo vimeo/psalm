@@ -188,7 +188,7 @@ final class PsalmRestarter extends XdebugHandler
         // if it wasn't loaded then we apparently don't have opcache installed and there's no point trying
         // to tweak it
         $additional_options = $opcache_loaded ? [] : ['-dzend_extension=opcache'];
-        $settings = $opcache_loaded ? $this->getOpcacheSettingsToChange() : $this->getEffectiveOpcacheSettings();
+        $settings = $opcache_loaded ? $this->getOpcacheSettingsToPass() : $this->getEffectiveOpcacheSettings();
         foreach ($settings as $key => $value) {
             $additional_options []= "-dopcache.{$key}={$value}";
         }
@@ -256,6 +256,31 @@ final class PsalmRestarter extends XdebugHandler
             if (!$acceptable) {
                 $settings[$ini_name] = $required_value;
             }
+        }
+
+        return $settings;
+    }
+
+    /**
+     * Every setting of Psalm, as the restarted process needs it passed: XdebugHandler adds opcache.enable_cli=0 to the
+     * ini it restarts with, so a setting that is fine here is passed too, with the value it has here when that is a
+     * higher minimum or a lower log level
+     *
+     * @return array<string, int|string>
+     * @psalm-capabilities read-props|read-globals
+     */
+    private function getOpcacheSettingsToPass(): array
+    {
+        $to_change = $this->getOpcacheSettingsToChange();
+        $settings = [];
+
+        foreach ($this->getEffectiveOpcacheSettings() as $ini_name => $required_value) {
+            $keeps_current_value = !isset($to_change[$ini_name])
+                && ($ini_name === 'log_verbosity_level' || in_array($ini_name, self::MINIMUM_OPCACHE_SETTINGS, true));
+
+            $settings[$ini_name] = $keeps_current_value
+                ? self::getOpcacheSetting($ini_name)
+                : $to_change[$ini_name] ?? $required_value;
         }
 
         return $settings;
