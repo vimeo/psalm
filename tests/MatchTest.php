@@ -18,6 +18,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_fill;
 use function array_map;
 use function array_slice;
+use function array_unique;
+use function array_values;
 use function implode;
 use function range;
 
@@ -938,6 +940,20 @@ final class MatchTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'matchArmWithManyValuesListsOneOfAnEarlierArm' => [
+                'code' => '<?php
+                    function f(string $name): int {
+                        return match ($name) {
+                            "a" => 1,
+                            "b", "c", "d", "e", "f", "g", "h", "i", "j",
+                            "a" => 2,
+                            default => 0,
+                        };
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'matchArmWithSeveralValuesComparesTheSubjectWithAnother' => [
                 'code' => '<?php
                     function f(string $name): int {
@@ -1062,6 +1078,84 @@ final class MatchTest extends TestCase
             [[5, 25, 'TypeDoesNotContainType']],
             array_map(
                 static fn(IssueData $issue): array => [$issue->line_from, $issue->column_from, $issue->type],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testValueRepeatedInAMatchArmIsReportedAtTheRepetition(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                enum Suit { case Hearts; case Spades; case Clubs; }
+
+                function f(string $s, int $i, object $o, Suit $suit): void {
+                    echo match ($s) { "a", "b", "a" => 1, default => 2 };
+                    echo match ($i) { 1, 2, 1 => 1, default => 2 };
+                    echo match ($o::class) { ArrayObject::class, ArrayObject::class => 1, default => 2 };
+                    echo match (trim($s)) { "a", "a" => 1, default => 2 };
+                    echo match ($suit) { Suit::Hearts, Suit::Hearts => 1, default => 2 };
+                    echo match ($s) { "1", "2" => 1, "3" => 3, default => 2 };
+                    echo match ($i) { rand(0, 5), rand(0, 5) => 1, default => 2 };
+                }
+
+                /** @param "a"|"b"|"c" $s */
+                function g(string $s): void {
+                    echo match ($s) { "a", "a" => 1, default => 2 };
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                '5:49 ParadoxicalCondition',
+                '6:45 ParadoxicalCondition',
+                '7:66 ParadoxicalCondition',
+                '8:50 ParadoxicalCondition',
+                '9:56 TypeDoesNotContainType',
+                '16:44 DocblockTypeContradiction',
+            ],
+            array_values(array_unique(array_map(
+                static fn(IssueData $issue): string => "$issue->line_from:$issue->column_from $issue->type",
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ))),
+        );
+    }
+
+    public function testMatchArmWithMoreValuesThanTheMaximumShapedArraySizeMissingOne(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->max_shaped_array_size = 10;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                enum Id: int {
+                    ' . implode("\n", array_map(static fn(int $i): string => "case ID_$i = $i;", range(1, 20))) . '
+                }
+
+                function label(Id $id): bool {
+                    return match ($id) {
+                        ' . implode(",\n", array_map(static fn(int $i): string => "Id::ID_$i", range(1, 19))) . '
+                            => $id === Id::ID_1,
+                    };
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['This match expression is not exhaustive - consider values enum(Id::ID_20)'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );

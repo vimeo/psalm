@@ -12,6 +12,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
+use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
@@ -33,6 +34,7 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_any;
@@ -41,9 +43,11 @@ use function array_map;
 use function array_merge;
 use function array_reverse;
 use function array_shift;
+use function array_slice;
 use function array_values;
 use function count;
 use function in_array;
+use function intdiv;
 use function spl_object_id;
 use function str_starts_with;
 use function substr;
@@ -240,6 +244,10 @@ final class MatchAnalyzer
             return false;
         }
 
+        foreach ($stmt->arms as $arm) {
+            self::checkRepeatedValues($statements_analyzer, $arm->conds ?? [], $subject_type_before_arms);
+        }
+
         if ($switch_var_id && $last_arm->conds !== null && $last_arm->conds !== []) {
             $codebase = $statements_analyzer->getCodebase();
 
@@ -284,7 +292,7 @@ final class MatchAnalyzer
                         : $cond_identical;
                 }
             } else {
-                $all_match_condition = self::convertCondsToConditional(
+                $all_match_condition = self::getConditionOfAllArms(
                     $all_conds,
                     $match_condition,
                     $match_condition->getAttributes(),
@@ -427,8 +435,53 @@ final class MatchAnalyzer
     }
 
     /**
-     * An `||` chain, where each condition keeps its own location and clause key, and narrows what it tests even when
-     * the subject is a constant (`match (true)`)
+     * Reports the values an arm lists twice. When the type of the subject contains the value itself, the first
+     * comparison excludes it and the second one is already reported as impossible.
+     *
+     * @param array<PhpParser\Node\Expr> $conds
+     */
+    private static function checkRepeatedValues(
+        StatementsAnalyzer $statements_analyzer,
+        array $conds,
+        ?Union $subject_type,
+    ): void {
+        $values = [];
+
+        foreach ($conds as $cond) {
+            $cond_type = $statements_analyzer->node_data->getType($cond);
+
+            if (!$cond_type?->isSingle()) {
+                continue;
+            }
+
+            $value = $cond_type->getSingleAtomic();
+
+            if (!$value instanceof TLiteralInt
+                && !$value instanceof TLiteralString
+                && !$value instanceof TLiteralFloat
+            ) {
+                continue;
+            }
+
+            $key = $value->getKey();
+
+            if (isset($values[$key]) && !isset($subject_type?->getAtomicTypes()[$key])) {
+                IssueBuffer::maybeAdd(
+                    new ParadoxicalCondition(
+                        $value->getId() . ' is already one of the values of this match arm',
+                        new CodeLocation($statements_analyzer->getSource(), $cond),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+
+            $values[$key] = true;
+        }
+    }
+
+    /**
+     * An `||` chain, where each condition keeps its own location and clause key, and narrows what it tests whatever the
+     * subject is: `in_array()` narrows only its needle
      *
      * @param non-empty-list<PhpParser\Node\Expr> $conds
      * @param array<string, mixed> $attributes
@@ -438,6 +491,20 @@ final class MatchAnalyzer
         PhpParser\Node\Expr $match_condition,
         array $attributes,
     ): PhpParser\Node\Expr {
+        $count = count($conds);
+
+        // each condition of a chain excludes the values of all those before it: halves keep a long one from taking
+        // quadratically many exclusions
+        if ($count > 8) {
+            $middle = intdiv($count, 2);
+
+            return new VirtualBooleanOr(
+                self::getArmCondition(array_slice($conds, 0, $middle), $match_condition, $attributes),
+                self::getArmCondition(array_slice($conds, $middle), $match_condition, $attributes),
+                $attributes,
+            );
+        }
+
         $conditional = null;
 
         foreach ($conds as $cond) {
@@ -455,7 +522,7 @@ final class MatchAnalyzer
      * @param non-empty-list<PhpParser\Node\Expr> $conds
      * @param array<string, mixed> $attributes
      */
-    private static function convertCondsToConditional(
+    private static function getConditionOfAllArms(
         array $conds,
         PhpParser\Node\Expr $match_condition,
         array $attributes,
