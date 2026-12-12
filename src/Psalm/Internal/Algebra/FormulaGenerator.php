@@ -1850,13 +1850,13 @@ final class FormulaGenerator
 
         if ($conditional->left instanceof PhpParser\Node\Expr\NullsafeMethodCall
             && $conditional->right instanceof PhpParser\Node\Expr\ConstFetch
-            && self::isBoolLiteral($conditional->right)
+            && AssertionFinder::isBoolLiteral($conditional->right)
         ) {
             $nullsafe_call = $conditional->left;
             $literal_is_true = strtolower($conditional->right->name->getFirst()) === 'true';
         } elseif ($conditional->right instanceof PhpParser\Node\Expr\NullsafeMethodCall
             && $conditional->left instanceof PhpParser\Node\Expr\ConstFetch
-            && self::isBoolLiteral($conditional->left)
+            && AssertionFinder::isBoolLiteral($conditional->left)
         ) {
             $nullsafe_call = $conditional->right;
             $literal_is_true = strtolower($conditional->left->name->getFirst()) === 'true';
@@ -1963,13 +1963,14 @@ final class FormulaGenerator
     /**
      * The expressions the nodes assign in the current scope, and with $with_arguments what they pass to calls, which
      * may take them by reference (with $node_data, only what they pass to by-reference parameters). The body of a
-     * closure assigns its own variables: only what it uses by reference is the outer scope's. With $node_data, the ids
-     * of the variables a closure that is called, or passed to a call, captures by reference are included too.
+     * closure assigns its own variables: only what it uses by reference is the outer scope's. What a reference is taken
+     * to counts as assigned, as it may be written through the reference. With $node_data, the ids of the variables a
+     * closure that is called, or passed to a call, captures by reference are included too.
      *
      * @param array<PhpParser\Node> $nodes
      * @return list<PhpParser\Node\Expr|string>
      */
-    private static function getWrittenExprs(
+    public static function getWrittenExprs(
         array $nodes,
         bool $with_arguments,
         ?NodeDataProvider $node_data = null,
@@ -2027,18 +2028,49 @@ final class FormulaGenerator
                     }
                 }
 
-                if ($node instanceof PhpParser\Node\Expr\Assign
-                    || $node instanceof PhpParser\Node\Expr\AssignRef
-                    || $node instanceof PhpParser\Node\Expr\AssignOp
-                    || $node instanceof PhpParser\Node\Expr\PreInc
-                    || $node instanceof PhpParser\Node\Expr\PreDec
-                    || $node instanceof PhpParser\Node\Expr\PostInc
-                    || $node instanceof PhpParser\Node\Expr\PostDec
-                ) {
+                if (ExpressionIdentifier::isVarWrite($node)) {
                     $this->addAssigned($node->var);
                 }
 
+                if ($node instanceof PhpParser\Node\Expr\AssignRef
+                    || ($node instanceof PhpParser\Node\Expr\Assign && self::bindsItemByReference($node->var))
+                ) {
+                    $this->targets[] = $node->expr;
+                } elseif ($node instanceof PhpParser\Node\ArrayItem && $node->byRef) {
+                    $this->targets[] = $node->value;
+                } elseif ($node instanceof PhpParser\Node\Stmt\Foreach_) {
+                    $this->addAssigned($node->valueVar);
+
+                    if ($node->keyVar !== null) {
+                        $this->addAssigned($node->keyVar);
+                    }
+
+                    if ($node->byRef || self::bindsItemByReference($node->valueVar)) {
+                        $this->targets[] = $node->expr;
+                    }
+                } elseif ($node instanceof PhpParser\Node\Stmt\Unset_) {
+                    foreach ($node->vars as $var) {
+                        $this->targets[] = $var;
+                    }
+                } elseif ($node instanceof PhpParser\Node\Stmt\Catch_ && $node->var !== null) {
+                    $this->targets[] = $node->var;
+                }
+
                 return null;
+            }
+
+            /** @psalm-capabilities read-props */
+            private static function bindsItemByReference(PhpParser\Node\Expr $target): bool
+            {
+                if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
+                    foreach ($target->items as $item) {
+                        if ($item !== null && ($item->byRef || self::bindsItemByReference($item->value))) {
+                            return true;
+                        }
+                    }
+                }
+
+                return false;
             }
 
             /** @psalm-capabilities read-props|write-this-props */
@@ -2063,12 +2095,6 @@ final class FormulaGenerator
         $traverser->traverse($nodes);
 
         return $visitor->targets;
-    }
-
-    private static function isBoolLiteral(PhpParser\Node\Expr $expr): bool
-    {
-        return $expr instanceof PhpParser\Node\Expr\ConstFetch
-            && (strtolower($expr->name->getFirst()) === 'true' || strtolower($expr->name->getFirst()) === 'false');
     }
 
     /**
