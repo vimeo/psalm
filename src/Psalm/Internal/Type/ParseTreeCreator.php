@@ -324,10 +324,10 @@ final class ParseTreeCreator
             $this->parse_tree->cleanParents();
         }
 
-        if ($this->current_leaf !== $this->parse_tree
-            && ($this->parse_tree instanceof GenericTree
+        if (($this->parse_tree instanceof GenericTree
                 || $this->parse_tree instanceof CallableTree
                 || $this->parse_tree instanceof KeyedArrayTree)
+            && ($this->current_leaf !== $this->parse_tree || !$this->parse_tree->terminated)
         ) {
             throw new TypeParseTreeException(
                 'Unterminated bracket',

@@ -220,6 +220,47 @@ final class TypeParseTest extends TestCase
         Type::parseString($type);
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function unterminatedBracketAfterACommaProvider(): iterable
+    {
+        yield 'generic' => ['array<int, string,'];
+        yield 'generic with one argument' => ['array<int,'];
+        yield 'list' => ['list<int,'];
+        yield 'nested generic' => ['array<int, list<string,>'];
+        yield 'keyed array' => ['array{a: int,'];
+        yield 'keyed array with two fields' => ['array{a: int, b: string,'];
+        yield 'callable' => ['callable(int,'];
+        yield 'closure' => ['\\Closure(int, string,'];
+    }
+
+    #[DataProvider('unterminatedBracketAfterACommaProvider')]
+    public function testBracketLeftOpenAfterACommaIsInvalid(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Unterminated bracket');
+        Type::parseString($type);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function trailingCommaProvider(): iterable
+    {
+        yield 'generic' => ['array<int, string,>', 'array<int, string>'];
+        yield 'keyed array' => ['array{a: int,}', 'array{a: int}'];
+        yield 'callable' => ['callable(int,): string', 'callable[impure](int):string'];
+    }
+
+    #[DataProvider('trailingCommaProvider')]
+    public function testTrailingCommaOfAClosedBracketIsAccepted(string $type, string $expected): void
+    {
+        $this->assertSame($expected, (string) Type::parseString($type));
+    }
+
     #[DataProvider('literalStringProvider')]
     public function testLiteralStringReadsBackFromItsIdAndDocblockText(string $value): void
     {
