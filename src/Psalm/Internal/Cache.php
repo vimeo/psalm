@@ -465,8 +465,12 @@ final class Cache
                 $lengths = unpack('V2', $prefix);
                 $header_length = $lengths[1] + $lengths[2];
                 // Reading allocates what it is asked for (before PHP 8.5 whatever the file holds), so a header
-                // that declares more than the record has is not read at all
-                if (self::RECORD_PREFIX_LENGTH + $header_length > ($length ?? $stat['size'] - $offset)) {
+                // that declares more than the record has, or than the file still holds, is not read at all
+                $available = $stat['size'] - $offset;
+                if ($length !== null && $length < $available) {
+                    $available = $length;
+                }
+                if (self::RECORD_PREFIX_LENGTH + $header_length > $available) {
                     return null;
                 }
 
