@@ -44,6 +44,7 @@ use function is_object;
 use function memory_get_usage;
 use function range;
 use function serialize;
+use function str_repeat;
 use function unserialize;
 
 final class SerializationTest extends TestCase
@@ -268,6 +269,51 @@ final class SerializationTest extends TestCase
         $this->assertCount(1_000, $unserialized);
         // the strings unserialize() makes are not shared like the literals of the factory; a property table triples it
         $this->assertLessThan($made_size * 3, $unserialized_size);
+    }
+
+    /**
+     * The main process unserializes the locations and issues each worker sends: they share the path of their file
+     * instead of each holding a copy
+     *
+     * @param Closure(string): object $factory
+     */
+    #[DataProvider('providerFileObjects')]
+    public function testUnserializedObjectsShareTheirFilePath(Closure $factory): void
+    {
+        $serialized = serialize($factory(str_repeat('a', 10_000) . '.php'));
+
+        $before = memory_get_usage();
+        $unserialized = array_map(static fn(int $_i): mixed => unserialize($serialized), range(1, 100));
+        $size = memory_get_usage() - $before;
+
+        $this->assertCount(100, $unserialized);
+        $this->assertLessThan(100 * 10_000, $size);
+    }
+
+    /**
+     * @return iterable<string, array{Closure(string): object}>
+     * @psalm-pure
+     */
+    public static function providerFileObjects(): iterable
+    {
+        yield 'location' => [static fn(string $file_path): object => new Raw('text', $file_path, 'a.php', 0, 4)];
+        yield 'issue data' => [static fn(string $file_path): object => new IssueData(
+            IssueData::SEVERITY_ERROR,
+            1,
+            1,
+            'TaintedHtml',
+            'message',
+            'a.php',
+            $file_path,
+            'snippet',
+            'selected',
+            0,
+            4,
+            0,
+            4,
+            1,
+            5,
+        )];
     }
 
     /**
