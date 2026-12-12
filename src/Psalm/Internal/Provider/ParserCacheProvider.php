@@ -76,6 +76,16 @@ class ParserCacheProvider
         $this->stmtCache->evictItem($file_path);
     }
 
+    /**
+     * Keeps the statements of a file in memory only serialized until they are read again (see Cache::packItem())
+     *
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function packStatements(string $file_path): void
+    {
+        $this->stmtCache->packItem($file_path);
+    }
+
     public function getHash(string $file_path): ?string
     {
         return $this->stmtCache->getHash($file_path);

@@ -304,6 +304,110 @@ final class CacheTest extends TestCase
         yield 'not persistent without array cache' => [CacheMode::Memory, false, true];
     }
 
+    #[DataProvider('providePackItem')]
+    public function testPackItem(CacheMode $mode, bool $packed): void
+    {
+        $config = $this->newConfig();
+        $config->array_cache = true;
+
+        /** @var Cache<array<string, float>> $cache */
+        $cache = new Cache($config, 'test', [], $mode);
+        $cache->saveItem(self::KEY, ['item' => 0.1], 'hash');
+        $cache->packItem(self::KEY);
+
+        self::assertSame([], (new ReflectionProperty(Cache::class, 'cache'))->getValue($cache));
+        self::assertSame($packed, (new ReflectionProperty(Cache::class, 'packed'))->getValue($cache) !== []);
+        self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, 'hash'));
+        self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, null));
+        self::assertNull($cache->getItem(self::KEY, 'other hash'));
+        self::assertSame('hash', $cache->getHash(self::KEY));
+        self::assertTrue($cache->hasItem(self::KEY));
+
+        $cache->saveItem(self::KEY, ['item' => 0.2], 'new hash');
+        self::assertSame(['item' => 0.2], $cache->getItem(self::KEY, 'new hash'));
+        self::assertNull($cache->getItem(self::KEY, 'hash'));
+    }
+
+    /**
+     * @return iterable<string, array{CacheMode, bool}>
+     * @psalm-pure
+     */
+    public static function providePackItem(): iterable
+    {
+        yield 'persistent: read again from disk' => [CacheMode::Persistent, false];
+        yield 'not persistent: kept serialized' => [CacheMode::Memory, true];
+        yield 'read-only: kept serialized' => [CacheMode::ReadOnly, true];
+    }
+
+    public function testEvictItemDropsAPackedItem(): void
+    {
+        /** @var Cache<string> $cache */
+        $cache = new Cache($this->newConfig(), 'test', [], CacheMode::Memory);
+        $cache->saveItem(self::KEY, 'item', 'hash');
+        $cache->packItem(self::KEY);
+        $cache->evictItem(self::KEY);
+
+        self::assertNull($cache->getItem(self::KEY, 'hash'));
+        self::assertFalse($cache->hasItem(self::KEY));
+    }
+
+    /** The statements of a scanned file wait for its analysis serialized, except where the next run diffs them */
+    #[DataProvider('provideStatementsAfterTheScan')]
+    public function testStatementsAfterTheScan(bool $diff_methods, bool $packed): void
+    {
+        $config = Config::loadFromXML(
+            __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir',
+            <<<'XML'
+                <?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>
+                XML,
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $file_path = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
+        $file_provider = new FakeFileProvider();
+        $file_provider->registerFile($file_path, '<?php function f(): float { return 0.1; }');
+        $parser_cache_provider = new ParserCacheProvider($config, '', CacheMode::Memory);
+
+        RuntimeCaches::clearAll();
+        $codebase = (new ProjectAnalyzer($config, new Providers(
+            $file_provider,
+            $parser_cache_provider,
+            new FileStorageCacheProvider($config, '', CacheMode::Memory),
+            new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
+            new FileReferenceCacheProvider($config, '', CacheMode::Memory),
+            new ProjectCacheProvider(),
+        )))->getCodebase();
+        $codebase->diff_methods = $diff_methods;
+        $codebase->scanner->addFilesToDeepScan([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        /** @var Cache<mixed> $stmt_cache */
+        $stmt_cache = (new ReflectionProperty(ParserCacheProvider::class, 'stmtCache'))->getValue($parser_cache_provider);
+        self::assertSame(
+            $packed,
+            isset((new ReflectionProperty(Cache::class, 'packed'))->getValue($stmt_cache)[$file_path]),
+        );
+        self::assertSame(
+            !$packed,
+            isset((new ReflectionProperty(Cache::class, 'cache'))->getValue($stmt_cache)[$file_path]),
+        );
+        self::assertCount(1, $codebase->getStatementsForFile($file_path));
+    }
+
+    /**
+     * @return iterable<string, array{bool, bool}>
+     * @psalm-pure
+     */
+    public static function provideStatementsAfterTheScan(): iterable
+    {
+        yield 'packed' => [false, true];
+        yield 'kept for the diff' => [true, false];
+    }
+
     /** Callers such as ParserCacheProvider keep the previous file contents as the hash to compare them */
     public function testGetHashReturnsTheStoredHashAndNotThePayload(): void
     {

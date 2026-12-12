@@ -98,6 +98,12 @@ final class Cache
 
     /** @var array<string, list{string, T}> */
     private array $cache = [];
+    /**
+     * The items packItem() keeps serialized: key => [hash, payload]
+     *
+     * @var array<string, list{string, string}>
+     */
+    private array $packed = [];
 
     /**
      * Records of the consolidated data file in file order: key => [hash, offset, length]. A numeric key is an int.
@@ -411,6 +417,10 @@ final class Cache
             return $this->cache[$key][0];
         }
 
+        if (isset($this->packed[$key])) {
+            return $this->packed[$key][0];
+        }
+
         if (!$this->persistent) {
             return null;
         }
@@ -455,6 +465,7 @@ final class Cache
     public function hasItem(string $key): bool
     {
         return isset($this->cache[$key])
+            || isset($this->packed[$key])
             || isset($this->consolidated[$key])
             || ($this->persistent && file_exists($this->dir . hash('xxh128', $key)));
     }
@@ -466,6 +477,14 @@ final class Cache
             $combined = $this->cache[$key];
             if ($hash === null || $combined[0] === $hash) {
                 return $combined[1];
+            }
+        }
+
+        if (isset($this->packed[$key])) {
+            [$packed_hash, $payload] = $this->packed[$key];
+            if ($hash === null || $packed_hash === $hash) {
+                /** @var T */
+                return $this->serializer->unserialize($payload);
             }
         }
 
@@ -510,7 +529,7 @@ final class Cache
      */
     public function forgetItem(string $key): void
     {
-        unset($this->cache[$key], $this->consolidated[$key]);
+        unset($this->cache[$key], $this->packed[$key], $this->consolidated[$key]);
     }
 
     /**
@@ -521,7 +540,30 @@ final class Cache
      */
     public function evictItem(string $key): void
     {
+        unset($this->cache[$key], $this->packed[$key]);
+    }
+
+    /**
+     * Keeps the item in memory only serialized (and compressed, if the cache compresses), until it is read again: it
+     * then takes a fraction of the memory. An item that the disk cache holds is read again from there instead.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function packItem(string $key): void
+    {
+        if (!isset($this->cache[$key])) {
+            return;
+        }
+
+        [$hash, $item] = $this->cache[$key];
         unset($this->cache[$key]);
+
+        // saveItem() wrote it to the disk cache, or getItem() read it from there
+        if ($this->persistent && !$this->read_only) {
+            return;
+        }
+
+        $this->packed[$key] = [$hash, $this->serializer->serialize($item)];
     }
 
     /** @param T $item */
@@ -532,10 +574,12 @@ final class Cache
         if ($hash === null) {
             $hash = '';
         } elseif ((isset($this->cache[$key]) && $this->cache[$key][0] === $hash)
+            || (isset($this->packed[$key]) && $this->packed[$key][0] === $hash)
             || (isset($this->consolidated[$key]) && $this->consolidated[$key][0] === $hash)
         ) {
             return;
         }
+        unset($this->packed[$key]);
         if ($this->persistent && !$this->read_only) {
             $payload = $this->serializer->serialize($item);
             self::writeEntry(
