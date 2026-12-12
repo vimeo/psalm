@@ -1266,7 +1266,6 @@
       <code><![CDATA[!$extends]]></code>
       <code><![CDATA[$calling_method_id]]></code>
       <code><![CDATA[$found_generic_params]]></code>
-      <code><![CDATA[$old_method_id]]></code>
       <code><![CDATA[$source_file_path]]></code>
     </RiskyTruthyFalsyComparison>
   </file>

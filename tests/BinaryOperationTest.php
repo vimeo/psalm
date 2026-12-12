@@ -1938,7 +1938,7 @@ final class BinaryOperationTest extends TestCase
                     $n = 5;
                     $g = "x$lit$n";',
                 'assertions' => [
-                    '$g===' => "non-falsy-string",
+                    '$g===' => "lowercase-string&non-falsy-string",
                 ],
             ],
             'interpolatedStringWithALiteralInt' => [
@@ -2288,9 +2288,219 @@ final class BinaryOperationTest extends TestCase
                     '$prefixed_numeric===' => 'non-falsy-string',
                     '$suffixed_numeric===' => 'non-falsy-string',
                     '$prefixed_float===' => 'non-falsy-string',
-                    '$prefixed_int===' => 'non-empty-lowercase-string',
-                    '$prefixed_lowercase_numeric===' => 'non-empty-lowercase-string',
+                    '$prefixed_int===' => 'lowercase-string&non-falsy-string',
+                    '$prefixed_lowercase_numeric===' => 'lowercase-string&non-falsy-string',
                 ],
+            ],
+            'interpolationAndConcatenationGiveTheSameType' => [
+                'code' => '<?php
+                    /**
+                     * @param lowercase-string $lower
+                     * @param non-empty-lowercase-string $some_lower
+                     * @param numeric-string $numeric
+                     * @param int<0, max> $digits
+                     * @param literal-string $literal
+                     * @param positive-int|non-falsy-string $truthy
+                     */
+                    function f(
+                        int $id,
+                        string $any,
+                        string $lower,
+                        string $some_lower,
+                        string $numeric,
+                        float $float,
+                        int $digits,
+                        string $literal,
+                        int|string $truthy,
+                    ): void {
+                        $int_interpolated = "user_$id";
+                        $int_concatenated = "user_" . $id;
+                        /** @psalm-check-type-exact $int_interpolated = lowercase-string&non-falsy-string */
+                        /** @psalm-check-type-exact $int_concatenated = lowercase-string&non-falsy-string */
+
+                        $upper_interpolated = "User_$id";
+                        $upper_concatenated = "User_" . $id;
+                        /** @psalm-check-type-exact $upper_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $upper_concatenated = non-falsy-string */
+
+                        $any_interpolated = "user_$any";
+                        $any_concatenated = "user_" . $any;
+                        /** @psalm-check-type-exact $any_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $any_concatenated = non-falsy-string */
+
+                        $lowers_interpolated = "$lower$lower";
+                        $lowers_concatenated = $lower . $lower;
+                        /** @psalm-check-type-exact $lowers_interpolated = lowercase-string */
+                        /** @psalm-check-type-exact $lowers_concatenated = lowercase-string */
+
+                        $zero_interpolated = "0$lower";
+                        $zero_concatenated = "0" . $lower;
+                        /** @psalm-check-type-exact $zero_interpolated = non-empty-lowercase-string */
+                        /** @psalm-check-type-exact $zero_concatenated = non-empty-lowercase-string */
+
+                        $two_interpolated = "$some_lower$some_lower";
+                        $two_concatenated = $some_lower . $some_lower;
+                        /** @psalm-check-type-exact $two_interpolated = lowercase-string&non-falsy-string */
+                        /** @psalm-check-type-exact $two_concatenated = lowercase-string&non-falsy-string */
+
+                        $numeric_interpolated = "x$numeric";
+                        $numeric_concatenated = "x" . $numeric;
+                        /** @psalm-check-type-exact $numeric_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $numeric_concatenated = non-falsy-string */
+
+                        $float_interpolated = "x$float";
+                        $float_concatenated = "x" . $float;
+                        /** @psalm-check-type-exact $float_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $float_concatenated = non-falsy-string */
+
+                        $digits_interpolated = "$id$digits";
+                        $digits_concatenated = $id . $digits;
+                        /** @psalm-check-type-exact $digits_interpolated = lowercase-string&non-falsy-string&numeric-string */
+                        /** @psalm-check-type-exact $digits_concatenated = lowercase-string&non-falsy-string&numeric-string */
+
+                        $spaced_interpolated = "5 $digits";
+                        $spaced_concatenated = "5 " . $digits;
+                        /** @psalm-check-type-exact $spaced_interpolated = lowercase-string&non-falsy-string */
+                        /** @psalm-check-type-exact $spaced_concatenated = lowercase-string&non-falsy-string */
+
+                        $literal_interpolated = "x$literal";
+                        $literal_concatenated = "x" . $literal;
+                        /** @psalm-check-type-exact $literal_interpolated = non-empty-literal-string */
+                        /** @psalm-check-type-exact $literal_concatenated = non-empty-literal-string */
+
+                        $truthy_interpolated = "$truthy$any";
+                        $truthy_concatenated = $truthy . $any;
+                        /** @psalm-check-type-exact $truthy_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $truthy_concatenated = non-falsy-string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interpolationAndConcatenationOfAnArrayKeyMayBeAnyString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array-key
+                     * @template TArray of array<array-key, array-key>
+                     * @param array-key $key
+                     * @param T $template
+                     * @param key-of<TArray> $key_of
+                     * @param value-of<TArray> $value_of
+                     * @param int<0, max> $digits
+                     */
+                    function f(
+                        int|string $key,
+                        int|string $template,
+                        int|string $key_of,
+                        int|string $value_of,
+                        string $any,
+                        int $digits,
+                    ): void {
+                        $key_prefixed_interpolated = "x$key";
+                        $key_prefixed_concatenated = "x" . $key;
+                        /** @psalm-check-type-exact $key_prefixed_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $key_prefixed_concatenated = non-falsy-string */
+
+                        $key_suffixed_interpolated = "$key$any";
+                        $key_suffixed_concatenated = $key . $any;
+                        /** @psalm-check-type-exact $key_suffixed_interpolated = string */
+                        /** @psalm-check-type-exact $key_suffixed_concatenated = string */
+
+                        $key_digits_interpolated = "$key$digits";
+                        $key_digits_concatenated = $key . $digits;
+                        /** @psalm-check-type-exact $key_digits_interpolated = non-empty-string */
+                        /** @psalm-check-type-exact $key_digits_concatenated = non-empty-string */
+
+                        $template_prefixed_interpolated = "x$template";
+                        $template_prefixed_concatenated = "x" . $template;
+                        /** @psalm-check-type-exact $template_prefixed_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $template_prefixed_concatenated = non-falsy-string */
+
+                        $template_suffixed_interpolated = "$template$any";
+                        $template_suffixed_concatenated = $template . $any;
+                        /** @psalm-check-type-exact $template_suffixed_interpolated = string */
+                        /** @psalm-check-type-exact $template_suffixed_concatenated = string */
+
+                        $template_digits_interpolated = "$template$digits";
+                        $template_digits_concatenated = $template . $digits;
+                        /** @psalm-check-type-exact $template_digits_interpolated = non-empty-string */
+                        /** @psalm-check-type-exact $template_digits_concatenated = non-empty-string */
+
+                        $key_of_prefixed_interpolated = "x$key_of";
+                        $key_of_prefixed_concatenated = "x" . $key_of;
+                        /** @psalm-check-type-exact $key_of_prefixed_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $key_of_prefixed_concatenated = non-falsy-string */
+
+                        $key_of_suffixed_interpolated = "$key_of$any";
+                        $key_of_suffixed_concatenated = $key_of . $any;
+                        /** @psalm-check-type-exact $key_of_suffixed_interpolated = string */
+                        /** @psalm-check-type-exact $key_of_suffixed_concatenated = string */
+
+                        $value_of_prefixed_interpolated = "x$value_of";
+                        $value_of_prefixed_concatenated = "x" . $value_of;
+                        /** @psalm-check-type-exact $value_of_prefixed_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $value_of_prefixed_concatenated = non-falsy-string */
+
+                        $value_of_suffixed_interpolated = "$value_of$any";
+                        $value_of_suffixed_concatenated = $value_of . $any;
+                        /** @psalm-check-type-exact $value_of_suffixed_interpolated = string */
+                        /** @psalm-check-type-exact $value_of_suffixed_concatenated = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interpolationAndConcatenationOfAnObjectConvertingToAFalsyString' => [
+                'code' => '<?php
+                    final class Zero {
+                        /** @return numeric-string */
+                        public function __toString(): string {
+                            return "0";
+                        }
+                    }
+
+                    final class Name {
+                        /** @return non-falsy-string */
+                        public function __toString(): string {
+                            return "name";
+                        }
+                    }
+
+                    function f(Zero $zero, Name $name, string $any): void {
+                        $zero_interpolated = "$zero$any";
+                        $zero_concatenated = $zero . $any;
+                        /** @psalm-check-type-exact $zero_interpolated = non-empty-string */
+                        /** @psalm-check-type-exact $zero_concatenated = non-empty-string */
+
+                        $name_interpolated = "$name$any";
+                        $name_concatenated = $name . $any;
+                        /** @psalm-check-type-exact $name_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $name_concatenated = non-falsy-string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImplicitToStringCast'],
+            ],
+            'interpolationOfManyLiteralDigitsIsALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @param int<0, 9> $a
+                     * @param int<0, 9> $b
+                     */
+                    function f(int $a, int $b): void {
+                        $digits = "$a$b";
+                        /** @psalm-check-type-exact $digits = non-empty-literal-string */
+                    }',
+            ],
+            'interpolationWithAnIntIsALowercaseString' => [
+                'code' => '<?php
+                    /** @param lowercase-string $s */
+                    function takesLower(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(int $id): void {
+                        takesLower("user_$id");
+                    }',
             ],
             'concatenateIntIsLowercase' => [
                 'code' => '<?php
@@ -2926,8 +3136,8 @@ final class BinaryOperationTest extends TestCase
                         echo $positive, $negative, $two_ints, $one_int, $heredoc;
 
                         /** @psalm-check-type-exact $positive = non-falsy-string */
-                        /** @psalm-check-type-exact $negative = non-falsy-string */
-                        /** @psalm-check-type-exact $two_ints = non-falsy-string */
+                        /** @psalm-check-type-exact $negative = lowercase-string&non-falsy-string */
+                        /** @psalm-check-type-exact $two_ints = lowercase-string&non-falsy-string */
                         /** @psalm-check-type-exact $one_int = non-empty-string */
                         /** @psalm-check-type-exact $heredoc = non-falsy-string */
                     }',
@@ -3658,6 +3868,29 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedOperand'],
             ],
+            'concatMixedWithAnIntOrAnArrayKey' => [
+                'code' => '<?php
+                    /** @var mixed $m */
+                    $m = 1;
+                    /** @var positive-int $p */
+                    $p = 1;
+                    /** @var int $i */
+                    $i = 1;
+                    /** @var array-key $k */
+                    $k = 1;
+
+                    $a = $m . $p;
+                    $b = $m . $i;
+                    $c = $m . $m;
+                    $d = $m . $k;',
+                'assertions' => [
+                    '$a===' => 'non-falsy-string',
+                    '$b===' => 'non-empty-string',
+                    '$c===' => 'string',
+                    '$d===' => 'string',
+                ],
+                'ignored_issues' => ['MixedOperand'],
+            ],
             'concatMixedWithNonEmptyStringReturnsNonEmptyString' => [
                 'code' => '<?php
                     /** @var mixed $m */
@@ -3855,9 +4088,9 @@ final class BinaryOperationTest extends TestCase
                     '$both===' => "'00'|'01'|'10'|'11'",
                     '$minus===' => "'a-1'|'a0'|'a1'|'b-1'|'b0'|'b1'",
                     '$fits===' => self::sortedLiteralUnion("'.", range(0, 62)),
-                    '$wide===' => 'non-empty-lowercase-string',
-                    '$open===' => 'non-empty-lowercase-string',
-                    '$all===' => 'non-empty-lowercase-string',
+                    '$wide===' => 'lowercase-string&non-falsy-string',
+                    '$open===' => 'lowercase-string&non-falsy-string',
+                    '$all===' => 'lowercase-string&non-falsy-string',
                 ],
             ],
             'invalidArrayOperations' => [

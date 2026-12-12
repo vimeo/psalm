@@ -588,7 +588,7 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $padded = list{"a", string, string} */;
                         /** @psalm-check-type-exact $reversed = list{string, "a"} */;
                         /** @psalm-check-type-exact $imploded = string */;
-                        /** @psalm-check-type-exact $mapped = list<non-empty-lowercase-string> */;
+                        /** @psalm-check-type-exact $mapped = list<lowercase-string&non-falsy-string> */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
