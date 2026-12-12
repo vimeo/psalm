@@ -288,9 +288,15 @@ final class CallMapTest extends TestCase
     #[Depends('testLoadCallMaps')]
     public function testTypesAreParsable(array $callMaps): void
     {
+        // the callmaps mostly repeat each other's types
+        $parsed = [];
         foreach ($callMaps as $callMap) {
             foreach ($callMap as $function => $signature) {
                 foreach (array_diff_key($signature, [-2 => true]) as $type) {
+                    if (isset($parsed[$type])) {
+                        continue;
+                    }
+                    $parsed[$type] = true;
                     self::assertStringIsParsableType($type, "Function " . $function . " in main CallMap contains invalid type declaration " . $type);
                 }
             }
