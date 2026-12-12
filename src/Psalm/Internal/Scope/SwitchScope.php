@@ -9,6 +9,7 @@ use Psalm\Internal\Clause;
 use Psalm\Type\Union;
 
 use function array_intersect_key;
+use function array_merge_recursive;
 
 /**
  * @internal
@@ -110,11 +111,23 @@ final class SwitchScope
     public ?array $null_array_offsets_read = null;
 
     /**
+     * The assignments leaving a variable mixed on a way out of a case to the code after the switch
+     *
+     * @var array<string, list<int>>
+     */
+    public array $mixed_assignment_offsets = [];
+
+    /**
      * @param array<string, true> $null_array_offsets_read
+     * @param array<string, list<int>> $mixed_assignment_offsets
      * @psalm-external-mutation-free
      */
-    public function addWayOut(array $null_array_offsets_read): void
+    public function addWayOut(array $null_array_offsets_read, array $mixed_assignment_offsets): void
     {
+        $this->mixed_assignment_offsets = array_merge_recursive(
+            $this->mixed_assignment_offsets,
+            $mixed_assignment_offsets,
+        );
         $this->null_array_offsets_read = $this->null_array_offsets_read === null
             ? $null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read, $null_array_offsets_read);
