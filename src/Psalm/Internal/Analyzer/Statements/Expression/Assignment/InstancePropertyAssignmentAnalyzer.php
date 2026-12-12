@@ -555,6 +555,7 @@ final class InstancePropertyAssignmentAnalyzer
             $stmt,
             $property_id,
             $property_storage,
+            $declaring_class_storage,
             $context,
             $property_var_pure_compatible,
             $modifies_value,
@@ -647,11 +648,28 @@ final class InstancePropertyAssignmentAnalyzer
         PhpParser\Node\Expr\PropertyFetch $stmt,
         string $property_id,
         PropertyStorage $property_storage,
+        ClassLikeStorage $declaring_class_storage,
         Context $context,
         bool $property_var_pure_compatible,
         bool $modifies_value,
     ): bool {
         $codebase = $statements_analyzer->getCodebase();
+
+        // a virtual property with only a get hook has no value to write
+        if ($property_storage->is_virtual
+            && $property_storage->hook_get !== null
+            && $property_storage->hook_set === null
+            && !$property_storage->is_abstract
+            && !$declaring_class_storage->is_interface
+        ) {
+            IssueBuffer::maybeAdd(
+                new InaccessibleProperty(
+                    'Cannot modify read-only virtual property ' . $property_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
 
         $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
