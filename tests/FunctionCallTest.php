@@ -183,13 +183,13 @@ final class FunctionCallTest extends TestCase
                     );
                     $without_flags = filter_var(getArray(), FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => "/^a/"]]);',
                 'assertions' => [
-                    '$required_array===' => 'array<array-key, false|string>|false',
-                    '$required_array_from_shape===' => 'array{x: false|string, y: false|string}|false',
+                    '$required_array===' => 'array<array-key, false|string>',
+                    '$required_array_from_shape===' => 'array{x: false|string, y: false|string}',
                     '$required_array_from_string===' => 'false',
                     '$forced_array===' => 'array<array-key, false|string>',
                     '$forced_array_from_string===' => 'list{false|string}',
-                    '$nested===' => 'array<string, array<array-key, false|string>|false>|false',
-                    '$non_literal_regexp===' => 'array<array-key, false|string>|false',
+                    '$nested===' => 'array<string, array<array-key, false|string>|false>',
+                    '$non_literal_regexp===' => 'array<array-key, false|string>',
                     '$without_flags===' => 'false',
                 ],
                 'ignored_issues' => [],
