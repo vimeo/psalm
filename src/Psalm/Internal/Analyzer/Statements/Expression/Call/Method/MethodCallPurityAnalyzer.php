@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer as AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -146,6 +147,139 @@ final class MethodCallPurityAnalyzer
             $callee_capabilities ?? $method_storage->capabilities,
             $receiver_is_fresh,
         );
+    }
+
+    /**
+     * What converting $receiver, of the class $type, to a string with `__toString()` costs: what the explicit
+     * call `$receiver->__toString()` costs.
+     */
+    public static function signalImplicitToStringCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Expr $receiver,
+        TNamedObject $type,
+        PhpParser\Node $location,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if (!$codebase->classlike_storage_provider->has($type->value)) {
+            return;
+        }
+
+        $method_id = new MethodIdentifier($type->value, '__tostring');
+
+        if (!$codebase->methodExists(
+            $method_id,
+            $context->calling_method_id,
+            $codebase->collect_locations ? new CodeLocation($statements_analyzer->getSource(), $location) : null,
+            !$context->collect_initializations ? $statements_analyzer : null,
+            $statements_analyzer->getFilePath(),
+        )) {
+            return;
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null) {
+            return;
+        }
+
+        $method_storage = $codebase->methods->getStorage($declaring_method_id);
+        $class_storage = $codebase->classlike_storage_provider->get($type->value);
+
+        $callee_capabilities = CallPurityResolver::getOwnCapabilities($codebase, $method_storage, null);
+        $receiver_capabilities = self::getMethodCapabilities(
+            $statements_analyzer,
+            $receiver,
+            $method_storage,
+            false,
+            $callee_capabilities,
+        );
+
+        $template_capabilities = Capabilities::NONE;
+        $inferred_template_capabilities = Capabilities::NONE;
+
+        if ($method_storage->purity_from_templates !== []) {
+            $class_template_params = ClassTemplateParamCollector::collect(
+                $codebase,
+                $codebase->methods->getClassLikeStorageForMethod($method_id),
+                $class_storage,
+                '__tostring',
+                $type,
+                self::isReceiverThis($receiver),
+            ) ?? [];
+
+            $template_capabilities = CallPurityResolver::getCallCapabilities(
+                $statements_analyzer,
+                $codebase,
+                $method_storage,
+                Capabilities::NONE,
+                null,
+                $class_template_params,
+                self::isReceiverThis($receiver),
+                self::isFromGlobalState($statements_analyzer, $receiver),
+            );
+
+            $inferred_template_capabilities = self::getInferredTemplateCapabilities(
+                $statements_analyzer,
+                $codebase,
+                $receiver,
+                $method_storage,
+                $class_storage,
+                null,
+                $class_template_params,
+                $template_capabilities,
+            );
+        }
+
+        $impure_callee = $callee_capabilities === Capabilities::ALL;
+
+        $capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
+            $statements_analyzer,
+            $context,
+            $receiver_capabilities | $template_capabilities,
+            $method_storage->params,
+            [],
+            $impure_callee,
+        );
+
+        $inferred_capabilities = Capabilities::equals($inferred_template_capabilities, $template_capabilities)
+            ? $capabilities
+            : ByRefArgumentAnalyzer::adjustCapabilities(
+                $statements_analyzer,
+                $context,
+                $receiver_capabilities | $inferred_template_capabilities,
+                $method_storage->params,
+                [],
+                $impure_callee,
+            );
+
+        $var_id = ExpressionIdentifier::getExtendedVarId(
+            $receiver,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        $statements_analyzer->signalMutation(
+            $capabilities,
+            $context,
+            'possibly-mutating method ' . $type->value . '::__toString',
+            ImpureMethodCall::class,
+            $location,
+            $inferred_capabilities,
+            false,
+            $var_id === '$this'
+                || $method_storage->final
+                || $class_storage->final
+                || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                ? $method_storage
+                : null,
+            self::receiverAllowsInternalMutations($statements_analyzer, $receiver),
+        );
+
+        if ($inferred_template_capabilities !== Capabilities::NONE) {
+            $statements_analyzer->signalMutationOnlyInferred($inferred_template_capabilities);
+        }
     }
 
     /**
