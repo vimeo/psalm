@@ -280,7 +280,14 @@ trait GenericTrait
             $star_container_param = $this instanceof TGenericObject
                 && $this->getProjection($offset) === TypeArgumentProjection::Star;
 
-            if ($invariant_star_input || $star_container_param) {
+            // a `covariant X` input for an invariant argument holds a type within `X`, which bounds the template from
+            // above
+            $covariant_input_bound = $invariant_star_input
+                && !$star_container_param
+                && !$contravariant
+                && $input_projection === TypeArgumentProjection::Covariant;
+
+            if (($invariant_star_input && !$covariant_input_bound) || $star_container_param) {
                 $input_type_param = null;
             }
 
@@ -294,8 +301,9 @@ trait GenericTrait
                 $calling_class,
                 $calling_function,
                 $replace,
-                $contravariant ? !$add_lower_bound : $add_lower_bound,
+                $covariant_input_bound || ($contravariant ? !$add_lower_bound : $add_lower_bound),
                 !$contravariant
+                    && !$covariant_input_bound
                     && !($container_type_params_covariant[$offset] ?? true)
                     && $this instanceof TGenericObject
                     ? $this->value
