@@ -8,6 +8,7 @@ use Override;
 use Psalm\Config;
 use Psalm\Config\ProjectFileFilter;
 use Psalm\Internal\IncludeCollector;
+use Psalm\Tests\Internal\Scanner\MemoizedStubScanner;
 use SimpleXMLElement;
 
 use function getcwd;
@@ -19,6 +20,9 @@ final class TestConfig extends Config
 
     /** @var array<string, string> */
     public array $composer_files = [];
+
+    /** Whether to reuse the scans of the stubs the earlier test cases did (see MemoizedStubScanner) */
+    public bool $memoize_stub_scans = true;
 
     public function __construct()
     {
@@ -76,6 +80,13 @@ final class TestConfig extends Config
                         <directory name="src/Psalm/Internal/Stubs" />
                     </ignoreFiles>
                 </projectFiles>';
+    }
+
+    #[Override]
+    public function getFiletypeScanners(): array
+    {
+        return parent::getFiletypeScanners()
+            + ($this->memoize_stub_scans ? ['phpstub' => MemoizedStubScanner::class] : []);
     }
 
     /**
