@@ -15,21 +15,28 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\Issue\PluginIssue;
 use Psalm\IssueBuffer;
 use Psalm\Report;
+use Psalm\Report\ConsoleReport;
 use Psalm\Report\JsonReport;
 use Psalm\Report\ReportOptions;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use UnexpectedValueException;
 
 use function array_column;
+use function array_merge;
+use function array_values;
 use function assert;
+use function fclose;
 use function file_get_contents;
+use function fopen;
 use function ini_set;
 use function json_decode;
 use function mb_check_encoding;
 use function ob_end_clean;
 use function ob_start;
 use function preg_replace;
+use function rewind;
 use function str_repeat;
+use function stream_get_contents;
 use function unlink;
 
 use const JSON_THROW_ON_ERROR;
@@ -461,6 +468,30 @@ final class ReportOutputTest extends TestCase
             EOF,
             IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $console_report_options),
         );
+    }
+
+    /** write() prints the console report one issue at a time, and the other reports as create() builds them */
+    public function testReportWritesWhatItCreates(): void
+    {
+        $this->analyzeFileForReport();
+
+        $issues_data = array_merge(...array_values(IssueBuffer::getIssuesData()));
+        $report_options = new ReportOptions();
+        $report_options->use_color = false;
+
+        foreach ([
+            new ConsoleReport($issues_data, [], $report_options),
+            new JsonReport($issues_data, [], $report_options),
+        ] as $report) {
+            $stream = fopen('php://memory', 'w+');
+            assert($stream !== false);
+            $report->write($stream);
+            rewind($stream);
+
+            $this->assertNotSame('', $report->create());
+            $this->assertSame($report->create(), stream_get_contents($stream));
+            fclose($stream);
+        }
     }
 
     public function testConsoleReportNoSnippet(): void

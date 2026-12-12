@@ -1095,14 +1095,11 @@ final class IssueBuffer
         Perf\Collector::step('output');
 
         // The report is written to the terminal, not into a web page, so it goes to STDOUT rather than through echo.
-        fwrite(
-            STDOUT,
-            self::getOutput(
-                $issues_data,
-                $project_analyzer->stdout_report_options,
-                $codebase->analyzer->getTotalTypeCoverage($codebase),
-            ),
-        );
+        self::getReport(
+            $issues_data,
+            $project_analyzer->stdout_report_options,
+            $codebase->analyzer->getTotalTypeCoverage($codebase),
+        )->write(STDOUT);
 
         foreach ($issues_data as $file_issues) {
             foreach ($file_issues as $issue_data) {
@@ -1527,6 +1524,18 @@ final class IssueBuffer
         ReportOptions $report_options,
         array $mixed_counts = [0, 0],
     ): string {
+        return self::getReport($issues_data, $report_options, $mixed_counts)->create();
+    }
+
+    /**
+     * @param array<string, array<int, IssueData>> $issues_data
+     * @param array{int, int} $mixed_counts
+     */
+    private static function getReport(
+        array $issues_data,
+        ReportOptions $report_options,
+        array $mixed_counts,
+    ): Report {
         $total_expression_count = $mixed_counts[0] + $mixed_counts[1];
         $mixed_expression_count = $mixed_counts[0];
 
@@ -1534,7 +1543,7 @@ final class IssueBuffer
 
         $format = $report_options->format;
 
-        $output = match ($format) {
+        return match ($format) {
             Report::TYPE_COMPACT => new CompactReport(
                 $normalized_data,
                 self::$fixable_issue_counts,
@@ -1628,8 +1637,6 @@ final class IssueBuffer
                 $report_options,
             ),
         };
-
-        return $output->create();
     }
 
     /**
