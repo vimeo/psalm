@@ -472,6 +472,37 @@ final class ListTest extends TestCase
                     '$b===' => 'int|string',
                 ],
             ],
+            'nestedDestructuringUnderAKeyTakesTheItemOfTheShapeAtTheKey' => [
+                'code' => '<?php
+                    /** @var array{user: array{id: int, name: string}, ok: bool} $data */
+                    $data = ["user" => ["id" => 1, "name" => "x"], "ok" => true];
+                    ["user" => ["id" => $id]] = $data;
+
+                    /** @var array{a: array{k: int}, b: array{k: string}} $v */
+                    $v = ["a" => ["k" => 1], "b" => ["k" => "x"]];
+                    ["a" => ["k" => $k]] = $v;
+
+                    /** @var array{a: array{k: int}, b: array{k: string}, c: bool} $w */
+                    $w = ["a" => ["k" => 1], "b" => ["k" => "x"], "c" => true];
+                    /** @var "a"|"b" $key */
+                    $key = rand(0, 1) ? "a" : "b";
+                    [$key => ["k" => $l]] = $w;
+
+                    /** @var list{array{k: int}, bool} $s */
+                    $s = [["k" => 1], true];
+                    [0 => ["k" => $m]] = $s;
+
+                    /** @var array{a: array{k: int}, b: bool}|array{a: array{k: string}} $u */
+                    $u = rand(0, 1) ? ["a" => ["k" => 1], "b" => true] : ["a" => ["k" => "x"]];
+                    ["a" => ["k" => $n]] = $u;',
+                'assertions' => [
+                    '$id===' => 'int',
+                    '$k===' => 'int',
+                    '$l===' => 'int|string',
+                    '$m===' => 'int',
+                    '$n===' => 'int|string',
+                ],
+            ],
             'explicitLiteralKey' => [
                 'code' => '<?php
                     /** @param list<int> $a */
@@ -759,6 +790,24 @@ final class ListTest extends TestCase
                     $e = [];
                     ["a" => $p] = $e;',
                 'error_message' => "InvalidArrayOffset - src" . DIRECTORY_SEPARATOR . "somefile.php:3:29 - Cannot access value with offset",
+            ],
+            'nestedDestructuringUnderAnOptionalKey' => [
+                'code' => '<?php
+                    /** @param array{user?: array{id: int}} $data */
+                    function f(array $data): int {
+                        ["user" => ["id" => $id]] = $data;
+                        return $id;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
+            ],
+            'nestedDestructuringUnderAKeyOnlyTheFallbackOfTheShapeHas' => [
+                'code' => '<?php
+                    /** @param array{user: array{id: int}, ...<string, string>} $data */
+                    function f(array $data): void {
+                        ["other" => [$x]] = $data;
+                        echo $x;
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37 - Cannot destructure non-array of type string',
             ],
             'destructuringAPositionMissingFromSomeOfTheTypes' => [
                 'code' => '<?php
