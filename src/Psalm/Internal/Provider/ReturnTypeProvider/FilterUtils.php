@@ -791,7 +791,7 @@ final class FilterUtils
                 $atomic_types[] = new TInt($atomic_type->from_docblock);
                 $atomic_types[] = new TString($atomic_type->from_docblock);
             } elseif ($atomic_type instanceof TTemplateParam) {
-                foreach ($atomic_type->extra_types ?? [] as $extra_type) {
+                foreach ($atomic_type->extra_types as $extra_type) {
                     if ($extra_type instanceof TNamedObject && self::isStringable($extra_type, $codebase) === true) {
                         $atomic_types[] = new TString($atomic_type->from_docblock);
                         $changed = true;
