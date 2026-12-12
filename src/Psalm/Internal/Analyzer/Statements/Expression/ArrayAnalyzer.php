@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -654,6 +655,10 @@ final class ArrayAnalyzer
 
         if ($item->byRef) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $item->value);
+
+            if ($item->value instanceof PhpParser\Node\Expr\PropertyFetch) {
+                ArgumentsAnalyzer::handleByRefPropertyFetch($statements_analyzer, $context, $item->value);
+            }
 
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $item->value,
