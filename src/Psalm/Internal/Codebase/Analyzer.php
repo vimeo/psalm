@@ -327,7 +327,8 @@ final class Analyzer
         $this->doAnalysis($project_analyzer, $pool_size, $in_copy);
 
         // analysisWorker() evicted the statements of each file it analysed, but the analyses of other files read some
-        // of them again afterwards
+        // of them again afterwards. The memo of the statements for mutations would keep the objects of those it holds.
+        $project_analyzer->clearStatementsForMutations();
         if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
             $codebase->statements_provider->packAllStatements();
         }
@@ -343,7 +344,6 @@ final class Analyzer
             InternalCallMapHandler::clearCache();
             Reconciler::clearCache();
             InheritedMethodTaints::clearCache();
-            $project_analyzer->clearStatementsForMutations();
 
             $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
         }
