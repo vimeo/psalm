@@ -14,6 +14,7 @@ use Throwable;
 
 use function Amp\ByteStream\getStdin;
 use function Amp\ByteStream\getStdout;
+use function gc_mem_caches;
 use function is_array;
 use function is_string;
 use function json_decode;
@@ -75,6 +76,10 @@ final class Worker
     {
         [$status, $text] = $this->answer($call);
         $this->should_stop = $status === self::OUTDATED || $status === self::CRASHED;
+
+        // PHP keeps the pages of the small values that the call freed for values of their size, until the process
+        // ends: hundreds of MB after an analysis of the project
+        gc_mem_caches();
 
         return self::encode($status, $text);
     }

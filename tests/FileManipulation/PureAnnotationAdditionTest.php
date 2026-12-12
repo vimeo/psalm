@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 final class PureAnnotationAdditionTest extends FileManipulationTestCase
 {
@@ -665,6 +666,45 @@ final class PureAnnotationAdditionTest extends FileManipulationTestCase
                 'output' => '<?php
                     /**
                      * @psalm-pure
+                     */
+                    function foo(string $s): string {
+                        return $s;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPureAnnotation'],
+                'safe_types' => true,
+            ],
+            'dontAddPureAnnotationSuppressedByTheConfig' => [
+                'input' => '<?php
+                    function foo(string $s): string {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    function foo(string $s): string {
+                        return $s;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPureAnnotation'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MissingPureAnnotation', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
+            ],
+            'dontAddPureAnnotationSuppressedInTheDocblock' => [
+                'input' => '<?php
+                    /**
+                     * @psalm-suppress MissingPureAnnotation
+                     */
+                    function foo(string $s): string {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @psalm-suppress MissingPureAnnotation
                      */
                     function foo(string $s): string {
                         return $s;
