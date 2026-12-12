@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser\Node\Arg;
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\VariadicPlaceholder;
@@ -14,6 +15,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
@@ -24,6 +26,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -302,6 +305,52 @@ final class CallPurityResolver
         }
 
         return $template_result;
+    }
+
+    /**
+     * What an implicit call of a method (the `__toString()` of a cast, a comparison or a concatenation) costs on a
+     * receiver of the given type, as an explicit call would: the method's own capabilities on that receiver and
+     * those of the purity templates it depends on, as the receiver's type binds them (`Stringable[pure]`)
+     *
+     * @return CapabilitySet
+     */
+    public static function getImplicitCallCapabilities(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        MethodStorage $method_storage,
+        MethodIdentifier $declaring_method_id,
+        TNamedObject $receiver_type,
+        Expr $receiver_expr,
+    ): int {
+        $capabilities = MethodCallPurityAnalyzer::getMethodCapabilities(
+            $statements_analyzer,
+            $receiver_expr,
+            $method_storage,
+        );
+
+        if ($method_storage->purity_from_templates === []) {
+            return $capabilities;
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $codebase->methods->getClassLikeStorageForMethod($declaring_method_id),
+            $codebase->classlike_storage_provider->get($receiver_type->value),
+            $declaring_method_id->method_name,
+            $receiver_type,
+            MethodCallPurityAnalyzer::isThis($receiver_expr),
+        ) ?? [];
+
+        return $capabilities | self::getCallCapabilities(
+            $statements_analyzer,
+            $codebase,
+            $method_storage,
+            Capabilities::NONE,
+            null,
+            $class_template_params,
+            MethodCallPurityAnalyzer::isReceiverThis($receiver_expr),
+            MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $receiver_expr),
+        );
     }
 
     /**

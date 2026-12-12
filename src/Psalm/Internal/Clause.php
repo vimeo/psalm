@@ -170,7 +170,7 @@ final class Clause implements Stringable
      * with, the whole of a long literal string a type is checked against, and the exact type of an equality
      * (`=class-string` for `$x === $cs`)
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function getAssertionDisplayString(Assertion $assertion): string
     {

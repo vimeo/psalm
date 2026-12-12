@@ -2743,6 +2743,68 @@ final class PurityTemplateTest extends TestCase
                     '$union_object' => 'Box[io]<int>|null',
                 ],
             ],
+            'pureStringableIsConvertedToAStringInAPureFunction' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param \\Stringable[pure] $str
+                     */
+                    function cast(\\Stringable $str): string {
+                        return (string) $str . "$str" . $str->__toString() . $str . ($str == "" ? "!" : "");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImplicitToStringCast'],
+                'php_version' => '8.0',
+            ],
+            'classImplementingPureStringableIsAPureStringable' => [
+                'code' => '<?php
+                    /** @implements Stringable[pure] */
+                    final class Name implements Stringable {
+                        public function __construct(private string $name) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function __toString(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    /** @param Stringable[pure] $s */
+                    function show(Stringable $s): void {}
+
+                    show(new Name("a"));',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
+            'classWithAnImpureToStringImplementsStringableWithoutNamingIt' => [
+                'code' => '<?php
+                    final class Clock {
+                        public function __toString(): string {
+                            return date("H:i");
+                        }
+                    }
+
+                    interface Named {
+                        public function __toString(): string;
+                    }
+
+                    final class Name implements Named {
+                        public function __toString(): string {
+                            echo "x";
+                            return "a";
+                        }
+                    }
+
+                    function show(Stringable $s): string {
+                        return (string) $s;
+                    }
+
+                    show(new Clock());
+                    show(new Name());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -5301,6 +5363,71 @@ final class PurityTemplateTest extends TestCase
                         throw new RuntimeException();
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21 - Unrecognized template \'$other\' in docblock for box',
+            ],
+            'classWithAnImpureToStringIsNotAPureStringable' => [
+                'code' => '<?php
+                    final class Clock {
+                        public function __toString(): string {
+                            return date("H:i");
+                        }
+                    }
+
+                    /** @param Stringable[pure] $s */
+                    function show(Stringable $s): void {}
+
+                    show(new Clock());',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:26 - Argument 1 of show expects Stringable[pure], but Clock provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'pureStringableImplementationWithAnImpureToString' => [
+                'code' => '<?php
+                    /** @implements Stringable[pure] */
+                    final class Clock implements Stringable {
+                        public function __toString(): string {
+                            return date("H:i");
+                        }
+                    }',
+                'error_message' => 'ImmutableDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - Stringable::__toString is read-props, but Clock::__toString additionally requires',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'stringableWithoutAPurityArgumentIsImpureToConvert' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function cast(Stringable $s): string {
+                        return (string) $s;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:41',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'castUsesThePurityArgumentOfTheReceiverOfToString' => [
+                'code' => '<?php
+                    /** @psalm-purity-template TPurity */
+                    final class Label {
+                        /** @param Closure[TPurity](): string $f */
+                        public function __construct(private Closure $f) {}
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-purity-from-template TPurity
+                         */
+                        public function __toString(): string {
+                            return ($this->f)();
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Label[io] $l
+                     */
+                    function cast(Label $l): string {
+                        return (string) $l;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:41 - The context is pure but possibly-mutating method Label::__toString requires io',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
             ],
         ];
     }
