@@ -421,6 +421,33 @@ final class CodeUseGraphTest extends TestCase
         self::assertFalse($cache_data['edges_recorded']);
     }
 
+    public function testGraphWithoutEdgesRecordsTheEdgesToItsRecordedTargets(): void
+    {
+        $private_method = CodeUseGraph::functionLikeNode('a\\c::helper');
+        $public_method = CodeUseGraph::functionLikeNode('a\\c::run');
+        $graph = new CodeUseGraph(record_edges: false);
+        $graph->recorded_targets = [$private_method => true];
+
+        self::addMethodReference($graph, 'a\\c::m', $private_method, '/a.php');
+        self::addMethodReference($graph, 'a\\c::m', $public_method, '/a.php');
+        $graph->addEdge(CodeUseGraph::functionLikeNode('a\\c::n'), $private_method, CodeUseGraph::EDGE_ESCAPE);
+        $graph->addEdge(CodeUseGraph::functionLikeNode('a\\c::n'), $public_method, CodeUseGraph::EDGE_ESCAPE);
+
+        self::assertTrue($graph->recordsEdges());
+        self::assertSame(
+            [
+                CodeUseGraph::functionLikeNode('a\\c::m') => true,
+                CodeUseGraph::functionLikeNode('a\\c::n') => true,
+            ],
+            $graph->getReferencingNodes($private_method),
+        );
+        self::assertSame([], $graph->getReferencingNodes($public_method));
+        // the graph has no edges to the other nodes to cache
+        $cache_data = $graph->getCacheData();
+        self::assertSame([], $cache_data['edges']);
+        self::assertFalse($cache_data['edges_recorded']);
+    }
+
     public function testGraphRecordingEdgesDoesNotRecordANodeUsingItself(): void
     {
         $method = CodeUseGraph::functionLikeNode('a\\c::m');

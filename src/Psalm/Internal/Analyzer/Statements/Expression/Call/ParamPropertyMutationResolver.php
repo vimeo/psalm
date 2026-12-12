@@ -72,10 +72,7 @@ final class ParamPropertyMutationResolver
             self::$resolved_file = $file_key;
         }
 
-        /** @var WeakMap<FunctionLikeStorage, true> */
-        $in_progress = new WeakMap();
-
-        return self::resolve($statements_analyzer, $storage, self::$resolved, $in_progress);
+        return self::resolve($statements_analyzer, $storage, self::$resolved);
     }
 
     /**
@@ -131,16 +128,13 @@ final class ParamPropertyMutationResolver
                 ) as $method_storage) {
                     /** @var WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> */
                     $resolved = new WeakMap();
-                    /** @var WeakMap<FunctionLikeStorage, true> */
-                    $in_progress = new WeakMap();
+                    $param_name = self::getParamName($method_storage, $arg);
 
-                    $written = self::getWrittenByCall(
-                        $statements_analyzer,
-                        $method_storage,
-                        $arg,
-                        $resolved,
-                        $in_progress,
-                    );
+                    $written = match (true) {
+                        $arg === null => $method_storage->this_property_mutations ?? [],
+                        $param_name === null => [],
+                        default => self::resolve($statements_analyzer, $method_storage, $resolved)[$param_name] ?? [],
+                    };
 
                     foreach ($written as $name => $writes_property) {
                         $mutations[$var_name][$name] = $writes_property || ($mutations[$var_name][$name] ?? false);
@@ -154,14 +148,12 @@ final class ParamPropertyMutationResolver
 
     /**
      * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $resolved
-     * @param WeakMap<FunctionLikeStorage, true> $in_progress
      * @return array<string, array<string, bool>>
      */
     private static function resolve(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
         WeakMap $resolved,
-        WeakMap $in_progress,
     ): array {
         $memoized = $resolved[$storage] ?? null;
 
@@ -169,23 +161,90 @@ final class ParamPropertyMutationResolver
             return $memoized;
         }
 
-        // a call back into a function-like being resolved adds nothing it doesn't already write
-        if (!$storage->param_calls || isset($in_progress[$storage])) {
+        if (!$storage->param_calls) {
             return $storage->param_property_mutations;
         }
 
-        $in_progress[$storage] = true;
-        $mutations = $storage->param_property_mutations;
+        /** @var WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> */
+        $found = new WeakMap();
+
+        // calls may go back into a function-like being resolved: every one reached is resolved again with what
+        // was found for the others, until nothing is added
+        do {
+            $changed = false;
+            /** @var WeakMap<FunctionLikeStorage, true> */
+            $visited = new WeakMap();
+            $mutations = self::resolveOnce($statements_analyzer, $storage, $resolved, $found, $visited, $changed);
+        } while ($changed);
+
+        foreach ($found as $found_storage => $found_mutations) {
+            $resolved[$found_storage] = $found_mutations;
+        }
+
+        return $mutations;
+    }
+
+    /**
+     * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $resolved
+     * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $found what the passes found so far
+     * @param WeakMap<FunctionLikeStorage, true> $visited in this pass
+     * @return array<string, array<string, bool>>
+     */
+    private static function resolveOnce(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
+        WeakMap $resolved,
+        WeakMap $found,
+        WeakMap $visited,
+        bool &$changed,
+    ): array {
+        $memoized = $resolved[$storage] ?? null;
+
+        if ($memoized !== null) {
+            return $memoized;
+        }
+
+        if (!$storage->param_calls) {
+            return $storage->param_property_mutations;
+        }
+
+        $found_before = $found[$storage] ?? $storage->param_property_mutations;
+
+        if (isset($visited[$storage])) {
+            return $found_before;
+        }
+
+        $visited[$storage] = true;
+        $mutations = $found_before;
 
         foreach ($storage->param_calls as [$param_name, $callee_id, $arg]) {
             foreach (self::getCalleeStorages($statements_analyzer, $storage, $callee_id) as $callee_storage) {
-                $written = self::getWrittenByCall(
-                    $statements_analyzer,
-                    $callee_storage,
-                    $arg,
-                    $resolved,
-                    $in_progress,
-                );
+                $callee_param_name = self::getParamName($callee_storage, $arg);
+
+                $written = match (true) {
+                    $arg === null => $callee_storage instanceof MethodStorage
+                        ? self::mergeWrites(
+                            $callee_storage->this_property_mutations ?? [],
+                            self::resolveOnce(
+                                $statements_analyzer,
+                                $callee_storage,
+                                $resolved,
+                                $found,
+                                $visited,
+                                $changed,
+                            )['this'] ?? [],
+                        )
+                        : [],
+                    $callee_param_name === null => [],
+                    default => self::resolveOnce(
+                        $statements_analyzer,
+                        $callee_storage,
+                        $resolved,
+                        $found,
+                        $visited,
+                        $changed,
+                    )[$callee_param_name] ?? [],
+                };
 
                 foreach ($written as $name => $writes_property) {
                     $mutations[$param_name][$name] = $writes_property || ($mutations[$param_name][$name] ?? false);
@@ -193,51 +252,31 @@ final class ParamPropertyMutationResolver
             }
         }
 
-        unset($in_progress[$storage]);
+        if ($mutations != $found_before) {
+            $changed = true;
+        }
 
-        return $resolved[$storage] = $mutations;
+        return $found[$storage] = $mutations;
     }
 
     /**
-     * What a call writes of the object passed as the argument at offset or name $arg, or of the object the method is
-     * called on when $arg is null
+     * The parameter that takes the argument at offset or name $arg, unless it is variadic
      *
-     * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $resolved
-     * @param WeakMap<FunctionLikeStorage, true> $in_progress
-     * @return array<string, bool>
+     * @psalm-mutation-free
      */
-    private static function getWrittenByCall(
-        StatementsAnalyzer $statements_analyzer,
-        FunctionLikeStorage $callee_storage,
-        int|string|null $arg,
-        WeakMap $resolved,
-        WeakMap $in_progress,
-    ): array {
+    private static function getParamName(FunctionLikeStorage $callee_storage, int|string|null $arg): ?string
+    {
         if ($arg === null) {
-            if (!$callee_storage instanceof MethodStorage) {
-                return [];
-            }
-
-            return self::mergeWrites(
-                $callee_storage->this_property_mutations ?? [],
-                self::resolve($statements_analyzer, $callee_storage, $resolved, $in_progress)['this'] ?? [],
-            );
+            return null;
         }
 
         foreach ($callee_storage->params as $offset => $callee_param) {
             if (is_int($arg) ? $offset === $arg : $callee_param->name === $arg) {
-                return $callee_param->is_variadic
-                    ? []
-                    : self::resolve(
-                        $statements_analyzer,
-                        $callee_storage,
-                        $resolved,
-                        $in_progress,
-                    )[$callee_param->name] ?? [];
+                return $callee_param->is_variadic ? null : $callee_param->name;
             }
         }
 
-        return [];
+        return null;
     }
 
     /**
