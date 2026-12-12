@@ -217,6 +217,117 @@ final class HackConformanceTranspiledTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'type_variables/bound_before_the_value' => [
+                // a memo set into a holder already passed where the holder of a typed memo is expected is typed by it.
+                'code' => '<?php
+                    /**
+                     * @template TK
+                     * @template TV
+                     */
+                    final class Memo {
+                        /**
+                         * @psalm-impure
+                         * @param TK $k
+                         * @param TV $v
+                         */
+                        public function set($k, $v): void {}
+
+                        /**
+                         * @psalm-impure
+                         * @param TK $k
+                         * @return ?TV
+                         */
+                        public function get($k) { return null; }
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /**
+                         * @psalm-impure
+                         * @param T $value
+                         */
+                        public function __construct(public $value) {}
+
+                        /**
+                         * @psalm-impure
+                         * @param T $value
+                         */
+                        public function set($value): void {}
+                    }
+
+                    /**
+                     * @psalm-impure
+                     * @param Holder<Memo<string, int>> $h
+                     */
+                    function takesHolder(Holder $h): void {}
+
+                    /** @psalm-impure */
+                    function boundBeforeTheValue(): void {
+                        $holder = new Holder(new Memo());
+                        takesHolder($holder);
+                        $memo = new Memo();
+                        $holder->set($memo);
+                        $x = $memo->get(\'k\');
+                        if ($x !== null) {
+                            $y = $x + 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'type_variables/bound_through_holder' => [
+                // a holder constructed with an empty memo, then passed where the holder of a typed memo is expected, types the memo.
+                'code' => '<?php
+                    /**
+                     * @template TK
+                     * @template TV
+                     */
+                    final class Memo {
+                        /**
+                         * @psalm-impure
+                         * @param TK $k
+                         * @param TV $v
+                         */
+                        public function set($k, $v): void {}
+
+                        /**
+                         * @psalm-impure
+                         * @param TK $k
+                         * @return ?TV
+                         */
+                        public function get($k) { return null; }
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /**
+                         * @psalm-impure
+                         * @param T $value
+                         */
+                        public function __construct(public $value) {}
+                    }
+
+                    /**
+                     * @psalm-impure
+                     * @param Holder<Memo<string, int>> $h
+                     */
+                    function takesHolder(Holder $h): void {}
+
+                    /** @psalm-impure */
+                    function boundThroughHolder(): void {
+                        $memo = new Memo();
+                        $holder = new Holder($memo);
+                        takesHolder($holder);
+                        $x = $memo->get(\'k\');
+                        if ($x !== null) {
+                            $y = $x + 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'type_variables/cast_to_string' => [
                 // an element read out of a type-variable `vec<TValue>` can be cast to
                 // string through the construction's inferred bound (int).
@@ -932,6 +1043,55 @@ final class HackConformanceTranspiledTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImmutableDependency',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'type_variables/bound_through_holder_conflict' => [
+                // once a holder typed the memo, a value the memo cannot hold is reported (Hack: "Expected int but got string").
+                'code' => '<?php
+                    /**
+                     * @template TK
+                     * @template TV
+                     */
+                    final class Memo {
+                        /**
+                         * @psalm-impure
+                         * @param TK $k
+                         * @param TV $v
+                         */
+                        public function set($k, $v): void {}
+
+                        /**
+                         * @psalm-impure
+                         * @param TK $k
+                         * @return ?TV
+                         */
+                        public function get($k) { return null; }
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /**
+                         * @psalm-impure
+                         * @param T $value
+                         */
+                        public function __construct(public $value) {}
+                    }
+
+                    /**
+                     * @psalm-impure
+                     * @param Holder<Memo<string, int>> $h
+                     */
+                    function takesHolder(Holder $h): void {}
+
+                    /** @psalm-impure */
+                    function boundThroughHolder(): void {
+                        $memo = new Memo();
+                        $holder = new Holder($memo);
+                        takesHolder($holder);
+                        $memo->set(\'k\', \'not an int\');
+                    }',
+                'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
