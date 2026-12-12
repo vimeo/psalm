@@ -315,13 +315,20 @@ final class CacheTest extends TestCase
         $cache->saveItem(self::KEY, ['item' => 0.1], 'hash');
         $cache->packItem(self::KEY);
 
-        self::assertSame([], (new ReflectionProperty(Cache::class, 'cache'))->getValue($cache));
-        self::assertSame($packed, (new ReflectionProperty(Cache::class, 'packed'))->getValue($cache) !== []);
-        self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, 'hash'));
-        self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, null));
-        self::assertNull($cache->getItem(self::KEY, 'other hash'));
+        $in_memory = new ReflectionProperty(Cache::class, 'cache');
+        $packed_items = new ReflectionProperty(Cache::class, 'packed');
+        self::assertSame([], $in_memory->getValue($cache));
+        self::assertSame($packed, $packed_items->getValue($cache) !== []);
         self::assertSame('hash', $cache->getHash(self::KEY));
         self::assertTrue($cache->hasItem(self::KEY));
+        self::assertNull($cache->getItem(self::KEY, 'other hash'));
+        self::assertSame($packed, $packed_items->getValue($cache) !== []);
+
+        // read again, it is unpacked
+        self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, 'hash'));
+        self::assertSame([], $packed_items->getValue($cache));
+        self::assertSame(['hash', ['item' => 0.1]], $in_memory->getValue($cache)[self::KEY]);
+        self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, null));
 
         $cache->saveItem(self::KEY, ['item' => 0.2], 'new hash');
         self::assertSame(['item' => 0.2], $cache->getItem(self::KEY, 'new hash'));

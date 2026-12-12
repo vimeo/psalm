@@ -483,8 +483,13 @@ final class Cache
         if (isset($this->packed[$key])) {
             [$packed_hash, $payload] = $this->packed[$key];
             if ($hash === null || $packed_hash === $hash) {
-                /** @var T */
-                return $this->serializer->unserialize($payload);
+                /** @var T $item */
+                $item = $this->serializer->unserialize($payload);
+                // the next reads share it rather than each unserializing a copy of their own
+                unset($this->packed[$key]);
+                $this->cache[$key] = [$packed_hash, $item];
+
+                return $item;
             }
         }
 
