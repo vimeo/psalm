@@ -1573,6 +1573,63 @@ final class ClassLikeStringTest extends TestCase
                         }
                     }',
             ],
+            'failedInstanceofOfOneOfSeveralClassNamesKeepsTheType' => [
+                'code' => '<?php
+                    class Cat {
+                        public function meow(): string { return "meow"; }
+                    }
+                    final class Dog {
+                        public function bark(): string { return "woof"; }
+                    }
+                    final class Fish {}
+
+                    /** @return Cat|Dog */
+                    function getPet(): object { return new Dog(); }
+                    /** @return Cat|Dog|Fish */
+                    function getAnimal(): object { return new Fish(); }
+
+                    function describe(Cat|Dog $pet, bool $expectCat): string {
+                        $expected = $expectCat ? Cat::class : Dog::class;
+
+                        if (!$pet instanceof $expected) {
+                            return "unexpected " . ($pet instanceof Cat ? $pet->meow() : $pet->bark());
+                        }
+
+                        return "ok";
+                    }
+
+                    function firstMismatch(Cat|Dog $pet): ?string {
+                        foreach ([Cat::class, Dog::class] as $class) {
+                            if ($pet instanceof $class) {
+                                continue;
+                            }
+
+                            return $class . " expected, got " . $pet::class;
+                        }
+
+                        return null;
+                    }
+
+                    $expected = rand(0, 1) ? Cat::class : Dog::class;
+
+                    $pet = getPet();
+                    $unexpected_pet = $pet instanceof $expected ? null : $pet;
+
+                    $animal = getAnimal();
+                    $expected_animal = $animal instanceof $expected ? $animal : null;
+                    $unexpected_animal = $animal instanceof $expected ? null : $animal;
+
+                    $one = Cat::class;
+                    $not_a_cat = $animal instanceof $one ? null : $animal;',
+                'assertions' => [
+                    '$unexpected_pet===' => 'Cat|Dog|null',
+                    '$expected_animal===' => 'Cat|Dog|null',
+                    '$unexpected_animal===' => 'Cat|Dog|Fish|null',
+                    '$not_a_cat===' => 'Dog|Fish|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceofClassString' => [
                 'code' => '<?php
                     function f(Exception $e): ?InvalidArgumentException {
