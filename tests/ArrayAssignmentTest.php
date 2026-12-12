@@ -420,6 +420,42 @@ final class ArrayAssignmentTest extends TestCase
                         echo "many";
                     }',
             ],
+            'itemWrittenToAnUnsetGlobalVariableCreatesTheArray' => [
+                'code' => '<?php
+                    $row = ["id" => 1];
+                    unset($row);
+                    $row["a"][] = "x";
+                    $row["b"][] = "y";
+                    echo implode(",", $row["b"]);
+
+                    foreach ([1, 2] as $id) {
+                        unset($item);
+                        $item["id"] = $id;
+                        $item["tags"][] = "x";
+                        $item["names"][] = "y";
+                    }
+
+                    unset($unknown);
+                    $unknown[] = "z";',
+                'assertions' => [
+                    '$row===' => "array{a: non-empty-list<'x'>, b: non-empty-list<'y'>}",
+                    '$item===' => "array{id: 1|2, names: non-empty-list<'y'>, tags: non-empty-list<'x'>}",
+                    '$unknown===' => "list{'z'}",
+                ],
+                'ignored_issues' => ['UndefinedGlobalVariable'],
+            ],
+            'itemWrittenToAGlobalVariableUnsetInABranchKeepsWhatTheIncludingFilePutInIt' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        unset($list);
+                    }
+                    $list[] = "a";
+                    if (count($list) > 1) {
+                        echo "many";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedGlobalVariable'],
+            ],
             'itemWrittenInALoopToAnUnknownGlobalVariableKeepsWhatTheIncludingFilePutInIt' => [
                 'code' => '<?php
                     foreach ([1, 2] as $id) {
@@ -5397,11 +5433,6 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'nestedItemWrittenToASuperglobalAtFileScopeIsWrittenToMixed' => [
-                'code' => '<?php
-                    $_SESSION["a"]["b"] = 1;',
-                'error_message' => 'MixedArrayAssignment',
-            ],
             'compoundAssignmentToAnItemOfAnUndefinedVariableReadsIt' => [
                 'code' => '<?php
                     function f(): void {
@@ -5434,6 +5465,11 @@ final class ArrayAssignmentTest extends TestCase
 
                         return $payload;
                     }',
+                'error_message' => 'MixedArrayAssignment',
+            ],
+            'nestedItemWrittenToASuperglobalAtFileScopeIsWrittenToMixed' => [
+                'code' => '<?php
+                    $_SESSION["a"]["b"] = 1;',
                 'error_message' => 'MixedArrayAssignment',
             ],
             'objectKeyNextToAKnownKey' => [

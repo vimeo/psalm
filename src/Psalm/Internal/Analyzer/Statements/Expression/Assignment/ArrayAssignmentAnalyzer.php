@@ -162,11 +162,9 @@ final class ArrayAssignmentAnalyzer
         $child_stmts[] = $root_array_expr;
         $root_array_expr = $root_array_expr->var;
 
-        $may_be_defined_by_includer = $context->is_global
-            && $root_array_expr instanceof PhpParser\Node\Expr\Variable
+        $may_be_defined_by_includer = $root_array_expr instanceof PhpParser\Node\Expr\Variable
             && is_string($root_array_expr->name)
-            && !VariableFetchAnalyzer::isSuperGlobal('$' . $root_array_expr->name)
-            && !isset($context->vars_in_scope['$' . $root_array_expr->name]);
+            && VariableFetchAnalyzer::mayBeDefinedByIncluder($context, '$' . $root_array_expr->name);
 
         ExpressionAnalyzer::analyze(
             $statements_analyzer,

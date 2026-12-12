@@ -486,6 +486,13 @@ final class Context
     public bool $is_global = false;
 
     /**
+     * The global variables unset so far: what the including file put in them is gone
+     *
+     * @var array<string, true>
+     */
+    public array $unset_globals = [];
+
+    /**
      * @var array<string, bool|int>
      */
     public array $protected_var_ids = [];

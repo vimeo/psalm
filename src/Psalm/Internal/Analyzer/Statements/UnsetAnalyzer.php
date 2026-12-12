@@ -154,6 +154,9 @@ final class UnsetAnalyzer
 
                 $context->forgetMethodResultsDependingOn($var_id);
                 $context->remove($var_id);
+                if ($context->is_global && $var instanceof PhpParser\Node\Expr\Variable) {
+                    $context->unset_globals[$var_id] = true;
+                }
                 // unsetting `$o->{$p}` unsets one of the properties `$p` names
                 $context->forgetPropertiesAliasedBy($var_id);
                 // "possibly assigned" also stands for "possibly unset": either way it differs from the outer scope

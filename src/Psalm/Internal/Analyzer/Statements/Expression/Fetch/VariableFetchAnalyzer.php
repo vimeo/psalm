@@ -308,9 +308,10 @@ final class VariableFetchAnalyzer
             ) {
                 if ($array_assignment || $assigned_to_reference) {
                     if ($array_assignment) {
-                        // writing an item to an undefined variable creates the array, but at file scope the
-                        // including file may have filled it already
-                        $stmt_type = $context->is_global ? Type::getArray() : Type::getEmptyArray();
+                        // writing an item to an undefined variable creates the array
+                        $stmt_type = self::mayBeDefinedByIncluder($context, $var_name)
+                            ? Type::getArray()
+                            : Type::getEmptyArray();
                     } else {
                         // If a variable is assigned by reference to a variable that
                         // does not exist, they are automatically initialized as `null`
@@ -819,6 +820,20 @@ final class VariableFetchAnalyzer
     public static function isReadAsSetSuperGlobal(string $var_id): bool
     {
         return $var_id !== '$http_response_header' && self::isSuperGlobal($var_id);
+    }
+
+    /**
+     * Whether the variable is a global one this file has not defined or unset yet: the file that includes it may have
+     * defined it
+     *
+     * @psalm-mutation-free
+     */
+    public static function mayBeDefinedByIncluder(Context $context, string $var_id): bool
+    {
+        return $context->is_global
+            && !isset($context->vars_in_scope[$var_id])
+            && !isset($context->unset_globals[$var_id])
+            && !self::isSuperGlobal($var_id);
     }
 
     /**
