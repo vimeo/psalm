@@ -8436,7 +8436,7 @@ final class FunctionCallTest extends TestCase
                     function bag(string $s) : string {
                         $parsed = parse_url($s);
 
-                        if (is_string($parsed["host"] ?? false)) {
+                        if (is_string($parsed["scheme"] ?? false)) {
                             return $parsed["host"];
                         }
 
