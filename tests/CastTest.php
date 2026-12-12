@@ -96,6 +96,24 @@ final class CastTest extends TestCase
             ],
         ];
 
+        yield 'boolCastOfAnObjectThatIsFalseWhenItIsZero' => [
+            'code' => '<?php
+                $number = new \BcMath\Number("0");
+
+                $a = (bool) $number;
+                $b = boolval($number);
+                $c = !$number;
+                $d = empty($number);',
+            'assertions' => [
+                '$a===' => 'bool',
+                '$b===' => 'bool',
+                '$c===' => 'bool',
+                '$d===' => 'bool',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.4',
+        ];
+
         yield 'intCastOfStringNotRepresentableAsInt' => [
             'code' => '<?php
                 $a = (int) "1e999";
