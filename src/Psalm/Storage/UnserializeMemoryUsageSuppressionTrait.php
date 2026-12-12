@@ -56,11 +56,12 @@ trait UnserializeMemoryUsageSuppressionTrait
         $special_keys = SerializedProperties::$special_keys[static::class]
             ??= SerializedProperties::findSpecialKeys(static::class, self::class);
 
-        if (isset(SerializedProperties::SHARED_STRING_KEYS[self::class])) {
-            $properties = SerializedProperties::shareStrings(
-                $properties,
-                SerializedProperties::SHARED_STRING_KEYS[self::class],
-            );
+        /** @psalm-suppress ImpureStaticProperty Used for caching */
+        $shared_string_keys = SerializedProperties::$shared_string_keys[self::class]
+            ??= SerializedProperties::findSharedStringKeys(self::class);
+
+        if ($shared_string_keys !== []) {
+            $properties = SerializedProperties::shareStrings($properties, $shared_string_keys);
         }
 
         if ($special_keys === []) {

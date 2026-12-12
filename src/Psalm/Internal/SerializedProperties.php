@@ -39,15 +39,12 @@ final class SerializedProperties
     public static array $defaults = [];
 
     /**
-     * The class using UnserializeMemoryUsageSuppressionTrait => its properties that hold few distinct strings, which
-     * the unserialized objects share (see shareStrings())
+     * The class using UnserializeMemoryUsageSuppressionTrait => the keys of its properties the unserialized objects
+     * share the strings of (see findSharedStringKeys()), most often none
      *
      * @var array<string, list<string>>
      */
-    public const SHARED_STRING_KEYS = [
-        CodeLocation::class => ['file_path', 'file_name'],
-        IssueData::class => ['file_path', 'file_name', 'type', 'link', 'severity'],
-    ];
+    public static array $shared_string_keys = [];
 
     /**
      * A string => the copy of it the unserialized objects share
@@ -78,6 +75,21 @@ final class SerializedProperties
         }
 
         return $properties;
+    }
+
+    /**
+     * The keys of the properties of $class that hold few distinct strings, held by many objects
+     *
+     * @return list<string>
+     * @psalm-pure
+     */
+    public static function findSharedStringKeys(string $class): array
+    {
+        return match ($class) {
+            CodeLocation::class => ['file_path', 'file_name'],
+            IssueData::class => ['file_path', 'file_name', 'type', 'link', 'severity'],
+            default => [],
+        };
     }
 
     /**
