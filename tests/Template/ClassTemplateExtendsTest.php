@@ -182,6 +182,113 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'classImplementingADiamondOfInterfacesFitsTheirCommonParent' => [
+                'code' => '<?php
+                    /** @template A */
+                    interface Brand {}
+
+                    /** @implements Brand<Maybe> */
+                    final class MaybeBrand implements Brand {}
+
+                    /**
+                     * @template F of Brand
+                     * @template-covariant A
+                     */
+                    interface HK1 {}
+
+                    /**
+                     * @template F of Brand
+                     * @template-covariant A
+                     * @extends HK1<F, A>
+                     */
+                    interface DefaultFunctor extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template-covariant A
+                     * @extends HK1<T, A>
+                     */
+                    interface DefaultFoldable extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template-covariant A
+                     * @extends DefaultFunctor<T, A>
+                     * @extends DefaultFoldable<T, A>
+                     */
+                    interface DefaultTraversable extends DefaultFunctor, DefaultFoldable {}
+
+                    /**
+                     * @template A
+                     * @implements DefaultTraversable<MaybeBrand, A>
+                     */
+                    final class Maybe implements DefaultTraversable {}
+
+                    /** @param HK1<MaybeBrand, string> $_ */
+                    function foo(HK1 $_): void {}
+
+                    /** @var Maybe<string> $maybe */
+                    $maybe = new Maybe();
+
+                    foo($maybe);',
+            ],
+            'methodOfAClassImplementingADiamondOfInterfacesFitsTheCommonParentMethod' => [
+                'code' => '<?php
+                    interface Brand {}
+
+                    /**
+                     * @template F
+                     * @template A
+                     */
+                    interface HK1 {}
+
+                    /**
+                     * @template F of Brand
+                     * @template A
+                     * @extends HK1<F, A>
+                     */
+                    interface DefaultFunctor extends HK1 {
+                        /**
+                         * @template B
+                         * @param callable(A): B $f
+                         * @return HK1<F, B>
+                         */
+                        public function map(callable $f): HK1;
+                    }
+
+                    /**
+                     * @template T of Brand
+                     * @template A
+                     * @extends HK1<T, A>
+                     */
+                    interface DefaultFoldable extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template A
+                     * @extends DefaultFunctor<T, A>
+                     * @extends DefaultFoldable<T, A>
+                     */
+                    interface DefaultTraversable extends DefaultFunctor, DefaultFoldable {}
+
+                    final class EitherBrand implements Brand {}
+
+                    /**
+                     * @template A
+                     * @implements DefaultFunctor<EitherBrand, A>
+                     * @implements DefaultTraversable<EitherBrand, A>
+                     */
+                    final class Either implements DefaultFunctor, DefaultTraversable {
+                        /**
+                         * @template B
+                         * @param callable(A): B $f
+                         * @return Either<B>
+                         */
+                        public function map(callable $f): Either {
+                            return new self();
+                        }
+                    }',
+            ],
             'inheritedConstructorBindsATemplateGivenInsideAnExtendedType' => [
                 'code' => '<?php
                     /** @template A */
@@ -7731,6 +7838,60 @@ final class ClassTemplateExtendsTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Argument 1 of ChildRef::set expects class-string<Sub>, but parent type Foo::class provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'classImplementingADiamondOfInterfacesDoesNotFitTheirParentOfAnotherArgument' => [
+                'code' => '<?php
+                    /** @template A */
+                    interface Brand {}
+
+                    /** @implements Brand<Maybe> */
+                    final class MaybeBrand implements Brand {}
+
+                    /**
+                     * @template F of Brand
+                     * @template-covariant A
+                     */
+                    interface HK1 {}
+
+                    /**
+                     * @template F of Brand
+                     * @template-covariant A
+                     * @extends HK1<F, A>
+                     */
+                    interface DefaultFunctor extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template-covariant A
+                     * @extends HK1<T, A>
+                     */
+                    interface DefaultFoldable extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template-covariant A
+                     * @extends DefaultFunctor<T, A>
+                     * @extends DefaultFoldable<T, A>
+                     */
+                    interface DefaultTraversable extends DefaultFunctor, DefaultFoldable {}
+
+                    /**
+                     * @template A
+                     * @implements DefaultTraversable<MaybeBrand, A>
+                     */
+                    final class Maybe implements DefaultTraversable {}
+
+                    /** @implements Brand<Maybe> */
+                    final class OtherBrand implements Brand {}
+
+                    /** @param HK1<OtherBrand, string> $_ */
+                    function foo(HK1 $_): void {}
+
+                    /** @var Maybe<string> $maybe */
+                    $maybe = new Maybe();
+
+                    foo($maybe);',
+                'error_message' => 'InvalidArgument',
             ],
             'inheritedConstructorBindsATemplateGivenInsideAnExtendedTypeOfACallback' => [
                 'code' => '<?php

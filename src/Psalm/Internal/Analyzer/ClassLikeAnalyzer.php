@@ -767,6 +767,28 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Gets the fully-qualified class name from a Name object of the analysed code, and records that the code
+     * depends on the `use` import the name may go through
+     */
+    public static function getFQCLNFromNameReference(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $class_name,
+        Context $context,
+    ): string {
+        $fq_class_name = self::getFQCLNFromNameObject($class_name, $statements_analyzer->getAliases());
+
+        if ($context->calling_method_id !== null && !$class_name instanceof PhpParser\Node\Name\FullyQualified) {
+            $statements_analyzer->getCodebase()->addReferenceToUseAlias(
+                $class_name->getFirst(),
+                $statements_analyzer->getFilePath(),
+                $context,
+            );
+        }
+
+        return $fq_class_name;
+    }
+
+    /**
      * Gets the fully-qualified class name from a Name object
      */
     public static function getFQCLNFromNameObject(
@@ -930,10 +952,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $property_id,
             true,
         );
-        $appearing_property_class = $codebase->properties->getAppearingClassForProperty(
-            $property_id,
-            true,
-        );
+        $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
         if (!$declaring_property_class || !$appearing_property_class) {
             throw new UnexpectedValueException(
@@ -1069,6 +1088,35 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $storage->name,
             $suppressed_issues,
         );
+    }
+
+    /**
+     * Reports the templates of the class-like named like an existing class, which they hide in its docblocks
+     *
+     * @param array<string> $suppressed_issues
+     */
+    protected static function checkTemplateNames(
+        StatementsSource $source,
+        ClassLikeStorage $storage,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $codebase = $source->getCodebase();
+
+        foreach ($storage->template_types ?? [] as $param_name => $_) {
+            $fq_classlike_name = Type::getFQCLNFromString($param_name, $source->getAliases());
+
+            if ($codebase->classOrInterfaceExists($fq_classlike_name)) {
+                IssueBuffer::maybeAdd(
+                    new ReservedWord(
+                        'Cannot use ' . $param_name . ' as template name since the class already exists',
+                        $code_location,
+                        'resource',
+                    ),
+                    $suppressed_issues,
+                );
+            }
+        }
     }
 
     /**
