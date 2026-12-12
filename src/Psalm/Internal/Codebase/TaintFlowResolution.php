@@ -14,10 +14,12 @@ use Psalm\Internal\Perf;
 use Psalm\Progress\Progress;
 use Psalm\Type\TaintKind;
 
+use function array_combine;
 use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
 use function array_key_first;
+use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_pop;
@@ -34,6 +36,7 @@ use function ksort;
 use function max;
 use function min;
 use function pack;
+use function sort;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -294,9 +297,10 @@ final class TaintFlowResolution
     private const LATER_REACH_SIZE = 6;
 
     /**
-     * Node id => the nodes linked to it by a specialization, either way
+     * Node id => the nodes linked to it by a specialization, either way. Most nodes are linked to a single
+     * node, which needs no array.
      *
-     * @var array<string, array<string, true>>
+     * @var array<string, string|non-empty-list<string>>
      */
     private array $specialization_links = [];
 
@@ -1218,9 +1222,10 @@ final class TaintFlowResolution
     {
         /** @var array<string, string|list<string>> $reverse */
         $reverse = [];
+        $links = [];
 
         foreach ($this->forward_edges as $from_id => $destinations) {
-            $this->linkSpecialization($from_id);
+            self::linkSpecialization($links, $from_id);
 
             foreach ($destinations as $to_id => $_) {
                 // A single predecessor needs no array. Promote it only when a second edge arrives.
@@ -1231,19 +1236,35 @@ final class TaintFlowResolution
                 } else {
                     $reverse[$to_id] = [$reverse[$to_id], $from_id];
                 }
-                $this->linkSpecialization($to_id);
+                self::linkSpecialization($links, $to_id);
             }
         }
 
         // Specialization links taken from the unspecialized_id of the nodes, rather than from their ids, as
         // well (see linkSpecialization()). Sinks are registered in $this->nodes too, but sources are not.
         foreach ($this->nodes as $id => $row) {
-            $this->linkSpecializationByField($id, $row);
+            $this->linkSpecializationByField($links, $id, $row);
         }
 
         foreach ($this->sources as $id => $row) {
-            $this->linkSpecializationByField($id, $row);
+            $this->linkSpecializationByField($links, $id, $row);
         }
+
+        // A specialized node holds its own copy of the id of its unspecialized form: link it to the string the
+        // keys of $links hold instead.
+        $ids = array_keys($links);
+        $ids = array_combine($ids, $ids);
+
+        foreach ($links as $id => $linked_ids) {
+            if (count($linked_ids) === 1) {
+                $linked_id = array_key_first($linked_ids);
+                $this->specialization_links[$id] = $ids[$linked_id] ??= $linked_id;
+            } else {
+                $this->specialization_links[$id] = array_keys($linked_ids);
+            }
+        }
+
+        unset($links, $ids);
 
         // The search runs backwards from the sinks over the forward edges, treating specialization links
         // as bidirectional so that a node whose specialized or de-specialized form can reach a sink is
@@ -1266,7 +1287,7 @@ final class TaintFlowResolution
                 }
             }
 
-            foreach ($this->specialization_links[$id] ?? [] as $linked_id => $_) {
+            foreach ((array) ($this->specialization_links[$id] ?? []) as $linked_id) {
                 if (!isset($sink_reachable[$linked_id])) {
                     $sink_reachable[$linked_id] = true;
                     $queue[] = $linked_id;
@@ -1316,9 +1337,11 @@ final class TaintFlowResolution
      * because specialized nodes are not always registered in $this->specializations (e.g. specialized
      * source and sink nodes).
      *
-     * @psalm-external-mutation-free
+     * @param array<string, non-empty-array<string, true>> $links
+     * @param-out array<string, non-empty-array<string, true>> $links
+     * @psalm-capabilities write-refs
      */
-    private function linkSpecialization(string $id): void
+    private static function linkSpecialization(array &$links, string $id): void
     {
         $pos = strpos($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR);
 
@@ -1328,17 +1351,19 @@ final class TaintFlowResolution
 
         $unspecialized_id = substr($id, 0, $pos);
 
-        $this->specialization_links[$id][$unspecialized_id] = true;
-        $this->specialization_links[$unspecialized_id][$id] = true;
+        $links[$id][$unspecialized_id] = true;
+        $links[$unspecialized_id][$id] = true;
     }
 
     /**
      * Like linkSpecialization(), but derives the unspecialized form from the node's unspecialized_id, so
      * the link is recorded even for a specialized node whose id was not built with the separator.
      *
-     * @psalm-external-mutation-free
+     * @param array<string, non-empty-array<string, true>> $links
+     * @param-out array<string, non-empty-array<string, true>> $links
+     * @psalm-capabilities read-props|write-refs
      */
-    private function linkSpecializationByField(string $id, string|DataFlowNode $row): void
+    private function linkSpecializationByField(array &$links, string $id, string|DataFlowNode $row): void
     {
         $unspecialized_id = $this->table->getUnspecializedId($id, $row);
 
@@ -1346,8 +1371,8 @@ final class TaintFlowResolution
             return;
         }
 
-        $this->specialization_links[$id][$unspecialized_id] = true;
-        $this->specialization_links[$unspecialized_id][$id] = true;
+        $links[$id][$unspecialized_id] = true;
+        $links[$unspecialized_id][$id] = true;
     }
 
     /**
@@ -1608,7 +1633,7 @@ final class TaintFlowResolution
                 }
             }
 
-            foreach ($this->specialization_links[$id] ?? [] as $linked_id => $_) {
+            foreach ((array) ($this->specialization_links[$id] ?? []) as $linked_id) {
                 $this->raiseObservableDepths($queue, $linked_id, $depths);
             }
         }
@@ -1726,7 +1751,7 @@ final class TaintFlowResolution
                 }
             }
 
-            foreach ($this->specialization_links[$id] ?? [] as $linked_id => $_) {
+            foreach ((array) ($this->specialization_links[$id] ?? []) as $linked_id) {
                 if (!isset($this->taint_adding_reachable[$linked_id])) {
                     $this->taint_adding_reachable[$linked_id] = true;
                     $queue[] = $linked_id;
@@ -2997,10 +3022,10 @@ final class TaintFlowResolution
             $this->derived_nodes[$id] = null;
 
             // the same one whichever order the analysis of the files added them in
-            $linked_ids = $this->specialization_links[$id] ?? [];
-            ksort($linked_ids, SORT_STRING);
+            $linked_ids = (array) ($this->specialization_links[$id] ?? []);
+            sort($linked_ids, SORT_STRING);
 
-            foreach ($linked_ids as $linked_id => $_) {
+            foreach ($linked_ids as $linked_id) {
                 $linked = $this->nodes[$linked_id] ?? $this->sources[$linked_id] ?? null;
 
                 if ($linked !== null) {
@@ -4624,7 +4649,7 @@ final class TaintFlowResolution
             // or for a call that doesn't use it: its specialization of the exit has no outgoing edge
             $prefix = $entered_id . TaintFlowGraph::SPECIALIZATION_SEPARATOR;
 
-            foreach ($is_exit ? [] : $this->specialization_links[$entered_id] ?? [] as $specialized_id => $_) {
+            foreach ($is_exit ? [] : (array) ($this->specialization_links[$entered_id] ?? []) as $specialized_id) {
                 if (str_starts_with($specialized_id, $prefix)
                     && isset($this->nodes[
                         $exit_id . TaintFlowGraph::SPECIALIZATION_SEPARATOR . substr($specialized_id, strlen($prefix))

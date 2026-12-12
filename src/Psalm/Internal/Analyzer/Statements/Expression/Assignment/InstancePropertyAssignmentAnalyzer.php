@@ -1562,9 +1562,10 @@ final class InstancePropertyAssignmentAnalyzer
                             $lhs_type_part,
                             $prop_name,
                         )
-                        && isset($context->vars_in_scope[$var_id])
-                        && !$context->vars_in_scope[$var_id]->isNull()
-                        && !$context->vars_in_scope[$var_id]->possibly_undefined
+                        && ((isset($context->vars_in_scope[$var_id])
+                                && !$context->vars_in_scope[$var_id]->isNull()
+                                && !$context->vars_in_scope[$var_id]->possibly_undefined)
+                            || $context->hasFoundProperty($var_id))
                     ) {
                         return null;
                     }
@@ -1873,6 +1874,13 @@ final class InstancePropertyAssignmentAnalyzer
             && $codebase->properties->getStorage($property_id)->is_static
         )
         ) {
+            // a property that isset() or property_exists() found is there, declared or not
+            $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
+            if ($property_var_id !== null && $context->hasFoundProperty($property_var_id)) {
+                return null;
+            }
+
             PropertyAccessAnalyzer::reportUndefinedProperty(
                 $statements_analyzer,
                 $stmt,
