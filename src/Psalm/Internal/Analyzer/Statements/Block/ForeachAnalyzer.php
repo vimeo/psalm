@@ -1139,14 +1139,7 @@ final class ForeachAnalyzer
                     return false;
                 }
 
-                if ($node instanceof PhpParser\Node\Expr\Assign
-                    || $node instanceof PhpParser\Node\Expr\AssignOp
-                    || $node instanceof PhpParser\Node\Expr\AssignRef
-                    || $node instanceof PhpParser\Node\Expr\PreInc
-                    || $node instanceof PhpParser\Node\Expr\PreDec
-                    || $node instanceof PhpParser\Node\Expr\PostInc
-                    || $node instanceof PhpParser\Node\Expr\PostDec
-                ) {
+                if (ExpressionIdentifier::isVarWrite($node)) {
                     return $writes($node->var);
                 }
 
