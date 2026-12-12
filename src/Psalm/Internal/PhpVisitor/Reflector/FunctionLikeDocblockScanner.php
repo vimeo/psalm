@@ -551,6 +551,16 @@ final class FunctionLikeDocblockScanner
                 $storage->removed_taints |= TaintFlowGraph::withSecretKeys($t);
             }
         }
+
+        // a call through an interface or abstract method runs an implementation that may not escape anything
+        if (($docblock_info->removed_taints !== [] || $docblock_info->conditionally_removed_taints !== [])
+            && $stmt instanceof PhpParser\Node\Stmt\ClassMethod
+            && ($stmt->isAbstract() || ($classlike_storage !== null && $classlike_storage->is_interface))
+        ) {
+            $invalid_annotations[] = '@psalm-taint-escape on an abstract method has no effect: put it on the'
+                . ' implementations';
+        }
+
         $invalid_annotations = [
             ...$invalid_annotations,
             ...self::handleTaintConditionals(

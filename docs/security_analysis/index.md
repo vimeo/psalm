@@ -350,6 +350,17 @@ echo stripMarkup((string) $_GET['text']); // no issue
 echo (string) $_GET['text']; // TaintedHtml
 ```
 
+A call through an interface or an abstract method runs an implementation that might not escape anything, so the
+annotation is reported there:
+
+```php
+<?php
+interface Escaper {
+    /** @psalm-taint-escape html */
+    public function clean(string $s): string; // InvalidDocblock: put it on the implementations
+}
+```
+
 Use a conditional type when escaping depends on an argument:
 
 ```php
