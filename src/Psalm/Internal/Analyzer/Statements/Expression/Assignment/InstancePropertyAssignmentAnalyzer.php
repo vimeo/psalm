@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
@@ -37,6 +38,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InaccessibleProperty;
@@ -63,6 +65,7 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -436,10 +439,13 @@ final class InstancePropertyAssignmentAnalyzer
 
             if ($type_match_found && $union_comparison_results->replacement_union_type) {
                 if ($var_id && $can_narrow_property) {
-                    $context->vars_in_scope[$var_id] = $union_comparison_results->replacement_union_type
-                        ->setProperties([
-                            'initialized_class' => ($context->vars_in_scope[$var_id] ?? null)?->initialized_class,
-                        ]);
+                    $context->vars_in_scope[$var_id] = self::getStoredType(
+                        $codebase,
+                        $union_comparison_results->replacement_union_type,
+                        $assigned_property->native_type,
+                    )->setProperties([
+                        'initialized_class' => ($context->vars_in_scope[$var_id] ?? null)?->initialized_class,
+                    ]);
                 }
             }
 
@@ -1324,7 +1330,11 @@ final class InstancePropertyAssignmentAnalyzer
 
                 $read_type = $assigned_property->through_set_hook
                     ? $assigned_property->read_type
-                    : $assigned_property->assignment_type;
+                    : self::getStoredType(
+                        $codebase,
+                        $assigned_property->assignment_type,
+                        $assigned_property->native_type,
+                    );
                 if ($read_type === null) {
                     $can_cache_read = false;
                 } else {
@@ -2127,7 +2137,59 @@ final class InstancePropertyAssignmentAnalyzer
             $assignment_value_type,
             $set_hook_write,
             $read_type,
+            $property_storage?->signature_type,
         );
+    }
+
+    /**
+     * What a property of a native type holds once $value_type is assigned to it: PHP converts an int to the float
+     * the property is declared as, also with strict_types
+     */
+    public static function getStoredType(Codebase $codebase, Union $value_type, ?Union $native_type): Union
+    {
+        if ($native_type === null || !$native_type->hasFloat() || $native_type->hasInt()) {
+            return $value_type;
+        }
+
+        $stored_types = self::convertIntsToFloats($codebase, $value_type);
+
+        return $stored_types === null
+            ? $value_type
+            : $value_type->getBuilder()
+                ->setTypes(TypeCombiner::combine($stored_types, $codebase)->getAtomicTypes())
+                ->freeze();
+    }
+
+    /**
+     * @return non-empty-list<Atomic>|null null if the type has no int
+     */
+    private static function convertIntsToFloats(Codebase $codebase, Union $type): ?array
+    {
+        $converted_types = [];
+        $has_int = false;
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            $floats = match (true) {
+                $atomic_type instanceof TInt =>
+                    CastAnalyzer::castScalarToNumber($codebase, $atomic_type, false) ?: [new TFloat()],
+                $atomic_type instanceof TTemplateParam => self::convertIntsToFloats($codebase, $atomic_type->as),
+                default => null,
+            };
+
+            if ($floats === null) {
+                $converted_types[] = $atomic_type;
+
+                continue;
+            }
+
+            $has_int = true;
+
+            foreach ($floats as $float) {
+                $converted_types[] = $float->setFromDocblock($atomic_type->from_docblock);
+            }
+        }
+
+        return $has_int ? $converted_types : null;
     }
 
     public static function getExpandedPropertyType(

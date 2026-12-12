@@ -558,7 +558,7 @@ final class CastAnalyzer
      *
      * @return list<Atomic>|null
      */
-    private static function castScalarToNumber(Codebase $codebase, Atomic $atomic_type, bool $is_int): ?array
+    public static function castScalarToNumber(Codebase $codebase, Atomic $atomic_type, bool $is_int): ?array
     {
         if ($is_int ? $atomic_type instanceof TInt : $atomic_type instanceof TFloat) {
             return [$atomic_type];

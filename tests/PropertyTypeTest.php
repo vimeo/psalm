@@ -1455,6 +1455,116 @@ final class PropertyTypeTest extends TestCase
                     '$j===' => '1',
                 ],
             ],
+            'intAssignedToAFloatPropertyIsConvertedToFloat' => [
+                'code' => '<?php
+                    final class Invoice {
+                        public float $total = 0.0;
+                        public ?float $discount = null;
+                        public static float $sum = 0.0;
+                    }
+
+                    /**
+                     * @param int<1, 3> $range
+                     * @param list<int> $list
+                     */
+                    function f(Invoice $i, int $int, ?int $nullable, int $range, array $list): void {
+                        $i->total = 0;
+                        /** @psalm-check-type-exact $i->total = 0.0 */;
+                        $i->total = $int;
+                        /** @psalm-check-type-exact $i->total = float */;
+                        $i->total = $range;
+                        /** @psalm-check-type-exact $i->total = 1.0|2.0|3.0 */;
+                        [$i->total] = [4];
+                        /** @psalm-check-type-exact $i->total = 4.0 */;
+                        foreach ($list as $i->total) {
+                            /** @psalm-check-type-exact $i->total = float */;
+                        }
+                        $i->discount = $nullable;
+                        /** @psalm-check-type-exact $i->discount = float|null */;
+                        Invoice::$sum = 5;
+                        /** @psalm-check-type-exact Invoice::$sum = 5.0 */;
+                        Invoice::$sum = $int;
+                        /** @psalm-check-type-exact Invoice::$sum = float */;
+                    }',
+            ],
+            'intAssignedToAFloatPropertyIsNotAContradictionOfItsFloatValue' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class Invoice {
+                        private float $total = 0.0;
+
+                        public function reset(int $count): void {
+                            $this->total = $count;
+
+                            if ($this->total === 0.0) {
+                                echo "zero";
+                            }
+                        }
+                    }',
+            ],
+            'intOfATemplateAssignedToAFloatPropertyIsConvertedToFloat' => [
+                'code' => '<?php
+                    final class Box {
+                        public float $value = 0.0;
+                    }
+
+                    /**
+                     * @template T of int
+                     * @param T $int
+                     */
+                    function f(Box $box, int $int): void {
+                        $box->value = $int;
+                        /** @psalm-check-type-exact $box->value = float */;
+                    }',
+            ],
+            'intAssignedToAFloatUnionPropertyIsConvertedToFloat' => [
+                'code' => '<?php
+                    final class Box {
+                        public float|string $value = "";
+                    }
+
+                    function f(Box $box, int|string $v): void {
+                        $box->value = $v;
+                        /** @psalm-check-type-exact $box->value = float|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'intAssignedToAPropertyOfAFloatOrAGenericObjectIsConvertedToFloat' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var float|ArrayObject<int, int> */
+                        public float|ArrayObject $value = 0.0;
+                    }
+
+                    /** @param int|ArrayObject<int, int> $v */
+                    function f(Box $box, int|ArrayObject $v): void {
+                        $box->value = $v;
+                        /** @psalm-check-type-exact $box->value = float|ArrayObject<int, int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'intAssignedToAPropertyThatTakesAnIntStaysAnInt' => [
+                'code' => '<?php
+                    final class Box {
+                        public int|float $native = 0.0;
+                        /** @var float */
+                        public $docblock = 0.0;
+                    }
+
+                    $box = new Box();
+                    $box->native = 1;
+                    /** @psalm-check-type-exact $box->native = 1 */;
+                    $box->docblock = 1;
+                    /** @psalm-check-type-exact $box->docblock = 1 */;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'objectOfAPropertyAssignedFromItsValueIsEvaluatedOnce' => [
                 'code' => '<?php
                     final class A {
@@ -8930,6 +9040,21 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'isIntOnAFloatPropertyAssignedAnInt' => [
+                'code' => '<?php
+                    final class Invoice {
+                        private float $total = 0.0;
+
+                        public function reset(): void {
+                            $this->total = 0;
+
+                            if (is_int($this->total)) {
+                                echo "never printed";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'badStaticAssignment' => [
                 'code' => '<?php
