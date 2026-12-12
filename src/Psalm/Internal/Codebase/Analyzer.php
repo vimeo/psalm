@@ -208,6 +208,8 @@ final class Analyzer
      */
     public array $mutable_classes = [];
 
+    public bool $analyzed_data_consolidated = false;
+
     /**
      * @psalm-mutation-free
      */
@@ -349,6 +351,7 @@ final class Analyzer
         Perf\Collector::step('unused_code');
 
         if ($consolidate_analyzed_data) {
+            $this->analyzed_data_consolidated = true;
             $project_analyzer->consolidateAnalyzedData();
         }
 
@@ -1870,6 +1873,10 @@ final class Analyzer
 
         $perf_start = Perf\Collector::$enabled ? Perf\Collector::fileStart($file_path, $file_name) : null;
 
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        // packed after the scan: the analysis of the file reads them again and again
+        $codebase->statements_provider->unpackStatements($file_path);
+
         try {
             $file_analyzer->analyze();
         } catch (Throwable $e) {
@@ -1880,7 +1887,6 @@ final class Analyzer
         $file_analyzer->clearSourceBeforeDestruction();
         unset($file_analyzer);
 
-        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
         // the statements of the file are only needed again by the few analyses of other files that look into it, which
         // fetch them again. A diff run compares the next version of the file with them, and an editor analyses the file
         // again on each change.
