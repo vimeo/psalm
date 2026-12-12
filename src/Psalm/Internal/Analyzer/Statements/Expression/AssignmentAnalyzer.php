@@ -2032,7 +2032,6 @@ final class AssignmentAnalyzer
                 $context,
                 true,
                 false,
-                true,
             );
 
             $context->vars_in_scope[$rhs_var_id] = $created_type;
