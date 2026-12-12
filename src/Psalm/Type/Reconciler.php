@@ -4212,4 +4212,13 @@ class Reconciler
 
         return $removed_taints;
     }
+
+    /**
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public static function clearCache(): void
+    {
+        self::$broken_paths = [];
+    }
 }

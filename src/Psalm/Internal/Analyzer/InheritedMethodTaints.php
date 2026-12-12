@@ -236,4 +236,13 @@ final class InheritedMethodTaints
             }
         }
     }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public static function clearCache(): void
+    {
+        self::$bodies = [];
+        self::$graph_id = null;
+    }
 }

@@ -626,6 +626,8 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
         }
+
+        $this->speculative_calls = [];
     }
 
     /**
@@ -1877,11 +1879,13 @@ final class TaintFlowGraph extends DataFlowGraph
             $codebase,
         );
 
-        // the resolution changes its own copy of the edges: kept here too, both would stay in memory for the whole
-        // resolution
+        // the resolution changes its own copy of the edges and of the specializations: kept here too, both would stay
+        // in memory for the whole resolution
         if (!$this->keep_edges) {
             $this->forward_edges = [];
         }
+
+        $this->specializations = [];
 
         $this->sinks = [];
         $this->sources = [];
