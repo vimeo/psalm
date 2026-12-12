@@ -4933,6 +4933,30 @@ final class TaintTest extends TestCase
                     $buffer["a"] = "safe";
                     echo $buffer["a"];',
             ],
+            'valueWrittenIntoADeclaredArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param ArrayAccess<string, string> $a */
+                    function writeSugar(ArrayAccess $a): void {
+                        $a["k"] = $_GET["w1"];
+                    }',
+            ],
             'offsetOfAnObjectOnlyKnownToBeArrayAccessDoesNotGoIntoAnArrayAccessClass' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, string> */
@@ -16895,6 +16919,77 @@ final class TaintTest extends TestCase
 
                     $request = new Request();
                     echo $request["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valueGivenToOffsetSetOfADeclaredArrayAccessGoesIntoItsImplementations' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param ArrayAccess<string, string> $a */
+                    function writeCall(ArrayAccess $a): void {
+                        $a->offsetSet("k", $_GET["w1"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayAccessObjectWithATaintSourceOnOffsetGetIsTainted' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, mixed> */
+                    final class Bag implements ArrayAccess {
+                        /** @psalm-taint-source input */
+                        public function offsetGet(mixed $offset): mixed {
+                            return $_GET["q"] ?? "";
+                        }
+
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function viaSugar(Bag $b): void {
+                        echo (string) $b["q"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayOrAnArrayAccessObjectIsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Bag implements ArrayAccess {
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param array<string, string>|Bag $b */
+                    function read(array|Bag $b): void {
+                        echo $b["q"];
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'itemOfAnArrayAccessObjectAssignedToAVariableIsWhatOffsetGetReturns' => [

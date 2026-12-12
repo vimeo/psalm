@@ -3104,6 +3104,38 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * Analyses the call of a method of an ArrayAccess object an item is read or written with. The nodes of the user's
+     * code it is given aren't passed to the methods of the classes the object may be of.
+     *
+     * @param list<PhpParser\Node\Expr> $non_virtual_args
+     */
+    private static function analyzeOffsetCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $call,
+        Context $context,
+        bool $real_method_call,
+        array $non_virtual_args,
+    ): void {
+        foreach ($non_virtual_args as $arg) {
+            $arg->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, true);
+        }
+
+        try {
+            MethodCallAnalyzer::analyze(
+                $statements_analyzer,
+                $call,
+                $context,
+                $real_method_call,
+                receiver_analyzed: true,
+            );
+        } finally {
+            foreach ($non_virtual_args as $arg) {
+                $arg->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, false);
+            }
+        }
+    }
+
+    /**
      * @param array<string, DataFlowNode> $offset_call_nodes
      * @param-out array<string, DataFlowNode> $offset_call_nodes
      */
@@ -3218,16 +3250,12 @@ final class ArrayFetchAnalyzer
                     && !$storage->user_defined,
             );
             $non_virtual_args = $of_any_class
-                ? array_filter(
+                ? array_values(array_filter(
                     [$stmt->dim, $assign_value],
                     static fn(?PhpParser\Node\Expr $arg): bool => $arg !== null
                         && $arg->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) !== true,
-                )
+                ))
                 : [];
-
-            foreach ($non_virtual_args as $arg) {
-                $arg->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, true);
-            }
 
             if ($in_assignment) {
                 // PHP does not call offsetSet() for an item modified in place, passed by reference or written into:
@@ -3280,12 +3308,12 @@ final class ArrayFetchAnalyzer
                     ],
                 );
 
-                MethodCallAnalyzer::analyze(
+                self::analyzeOffsetCall(
                     $statements_analyzer,
                     $fake_set_method_call,
                     $context,
                     $receiver_type === null,
-                    receiver_analyzed: true,
+                    $non_virtual_args,
                 );
             }
 
@@ -3304,12 +3332,12 @@ final class ArrayFetchAnalyzer
                         ],
                     );
 
-                    MethodCallAnalyzer::analyze(
+                    self::analyzeOffsetCall(
                         $statements_analyzer,
                         $fake_unset_method_call,
                         $context,
                         $receiver_type === null,
-                        receiver_analyzed: true,
+                        $non_virtual_args,
                     );
                 }
 
@@ -3324,12 +3352,12 @@ final class ArrayFetchAnalyzer
                         ],
                     );
 
-                    MethodCallAnalyzer::analyze(
+                    self::analyzeOffsetCall(
                         $statements_analyzer,
                         $fake_exists_method_call,
                         $context,
                         $receiver_type === null,
-                        receiver_analyzed: true,
+                        $non_virtual_args,
                     );
                 }
 
@@ -3376,12 +3404,12 @@ final class ArrayFetchAnalyzer
                         ],
                     );
 
-                    MethodCallAnalyzer::analyze(
+                    self::analyzeOffsetCall(
                         $statements_analyzer,
                         $fake_get_method_call,
                         $context,
                         $receiver_type === null,
-                        receiver_analyzed: true,
+                        $non_virtual_args,
                     );
 
                     $call_array_access_type =
@@ -3399,10 +3427,6 @@ final class ArrayFetchAnalyzer
                 }
             } else {
                 $call_array_access_type = Type::getVoid();
-            }
-
-            foreach ($non_virtual_args as $arg) {
-                $arg->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, false);
             }
 
             if ($outer_receiver_type !== null) {
