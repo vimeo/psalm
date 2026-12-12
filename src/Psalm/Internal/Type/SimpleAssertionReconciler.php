@@ -11,7 +11,6 @@ use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Codebase\ClassConstantByWildcardResolver;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
@@ -137,6 +136,7 @@ final class SimpleAssertionReconciler extends Reconciler
         array $suppressed_issues = [],
         int &$failed_reconciliation = Reconciler::RECONCILIATION_OK,
         bool $inside_loop = false,
+        ?string $file_path = null,
     ): ?Union {
         if ($assertion instanceof IsLooselyEqual
             && ($loose_type = self::reconcileLooseEqualityKeptParts(
@@ -160,6 +160,7 @@ final class SimpleAssertionReconciler extends Reconciler
             $suppressed_issues,
             $failed_reconciliation,
             $inside_loop,
+            $file_path,
         );
 
         // `non-empty-mixed` is only known to be truthy, and the type asserted for it stays truthy
@@ -193,6 +194,7 @@ final class SimpleAssertionReconciler extends Reconciler
         array $suppressed_issues = [],
         int &$failed_reconciliation = Reconciler::RECONCILIATION_OK,
         bool $inside_loop = false,
+        ?string $file_path = null,
     ): ?Union {
         if ($assertion instanceof Any || $assertion instanceof MatchesPattern) {
             return $existing_var_type;
@@ -422,6 +424,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 $suppressed_issues,
                 $failed_reconciliation,
                 $is_equality,
+                $file_path ?? $code_location?->file_path,
             );
         }
 
@@ -2921,6 +2924,7 @@ final class SimpleAssertionReconciler extends Reconciler
         array $suppressed_issues,
         int &$failed_reconciliation,
         bool $is_equality,
+        ?string $file_path,
     ): Union {
         if ($existing_var_type->hasMixed()) {
             return Type::parseString('callable');
@@ -2953,7 +2957,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 $callable_types[] = new TCallableString();
                 $redundant = false;
             } elseif ($type::class === TLiteralString::class
-                && InternalCallMapHandler::inCallMap($type->value)
+                && $codebase->functions->isNameOfAFunction($type->value, $file_path)
             ) {
                 $callable_types[] = $type;
                 $redundant = false;
@@ -2976,6 +2980,7 @@ final class SimpleAssertionReconciler extends Reconciler
                     $suppressed_issues,
                     $failed_reconciliation,
                     $is_equality,
+                    $file_path,
                 );
 
                 if ($callable_template !== null) {
@@ -2994,6 +2999,7 @@ final class SimpleAssertionReconciler extends Reconciler
                     $suppressed_issues,
                     $parts_failed_reconciliation,
                     $is_equality,
+                    $file_path,
                 );
 
                 if (!$callable_parts->isNever()) {
@@ -3044,6 +3050,7 @@ final class SimpleAssertionReconciler extends Reconciler
         array $suppressed_issues,
         int &$failed_reconciliation,
         bool $is_equality,
+        ?string $file_path,
     ): ?TTemplateParam {
         $bound = self::getTemplateBound($type);
         $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
@@ -3058,6 +3065,7 @@ final class SimpleAssertionReconciler extends Reconciler
             $suppressed_issues,
             $bound_failed_reconciliation,
             $is_equality,
+            $file_path,
         )->isNever()) {
             return null;
         }
@@ -3072,6 +3080,7 @@ final class SimpleAssertionReconciler extends Reconciler
             $suppressed_issues,
             $failed_reconciliation,
             $is_equality,
+            $file_path,
         ));
     }
 
