@@ -2335,6 +2335,35 @@ final class TemplateStandinTypeReplacer
             return $joined;
         }
 
+        $current_type = null;
+
+        foreach (self::getMostSpecificBounds($lower_bounds, $codebase) as $template_bound) {
+            $current_type = Type::combineUnionTypes(
+                $current_type,
+                $template_bound->type,
+                $codebase,
+            );
+        }
+
+        return $current_type;
+    }
+
+    /**
+     * The bounds the most specific type is made of: an argument is bound by its deepest bounds (`1` rather than
+     * `list{1}` for `T|list<T>`), unless they are never and `$keep_never` is false; the arguments together by all of
+     * theirs
+     *
+     * @param non-empty-list<TemplateBound> $lower_bounds
+     * @return non-empty-list<TemplateBound>
+     * @psalm-external-mutation-free
+     */
+    public static function getMostSpecificBounds(array $lower_bounds, ?Codebase $codebase, bool $keep_never = false): array
+    {
+        // a purity template must allow everything each position it was inferred from requires, however deep
+        if (self::areAllPurityBounds($lower_bounds)) {
+            return $lower_bounds;
+        }
+
         usort(
             $lower_bounds,
             static fn(TemplateBound $bound_a, TemplateBound $bound_b): int => $bound_b->appearance_depth <=> $bound_a->appearance_depth,
@@ -2343,10 +2372,9 @@ final class TemplateStandinTypeReplacer
         $current_depth = null;
         $current_type = null;
         $had_invariant = false;
-        // an argument is bound by its deepest bounds (`1` rather than `list{1}` for `T|list<T>`), unless they are
-        // never; the arguments together by the union of theirs
         $argument_depths = [];
         $argument_types = [];
+        $most_specific_bounds = [];
 
         foreach ($lower_bounds as $template_bound) {
             $depth = $template_bound->appearance_depth;
@@ -2360,7 +2388,7 @@ final class TemplateStandinTypeReplacer
 
             if (isset($argument_depths[$argument])
                 && $argument_depths[$argument] !== $depth
-                && !$argument_types[$argument]->isNever()
+                && ($keep_never || !$argument_types[$argument]->isNever())
             ) {
                 continue;
             }
@@ -2380,9 +2408,12 @@ final class TemplateStandinTypeReplacer
                 $template_bound->type,
                 $codebase,
             );
+
+            $most_specific_bounds[] = $template_bound;
         }
 
-        return $current_type ?? Type::getMixed();
+        // the first bound is always taken
+        return $most_specific_bounds ?: $lower_bounds;
     }
 
     /**

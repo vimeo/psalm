@@ -547,6 +547,16 @@ final class Cache
     }
 
     /**
+     * Drops every item of the array, as evictItem() does; packed items stay packed
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function evictAll(): void
+    {
+        $this->cache = [];
+    }
+
+    /**
      * Keeps the item in memory only serialized (and compressed, if the cache compresses), until unpackItem(): it then
      * takes a fraction of the memory, and each read meanwhile unserializes a copy of its own. An item that the disk
      * cache holds is read again from there instead.
@@ -615,6 +625,20 @@ final class Cache
         // nothing.
         if (!$this->persistent || $this->read_only || $this->arrayCache) {
             $this->cache[$key] = [$hash, $item];
+        }
+    }
+
+    /**
+     * Swaps the item that this process holds in the array for one built from the same contents, which another
+     * process scanned
+     *
+     * @param T $item
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function replaceItem(string $key, array|object|string $item): void
+    {
+        if (isset($this->cache[$key])) {
+            $this->cache[$key][1] = $item;
         }
     }
 

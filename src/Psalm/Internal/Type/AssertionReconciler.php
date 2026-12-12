@@ -1469,6 +1469,17 @@ final class AssertionReconciler extends Reconciler
                 continue;
             }
 
+            if (SimpleAssertionReconciler::canBeLooselyEqualToObject(
+                $statements_analyzer->getCodebase(),
+                $existing_type_part,
+                $new_type_part,
+            )) {
+                $juggled = true;
+                $kept_types[] = $existing_type_part;
+
+                continue;
+            }
+
             $loosely_equal_type_part = SimpleAssertionReconciler::getLooselyEqualJuggledAtomic(
                 $existing_type_part,
                 $new_type_part,
