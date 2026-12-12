@@ -1176,6 +1176,136 @@ final class ConstantTest extends TestCase
                     '$value===' => '1|2',
                 ],
             ],
+            'defineIfUndefinedGivesTheConstantTheTypeOfItsValue' => [
+                'code' => '<?php
+                    if (!defined("DEBUG")) {
+                        define("DEBUG", true);
+                    }
+
+                    defined("NAME") || define("NAME", "app");
+                    !defined("RETRIES") && define("RETRIES", 3);
+
+                    function init(): void {
+                        if (!defined("VERBOSE")) {
+                            define("VERBOSE", false);
+                        }
+                    }
+
+                    init();
+
+                    $debug = DEBUG;
+                    $name = NAME;
+                    $retries = RETRIES;
+                    $verbose = VERBOSE;',
+                'assertions' => [
+                    '$debug===' => 'bool',
+                    '$name===' => 'non-falsy-string',
+                    '$retries===' => 'int',
+                    '$verbose===' => 'bool',
+                ],
+            ],
+            'defineIfUndefinedOfAStringKeepsWhetherItMayBeEmpty' => [
+                'code' => '<?php
+                    if (!defined("SEPARATOR")) {
+                        define("SEPARATOR", ",");
+                    }
+
+                    if (!defined("ZERO")) {
+                        define("ZERO", "0");
+                    }
+
+                    if (!defined("PREFIX")) {
+                        define("PREFIX", "");
+                    }
+
+                    $parts = explode(SEPARATOR, "a,b");
+                    $separator = SEPARATOR;
+                    $zero = ZERO;
+                    $prefix = PREFIX;',
+                'assertions' => [
+                    '$separator===' => 'non-falsy-string',
+                    '$zero===' => 'non-empty-string',
+                    '$prefix===' => 'string',
+                ],
+            ],
+            'defineIfUndefinedOfAConstantTheLoadedCodeDefinesIsNotNative' => [
+                'code' => '<?php
+                    if (!defined("PSALM_VERSION")) {
+                        define("PSALM_VERSION", "dev");
+                    }
+
+                    $version = PSALM_VERSION;',
+                'assertions' => [
+                    '$version===' => 'non-falsy-string',
+                ],
+            ],
+            'defineIfUndefinedIsNotAlwaysFalse' => [
+                'code' => '<?php
+                    if (!defined("APP_DEBUG")) {
+                        define("APP_DEBUG", false);
+                    }
+
+                    function logDebug(string $message): void {
+                        if (APP_DEBUG) {
+                            echo $message;
+                        }
+                    }',
+            ],
+            'defineIfUndefinedWithTheKeywordOperatorsIsNotAlwaysFalse' => [
+                'code' => '<?php
+                    defined("APP_DEBUG") or define("APP_DEBUG", false);
+                    !defined("APP_TRACE") and define("APP_TRACE", false);
+
+                    if (!defined("APP_A") and !defined("APP_B")) {
+                        define("APP_A", false);
+                        define("APP_B", false);
+                    }
+
+                    function logDebug(string $message): void {
+                        if (APP_DEBUG) {
+                            echo $message;
+                        }
+
+                        if (APP_TRACE) {
+                            echo $message;
+                        }
+
+                        if (APP_A || APP_B) {
+                            echo $message;
+                        }
+                    }',
+            ],
+            'defineUnderTheGuardOfAnotherConstantKeepsItsValue' => [
+                'code' => '<?php
+                    if (!defined("OTHER")) {
+                        define("LIMIT", 5);
+                    }
+
+                    $limit = LIMIT;',
+                'assertions' => [
+                    '$limit===' => '5',
+                ],
+            ],
+            'defineIfUndefinedOfANativeConstantKeepsItsValue' => [
+                'code' => '<?php
+                    if (!defined("E_DEPRECATED")) {
+                        define("E_DEPRECATED", 8192);
+                    }
+
+                    $level = E_DEPRECATED;',
+                'assertions' => [
+                    '$level===' => '8192',
+                ],
+            ],
+            'defineIfUndefinedOfAConstantOfAnExtensionPsalmHasStubsForKeepsItsValue' => [
+                'code' => '<?php
+                    defined("AMQP_AUTOACK") || define("AMQP_AUTOACK", 128);
+
+                    $flag = AMQP_AUTOACK;',
+                'assertions' => [
+                    '$flag===' => '128',
+                ],
+            ],
             'classConstantFromAShiftOfANonLiteral' => [
                 'code' => '<?php
                     class Card

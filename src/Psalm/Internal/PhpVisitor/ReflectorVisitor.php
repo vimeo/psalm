@@ -186,6 +186,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $this->conditional_depth++;
         }
 
+        ExpressionScanner::markDefaultDefines($node);
+
         if ($node === $this->skip_until && !$node instanceof PhpParser\Node\Stmt\If_) {
             $this->skip_if_descendants = false;
             $this->skip_until = null;

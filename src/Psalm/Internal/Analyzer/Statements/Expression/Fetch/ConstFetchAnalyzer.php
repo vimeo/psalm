@@ -22,6 +22,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Issue\DeprecatedConstant;
 use Psalm\Issue\ForbiddenCode;
@@ -36,10 +37,13 @@ use Psalm\Type\Union;
 use WeakMap;
 
 use function array_change_key_case;
+use function array_fill_keys;
 use function array_key_exists;
+use function array_keys;
 use function array_pop;
 use function dirname;
 use function explode;
+use function get_defined_constants;
 use function implode;
 use function in_array;
 use function preg_match;
@@ -56,6 +60,9 @@ final class ConstFetchAnalyzer
 {
     /** @var ?array<string, int> */
     private static ?array $constant_introductions = null;
+
+    /** @var ?array<string, true> */
+    private static ?array $native_constant_names = null;
 
     /** @var ?WeakMap<ClassLikeStorage, list<PhpParser\Node\Stmt>> */
     private static ?WeakMap $initialized_members = null;
@@ -509,6 +516,27 @@ final class ConstFetchAnalyzer
         return $since_php_version_id !== null && $since_php_version_id > $codebase->analysis_php_version_id
             ? $since_php_version_id
             : null;
+    }
+
+    /**
+     * Whether the constant is a native global one, of the PHP Psalm runs on, of another version or of an extension
+     * Psalm has stubs for: not one the code Psalm loaded defines, like the files the project autoloads
+     */
+    public static function isNative(string $const_name): bool
+    {
+        if (self::$native_constant_names === null) {
+            self::$native_constant_names = [];
+
+            foreach (get_defined_constants(true) as $extension => $constants) {
+                if ($extension !== 'user') {
+                    self::$native_constant_names += array_fill_keys(array_keys($constants), true);
+                }
+            }
+        }
+
+        return isset(self::$native_constant_names[$const_name])
+            || self::getIntroduction($const_name) !== null
+            || ExtensionStubSymbols::getExtensions(strtolower($const_name)) !== [];
     }
 
     /**
