@@ -3336,6 +3336,52 @@ final class CapabilitiesTest extends TestCase
                         return $a;
                     }',
             ],
+            'overwritingOtherKeysOfAShapeKeepsTheObjectsUnderTheirKeys' => [
+                'code' => '<?php
+                    final class Guard {
+                        public function __destruct() { echo "released"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{guard: Guard, count: int} $a
+                     * @return array{guard: Guard, count: int}
+                     */
+                    function setCount(array $a): array {
+                        $a["count"] = 2;
+                        return $a;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{inner: array{guard: Guard, count: int}} $a
+                     * @return array{inner: array{guard: Guard, count: int}}
+                     */
+                    function setInnerCount(array $a): array {
+                        $a["inner"]["count"] = 2;
+                        return $a;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{0: Guard, 1: int} $a
+                     * @return array{0: Guard, 1: int}
+                     */
+                    function setSecond(array $a): array {
+                        $a["1"] = 2;
+                        return $a;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{guard: Guard} $a
+                     * @return array{guard: Guard, count: int}
+                     */
+                    function addCount(array $a): array {
+                        $a["count"] = 1;
+                        return $a;
+                    }',
+            ],
             'generatorPurityTemplateIsBoundByTheGeneratorFunction' => [
                 'code' => '<?php
                     /**
@@ -10062,6 +10108,76 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29 - The context is read-props|write-this-props|write-refs but destroying the old value of $this->guards[$key] (Guard::__destruct) requires',
+            ],
+            'anOverwrittenKeyOfAShapeRunsTheDestructorOfItsOldValue' => [
+                'code' => '<?php
+                    final class Guard {
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{guard: Guard, count: int} $a
+                     * @return array{guard: Guard, count: int}
+                     */
+                    function replaceGuard(array $a): array {
+                        $a["guard"] = new Guard();
+                        return $a;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:25 - The context is pure but destroying the old value of $a[\'guard\'] (Guard::__destruct) requires',
+            ],
+            'anOverwrittenOptionalKeyOfAShapeRunsTheDestructorOfItsOldValue' => [
+                'code' => '<?php
+                    final class Guard {
+                        public function __destruct() { echo "released"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{guard?: Guard, count: int} $a
+                     * @return array{guard: null, count: int}
+                     */
+                    function clearGuard(array $a): array {
+                        $a["guard"] = null;
+                        return $a;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - The context is pure but destroying the old value of $a[\'guard\'] (Guard::__destruct) requires',
+            ],
+            'anOverwrittenUnlistedKeyOfAnUnsealedShapeRunsTheDestructorOfItsOldValue' => [
+                'code' => '<?php
+                    final class Guard {
+                        public function __destruct() { echo "released"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{count: int, ...<string, Guard>} $a
+                     * @return array{count: int, ...<string, Guard|null>}
+                     */
+                    function clearOther(array $a): array {
+                        $a["other"] = null;
+                        return $a;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - The context is pure but destroying the old value of $a[\'other\'] (Guard::__destruct) requires',
+            ],
+            'anOverwrittenComputedKeyOfAShapeRunsTheDestructorsOfAllItsValues' => [
+                'code' => '<?php
+                    final class Guard {
+                        public function __destruct() { echo "released"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{guard: Guard, count: int} $a
+                     * @param "guard"|"count" $key
+                     */
+                    function clear(array $a, string $key): array {
+                        $a[$key] = null;
+                        return $a;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - The context is pure but destroying the old value of $a[$key] (Guard::__destruct) requires',
             ],
             'anOverwrittenStaticPropertyRunsTheDestructorOfItsOldValue' => [
                 'code' => '<?php
