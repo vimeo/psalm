@@ -1021,7 +1021,7 @@ final class ArgumentAnalyzer
                 $is_param_itself
                     ? $arg_type
                     : $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]->type
-                        ?? $template_type->as,
+                        ?? self::getBound($template_result, $template_type),
             );
             $fallback_bound->from_constraint_fallback = true;
             $fallback_bound->from_template_free_argument
@@ -1031,6 +1031,25 @@ final class ArgumentAnalyzer
                 $fallback_bound,
             ];
         }
+    }
+
+    /**
+     * The bound of a template, with every class of a bound a class-string<T> named
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getBound(TemplateResult $template_result, TTemplateParam $template_type): Union
+    {
+        $kept_class = $template_type->as->isSingleAtomic() ? $template_type->as->getSingleAtomic() : null;
+
+        if (!$kept_class instanceof TNamedObject) {
+            return $template_type->as;
+        }
+
+        return TemplateStandinTypeReplacer::getClassesOfBound(
+            $template_result->template_types[$template_type->param_name][$template_type->defining_class] ?? null,
+            $kept_class,
+        ) ?? $template_type->as;
     }
 
     /**

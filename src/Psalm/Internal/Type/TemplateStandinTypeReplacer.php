@@ -2164,10 +2164,16 @@ final class TemplateStandinTypeReplacer
             && $atomic_type->as_type
             && $as_type->equals($atomic_type->as_type, false)
         ) {
-            // a class-string<T> keeps only the first class of a bound like `T as A|B`, so take the bound itself
-            $atomic_types = self::getClassStringsOfBound(
+            $bound_classes = self::getClassesOfBound(
                 $template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class] ?? null,
+                $atomic_type->as_type,
             );
+
+            foreach ($bound_classes?->getAtomicTypes() ?? [] as $bound_class) {
+                if ($bound_class instanceof TNamedObject) {
+                    $atomic_types[] = new TClassString($bound_class->value, $bound_class);
+                }
+            }
         }
 
         if (!$atomic_types) {
@@ -2178,28 +2184,28 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * The class-strings of a bound made of several classes, or none if it is anything else
+     * The classes of a template's bound a class-string of it names: a class-string<T> keeps only the first class of a
+     * bound like `T as A|B` (or `A|B|null`), so take them from the declared bound. Null when that names only one.
      *
-     * @return list<TClassString>
      * @psalm-pure
      */
-    private static function getClassStringsOfBound(?Union $bound): array
+    public static function getClassesOfBound(?Union $bound, TNamedObject $kept_class): ?Union
     {
-        if ($bound === null || count($bound->getAtomicTypes()) < 2) {
-            return [];
+        if ($bound === null) {
+            return null;
         }
 
-        $class_strings = [];
+        $classes = [];
+        $has_kept_class = false;
 
         foreach ($bound->getAtomicTypes() as $bound_atomic_type) {
-            if (!$bound_atomic_type instanceof TNamedObject) {
-                return [];
+            if ($bound_atomic_type instanceof TNamedObject) {
+                $classes[] = $bound_atomic_type;
+                $has_kept_class = $has_kept_class || $bound_atomic_type->getKey() === $kept_class->getKey();
             }
-
-            $class_strings[] = new TClassString($bound_atomic_type->value, $bound_atomic_type);
         }
 
-        return $class_strings;
+        return $has_kept_class && count($classes) > 1 ? new Union($classes) : null;
     }
 
     /**

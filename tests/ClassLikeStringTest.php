@@ -2233,6 +2233,119 @@ final class ClassLikeStringTest extends TestCase
                     '$r' => 'class-string<A>',
                 ],
             ],
+            'templateOfAUnionBoundWithAMemberThatIsNotAClassTakesTheClassesOfTheBound' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @template T of A|B|null
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function nullable(string $id): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T of A|B|int
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function withInt(string $id): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function single(string $id): array {
+                        return [];
+                    }
+
+                    $nullable = nullable("foo");
+                    $with_int = withInt("foo");
+                    $single = single("foo");',
+                'assertions' => [
+                    '$nullable===' => 'list<A|B>',
+                    '$with_int===' => 'list<A|B>',
+                    '$single===' => 'list<A>',
+                ],
+            ],
+            'templateOfAUnionBoundWithAnIntersectionTakesTheClassesOfTheBound' => [
+                'code' => '<?php
+                    interface L {}
+                    class C {}
+                    final class D {}
+
+                    /**
+                     * @template T of (C&L)|D
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function f(string $id): array {
+                        return [];
+                    }
+
+                    $found = f("foo");',
+                'assertions' => [
+                    '$found===' => 'list<C&L|D>',
+                ],
+            ],
+            'templateOfAUnionBoundNotBoundByAClassStringTakesTheWholeBound' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    final class AA implements A {}
+
+                    /** @template T of A|B */
+                    final class Box {
+                        /** @param class-string<T>|null $class */
+                        public function __construct(?string $class) {}
+
+                        /**
+                         * @template U of A|B
+                         * @param class-string<U>|string $id
+                         * @return list<U>
+                         */
+                        public function all(string $id): array {
+                            return [];
+                        }
+
+                        /**
+                         * @template U of A|B
+                         * @param class-string<U>|string $id
+                         * @return list<U>
+                         */
+                        public static function allStatic(string $id): array {
+                            return [];
+                        }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function all(string $id): array {
+                        return [];
+                    }
+
+                    $from_a_string = all("foo");
+                    $box = new Box(null);
+                    $from_a_method = $box->all("foo");
+                    $from_a_static_method = Box::allStatic("foo");
+                    $from_a_class = all(AA::class);',
+                'assertions' => [
+                    '$from_a_string===' => 'list<A|B>',
+                    '$box===' => 'Box<A|B>',
+                    '$from_a_method===' => 'list<A|B>',
+                    '$from_a_static_method===' => 'list<A|B>',
+                    '$from_a_class===' => 'list<AA>',
+                ],
+            ],
             'classStringOfUnionTypeParameterAcceptsEveryClassOfTheBound' => [
                 'code' => '<?php
                     final class A {}
@@ -2261,6 +2374,25 @@ final class ClassLikeStringTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'classStringOfAUnionBoundWithAMemberThatIsNotAClassAcceptsEveryClassOfTheBound' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T as A|B|null
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function test(string $class): string {
+                        return $class;
+                    }
+
+                    $r = test(B::class);',
+                'assertions' => [
+                    '$r===' => 'class-string<B>',
+                ],
             ],
             'classStringOfAClassTemplateWithAUnionBound' => [
                 'code' => '<?php
