@@ -131,7 +131,7 @@ final class ParamPropertyMutationResolver
                     $param_name = self::getParamName($method_storage, $arg);
 
                     $written = match (true) {
-                        $arg === null => $method_storage->this_property_mutations ?? [],
+                        $arg === null => self::getThisPropertyMutations($statements_analyzer, $method_storage) ?? [],
                         $param_name === null => [],
                         default => self::resolve($statements_analyzer, $method_storage, $resolved)[$param_name] ?? [],
                     };
