@@ -2092,6 +2092,32 @@ final class ReferenceTest extends TestCase
                         return $arr;
                     }',
             ],
+            'referenceBoundInAStatementToAnOffsetOfUnknownKeyIsNotARiskyTruthyOperand' => [
+                'code' => '<?php
+                    /** @param array<string, string> $arr */
+                    function f(array $arr): int {
+                        $n = 0;
+                        foreach ($arr as $k => $_) {
+                            $r = &$arr[$k];
+                            if ($r) {
+                                $n++;
+                            }
+                        }
+                        return $n;
+                    }
+
+                    /** @param array<string, string> $arr */
+                    function g(array $arr, string $k): bool {
+                        $r = &$arr[$k];
+                        return !$r;
+                    }
+
+                    /** @param array<string, string> $arr */
+                    function h(array $arr, string $k): bool {
+                        $r = &$arr[$k];
+                        return empty($r);
+                    }',
+            ],
             'referenceBoundInConditionIsNarrowedByNotIdenticalNull' => [
                 'code' => '<?php
                     /** @param array<string, list<int>|null> $arr */
