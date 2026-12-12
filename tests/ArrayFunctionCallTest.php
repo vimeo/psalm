@@ -588,7 +588,7 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $padded = list{"a", string, string} */;
                         /** @psalm-check-type-exact $reversed = list{string, "a"} */;
                         /** @psalm-check-type-exact $imploded = string */;
-                        /** @psalm-check-type-exact $mapped = list<non-empty-lowercase-string> */;
+                        /** @psalm-check-type-exact $mapped = list<lowercase-string&non-falsy-string> */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -1883,7 +1883,73 @@ final class ArrayFunctionCallTest extends TestCase
                      */
                     $a = array_filter($arg, function (int $v, int $k) { return ($v > $k);}, ARRAY_FILTER_USE_BOTH);',
                 'assertions' => [
-                    '$a' => 'array<int<0, max>, int>',
+                    '$a' => 'array<int<0, max>, int<1, max>>',
+                ],
+            ],
+            'arrayFilterUseKeyWithATypeCheckingFunctionNarrowsTheKeysAndTheirValues' => [
+                'code' => '<?php
+                    /** @return array<int, int> */
+                    function foo(): array {
+                        return array_filter([1 => 2, "three" => "four"], "is_int", ARRAY_FILTER_USE_KEY);
+                    }
+
+                    /** @var array<array-key, int> $arg */
+                    $check = "is_string";
+                    $a = array_filter([1 => 2, "three" => "four"], "is_int", ARRAY_FILTER_USE_KEY);
+                    $b = array_filter($arg, $check, ARRAY_FILTER_USE_KEY);
+                    $c = array_filter($arg, fn($k) => is_int($k), ARRAY_FILTER_USE_KEY);',
+                'assertions' => [
+                    '$a===' => 'array<1, 2>',
+                    '$b===' => 'array<string, int>',
+                    '$c===' => 'array<int, int>',
+                ],
+            ],
+            'arrayFilterUseKeyWithANamedCallbackReportsNothingOfItsOwn' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    function isShort(string $s): bool {
+                        return strlen($s) < 3;
+                    }
+
+                    /** @param array<array-key, int> $a */
+                    function widerKeys(array $a): void {
+                        array_filter($a, "strlen", ARRAY_FILTER_USE_KEY);
+                    }
+
+                    /** @param array<string, int> $a */
+                    function stringKeys(array $a): void {
+                        array_filter($a, "is_int", ARRAY_FILTER_USE_KEY);
+                        array_filter($a, "isShort", ARRAY_FILTER_USE_KEY);
+                    }',
+                'assertions' => [],
+            ],
+            'arrayFilterUseKeyWithAFirstClassCallableNarrowsTheKeys' => [
+                'code' => '<?php
+                    /** @var array<array-key, int> $arg */
+                    $a = array_filter($arg, is_string(...), ARRAY_FILTER_USE_KEY);',
+                'assertions' => [
+                    '$a===' => 'array<string, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayFilterUseBothNarrowsTheKeysAndTheValues' => [
+                'code' => '<?php
+                    /** @var array<array-key, int|string> $arg */
+                    $a = array_filter($arg, fn($v, $k) => is_string($v) && is_int($k), ARRAY_FILTER_USE_BOTH);',
+                'assertions' => [
+                    '$a===' => 'array<int, string>',
+                ],
+            ],
+            'arrayFilterUseKeyKeepsTheValuesOfTheShapeKeysItCanKeep' => [
+                'code' => '<?php
+                    /** @var array{a: int, 5: string} $arg */
+                    $a = array_filter($arg, fn($k): bool => rand(0, 1) === 1, ARRAY_FILTER_USE_KEY);
+                    $b = array_filter($arg, fn($k): bool => $k !== "a", ARRAY_FILTER_USE_KEY);',
+                'assertions' => [
+                    '$a===' => 'array<\'a\'|5, int|string>',
+                    '$b===' => 'array<5, string>',
                 ],
             ],
             'arrayKeysNonEmpty' => [
