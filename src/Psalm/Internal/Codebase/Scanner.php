@@ -14,6 +14,7 @@ use Psalm\Internal\Fork\Pool;
 use Psalm\Internal\Fork\ScannerTask;
 use Psalm\Internal\Fork\ShutdownScannerTask;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
@@ -587,6 +588,7 @@ final class Scanner
             );
 
             Perf\Collector::poolStart('scan', $file_count);
+            Preloader::preload($this->progress);
             await($pool->runAll(new InitScannerTask));
             Perf\Collector::poolStep('init_us');
             $pool->run(

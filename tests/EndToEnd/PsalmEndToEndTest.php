@@ -954,6 +954,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $process->run();
 
         $this->assertStringContainsString('Forking process for scanning', $process->getErrorOutput());
+        // once for the scan and the analysis, which both fork
+        $this->assertSame(1, substr_count($process->getErrorOutput(), 'Preloading'));
 
         /** @var list<array{type: string, file_name: string}> $issues */
         $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
@@ -970,6 +972,154 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             ['partial.php: DuplicateFunction', 'view.php: InvalidReturnStatement', 'view.php: InvalidReturnType'],
             $compiled_issues,
         );
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{int, int}>
+     */
+    public static function providerFilesAndPreloads(): iterable
+    {
+        yield 'as many files as threads: nothing forks' => [2, 0];
+        yield 'more files than threads: the analysis forks' => [3, 1];
+    }
+
+    #[DataProvider('providerFilesAndPreloads')]
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testClassesArePreloadedOnlyWhenAPoolForks(int $files, int $preloads): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        for ($i = 0; $i < $files; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");
+        }
+
+        $process = new Process(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--debug', '--threads=2', '--scan-threads=2'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->setTimeout(self::PROCESS_TIMEOUT);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput());
+        $this->assertSame($preloads, substr_count($process->getErrorOutput(), 'Preloading'));
+        $this->assertSame($preloads, substr_count($process->getErrorOutput(), 'Forking analysis'));
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testClassesArePreloadedWhenOnlyTheScanForks(): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/src/f.php', "<?php\n\nfunction f(): void {}\n");
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<extraFiles><directory name="extra"/></extraFiles></psalm>',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        mkdir(self::$tmpDir . '/extra');
+
+        for ($i = 0; $i < 520; $i++) {
+            file_put_contents(self::$tmpDir . "/extra/e$i.php", "<?php\n\nfunction e$i(): void {}\n");
+        }
+
+        $process = new Process(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--debug', '--threads=2', '--scan-threads=2'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->setTimeout(self::PROCESS_TIMEOUT);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput());
+        $this->assertStringContainsString('Forking process for scanning', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Forking analysis', $process->getErrorOutput());
+        $this->assertSame(1, substr_count($process->getErrorOutput(), 'Preloading'));
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testClassesArePreloadedWhenTheFilesOfAPluginMakeTheAnalysisFork(): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><pluginClass class="' . ReportableFilePlugin::class . '" /></plugins></psalm>',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        file_put_contents(self::$tmpDir . '/src/f.php', "<?php\n\nfunction f(): void {}\n");
+        mkdir(self::$tmpDir . '/compiled');
+        file_put_contents(self::$tmpDir . '/compiled/view.php', "<?php\n\nfunction view(): void {}\n");
+        file_put_contents(self::$tmpDir . '/compiled/partial.php', "<?php\n\nfunction partial(): void {}\n");
+
+        $process = new Process(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--debug', '--threads=2'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->setTimeout(self::PROCESS_TIMEOUT);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput());
+        $this->assertStringContainsString('Forking analysis', $process->getErrorOutput());
+        $this->assertSame(1, substr_count($process->getErrorOutput(), 'Preloading'));
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{list<string>}>
+     */
+    public static function providerCheckedPaths(): iterable
+    {
+        yield 'the whole project' => [[]];
+        yield 'a path' => [['src']];
+    }
+
+    /** @param list<string> $paths */
+    #[DataProvider('providerCheckedPaths')]
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testWorkersDoNotLoadAPackageOfTheProjectAutoloader(array $paths): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm autoloader="bootstrap.php"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        // the Task of amphp/parallel 1, found before the one Psalm's tasks implement
+        file_put_contents(
+            self::$tmpDir . '/bootstrap.php',
+            "<?php\nspl_autoload_register(static function (string \$class): void {\n"
+                . "    if (\$class === 'Amp\\\\Parallel\\\\Worker\\\\Task') {\n"
+                . "        require __DIR__ . '/Task.php';\n    }\n}, true, true);\n",
+        );
+        file_put_contents(
+            self::$tmpDir . '/Task.php',
+            "<?php\nnamespace Amp\\Parallel\\Worker;\n\ninterface Task\n{\n"
+                . "    public function run(Environment \$environment);\n}\n",
+        );
+
+        for ($i = 0; $i < 3; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");
+        }
+
+        $process = new Process(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--debug', '--threads=2', ...$paths],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->setTimeout(self::PROCESS_TIMEOUT);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringContainsString('Forking analysis', $process->getErrorOutput());
     }
 
     #[RequiresPhpExtension('pcntl')]
