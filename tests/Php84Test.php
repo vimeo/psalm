@@ -297,6 +297,37 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'propertiesThatCanBeWrittenDespiteHooks' => [
+                'code' => '<?php
+                    interface HasLen {
+                        public int $len { get; }
+                    }
+
+                    abstract class Base {
+                        abstract public int $n { get; }
+                    }
+
+                    final class Impl extends Base implements HasLen {
+                        public int $backed { get => $this->backed * 2; }
+                        public int $both { get => 1; set { echo $value; } }
+                        public int $setOnly { set { echo $value; } }
+                        public int $len { get => 1; set { echo $value; } }
+                        public int $n { get => 3; set { echo $value; } }
+                    }
+
+                    function write(Impl $i, Base $b): void {
+                        $i->backed = 1;
+                        $i->backed++;
+                        $i->both = 2;
+                        $i->setOnly = 3;
+                        $i->len = 4;
+                        $i->n = 5;
+                        $b->n = 6;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'magicMethodConstantsInAPropertyHook' => [
                 'code' => '<?php
                     namespace N;
@@ -590,6 +621,98 @@ final class Php84Test extends TestCase
                         }
                     }',
                 'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotWritable' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->len = 3;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotIncrementable' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->len++;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotWritableByACompoundAssignment' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->len += 2;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotUnsettable' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+                    }
+
+                    function writeIt(Box $b): void {
+                        unset($b->len);
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:31 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotWritableInsideClass' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+
+                        public function reset(): void {
+                            $this->len = 0;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyOfAnImplementationIsNotWritable' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public int $n { get; }
+                    }
+
+                    final class Impl extends Base {
+                        public int $n { get => 3; }
+                    }
+
+                    function writeIt(Impl $i): void {
+                        $i->n = 1;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25 - Cannot modify read-only virtual property Impl::$n',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
