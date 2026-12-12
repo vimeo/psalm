@@ -214,15 +214,17 @@ final class Functions
     /**
      * The global functions of the storage of a file that was scanned again become those of its new storage
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals|write-globals
      */
     public function replaceGlobalFunctions(FileStorage $replaced, FileStorage $file_storage): void
     {
         foreach ($replaced->functions as $function_id => $storage) {
+            $function_id_lc = strtolower($function_id);
+
             if (isset($file_storage->functions[$function_id])
-                && (self::$stubbed_functions[$function_id] ?? null) === $storage
+                && (self::$stubbed_functions[$function_id_lc] ?? null) === $storage
             ) {
-                self::$stubbed_functions[$function_id] = $file_storage->functions[$function_id];
+                self::$stubbed_functions[$function_id_lc] = $file_storage->functions[$function_id];
             }
         }
     }
