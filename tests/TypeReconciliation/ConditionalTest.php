@@ -2092,6 +2092,110 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'typeCheckOfANullsafeFetchAssertsTheReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        public ?string $s = null;
+                        public ?A $n = null;
+                        public int $i = 1;
+                        public function s(): ?string { return $this->s; }
+                    }
+                    final class B extends A {}
+
+                    function notNull(?A $a): void {
+                        if ($a?->s() !== null) {
+                            echo $a->i;
+                        }
+                    }
+
+                    function notLooselyNull(?A $a): void {
+                        if (null != $a?->s()) {
+                            echo $a->i;
+                        }
+                    }
+
+                    function earlyReturn(?A $a): void {
+                        if ($a?->s() === null) {
+                            return;
+                        }
+                        echo $a->i;
+                    }
+
+                    function isInstanceof(?A $a): void {
+                        if ($a?->n instanceof B) {
+                            echo $a->i;
+                        }
+                    }
+
+                    function notInstanceof(?A $a): void {
+                        if (!$a?->n instanceof B) {
+                            return;
+                        }
+                        echo $a->i;
+                    }
+
+                    function isString(?A $a): void {
+                        if (is_string($a?->s()) && is_string($a->s)) {
+                            echo $a->i;
+                        }
+                    }
+
+                    function isNotNull(?A $a): void {
+                        if (!is_null($a?->s())) {
+                            echo $a->i;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'typeCheckOfANullsafeFetchSaysNothingOfTheReceiverWhereItIsFalse' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        public ?string $s = null;
+                        public ?A $n = null;
+                        public function s(): ?string { return $this->s; }
+                    }
+                    final class B extends A {}
+
+                    function notNull(?A $a): void {
+                        if ($a?->s() !== null) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = A|null */
+                        echo 1;
+                    }
+
+                    function isInstanceof(?A $a): void {
+                        if ($a?->n instanceof B) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = A|null */
+                        echo 1;
+                    }
+
+                    function isString(?A $a): void {
+                        if (is_string($a?->s())) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = A|null */
+                        echo 1;
+                    }
+
+                    function isNull(?A $a): void {
+                        if (is_null($a?->s())) {
+                            /** @psalm-check-type-exact $a = A|null */
+                            echo 1;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'identityOfANullsafeFetchWithAnotherVariableAssertsTheReceiver' => [
                 'code' => <<<'PHP'
                     <?php
@@ -10291,6 +10395,38 @@ final class ConditionalTest extends TestCase
                         }
 
                         return 0;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'typeCheckOfANullsafeCallReassigningItsReceiverDoesNotAssertIt' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public function s(?A $a): ?string { return $a ? "a" : null; }
+                    }
+
+                    function f(?A $a): void {
+                        if (is_string($a?->s($a = rand(0, 1) ? new A() : null))) {
+                            echo $a->i;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'nullCheckOfANullsafeFetchDoesNotAssertTheReceiverWhereItHolds' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                    }
+
+                    function f(?A $a): void {
+                        if (is_null($a?->s)) {
+                            echo $a->i;
+                        }
                     }',
                 'error_message' => 'PossiblyNullPropertyFetch',
                 'error_levels' => [],

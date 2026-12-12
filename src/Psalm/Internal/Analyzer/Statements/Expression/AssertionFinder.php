@@ -2950,6 +2950,32 @@ final class AssertionFinder
     }
 
     /**
+     * The argument that isn't null where the type check is $holds: that of `is_string($a)` where it does, that of
+     * `is_null($a)` where it doesn't
+     */
+    public static function getArgumentCheckedNotToBeNull(
+        PhpParser\Node\Expr $conditional,
+        bool $holds,
+        FileSource $source,
+    ): ?PhpParser\Node\Expr {
+        if (!$conditional instanceof PhpParser\Node\Expr\FuncCall
+            || $conditional->isPartialFunctionApplication()
+            || count($conditional->getArgs()) !== 1
+            || $conditional->getArgs()[0]->unpack
+        ) {
+            return null;
+        }
+
+        $function_id = self::getCalledFunctionId($conditional, $source);
+
+        return $function_id !== null
+            && self::getIsAssertion($function_id) !== null
+            && $holds === ($function_id !== 'is_null')
+                ? $conditional->getArgs()[0]->value
+                : null;
+    }
+
+    /**
      * @psalm-pure
      */
     private static function getGettypeAtomic(string $gettype): ?Atomic

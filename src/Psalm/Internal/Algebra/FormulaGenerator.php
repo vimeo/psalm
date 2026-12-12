@@ -886,8 +886,9 @@ final class FormulaGenerator
 
         // `$x === $a?->p` with an `$x` that can't be null holds only if `$a` isn't null, a clause of its own so that
         // its negation says nothing about `$a`: `$x !== $a?->p` is also true for another value of `$a->p`
-        $nullsafe_receiver_id = self::getReceiverOfANullsafeFetchIdenticalToANonNull(
+        $nullsafe_receiver_id = self::getReceiverOfANullsafeFetchThatIsNotNull(
             $conditional,
+            true,
             $this_class_name,
             $source,
         );
@@ -917,74 +918,108 @@ final class FormulaGenerator
         }
 
         // `$x !== $a?->p` with an `$x` that can't be null is also true where `$a` is null
-        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical) {
-            $receiver_id = self::getReceiverOfANullsafeFetchIdenticalToANonNull(
-                new VirtualIdentical($conditional->left, $conditional->right, $conditional->getAttributes()),
-                $this_class_name,
-                $source,
-            );
+        $receiver_id = self::getReceiverOfANullsafeFetchThatIsNotNull(
+            $conditional,
+            false,
+            $this_class_name,
+            $source,
+        );
 
-            if ($receiver_id !== null) {
-                $null = new IsType(new TNull());
-                $clauses = array_map(
-                    static fn(Clause $clause): Clause => isset($clause->possibilities[$receiver_id])
-                        ? $clause
-                        : new Clause(
-                            [...$clause->possibilities, $receiver_id => [(string) $null => $null]],
-                            $conditional_object_id,
-                            $creating_object_id,
-                            false,
-                            $clause->reconcilable,
-                            $clause->generated,
-                            $clause->redefined_vars,
-                        ),
-                    $clauses,
-                );
-            }
+        if ($receiver_id !== null) {
+            $null = new IsType(new TNull());
+            $clauses = array_map(
+                static fn(Clause $clause): Clause => isset($clause->possibilities[$receiver_id])
+                    ? $clause
+                    : new Clause(
+                        [...$clause->possibilities, $receiver_id => [(string) $null => $null]],
+                        $conditional_object_id,
+                        $creating_object_id,
+                        false,
+                        $clause->reconcilable,
+                        $clause->generated,
+                        $clause->redefined_vars,
+                    ),
+                $clauses,
+            );
         }
 
         return $clauses;
     }
 
-    private static function getReceiverOfANullsafeFetchIdenticalToANonNull(
+    /**
+     * The id of the receiver of the nullsafe fetch or call whose result isn't null where the condition is $holds: that
+     * of `$a?->p` where `$a?->p === $x` holds with an `$x` that can't be null, where `$a?->p !== null`,
+     * `$a?->p instanceof A` or `is_string($a?->p)` does, and where `is_null($a?->p)` doesn't
+     */
+    private static function getReceiverOfANullsafeFetchThatIsNotNull(
         PhpParser\Node\Expr $conditional,
+        bool $holds,
         ?string $this_class_name,
         FileSource $source,
     ): ?string {
-        if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
-            || !$source instanceof StatementsAnalyzer
+        if (!$source instanceof StatementsAnalyzer) {
+            return null;
+        }
+
+        $nullsafe_fetch = null;
+
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+        ) {
+            $is_strict = $conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical;
+            $are_equal = $holds === ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal);
+
+            foreach ([[$conditional->left, $conditional->right], [$conditional->right, $conditional->left]] as [
+                $operand,
+                $other_operand,
+            ]) {
+                if (!self::isNullsafeFetch($operand)) {
+                    continue;
+                }
+
+                $other_operand_type = $source->node_data->getType($other_operand);
+
+                if ($are_equal
+                    ? $is_strict && $other_operand_type && !self::canBeNull($other_operand_type)
+                    : self::isNullLiteral($other_operand)
+                ) {
+                    $nullsafe_fetch = $operand;
+                    break;
+                }
+            }
+        } elseif ($conditional instanceof PhpParser\Node\Expr\Instanceof_) {
+            $nullsafe_fetch = $holds ? $conditional->expr : null;
+        } else {
+            $nullsafe_fetch = AssertionFinder::getArgumentCheckedNotToBeNull($conditional, $holds, $source);
+        }
+
+        if (!$nullsafe_fetch instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            && !$nullsafe_fetch instanceof PhpParser\Node\Expr\NullsafeMethodCall
         ) {
             return null;
         }
 
-        foreach ([[$conditional->left, $conditional->right], [$conditional->right, $conditional->left]] as $operands) {
-            [$nullsafe_operand, $other_operand] = $operands;
+        $receiver_id = ExpressionIdentifier::getExtendedVarId($nullsafe_fetch->var, $this_class_name, $source);
 
-            if (!$nullsafe_operand instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-                && !$nullsafe_operand instanceof PhpParser\Node\Expr\NullsafeMethodCall
-            ) {
-                continue;
-            }
+        // the call may have changed the receiver, so what it was when called says nothing about it afterwards
+        return $receiver_id !== null
+            && $nullsafe_fetch instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            && self::argumentsMayReassign($nullsafe_fetch, $receiver_id, $this_class_name, $source)
+            ? null
+            : $receiver_id;
+    }
 
-            $other_operand_type = $source->node_data->getType($other_operand);
-
-            if ($other_operand_type && !self::canBeNull($other_operand_type)) {
-                $receiver_id = ExpressionIdentifier::getExtendedVarId(
-                    $nullsafe_operand->var,
-                    $this_class_name,
-                    $source,
-                );
-
-                // the call may have changed the receiver, so what it was when called says nothing about it afterwards
-                return $receiver_id !== null
-                    && $nullsafe_operand instanceof PhpParser\Node\Expr\NullsafeMethodCall
-                    && self::argumentsMayReassign($nullsafe_operand, $receiver_id, $this_class_name, $source)
-                    ? null
-                    : $receiver_id;
-            }
-        }
-
-        return null;
+    /**
+     * @psalm-pure
+     */
+    private static function isNullsafeFetch(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\NullsafeMethodCall;
     }
 
     /**
