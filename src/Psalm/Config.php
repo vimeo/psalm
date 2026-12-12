@@ -314,6 +314,11 @@ final class Config
     public ?string $global_cache_directory = null;
 
     /**
+     * The global cache directory, as a search of the project's directories finds it, when it exists
+     */
+    private ?string $searched_cache_directory = null;
+
+    /**
      * Path to the autoader
      */
     public ?string $autoloader = null;
@@ -1566,6 +1571,14 @@ final class Config
         }
 
         $config->global_cache_directory = $config->cache_directory;
+
+        if ($config->global_cache_directory !== null) {
+            $searched_cache_directory = realpath(Path::makeAbsolute($config->global_cache_directory, $base_dir));
+
+            if ($searched_cache_directory !== false) {
+                $config->searched_cache_directory = $searched_cache_directory . DIRECTORY_SEPARATOR;
+            }
+        }
 
         if ($config->cache_directory !== null) {
             $config->cache_directory .= DIRECTORY_SEPARATOR . hash('xxh3', $base_dir);
@@ -2831,7 +2844,9 @@ final class Config
      */
     public function isInProjectDirs(string $file_path): bool
     {
-        return $this->project_files && $this->project_files->allows($file_path);
+        return $this->project_files
+            && $this->project_files->allows($file_path)
+            && $file_path !== $this->searched_cache_directory;
     }
 
     /**
@@ -2839,7 +2854,9 @@ final class Config
      */
     public function isInExtraDirs(string $file_path): bool
     {
-        return $this->extra_files && $this->extra_files->allows($file_path);
+        return $this->extra_files
+            && $this->extra_files->allows($file_path)
+            && $file_path !== $this->searched_cache_directory;
     }
 
     /**

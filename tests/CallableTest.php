@@ -306,6 +306,65 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'isCallableKeepsALiteralNamingAUserFunction' => [
+                'code' => '<?php
+                    function handle(int $x): int { return $x; }
+
+                    $cb = "handle";
+                    $result = is_callable($cb) ? $cb(1) : null;
+
+                    /**
+                     * @param "handle"|"strlen"|"nope" $name
+                     * @return "handle"|"strlen"
+                     */
+                    function callableNames(string $name): string {
+                        if (is_callable($name)) {
+                            return $name;
+                        }
+
+                        return "strlen";
+                    }
+
+                    /**
+                     * @param "handle"|"strlen"|"nope" $name
+                     * @return "nope"
+                     */
+                    function otherNames(string $name): string {
+                        if (!is_callable($name)) {
+                            return $name;
+                        }
+
+                        return "nope";
+                    }
+
+                    /**
+                     * @param "handle"|"strlen"|"nope" $name
+                     * @return "handle"|"strlen"
+                     */
+                    function callableNamesInElse(string $name): string {
+                        if (!is_callable($name)) {
+                            return "strlen";
+                        } else {
+                            return $name;
+                        }
+                    }
+
+                    /**
+                     * @template T of "handle"|"nope"
+                     * @param T $name
+                     * @return "handle"
+                     */
+                    function callableNameOfATemplate(string $name): string {
+                        if (is_callable($name)) {
+                            return $name;
+                        }
+
+                        return "handle";
+                    }',
+                'assertions' => [
+                    '$result===' => 'int|null',
+                ],
+            ],
             'callableArrayOfAMethodTag' => [
                 'code' => '<?php
                     /**
@@ -6614,6 +6673,16 @@ final class CallableTest extends TestCase
                         public $handler = [Mailer::class, "send"];
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'isCallableOnALiteralNamingNoFunctionIsNeverTrue' => [
+                'code' => '<?php
+                    function handle(): void {}
+
+                    $cb = "handel";
+                    if (is_callable($cb)) {
+                        $cb();
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'callableArrayOfAMethodNeitherDeclaredNorTagged' => [
                 'code' => '<?php
