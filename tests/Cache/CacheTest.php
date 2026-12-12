@@ -387,6 +387,16 @@ final class CacheTest extends TestCase
         self::assertFalse($cache->hasItem(self::KEY));
     }
 
+    public function testPackAllPacksANumericKey(): void
+    {
+        /** @var Cache<string> $cache */
+        $cache = new Cache($this->newConfig(), 'test', [], CacheMode::Memory);
+        $cache->saveItem('123', 'item', 'hash');
+        $cache->packAll();
+
+        self::assertSame('item', $cache->getItem('123', 'hash'));
+    }
+
     /**
      * FileReferenceProvider::loadReferenceCache() reads each item once and keeps its own copy: the cache keeps it only
      * where the disk doesn't, serialized

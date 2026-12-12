@@ -607,7 +607,7 @@ final class Cache
     public function packAll(): void
     {
         foreach (array_keys($this->cache) as $key) {
-            $this->packItem($key);
+            $this->packItem((string) $key);
         }
     }
 
