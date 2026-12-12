@@ -435,8 +435,8 @@ final class TaintFlowResolution
 
     /**
      * Open assignments key and path type, packed (see packKey()) => the open assignments after taking an edge of
-     * that type, IGNORED or OBSERVES_CALL. Like the other tables of open assignments below, an array per open
-     * assignments key took twice the memory.
+     * that type, IGNORED or OBSERVES_CALL. Like the tables of open assignments below, it holds a few entries per open
+     * assignments key: an array for each took several times the memory.
      *
      * @var array<int, int>
      */
