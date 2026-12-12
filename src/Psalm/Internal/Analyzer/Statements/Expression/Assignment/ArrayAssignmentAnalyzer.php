@@ -2425,6 +2425,20 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * Whether the offset a chain of several writes starts or ends with existed before the write
+     *
+     * @param array<int, bool> $existing_offsets by the object id of the offset
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $stmts the offsets, outermost first
+     * @psalm-pure
+     */
+    private static function hasExistingEndOffset(array $existing_offsets, array $stmts): bool
+    {
+        return count($stmts) > 1
+            && (($existing_offsets[spl_object_id($stmts[0])] ?? false)
+                || ($existing_offsets[spl_object_id(end($stmts))] ?? false));
+    }
+
+    /**
      * @param  non-empty-list<PhpParser\Node\Expr\ArrayDimFetch>  $child_stmts
      * @param-out PhpParser\Node\Expr $child_stmt
      * @param (Closure(Union): ?Union)|null $write_below
@@ -2461,22 +2475,9 @@ final class ArrayAssignmentAnalyzer
             $offset_type = null;
 
             if ($child_stmt->dim) {
-                $was_inside_general_use = $context->inside_general_use;
-                $context->inside_general_use = true;
+                $child_stmt_dim_type = self::analyzeDim($statements_analyzer, $child_stmt->dim, $context);
 
-                if (ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $child_stmt->dim,
-                    $context,
-                ) === false) {
-                    $context->inside_general_use = $was_inside_general_use;
-
-                    return;
-                }
-
-                $context->inside_general_use = $was_inside_general_use;
-
-                if (!($child_stmt_dim_type = $statements_analyzer->node_data->getType($child_stmt->dim))) {
+                if (!$child_stmt_dim_type) {
                     return;
                 }
 
@@ -2626,7 +2627,6 @@ final class ArrayAssignmentAnalyzer
             && !$child_stmt_var_type->hasObjectType()
         ) {
             $extended_var_id = $root_var_id . implode('', $var_id_additions);
-            $parent_var_id = $root_var_id . implode('', array_slice($var_id_additions, 0, -1));
 
             if (isset($context->vars_in_scope[$extended_var_id])
                 && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
@@ -2638,16 +2638,13 @@ final class ArrayAssignmentAnalyzer
             $context->possibly_assigned_var_ids[$extended_var_id] = true;
         }
 
-        $outermost_child_stmt = array_shift($child_stmts);
-
-        if ($child_stmts
-            && (($existing_offsets[spl_object_id($outermost_child_stmt)] ?? false)
-                || ($existing_offsets[spl_object_id(end($child_stmts))] ?? false))
-        ) {
+        if (self::hasExistingEndOffset($existing_offsets, $child_stmts)) {
             // the root array is what the outermost key is eventually written to
             $parent_var_id = $root_var_id;
             $offset_already_existed = true;
         }
+
+        array_shift($child_stmts);
 
         self::updateParentTypes(
             $statements_analyzer,
@@ -2948,6 +2945,22 @@ final class ArrayAssignmentAnalyzer
         }
 
         return $new_child_type;
+    }
+
+    /**
+     * @return Union|null the type of the key, null when it can't be analyzed
+     */
+    private static function analyzeDim(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $dim,
+        Context $context,
+    ): ?Union {
+        $was_inside_general_use = $context->inside_general_use;
+        $context->inside_general_use = true;
+        $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $dim, $context);
+        $context->inside_general_use = $was_inside_general_use;
+
+        return $analyzed ? $statements_analyzer->node_data->getType($dim) : null;
     }
 
     private static function markExternalReferenceAsUsed(
