@@ -1985,6 +1985,10 @@ final class AssignmentAnalyzer
                 ?? Type::getMixed();
         }
 
+        $rhs_offset_is_set = $stmt->expr instanceof ArrayDimFetch
+            ? self::isOffsetSet($statements_analyzer, $stmt->expr)
+            : null;
+
         $rhs_type = $context->vars_in_scope[$rhs_var_id];
         $rhs_possibly_undefined = $rhs_type->possibly_undefined || $rhs_type->possibly_undefined_from_try
             || $rhs_was_possibly_undefined
@@ -1993,7 +1997,7 @@ final class AssignmentAnalyzer
             || ($context->inside_conditional
                 && $stmt->expr instanceof ArrayDimFetch
                 && !$rhs_was_set
-                && !self::isOffsetSet($statements_analyzer, $stmt->expr));
+                && $rhs_offset_is_set !== true);
 
         // binding a reference to a variable or an offset that is not set creates it as null (a superglobal read
         // is taken as defined)
@@ -2005,6 +2009,33 @@ final class AssignmentAnalyzer
                 || VariableFetchAnalyzer::isReadAsSetSuperGlobal($rhs_var_id)
                 ? $rhs_type
                 : $rhs_type->getBuilder()->addType(new TNull())->freeze();
+        }
+
+        $rhs_root = $stmt->expr;
+
+        while ($rhs_root instanceof ArrayDimFetch) {
+            $rhs_root = $rhs_root->var;
+        }
+
+        // the shape of a local array holds the offset the binding created (a property keeps its declared type)
+        if ($stmt->expr instanceof ArrayDimFetch
+            && $rhs_offset_is_set === false
+            && $rhs_root instanceof PhpParser\Node\Expr\Variable
+        ) {
+            $created_type = $context->vars_in_scope[$rhs_var_id];
+
+            ArrayAssignmentAnalyzer::updateArrayType(
+                $statements_analyzer,
+                $stmt->expr,
+                null,
+                $created_type,
+                $context,
+                true,
+                false,
+                true,
+            );
+
+            $context->vars_in_scope[$rhs_var_id] = $created_type;
         }
 
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->getCodebase(), $context, $lhs_var_id);
@@ -2451,42 +2482,55 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * Whether the type of the array $expr fetches an item of says the item is set
+     * Whether the type of the array $expr fetches an item of says the item is set: false when a shape says it may be
+     * missing, null when the type doesn't tell
      *
      * @psalm-capabilities read-props
      */
-    private static function isOffsetSet(StatementsAnalyzer $statements_analyzer, ArrayDimFetch $expr): bool
+    private static function isOffsetSet(StatementsAnalyzer $statements_analyzer, ArrayDimFetch $expr): ?bool
     {
         $array_type = $statements_analyzer->node_data->getType($expr->var);
         $key_type = $expr->dim ? $statements_analyzer->node_data->getType($expr->dim) : null;
 
         if ($array_type === null || $key_type === null) {
-            return false;
+            return null;
         }
 
         $keys = [];
 
         foreach ($key_type->getAtomicTypes() as $key_atomic_type) {
             if (!$key_atomic_type instanceof TLiteralInt && !$key_atomic_type instanceof TLiteralString) {
-                return false;
+                return null;
             }
 
             $keys[] = $key_atomic_type->value;
         }
 
+        $is_set = true;
+
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TArray && $atomic_type->isEmptyArray()) {
+                $is_set = false;
+                continue;
+            }
+
             if (!$atomic_type instanceof TKeyedArray) {
-                return false;
+                return null;
             }
 
             foreach ($keys as $key) {
                 if (!isset($atomic_type->properties[$key]) || $atomic_type->properties[$key]->possibly_undefined) {
-                    return false;
+                    // a list or another unsealed shape holds items it doesn't name
+                    if ($atomic_type->fallback_params !== null) {
+                        return null;
+                    }
+
+                    $is_set = false;
                 }
             }
         }
 
-        return true;
+        return $is_set;
     }
 
     /**
