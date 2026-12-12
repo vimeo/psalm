@@ -13,6 +13,7 @@ use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_column;
 use function array_filter;
 use function array_keys;
 use function array_map;
@@ -53,6 +54,69 @@ final class ArrayAccessTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testCoalesceOfMissingKeyOfSealedShapeIsNull(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return int|null */
+                function g(): ?int {
+                    $map = ["a" => 1];
+                    return $map["b"] ?? null;
+                }
+
+                final class Keys {
+                    public const MAP = ["a" => 1];
+                }
+
+                /** @return int|null */
+                function h(): ?int {
+                    return Keys::MAP["b"] ?? null;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['InvalidArrayOffset', 'InvalidArrayOffset'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    public function testCoalesceOfMissingKeyOfSealedShapeIsRightSide(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return int */
+                function g(): int {
+                    $map = ["a" => 1];
+                    return $map["b"] ?? 3;
+                }
+
+                /** @return bool */
+                function h(): bool {
+                    $map = ["a" => 1];
+                    return isset($map["b"]);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['InvalidArrayOffset', 'InvalidArrayOffset'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
     }
 
     public function testEnsureArrayOffsetsExist(): void
