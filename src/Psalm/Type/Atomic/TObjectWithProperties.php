@@ -151,29 +151,31 @@ final class TObjectWithProperties extends TObject
             return 'object';
         }
 
-        return 'object{' .
-                implode(
-                    ', ',
-                    array_map(
-                        /**
-                         * @psalm-pure
-                         * @param  string|int $name
-                         */
-                        static fn($name, Union $type): string =>
-                            $name .
-                            ($type->possibly_undefined ? '?' : '')
-                            . ':'
-                            . $type->toNamespacedString(
-                                $namespace,
-                                $aliased_classes,
-                                $this_class,
-                                false,
-                            ),
-                        array_keys($this->properties),
-                        $this->properties,
+        $properties_string = implode(
+            ', ',
+            array_map(
+                /**
+                 * @psalm-pure
+                 * @param  string|int $name
+                 */
+                static fn($name, Union $type): string =>
+                    $name .
+                    ($type->possibly_undefined ? '?' : '')
+                    . ':'
+                    . $type->toNamespacedString(
+                        $namespace,
+                        $aliased_classes,
+                        $this_class,
+                        false,
                     ),
-                ) .
-                '}';
+                array_keys($this->properties),
+                $this->properties,
+            ),
+        );
+
+        // a docblock has no syntax for the methods of an object shape, so they are left out
+        return 'object{' . $properties_string . '}'
+            . $this->getNamespacedIntersectionTypes($namespace, $aliased_classes, $this_class, false);
     }
 
     /**
