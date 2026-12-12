@@ -27,6 +27,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
@@ -317,12 +318,26 @@ final class Methods
             return $params;
         }
 
+        $declaring_class = $this->getDeclaringMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name;
+
         foreach ($params as $offset => $param) {
             $pseudo_type = $pseudo_method->params[$offset]->type ?? null;
 
-            if ($pseudo_type !== null) {
-                $params[$offset] = $param->setType($pseudo_type);
+            if ($pseudo_type === null) {
+                continue;
             }
+
+            // the call binds the templates of the method that runs, not those of the class declaring the tag
+            $template_collector = new TemplateTypeCollector();
+            $template_collector->traverseArray($pseudo_type->getAtomicTypes());
+
+            foreach ($template_collector->getTemplateTypes() as $template) {
+                if (strtolower($template->defining_class) !== strtolower($declaring_class)) {
+                    continue 2;
+                }
+            }
+
+            $params[$offset] = $param->setType($pseudo_type);
         }
 
         return $params;

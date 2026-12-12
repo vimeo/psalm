@@ -514,6 +514,29 @@ final class MagicMethodAnnotationTest extends TestCase
                         $em->getClassMetadata("hello");
                     }',
             ],
+            'callToAMethodDeclaredInAParentKeepsItsParamWhenTheMethodTagUsesATemplateOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @param mixed $v */
+                        public function set($v): object {
+                            return new stdClass;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Box<T>
+                     * @method stdClass set(T $v)
+                     */
+                    final class TBox extends Box {}
+
+                    /** @param TBox<int> $b */
+                    function a(TBox $b): void {
+                        $b->set(1);
+                        $b->set("a");
+                    }',
+            ],
             'namedArgumentTakesTheParamTypeOfAMethodTagThatRenamesTheParam' => [
                 'code' => '<?php
                     interface ObjectManager {
