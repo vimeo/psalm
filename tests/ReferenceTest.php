@@ -2016,6 +2016,71 @@ final class ReferenceTest extends TestCase
                         return $x = &$a[$k];
                     }',
             ],
+            'referenceBoundInAStatementToAnOffsetOfUnknownKeyMayBeComparedToNull' => [
+                'code' => '<?php
+                    /** @param array<string, int> $cache */
+                    function local(array $cache, string $k): int {
+                        $x = &$cache[$k];
+                        if (null === $x) {
+                            $x = 5;
+                        }
+                        return $x;
+                    }
+
+                    /** @param array<string, array<string, int>> $cache */
+                    function nested(array $cache, string $k, string $j): int {
+                        $x = &$cache[$k][$j];
+                        if (null === $x) {
+                            $x = 5;
+                        }
+                        return $x;
+                    }',
+            ],
+            'referenceBoundInAStatementToAPropertyItemOfUnknownKeyMayBeComparedToNull' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, int> */
+                        private array $cache = [];
+
+                        public function get(string $k): int {
+                            $x = &$this->cache[$k];
+                            if (null === $x) {
+                                $x = 5;
+                            }
+                            return $x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidPropertyAssignmentValue'],
+            ],
+            'referenceBoundToAnArrayAccessOffsetTakesWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class C implements ArrayAccess {
+                        private int $v = 1;
+
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function &offsetGet(mixed $offset): int {
+                            return $this->v;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(C $c): int {
+                        $r = &$c["x"];
+                        /** @psalm-check-type-exact $r = int */
+                        return $r;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
             'referenceBoundInAStatementToAnOffsetOfUnknownKeyIsTakenAsSet' => [
                 'code' => '<?php
                     /** @param array<string, int> $arr */
