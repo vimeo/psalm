@@ -133,9 +133,9 @@ final class ArithmeticOpAnalyzer
                 self::reportFloatOperand($statements_source, $right, $right_type, 'Right', $int_operation);
             }
 
-            $bitwise_result_type = self::getBitwiseResultOfNonNegativeLiterals($parent, $left_type, $right_type);
-            if ($bitwise_result_type !== null) {
-                $result_type = $bitwise_result_type;
+            $early_result_type = self::getResultOfKnownOperands($parent, $left_type, $right_type);
+            if ($early_result_type !== null) {
+                $result_type = $early_result_type;
 
                 return;
             }
@@ -521,6 +521,48 @@ final class ArithmeticOpAnalyzer
             ? TypeCombiner::combine(array_values($literal_results))
             : Type::combineUnionTypes($result_type, new Union(array_values($literal_results)));
         $literal_results = [];
+    }
+
+    /**
+     * The result of an operation that doesn't depend on the other operand's value: a division by zero, or a bitwise
+     * operation of non-negative literals
+     *
+     * @psalm-pure
+     */
+    private static function getResultOfKnownOperands(PhpParser\Node $operation, Union $left, Union $right): ?Union
+    {
+        if (self::isNumeric($left) && self::isDivisionByZero($operation, $right)) {
+            return Type::getNever();
+        }
+
+        return self::getBitwiseResultOfNonNegativeLiterals($operation, $left, $right);
+    }
+
+    /**
+     * `/` by 0 and `%` by anything that converts to the int 0 throw, whatever the dividend is
+     *
+     * @psalm-pure
+     */
+    private static function isDivisionByZero(PhpParser\Node $operation, Union $divisor): bool
+    {
+        $is_mod = $operation instanceof PhpParser\Node\Expr\BinaryOp\Mod;
+
+        if (!$is_mod && !$operation instanceof PhpParser\Node\Expr\BinaryOp\Div) {
+            return false;
+        }
+
+        if (!$divisor->isSingleAtomic()) {
+            return false;
+        }
+
+        $atomic = $divisor->getSingleAtomic();
+
+        if ($atomic instanceof TLiteralInt) {
+            return $atomic->value === 0;
+        }
+
+        return $atomic instanceof TLiteralFloat
+            && ($is_mod ? LiteralCast::toInt($atomic->value) === 0 : $atomic->value === 0.0);
     }
 
     /**
