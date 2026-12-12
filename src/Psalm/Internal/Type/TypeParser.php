@@ -3005,7 +3005,7 @@ final class TypeParser
                 }
 
                 $is_variadic = $child_tree->variadic;
-                $is_optional = $child_tree->has_default;
+                $is_optional = $child_tree->has_default || $child_tree->variadic;
                 $is_by_ref = $child_tree->by_ref;
                 $param_name = $child_tree->name ?? '';
             } else {

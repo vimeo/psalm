@@ -309,9 +309,12 @@ final class Analyzer
         );
 
         // the private methods only running from the command line are found in the code use graph, if any method
-        // is known to (see CliOutput::getCliOnlyMethods())
-        if ($codebase->taint_flow_graph && CliOutput::declaresCliOnlyMethods($codebase)) {
-            $codebase->code_use_graph->record_edges = true;
+        // is known to (see CliOutput::getCliOnlyMethods()): from the edges to the private methods
+        if ($codebase->taint_flow_graph
+            && !$codebase->code_use_graph->record_edges
+            && CliOutput::declaresCliOnlyMethods($codebase)
+        ) {
+            $codebase->code_use_graph->recorded_targets = CliOutput::getPrivateMethodNodes($codebase);
         }
 
         Perf\Collector::stage('analysis.files');

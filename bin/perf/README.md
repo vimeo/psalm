@@ -32,7 +32,7 @@ The sticky PR comment is posted by `perf-comment.yml` (`workflow_run`), which Gi
 
 Run it manually for a PR with `gh workflow run Perf -f pr=<number>` (only works once the workflow is on the default branch).
 
-Add or bump a project: edit `corpus.yml` (the header lists every field; pin `ref` to a commit SHA) and add it to exactly one job.
+Add or bump a project: edit `corpus.yml` (the header lists every field; pin `ref` to a commit SHA) and add it to exactly one job. The harness drops the project's `require-dev` before `composer update`.
 
 Run one job locally (needs `yq`, `jq`, `gtimeout` on macOS; both checkouts need `composer install --no-dev`, base and head may be the same directory):
 
