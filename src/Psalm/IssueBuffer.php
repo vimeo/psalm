@@ -1095,11 +1095,14 @@ final class IssueBuffer
         Perf\Collector::step('output');
 
         // The report is written to the terminal, not into a web page, so it goes to STDOUT rather than through echo.
-        self::getReport(
+        $report = self::getReport(
             $issues_data,
             $project_analyzer->stdout_report_options,
             $codebase->analyzer->getTotalTypeCoverage($codebase),
-        )->write(STDOUT);
+        );
+        foreach ($report->createParts() as $part) {
+            fwrite(STDOUT, $part);
+        }
 
         foreach ($issues_data as $file_issues) {
             foreach ($file_issues as $issue_data) {

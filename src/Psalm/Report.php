@@ -10,7 +10,6 @@ use Psalm\Report\ReportOptions;
 use function array_filter;
 use function assert;
 use function explode;
-use function fwrite;
 use function htmlspecialchars;
 use function implode;
 use function ltrim;
@@ -212,14 +211,13 @@ abstract class Report
     abstract public function create(): string;
 
     /**
-     * Writes the report to the stream. A report can write it in parts rather than build it as one string first.
+     * The report in parts that make up create() when put together, for a report too long to build as one string
      *
-     * @param resource $stream
-     * @psalm-capabilities read-props|io
+     * @return iterable<string>
      */
-    public function write($stream): void
+    public function createParts(): iterable
     {
-        fwrite($stream, $this->create());
+        yield $this->create();
     }
 
     /**

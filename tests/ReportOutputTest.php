@@ -25,18 +25,16 @@ use function array_column;
 use function array_merge;
 use function array_values;
 use function assert;
-use function fclose;
+use function count;
 use function file_get_contents;
-use function fopen;
+use function implode;
 use function ini_set;
 use function json_decode;
 use function mb_check_encoding;
 use function ob_end_clean;
 use function ob_start;
 use function preg_replace;
-use function rewind;
 use function str_repeat;
-use function stream_get_contents;
 use function unlink;
 
 use const JSON_THROW_ON_ERROR;
@@ -470,8 +468,8 @@ final class ReportOutputTest extends TestCase
         );
     }
 
-    /** write() prints the console report one issue at a time, and the other reports as create() builds them */
-    public function testReportWritesWhatItCreates(): void
+    /** The console report comes in one part per issue, the others in one part: together they make create() */
+    public function testReportPartsMakeUpWhatItCreates(): void
     {
         $this->analyzeFileForReport();
 
@@ -480,17 +478,13 @@ final class ReportOutputTest extends TestCase
         $report_options->use_color = false;
 
         foreach ([
-            new ConsoleReport($issues_data, [], $report_options),
-            new JsonReport($issues_data, [], $report_options),
-        ] as $report) {
-            $stream = fopen('php://memory', 'w+');
-            assert($stream !== false);
-            $report->write($stream);
-            rewind($stream);
+            [new ConsoleReport($issues_data, [], $report_options), count($issues_data)],
+            [new JsonReport($issues_data, [], $report_options), 1],
+        ] as [$report, $part_count]) {
+            $parts = [...$report->createParts()];
 
-            $this->assertNotSame('', $report->create());
-            $this->assertSame($report->create(), stream_get_contents($stream));
-            fclose($stream);
+            $this->assertCount($part_count, $parts);
+            $this->assertSame($report->create(), implode('', $parts));
         }
     }
 

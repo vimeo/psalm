@@ -8,8 +8,6 @@ use Override;
 use Psalm\Internal\Report\ConsoleIssueFormatter;
 use Psalm\Report;
 
-use function fwrite;
-
 /**
  * @psalm-external-mutation-free
  * @api
@@ -32,14 +30,13 @@ final class ConsoleReport extends Report
     /**
      * One issue at a time: the report of a large project takes tens of MB as one string
      *
-     * @param resource $stream
-     * @psalm-capabilities read-props|io
+     * @return iterable<string>
      */
     #[Override]
-    public function write($stream): void
+    public function createParts(): iterable
     {
         foreach ($this->issues_data as $issue_data) {
-            fwrite($stream, $this->formatIssue($issue_data) . "\n" . "\n");
+            yield $this->formatIssue($issue_data) . "\n" . "\n";
         }
     }
 }
