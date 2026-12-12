@@ -4459,6 +4459,30 @@ final class PropertyTypeTest extends TestCase
                       }
                     }',
             ],
+            'privatePropertyReadOnChildWithGetterIsNotReadThroughIt' => [
+                'code' => '<?php
+                    class P {
+                        private ?string $name = null;
+
+                        public function show(C $c): ?string {
+                            return $c->name;
+                        }
+
+                        public function isset(C $c): string {
+                            if (isset($c->name)) {
+                                return $c->name;
+                            }
+
+                            return "";
+                        }
+                    }
+
+                    final class C extends P {
+                        public function __get(string $n): int {
+                            return strlen($n);
+                        }
+                    }',
+            ],
             'privatePropertyAccessibleInTwoSubclasses' => [
                 'code' => '<?php
                     class A {
