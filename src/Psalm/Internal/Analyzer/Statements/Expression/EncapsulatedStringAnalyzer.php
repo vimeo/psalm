@@ -46,6 +46,20 @@ final class EncapsulatedStringAnalyzer
         PhpParser\Node\Scalar\InterpolatedString $stmt,
         Context $context,
     ): bool {
+        if (!self::analyzeParts($statements_analyzer, $stmt, $context)) {
+            return false;
+        }
+
+        self::countNonMixed($statements_analyzer, $context, $stmt);
+
+        return true;
+    }
+
+    private static function analyzeParts(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Scalar\InterpolatedString $stmt,
+        Context $context,
+    ): bool {
         $parent_nodes = [];
 
         $non_empty = false;
@@ -300,8 +314,6 @@ final class EncapsulatedStringAnalyzer
             return;
         }
 
-        $statements_analyzer->countMixed($context, false);
-
         if (ConcatAnalyzer::hasNonStringTemplateParam($part_type)) {
             IssueBuffer::maybeAdd(
                 new MixedOperand(
@@ -310,6 +322,39 @@ final class EncapsulatedStringAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
+        }
+    }
+
+    /**
+     * The interpolated values are counted once as not mixed, as a concatenation counts, unless one of them is mixed
+     */
+    private static function countNonMixed(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Scalar\InterpolatedString $stmt,
+    ): void {
+        $has_value = false;
+
+        foreach ($stmt->parts as $part) {
+            if (!$part instanceof Expr) {
+                continue;
+            }
+
+            $part_type = $statements_analyzer->node_data->getType($part);
+
+            if ($part_type === null) {
+                continue;
+            }
+
+            if ($part_type->hasMixed()) {
+                return;
+            }
+
+            $has_value = true;
+        }
+
+        if ($has_value) {
+            $statements_analyzer->countMixed($context, false);
         }
     }
 
