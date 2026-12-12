@@ -1452,6 +1452,23 @@ final class ArrayAssignmentTest extends TestCase
                     '$c===' => 'array{0: 5}',
                 ],
             ],
+            'offsetAssignedToANullableStringMakesTheNullAnArray' => [
+                'code' => '<?php
+                    $s = rand(0, 1) ? "abc" : null;
+                    $s[0] = "x";
+
+                    $a = ["k" => rand(0, 1) ? "abc" : null];
+                    $a["k"][0] = "x";
+
+                    function f(?string $s): string {
+                        $s[0] = "x";
+                        return is_array($s) ? $s[0] : $s;
+                    }',
+                'assertions' => [
+                    '$s===' => '\'xbc\'|list{\'x\'}',
+                    '$a===' => 'array{k: \'xbc\'|list{\'x\'}}',
+                ],
+            ],
             'assignToTheItemOfAnArrayAFunctionReturnsByReference' => [
                 'code' => '<?php
                     function &ensureArray(array &$what): array {
