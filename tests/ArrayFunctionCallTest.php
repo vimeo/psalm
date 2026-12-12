@@ -4891,10 +4891,35 @@ final class ArrayFunctionCallTest extends TestCase
                     $c = array_chunk($arr, 2);
                     ',
                 'assertions' => [
-                    '$a' => 'list<non-empty-list<int>>',
+                    '$a' => 'non-empty-list<non-empty-list<int>>',
                     '$b' => 'list<non-empty-list<string>>',
                     '$c' => 'list<non-empty-list<float>>',
                 ],
+            ],
+            'arrayChunkOfANonEmptyArrayIsANonEmptyList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $nonEmptyList
+                     * @param non-empty-array<string, int> $nonEmptyArray
+                     * @param array{a: int, b?: int} $shape
+                     * @param array{a?: int} $optionalShape
+                     * @param list<int> $list
+                     * @param array<string, int> $array
+                     */
+                    function f(array $nonEmptyList, array $nonEmptyArray, array $shape, array $optionalShape, array $list, array $array): void {
+                        $a = array_chunk($nonEmptyList, 2);
+                        $b = array_chunk($nonEmptyArray, 2, true);
+                        $c = array_chunk($shape, 2);
+                        $d = array_chunk($optionalShape, 2);
+                        $e = array_chunk($list, 2);
+                        $g = array_chunk($array, 2, true);
+                        /** @psalm-check-type-exact $a = non-empty-list<non-empty-list<int>> */;
+                        /** @psalm-check-type-exact $b = non-empty-list<non-empty-array<string, int>> */;
+                        /** @psalm-check-type-exact $c = non-empty-list<non-empty-list<int>> */;
+                        /** @psalm-check-type-exact $d = list<non-empty-list<int>> */;
+                        /** @psalm-check-type-exact $e = list<non-empty-list<int>> */;
+                        /** @psalm-check-type-exact $g = list<non-empty-array<string, int>> */;
+                    }',
             ],
             'arrayChunkPreservedKeys' => [
                 'code' => '<?php
@@ -4905,7 +4930,7 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var array<string, float> $arr */
                     $c = array_chunk($arr, 2, true);',
                 'assertions' => [
-                    '$a' => 'list<non-empty-array<string, int>>',
+                    '$a' => 'non-empty-list<non-empty-array<string, int>>',
                     '$b' => 'list<non-empty-array<int<0, max>, string>>',
                     '$c' => 'list<non-empty-array<string, float>>',
                 ],
