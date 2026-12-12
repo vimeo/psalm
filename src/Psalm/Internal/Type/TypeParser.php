@@ -78,6 +78,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
+use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
@@ -2229,7 +2230,8 @@ final class TypeParser
             || $type instanceof TTypeAlias
             || $type instanceof TPropertiesOf
             || $type instanceof TGlobalConstant
-            || $type instanceof TIntersection;
+            || $type instanceof TIntersection
+            || $type instanceof TShapeWithConstantKeys;
     }
 
     /**
@@ -3260,9 +3262,12 @@ final class TypeParser
         array $template_type_map,
         array $type_aliases,
         bool $from_docblock,
-    ): TKeyedArray|TObjectWithProperties|TArray {
+    ): TKeyedArray|TObjectWithProperties|TArray|TShapeWithConstantKeys {
         $properties = [];
         $class_strings = [];
+        $shape_keys = [];
+        $shape_values = [];
+        $has_constant_keys = false;
 
         $type = $parse_tree->value;
 
@@ -3293,6 +3298,7 @@ final class TypeParser
 
         foreach ($parse_tree->children as $i => $property_branch) {
             $class_string = false;
+            $constant_key = null;
 
             if ($property_branch instanceof FieldEllipsis) {
                 if ($i !== count($parse_tree->children) - 1) {
@@ -3336,25 +3342,11 @@ final class TypeParser
                     $from_docblock,
                 );
                 $property_maybe_undefined = $property_branch->possibly_undefined;
-                if (strpos($property_branch->value, '::')) {
-                    [$fq_classlike_name, $const_name] = explode('::', $property_branch->value);
-                    if ($const_name === 'class') {
-                        $property_key = $fq_classlike_name;
-                        $class_string = true;
-                    } elseif ($property_branch->value[0] === '"' || $property_branch->value[0] === "'") {
-                        $property_key = $property_branch->value;
-                    } else {
-                        throw new TypeParseTreeException(
-                            ':: in array key is only allowed for ::class',
-                        );
-                    }
-                } elseif (preg_match('/^(?![\'"]).*\*/', $property_branch->value)) {
-                    throw new TypeParseTreeException(
-                        'Invalid array shape key ' . $property_branch->value . ', quote a key that is not a name',
-                    );
-                } else {
-                    $property_key = $property_branch->value;
-                }
+                [$property_key, $class_string, $constant_key] = self::parseShapeKey(
+                    $property_branch->value,
+                    $from_docblock,
+                );
+                $has_constant_keys = $has_constant_keys || $constant_key !== null;
                 if ($is_list && (
                         ($int_property_key = ArrayAnalyzer::getLiteralArrayKeyInt($property_key)) === false
                         || ($had_optional && !$property_maybe_undefined)
@@ -3387,11 +3379,17 @@ final class TypeParser
                 $had_optional = true;
             }
 
-            if (isset($properties[$property_key])) {
-                throw new TypeParseTreeException("Duplicate key $property_key detected");
+            // the keys that class constants give are compared once the constants are known
+            if ($constant_key === null) {
+                if (isset($properties[$property_key])) {
+                    throw new TypeParseTreeException("Duplicate key $property_key detected");
+                }
+
+                $properties[$property_key] = $property_type;
             }
 
-            $properties[$property_key] = $property_type;
+            $shape_keys[] = $constant_key ?? $property_key;
+            $shape_values[] = $property_type;
             if ($class_string) {
                 $class_strings[$property_key] = true;
             }
@@ -3402,7 +3400,17 @@ final class TypeParser
         }
 
         if ($type === 'object') {
-            return new TObjectWithProperties($properties, [], [], $from_docblock);
+            return $has_constant_keys
+                ? new TShapeWithConstantKeys(
+                    $shape_keys,
+                    $shape_values,
+                    [],
+                    'object',
+                    false,
+                    null,
+                    $from_docblock,
+                )
+                : new TObjectWithProperties($properties, [], [], $from_docblock);
         }
 
         $callable = str_starts_with($type, 'callable-');
@@ -3410,7 +3418,7 @@ final class TypeParser
             $type = substr($type, 9);
         }
 
-        if ($callable && !$properties) {
+        if ($callable && $shape_keys === []) {
             throw new TypeParseTreeException('A callable array cannot be empty');
         }
 
@@ -3420,6 +3428,27 @@ final class TypeParser
 
         if ($type === 'list' && !$is_list) {
             throw new TypeParseTreeException('A list shape cannot describe a non-list');
+        }
+
+        if ($has_constant_keys) {
+            return new TShapeWithConstantKeys(
+                $shape_keys,
+                $shape_values,
+                $class_strings,
+                $callable ? 'callable-array' : 'array',
+                $non_empty,
+                $extra_params !== null && $extra_params !== []
+                    ? self::getExtraFieldParams(
+                        $extra_params,
+                        false,
+                        $codebase,
+                        $template_type_map,
+                        $type_aliases,
+                        $from_docblock,
+                    )
+                    : ($sealed ? null : [Type::getArrayKey(), Type::getMixed()]),
+                $from_docblock,
+            );
         }
 
         // `array{}` and `list{}` are empty, while `array{...}` and `list{...<T>}` have no fields but are open
@@ -3435,83 +3464,176 @@ final class TypeParser
             $is_list = $type === 'list';
         }
 
-        $fallback_params = null;
-        if ($extra_params !== null && $extra_params !== []) {
-            $extra_types = [];
-            foreach ($extra_params as $child_tree) {
-                $child_type = self::getTypeFromTree(
-                    $child_tree,
-                    $codebase,
-                    null,
-                    $template_type_map,
-                    $type_aliases,
-                    $from_docblock,
-                );
-                if ($child_type instanceof Atomic) {
-                    $child_type = new Union([$child_type]);
-                }
-                $extra_types []= $child_type;
-            }
-
-            // a single argument is the value type, as in PHPStan
-            if (count($extra_types) === 1) {
-                $fallback_params = [
-                    $is_list ? Type::getListKey(true) : Type::getArrayKey($from_docblock),
-                    $extra_types[0],
-                ];
-            } elseif (count($extra_types) === 2 && !$is_list) {
-                $fallback_params = [$extra_types[0], $extra_types[1]];
-            } else {
-                throw new TypeParseTreeException(
-                    $is_list ? 'Must have exactly one extra field!' : 'Must have one or two extra fields!',
-                );
-            }
-        }
+        $fallback_params = $extra_params !== null && $extra_params !== []
+            ? self::getExtraFieldParams(
+                $extra_params,
+                $is_list,
+                $codebase,
+                $template_type_map,
+                $type_aliases,
+                $from_docblock,
+            )
+            : null;
 
         if (!$properties) {
-            $fallback_params ??= [
-                $is_list ? Type::getListKey($from_docblock) : Type::getArrayKey($from_docblock),
-                Type::getMixed(false, $from_docblock),
-            ];
-
-            if ($non_empty) {
-                return $is_list
-                    ? Type::getNonEmptyListAtomic($fallback_params[1], $from_docblock)
-                    : new TNonEmptyArray($fallback_params, null, null, 'non-empty-array', $from_docblock);
-            }
-
-            return $is_list
-                ? Type::getListAtomic($fallback_params[1], $from_docblock)
-                : new TArray($fallback_params, $from_docblock);
+            return self::makeArrayWithoutFields($fallback_params, $is_list, $non_empty, $from_docblock);
         }
 
-        $keyed_array = $callable
-            ? TKeyedArray::makeCallable(
-                $properties,
-                $class_strings,
-                $is_list,
-                $from_docblock,
-            ) : TKeyedArray::make(
-                $properties,
-                $class_strings,
-                $fallback_params ?? ($sealed
-                    ? null
-                    : [$is_list ? Type::getListKey() : Type::getArrayKey(), Type::getMixed()]
-                ),
-                $is_list,
-                $from_docblock,
-            );
+        $fallback_params ??= $sealed
+            ? null
+            : [$is_list ? Type::getListKey() : Type::getArrayKey(), Type::getMixed()];
 
-        if (!$non_empty) {
-            return $keyed_array;
-        }
+        $keyed_array = self::makeKeyedArray(
+            $properties,
+            $class_strings,
+            $callable,
+            $non_empty,
+            $fallback_params,
+            $is_list,
+            $from_docblock,
+        );
 
         // a shape whose only key can't be set is the empty array
-        if (!$keyed_array instanceof TKeyedArray) {
+        if ($non_empty && !$keyed_array instanceof TKeyedArray) {
             throw new TypeParseTreeException('A non-empty shape cannot be empty');
         }
 
-        return $keyed_array->setNonEmpty();
+        return $keyed_array;
+    }
+
+    /**
+     * The array of a shape that has no fields but is open, such as `array{...<string, int>}`
+     *
+     * @param array{Union, Union}|null $fallback_params
+     * @psalm-pure
+     */
+    private static function makeArrayWithoutFields(
+        ?array $fallback_params,
+        bool $is_list,
+        bool $non_empty,
+        bool $from_docblock,
+    ): TKeyedArray|TArray {
+        $fallback_params ??= [
+            $is_list ? Type::getListKey($from_docblock) : Type::getArrayKey($from_docblock),
+            Type::getMixed(false, $from_docblock),
+        ];
+
+        if ($non_empty) {
+            return $is_list
+                ? Type::getNonEmptyListAtomic($fallback_params[1], $from_docblock)
+                : new TNonEmptyArray($fallback_params, null, null, 'non-empty-array', $from_docblock);
+        }
+
+        return $is_list
+            ? Type::getListAtomic($fallback_params[1], $from_docblock)
+            : new TArray($fallback_params, $from_docblock);
+    }
+
+    /**
+     * The key and value types of the other fields of a shape, from the `...<TKey, TValue>` of its type
+     *
+     * @param non-empty-list<ParseTree> $extra_params
+     * @param array<string, array<string, Union>> $template_type_map
+     * @param array<string, TypeAlias> $type_aliases
+     * @return array{Union, Union}
+     * @throws TypeParseTreeException
+     */
+    private static function getExtraFieldParams(
+        array $extra_params,
+        bool $is_list,
+        Codebase $codebase,
+        array $template_type_map,
+        array $type_aliases,
+        bool $from_docblock,
+    ): array {
+        $extra_types = [];
+        foreach ($extra_params as $child_tree) {
+            $child_type = self::getTypeFromTree(
+                $child_tree,
+                $codebase,
+                null,
+                $template_type_map,
+                $type_aliases,
+                $from_docblock,
+            );
+            if ($child_type instanceof Atomic) {
+                $child_type = new Union([$child_type]);
+            }
+            $extra_types []= $child_type;
+        }
+
+        // a single argument is the value type, as in PHPStan
+        if (count($extra_types) === 1) {
+            return [
+                $is_list ? Type::getListKey(true) : Type::getArrayKey($from_docblock),
+                $extra_types[0],
+            ];
+        }
+
+        if (count($extra_types) === 2 && !$is_list) {
+            return [$extra_types[0], $extra_types[1]];
+        }
+
+        throw new TypeParseTreeException(
+            $is_list ? 'Must have exactly one extra field!' : 'Must have one or two extra fields!',
+        );
+    }
+
+    /**
+     * @return array{string, bool, TClassConstant|null} the key, whether it is the name of the class of `Foo::class`,
+     *     and the constant of a key such as `Foo::BAR`, whose value is the key once it is known
+     * @throws TypeParseTreeException
+     * @psalm-pure
+     */
+    private static function parseShapeKey(string $key, bool $from_docblock): array
+    {
+        if (strpos($key, '::') > 0) {
+            [$fq_classlike_name, $const_name] = explode('::', $key);
+
+            if ($const_name === 'class') {
+                return [$fq_classlike_name, true, null];
+            }
+
+            if ($key[0] === '"' || $key[0] === "'") {
+                return [$key, false, null];
+            }
+
+            if (preg_match('/[^\w\\\\]/', $fq_classlike_name . $const_name) === 1) {
+                throw new TypeParseTreeException(
+                    'Invalid array shape key ' . $key . ', a class constant key must name a single constant',
+                );
+            }
+
+            return [$key, false, new TClassConstant($fq_classlike_name, $const_name, $from_docblock)];
+        }
+
+        if (preg_match('/^(?![\'"]).*\*/', $key)) {
+            throw new TypeParseTreeException('Invalid array shape key ' . $key . ', quote a key that is not a name');
+        }
+
+        return [$key, false, null];
+    }
+
+    /**
+     * @psalm-pure
+     * @param non-empty-array<string|int, Union> $properties
+     * @param array<int|string, bool> $class_strings
+     * @param array{Union, Union}|null $fallback_params
+     */
+    public static function makeKeyedArray(
+        array $properties,
+        array $class_strings,
+        bool $callable,
+        bool $non_empty,
+        ?array $fallback_params,
+        bool $is_list,
+        bool $from_docblock,
+    ): TKeyedArray|TArray {
+        $keyed_array = $callable
+            ? TKeyedArray::makeCallable($properties, $class_strings, $is_list, $from_docblock)
+            : TKeyedArray::make($properties, $class_strings, $fallback_params, $is_list, $from_docblock);
+
+        return $non_empty && $keyed_array instanceof TKeyedArray ? $keyed_array->setNonEmpty() : $keyed_array;
     }
 
     /**

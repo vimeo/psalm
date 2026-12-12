@@ -64,6 +64,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
+use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
@@ -593,28 +594,12 @@ final class TypeExpander
         }
 
         if ($return_type instanceof TClassConstant) {
-            if ($self_class) {
-                $return_type = $return_type->replaceClassLike(
-                    'self',
-                    $self_class,
-                );
-            }
-            if ($parent_class !== null) {
-                $return_type = $return_type->replaceClassLike(
-                    'parent',
-                    $parent_class,
-                );
-            }
-            $static_class = $static_class_type instanceof TNamedObject
-                ? $static_class_type->value
-                : $static_class_type;
-
-            if (is_string($static_class) || $self_class) {
-                $return_type = $return_type->replaceClassLike(
-                    'static',
-                    is_string($static_class) ? $static_class : $self_class,
-                );
-            }
+            $return_type = self::replaceRelativeClassLikes(
+                $return_type,
+                $self_class,
+                $static_class_type,
+                $parent_class,
+            );
 
             if ($evaluate_class_constants && $codebase->classOrInterfaceOrEnumExists($return_type->fq_classlike_name)) {
                 if (strtolower($return_type->const_name) === 'class') {
@@ -836,6 +821,22 @@ final class TypeExpander
             }
 
             return TypeParser::getComputedIntsFromMask($potential_ints, $return_type->from_docblock);
+        }
+
+        if ($return_type instanceof TShapeWithConstantKeys) {
+            return self::expandShapeWithConstantKeys(
+                $codebase,
+                $return_type,
+                $self_class,
+                $static_class_type,
+                $parent_class,
+                $evaluate_class_constants,
+                $evaluate_conditional_types,
+                $final,
+                $expand_generic,
+                $expand_templates,
+                $throw_on_unresolvable_constant,
+            );
         }
 
         if ($return_type instanceof TIntersection) {
@@ -1539,6 +1540,140 @@ final class TypeExpander
         }
 
         return true;
+    }
+
+    /**
+     * The array or object shape whose keys are class constants, once they are known
+     *
+     * @return non-empty-list<Atomic>
+     */
+    private static function expandShapeWithConstantKeys(
+        Codebase $codebase,
+        TShapeWithConstantKeys $shape,
+        ?string $self_class,
+        string|TNamedObject|TTemplateParam|null $static_class_type,
+        ?string $parent_class,
+        bool $evaluate_class_constants,
+        bool $evaluate_conditional_types,
+        bool $final,
+        bool $expand_generic,
+        bool $expand_templates,
+        bool $throw_on_unresolvable_constant,
+    ): array {
+        if (!$evaluate_class_constants) {
+            return [$shape];
+        }
+
+        $properties = [];
+        $class_strings = [];
+
+        foreach ($shape->keys as $i => $key) {
+            if ($key instanceof TClassConstant) {
+                $key = self::getShapeConstantKey(
+                    $codebase,
+                    self::replaceRelativeClassLikes($key, $self_class, $static_class_type, $parent_class),
+                );
+            }
+
+            // the checker reports a key that is not defined, not an int or string, or given twice
+            if ($key === null || $key === false || isset($properties[$key])) {
+                $properties = [];
+                break;
+            }
+
+            $properties[$key] = $shape->values[$i];
+
+            if (isset($shape->class_strings[$key])) {
+                $class_strings[$key] = true;
+            }
+        }
+
+        if (!$properties) {
+            return $shape->type === 'object'
+                ? [new TObject($shape->from_docblock)]
+                : [new TArray(
+                    [Type::getArrayKey($shape->from_docblock), Type::getMixed(false, $shape->from_docblock)],
+                    $shape->from_docblock,
+                )];
+        }
+
+        $expanded_shape = $shape->type === 'object'
+            ? new TObjectWithProperties($properties, [], [], $shape->from_docblock)
+            : TypeParser::makeKeyedArray(
+                $properties,
+                $class_strings,
+                $shape->type === 'callable-array',
+                $shape->non_empty,
+                $shape->fallback_params,
+                false,
+                $shape->from_docblock,
+            );
+
+        return self::expandAtomic(
+            $codebase,
+            $expanded_shape,
+            $self_class,
+            $static_class_type,
+            $parent_class,
+            $evaluate_class_constants,
+            $evaluate_conditional_types,
+            $final,
+            $expand_generic,
+            $expand_templates,
+            $throw_on_unresolvable_constant,
+        );
+    }
+
+    /**
+     * The key a class constant gives to a shape
+     *
+     * @return int|string|false|null null if the constant is not defined, false if it is not a single int or string
+     */
+    public static function getShapeConstantKey(Codebase $codebase, TClassConstant $constant): int|string|false|null
+    {
+        if (!$codebase->classOrInterfaceOrEnumExists($constant->fq_classlike_name)) {
+            return null;
+        }
+
+        try {
+            $constant_type = $codebase->classlikes->getClassConstantType(
+                $constant->fq_classlike_name,
+                $constant->const_name,
+                ReflectionProperty::IS_PRIVATE,
+            );
+        } catch (CircularReferenceException) {
+            return null;
+        }
+
+        return match (true) {
+            $constant_type === null => null,
+            $constant_type->isSingleStringLiteral() => $constant_type->getSingleStringLiteral()->value,
+            $constant_type->isSingleIntLiteral() => $constant_type->getSingleIntLiteral()->value,
+            default => false,
+        };
+    }
+
+    public static function replaceRelativeClassLikes(
+        TClassConstant $constant,
+        ?string $self_class,
+        string|TNamedObject|TTemplateParam|null $static_class_type,
+        ?string $parent_class,
+    ): TClassConstant {
+        if ($self_class) {
+            $constant = $constant->replaceClassLike('self', $self_class);
+        }
+        if ($parent_class !== null) {
+            $constant = $constant->replaceClassLike('parent', $parent_class);
+        }
+        $static_class = $static_class_type instanceof TNamedObject
+            ? $static_class_type->value
+            : $static_class_type;
+
+        if (is_string($static_class) || $self_class) {
+            $constant = $constant->replaceClassLike('static', is_string($static_class) ? $static_class : $self_class);
+        }
+
+        return $constant;
     }
 
     /**

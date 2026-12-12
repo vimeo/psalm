@@ -4559,6 +4559,30 @@ final class ConstantTest extends TestCase
                     }',
                 'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Constant App\\Flags::MISSING is not defined',
             ],
+            'undefinedClassConstantAsShapeKey' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const ID = "id";
+                    }
+
+                    /** @param array{Field::ID: int, Field::MISSING: int} $a */
+                    function read(array $a): void {
+                        echo $a["id"];
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - Constant App\\Field::MISSING is not defined',
+            ],
+            'undefinedClassOfAShapeKeyConstant' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @param object{Missing::ID: int} $o */
+                    function read(object $o): void {
+                        echo $o->id;
+                    }',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
             'emptyIntersectionOfAClassConstantOfSelfInATrait' => [
                 'code' => '<?php
                     namespace App;

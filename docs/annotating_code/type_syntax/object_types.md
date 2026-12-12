@@ -27,6 +27,16 @@ Optional properties can be denoted by a trailing `?`, e.g.:
 /** @param object{optional?: string} */
 ```
 
+A property name can be a class constant holding a string, as in [array shapes](array_types.md#array-shapes):
+
+```php
+final class Field {
+    public const ID = 'id';
+}
+
+/** @param object{Field::ID: int} $obj */ // object{id: int}
+```
+
 ## Generic object types
 
 Psalm supports using generic object types like `ArrayObject<int, string>`. Any generic object should be typehinted with appropriate [`@template` tags](../templated_annotations.md).
