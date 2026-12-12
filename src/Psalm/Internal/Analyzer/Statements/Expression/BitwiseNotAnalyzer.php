@@ -117,8 +117,6 @@ final class BitwiseNotAnalyzer
     /**
      * `~` turns an int into `-$int - 1`, and a string into a string of the same length that is anything else
      * about the original
-     *
-     * @psalm-pure
      */
     private static function getNegatedAtomic(TInt|TString $type_part): TInt|TString
     {
