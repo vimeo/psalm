@@ -133,6 +133,44 @@ final class ArgumentsAnalyzer
         'reflectionobject::newinstance' => true,
     ];
 
+    /** The by-reference argument is typed by the function's own handling, not with the parameter's out type */
+    private const BY_REF_OWN_OUT_TYPE = 1;
+
+    /** The by-reference array is analysed even when not set, and the first argument is handled as an array */
+    private const BY_REF_ARRAY_FUNCTION = 2;
+
+    /** The functions whose by-reference arguments get their own handling */
+    private const SPECIAL_BY_REF_FUNCTIONS = [
+        'ksort' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'asort' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'krsort' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'arsort' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'natcasesort' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'natsort' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'reset' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'end' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'next' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'prev' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'array_pop' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'array_shift' => self::BY_REF_OWN_OUT_TYPE | self::BY_REF_ARRAY_FUNCTION,
+        'extract' => self::BY_REF_ARRAY_FUNCTION,
+        'array_push' => self::BY_REF_OWN_OUT_TYPE,
+        'array_unshift' => self::BY_REF_OWN_OUT_TYPE,
+        'socket_select' => self::BY_REF_OWN_OUT_TYPE,
+        'array_splice' => self::BY_REF_OWN_OUT_TYPE,
+        'FFI::memcmp' => self::BY_REF_OWN_OUT_TYPE,
+        'FFI::cast' => self::BY_REF_OWN_OUT_TYPE,
+    ];
+
+    /**
+     * The internal functions whose by-reference arguments are passed by value when they aren't variables
+     * (`ZEND_SEND_PREFER_REF`)
+     */
+    private const PREFER_REF_FUNCTIONS = [
+        'extract' => true,
+        'array_multisort' => true,
+    ];
+
     /**
      * @see self::getByRefFlowInputs()
      * @var array<lowercase-string, array<string, array<int|string, string>>>|null
@@ -146,6 +184,33 @@ final class ArgumentsAnalyzer
         'array_any',
         'array_all',
     ];
+
+    /**
+     * Since PHP 8.1 `$GLOBALS` is read-only as a whole: passing it by reference throws an Error, and appending to it
+     * doesn't compile
+     */
+    private static function checkGlobalsByReference(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $arg_value,
+        int $argument_offset,
+        ?string $method_id,
+    ): void {
+        AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $arg_value, null);
+
+        if ($statements_analyzer->getCodebase()->analysis_php_version_id >= 8_01_00
+            && AssignmentAnalyzer::isGlobals($arg_value)
+            && !isset(self::PREFER_REF_FUNCTIONS[strtolower((string) $method_id)])
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidPassByReference(
+                    'Parameter ' . ($argument_offset + 1) . ($method_id !== null ? ' of ' . $method_id : '')
+                        . ' is passed by reference, which $GLOBALS can\'t be since PHP 8.1',
+                    new CodeLocation($statements_analyzer->getSource(), $arg_value),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
 
     /**
      * @param   list<PhpParser\Node\Arg>          $args
@@ -242,6 +307,7 @@ final class ArgumentsAnalyzer
             && isset($args[1])
         ) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $args[0]->value);
+            self::checkGlobalsByReference($statements_analyzer, $args[0]->value, 0, $method_id);
 
             if (ArrayFunctionArgumentsAnalyzer::handleAddition(
                 $statements_analyzer,
@@ -258,6 +324,7 @@ final class ArgumentsAnalyzer
 
         if ($method_id === 'array_splice' && $function_params && count($args) > 1) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $args[0]->value);
+            self::checkGlobalsByReference($statements_analyzer, $args[0]->value, 0, $method_id);
 
             if (ArrayFunctionArgumentsAnalyzer::handleSplice($statements_analyzer, $args, $context) === false) {
                 return false;
@@ -321,6 +388,7 @@ final class ArgumentsAnalyzer
                 $by_ref_type = $param->type ?: Type::getMixed();
 
                 AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $arg->value);
+                self::checkGlobalsByReference($statements_analyzer, $arg->value, $argument_offset, $method_id);
             }
 
             if ($by_ref
@@ -1655,7 +1723,6 @@ final class ArgumentsAnalyzer
     /**
      * @param   list<PhpParser\Node\Arg>  $args
      * @param   array<int,FunctionLikeParameter>        $function_params
-     * @return  false|null
      * @psalm-suppress ComplexMethod there's just not much that can be done about this
      */
     public static function checkArgumentsMatch(
@@ -1669,7 +1736,7 @@ final class ArgumentsAnalyzer
         CodeLocation $code_location,
         Context $context,
         bool $static_is_called_class = false,
-    ): ?bool {
+    ): void {
         $in_call_map = $method_id ? InternalCallMapHandler::inCallMap((string) $method_id) : false;
 
         $variadic_collects_named_args = !$in_call_map
@@ -2111,12 +2178,13 @@ final class ArgumentsAnalyzer
                     $context,
                     $template_result,
                     $method_id instanceof MethodIdentifier ? $method_id : null,
+                    $self_fq_class_name,
                     $in_call_map ? null : $function_storage,
                     $code_location,
                     $specialize_taint,
                     $args,
                 ) === false) {
-                    return null;
+                    return;
                 }
             }
 
@@ -2129,7 +2197,7 @@ final class ArgumentsAnalyzer
             );
 
             foreach ($arg_function_params[$argument_offset] as $param_offset => $function_param) {
-                $argument_matches = ArgumentAnalyzer::checkArgumentMatches(
+                ArgumentAnalyzer::checkArgumentMatches(
                     $statements_analyzer,
                     $cased_method_id,
                     $method_id instanceof MethodIdentifier ? $method_id : null,
@@ -2150,12 +2218,6 @@ final class ArgumentsAnalyzer
                     $in_call_map,
                     $static_is_called_class,
                 );
-
-                if ($argument_matches === false) {
-                    $statements_analyzer->removeSuppressedIssues($argument_suppressed_issues);
-
-                    return false;
-                }
             }
 
             $statements_analyzer->removeSuppressedIssues($argument_suppressed_issues);
@@ -2190,12 +2252,13 @@ final class ArgumentsAnalyzer
                 $context,
                 $template_result,
                 $method_id instanceof MethodIdentifier ? $method_id : null,
+                $self_fq_class_name,
                 $in_call_map ? null : $function_storage,
                 $code_location,
                 $specialize_taint,
                 $args,
             ) === false) {
-                return null;
+                return;
             }
         }
 
@@ -2334,7 +2397,7 @@ final class ArgumentsAnalyzer
                 $context->check_functions,
             );
 
-            return null;
+            return;
         }
 
         if (($method_id === 'array_walk' || $method_id === 'array_walk_recursive')
@@ -2372,7 +2435,7 @@ final class ArgumentsAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
 
-                return null;
+                return;
             }
         }
 
@@ -2391,11 +2454,13 @@ final class ArgumentsAnalyzer
             $code_location,
         );
 
-        if ($template_result && $function_storage && $function_storage->template_defaults) {
-            TemplateDefaults::bindUninferred($template_result, $function_storage, $codebase);
-        }
+        if ($template_result && $function_storage) {
+            TemplateDefaults::bindUninferredToInferredBounds($template_result, $function_storage, $codebase);
 
-        return null;
+            if ($function_storage->template_defaults) {
+                TemplateDefaults::bindUninferred($template_result, $function_storage, $codebase);
+            }
+        }
     }
 
     /**
@@ -2515,6 +2580,7 @@ final class ArgumentsAnalyzer
         Context $context,
         ?TemplateResult $template_result,
         ?MethodIdentifier $method_identifier,
+        ?string $self_fq_class_name,
         ?FunctionLikeStorage $function_storage,
         CodeLocation $call_location,
         bool $specialize_taint,
@@ -2571,15 +2637,7 @@ final class ArgumentsAnalyzer
             return false;
         }
 
-        if (!in_array(
-            $method_id,
-            [
-                'ksort', 'asort', 'krsort', 'arsort', 'natcasesort', 'natsort',
-                'reset', 'end', 'next', 'prev', 'array_pop', 'array_shift',
-                'array_push', 'array_unshift', 'socket_select', 'array_splice', 'FFI::memcmp', 'FFI::cast',
-            ],
-            true,
-        )) {
+        if (((self::SPECIAL_BY_REF_FUNCTIONS[$method_id] ?? 0) & self::BY_REF_OWN_OUT_TYPE) === 0) {
             $by_ref_type = null;
             $by_ref_out_type = null;
             $source_param = null;
@@ -2692,14 +2750,13 @@ final class ArgumentsAnalyzer
 
             // the declared types as the caller sees them, with e.g. the class constants, int-masks and
             // type aliases resolved, as for the other parameters
-            $self_class = $function_storage instanceof MethodStorage ? $function_storage->defining_fqcln : null;
-            $static_class = $method_identifier->fq_class_name ?? $self_class;
+            $static_class = $method_identifier?->fq_class_name;
 
             $by_ref_type = $by_ref_type
-                ? TypeExpander::expandUnion($codebase, $by_ref_type, $self_class, $static_class, null)
+                ? TypeExpander::expandUnion($codebase, $by_ref_type, $self_fq_class_name, $static_class, null)
                 : Type::getMixed();
             $by_ref_out_type = $by_ref_out_type
-                ? TypeExpander::expandUnion($codebase, $by_ref_out_type, $self_class, $static_class, null)
+                ? TypeExpander::expandUnion($codebase, $by_ref_out_type, $self_fq_class_name, $static_class, null)
                 : $by_ref_type;
 
             if ($argument_offset === 0
@@ -2914,15 +2971,20 @@ final class ArgumentsAnalyzer
 
     /**
      * The argument passed for the parameter at $position called $name: by its name, or by its position if it isn't
-     * named. Null if it isn't passed or an argument before it is unpacked
+     * named. Null if it isn't passed or, with $stop_at_unpack, an argument before it is unpacked; without it, an
+     * unpacked argument at $position is returned
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
      */
-    public static function getArgByPositionOrName(array $args, int $position, string $name): ?PhpParser\Node\Arg
-    {
+    public static function getArgByPositionOrName(
+        array $args,
+        int $position,
+        string $name,
+        bool $stop_at_unpack = true,
+    ): ?PhpParser\Node\Arg {
         foreach ($args as $i => $arg) {
-            if ($arg->unpack) {
+            if ($arg->unpack && $stop_at_unpack) {
                 return null;
             }
 
@@ -3310,10 +3372,8 @@ final class ArgumentsAnalyzer
             && VariableFetchAnalyzer::isReadAsSetSuperGlobal($var_id);
 
         try {
-            $builtin_array_functions = [
-                'ksort', 'asort', 'krsort', 'arsort', 'natcasesort', 'natsort',
-                'reset', 'end', 'next', 'prev', 'array_pop', 'array_shift', 'extract',
-            ];
+            $is_array_function = $method_id !== null
+                && ((self::SPECIAL_BY_REF_FUNCTIONS[$method_id] ?? 0) & self::BY_REF_ARRAY_FUNCTION) !== 0;
 
             // passing a variable by reference defines it, as null when it was not set (a superglobal is read as set)
             if ($var_id !== null
@@ -3330,12 +3390,7 @@ final class ArgumentsAnalyzer
             }
 
             if (($var_id && (isset($context->vars_in_scope[$var_id]) || $read_as_set_superglobal))
-                || ($method_id
-                    && in_array(
-                        $method_id,
-                        $builtin_array_functions,
-                        true,
-                    ))
+                || $is_array_function
             ) {
                 $was_inside_assignment = $context->inside_assignment;
                 $context->inside_assignment = true;
@@ -3356,14 +3411,7 @@ final class ArgumentsAnalyzer
             }
 
             // special handling for array sort
-            if ($argument_offset === 0
-                && $method_id
-                && in_array(
-                    $method_id,
-                    $builtin_array_functions,
-                    true,
-                )
-            ) {
+            if ($argument_offset === 0 && $is_array_function) {
                 if (in_array($method_id, ['array_pop', 'array_shift'], true)) {
                     ArrayFunctionArgumentsAnalyzer::handleByRefArrayAdjustment(
                         $statements_analyzer,
@@ -4268,12 +4316,10 @@ final class ArgumentsAnalyzer
             return false;
         }
 
-        foreach ($args as $offset => $arg) {
-            if ($arg->name !== null ? $arg->name->name === 'return' : $offset === 1) {
-                return $statements_analyzer->node_data->getType($arg->value)?->isTrue() ?? false;
-            }
-        }
+        $return_arg = self::getArgByPositionOrName($args, 1, 'return', stop_at_unpack: false);
 
-        return false;
+        $return_type = $return_arg ? $statements_analyzer->node_data->getType($return_arg->value) : null;
+
+        return $return_type !== null && $return_type->isTrue();
     }
 }
