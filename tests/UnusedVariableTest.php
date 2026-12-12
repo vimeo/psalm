@@ -915,6 +915,20 @@ final class UnusedVariableTest extends TestCase
                         return [$a, $b];
                     }',
             ],
+            'valueWrittenTwiceUnderAComputedKeyIsUsed' => [
+                'code' => '<?php
+                    /** @param list<string> $types */
+                    function f(array $types): array {
+                        $rules = [];
+                        foreach ($types as $type) {
+                            $rules[$type] = ["id" => $type];
+                            $doc = file_get_contents($type);
+                            $rules[$type]["help"]["markdown"] = $doc;
+                            $rules[$type]["help"]["text"] = $doc;
+                        }
+                        return $rules;
+                    }',
+            ],
             'foreachVarSetInValue' => [
                 'code' => '<?php
                     /** @param string[] $arr */
@@ -2900,7 +2914,6 @@ final class UnusedVariableTest extends TestCase
             'instantArrayAssignment' => [
                 'code' => '<?php
                     function foo(string $b) : array {
-                        /** @psalm-suppress PossiblyUndefinedVariable */
                         $arr["foo"] = $b;
 
                         return $arr;
@@ -4877,7 +4890,6 @@ final class UnusedVariableTest extends TestCase
             'noUseOfInstantArrayAssignment' => [
                 'code' => '<?php
                     function foo() : void {
-                        /** @psalm-suppress PossiblyUndefinedVariable */
                         $arr["foo"] = 1;
                     }',
                 'error_message' => 'UnusedVariable',
