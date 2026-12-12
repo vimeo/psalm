@@ -784,7 +784,7 @@ final class TypeExpander
                 $potential_ints[] = $new_value_type->value;
             }
 
-            return TypeParser::getComputedIntsFromMask($potential_ints, $return_type->from_docblock);
+            return IntMask::getSets($potential_ints, $return_type->from_docblock);
         }
 
         if ($return_type instanceof TIntMaskOf) {
@@ -835,7 +835,7 @@ final class TypeExpander
                 return [new TInt()];
             }
 
-            return TypeParser::getComputedIntsFromMask($potential_ints, $return_type->from_docblock);
+            return IntMask::getSets($potential_ints, $return_type->from_docblock);
         }
 
         if ($return_type instanceof TIntersection) {
