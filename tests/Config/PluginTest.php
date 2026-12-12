@@ -11,6 +11,8 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Example\Plugin\StringChecker;
+use Psalm\Examples\Template\TemplateAnalyzer;
+use Psalm\Examples\Template\TemplateScanner;
 use Psalm\Exception\CodeException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\UnsupportedIssueToFixException;
@@ -2026,11 +2028,11 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
 
         $this->assertSame(
-            ['phtml' => 'Psalm\Examples\Template\TemplateScanner'],
+            ['phtml' => TemplateScanner::class],
             $codebase->config->getFiletypeScanners(),
         );
         $this->assertSame(
-            ['phtml' => 'Psalm\Examples\Template\TemplateAnalyzer'],
+            ['phtml' => TemplateAnalyzer::class],
             $codebase->config->getFiletypeAnalyzers(),
         );
 
@@ -2061,6 +2063,32 @@ final class PluginTest extends DeferredAnalyzerTestCase
         } catch (ConfigException $e) {
             $this->assertStringEndsWith('must declare a class', (string) $e->getPrevious()?->getMessage());
         }
+    }
+
+    public function testTheClassOfAPluginFileMayFollowOneThatIsNotDeclared(): void
+    {
+        $codebase = $this->initializePluginFiles(
+            '<plugins><plugin filename="tests/fixtures/plugins/PluginAfterConditionalClass.php" /></plugins>',
+        );
+
+        $this->assertContains(
+            'Psalm\Tests\Fixtures\Plugins\PluginAfterConditionalClass',
+            $codebase->config->eventDispatcher->after_expression_checks,
+        );
+    }
+
+    public function testTheScannerOfAnExtensionMayFollowAClassThatIsNotDeclared(): void
+    {
+        $codebase = $this->initializePluginFiles(
+            '<fileExtensions>
+                <extension name=".phtml" scanner="tests/fixtures/plugins/ScannerAfterConditionalClass.php" />
+            </fileExtensions>',
+        );
+
+        $this->assertContains(
+            'Psalm\Tests\Fixtures\Plugins\ScannerAfterConditionalClass',
+            $codebase->config->getFiletypeScanners(),
+        );
     }
 
     private function initializePluginFiles(string $config): Codebase

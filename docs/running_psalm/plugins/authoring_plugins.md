@@ -134,6 +134,13 @@ You can also specify an absolute path to your plugin:
     </plugins>
 ```
 
+Psalm loads the plugin but doesn't scan the classes its code names. If the plugin returns the type of a class the analysed code doesn't name, list the directory of that class in [`extraFiles`](../configuration.md#extrafiles):
+```xml
+    <extraFiles>
+        <directory name="src/plugins" />
+    </extraFiles>
+```
+
 ### Wiring calls into the taint graph
 
 `Codebase::addTaintedCall()` makes taint analysis follow a call PHP code doesn't make (a template calling a function,

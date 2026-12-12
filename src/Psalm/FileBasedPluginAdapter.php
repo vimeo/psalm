@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm;
 
 use Override;
-use PhpParser\Node;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
@@ -23,7 +22,7 @@ use function file_get_contents;
 final class FileBasedPluginAdapter implements PluginEntryPointInterface
 {
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public function __construct(
         private readonly string $path,
@@ -36,12 +35,9 @@ final class FileBasedPluginAdapter implements PluginEntryPointInterface
     #[Override]
     public function __invoke(RegistrationInterface $registration, ?SimpleXMLElement $config = null): void
     {
-        $fq_class_name = self::getClassInFile($this->path);
+        $fq_class_name = self::loadClassInFile($this->path);
 
-        /** @psalm-suppress UnresolvableInclude */
-        require_once($this->path);
-
-        if ($fq_class_name === null || !class_exists($fq_class_name)) {
+        if ($fq_class_name === null) {
             throw new UnexpectedValueException('The plugin ' . $this->path . ' must declare a class');
         }
 
@@ -49,20 +45,29 @@ final class FileBasedPluginAdapter implements PluginEntryPointInterface
     }
 
     /**
-     * The first class-like the file declares. The file is only parsed: scanning it would also scan every class its
-     * code names, such as those of Psalm and PHP-Parser, and the ones these name
+     * Loads the file and returns the first class it declared: a condition may leave out those before it. The file is
+     * only parsed: scanning it would also scan every class its code names, such as those of Psalm and PHP-Parser, and
+     * the ones these name
+     *
+     * @return class-string|null
      */
-    public static function getClassInFile(string $path): ?string
+    public static function loadClassInFile(string $path): ?string
     {
         $stmts = (new NodeTraverser(new NameResolver()))->traverse(
             (new ParserFactory())->createForHostVersion()->parse((string) file_get_contents($path)) ?? [],
         );
 
-        $classlike = (new NodeFinder())->findFirst(
-            $stmts,
-            static fn(Node $node): bool => $node instanceof ClassLike && $node->namespacedName !== null,
-        );
+        /** @psalm-suppress UnresolvableInclude */
+        require_once($path);
 
-        return $classlike instanceof ClassLike ? $classlike->namespacedName?->toString() : null;
+        foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
+            $fq_class_name = $classlike->namespacedName?->toString();
+
+            if ($fq_class_name !== null && class_exists($fq_class_name, false)) {
+                return $fq_class_name;
+            }
+        }
+
+        return null;
     }
 }

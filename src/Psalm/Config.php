@@ -2504,13 +2504,13 @@ final class Config
         }
 
         foreach ($this->filetype_scanner_paths as $extension => $path) {
-            $fq_class_name = self::loadClassInFile($path, FileScanner::class);
+            $fq_class_name = self::loadExtendingClassInFile($path, FileScanner::class);
 
             $this->filetype_scanners[$extension] = $fq_class_name;
         }
 
         foreach ($this->filetype_analyzer_paths as $extension => $path) {
-            $fq_class_name = self::loadClassInFile($path, FileAnalyzer::class);
+            $fq_class_name = self::loadExtendingClassInFile($path, FileAnalyzer::class);
 
             $this->filetype_analyzers[$extension] = $fq_class_name;
         }
@@ -2523,7 +2523,7 @@ final class Config
 
                 if ($perf_start !== 0) {
                     Perf\Collector::pluginInit(
-                        FileBasedPluginAdapter::getClassInFile($path) ?? $path,
+                        FileBasedPluginAdapter::loadClassInFile($path) ?? $path,
                         $perf_start,
                     );
                 }
@@ -2589,15 +2589,13 @@ final class Config
      * @param  T::class $must_extend
      * @return class-string<T>
      */
-    private static function loadClassInFile(string $path, string $must_extend): string
+    private static function loadExtendingClassInFile(string $path, string $must_extend): string
     {
-        $fq_class_name = FileBasedPluginAdapter::getClassInFile($path);
+        $fq_class_name = FileBasedPluginAdapter::loadClassInFile($path);
 
         if ($fq_class_name === null) {
             throw new InvalidArgumentException('Plugins must have at least one class in the file - ' . $path);
         }
-
-        self::requirePath($path);
 
         if (!is_subclass_of($fq_class_name, $must_extend)) {
             throw new InvalidArgumentException(
