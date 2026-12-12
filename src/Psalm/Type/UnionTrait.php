@@ -15,6 +15,7 @@ use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsFromTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\ContainsLiteralVisitor;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeScanner;
@@ -177,6 +178,10 @@ trait UnionTrait
 
         if ($this->possibly_filled_by_include) {
             $properties['possibly_filled_by_include'] = true;
+        }
+
+        if ($this->possibly_missing_offset) {
+            $properties['possibly_missing_offset'] = true;
         }
 
         if (!$this->initialized) {
@@ -356,12 +361,20 @@ trait UnionTrait
             $id = implode('|', $types);
         }
 
+        // a type variable is printed through the bounds it has so far, and later uses add to them
         if ($exact) {
-            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
-            $this->exact_id = $id;
+            if (!str_contains($id, '`_')) {
+                /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+                $this->exact_id = $id;
+            }
         } else {
-            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
-            $this->id = $id;
+            $type_variable_visitor = new ContainsTypeVariableVisitor();
+            $type_variable_visitor->traverseArray($this->types);
+
+            if (!$type_variable_visitor->matches()) {
+                /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+                $this->id = $id;
+            }
         }
 
         return $id;

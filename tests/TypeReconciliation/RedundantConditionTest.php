@@ -346,6 +346,31 @@ final class RedundantConditionTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'emptyOnAKeyAnUnsealedShapeDoesNotList' => [
+                'code' => '<?php
+                    /** @param stdClass[] $a */
+                    function inElseIf(array $a): void {
+                        if (empty($a["a"])) {
+                            echo "no a";
+                        } elseif (empty($a["b"])) {
+                            echo "no b";
+                        }
+                    }
+
+                    /** @param stdClass[] $a */
+                    function either(array $a): void {
+                        if (empty($a["a"]) || empty($a["b"])) {
+                            echo "missing";
+                        }
+                    }
+
+                    /** @param array{a: stdClass, ...<string, stdClass>} $a */
+                    function unsealed(array $a): void {
+                        if (empty($a["b"])) {
+                            echo "no b";
+                        }
+                    }',
+            ],
             'truthinessOfAScalarWithAFalsyOrTruthyDefaultIsNotRedundant' => [
                 'code' => '<?php
                     function f(int|string|float|bool $s): string {
@@ -838,7 +863,7 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'assertions' => [
-                    '$b' => 'null|stdClass',
+                    '$b' => 'stdClass',
                 ],
                 'ignored_issues' => ['RedundantCondition'],
             ],
@@ -1687,6 +1712,8 @@ final class RedundantConditionTest extends TestCase
                         }
                         if (!is_string($value)) {}
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedOperand'],
             ],
             'checkClosedResource' => [
                 'code' => '<?php
@@ -2683,6 +2710,97 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyThatAMethodWritesByPassingThisToAFunction' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function reset(): void {
+                            resetCounter($this);
+                        }
+
+                        public function resetNamed(): void {
+                            resetCounter(c: $this);
+                        }
+
+                        public function resetIndirect(): void {
+                            $this->reset();
+                        }
+                    }
+
+                    function resetCounter(Counter $c): void {
+                        $c->n = 0;
+                    }
+
+                    function viaMethod(Counter $c): bool {
+                        $c->reset();
+                        return true;
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n) {
+                            $c->reset();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+
+                        if ($c->n) {
+                            $c->resetNamed();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+
+                        if ($c->n) {
+                            $c->resetIndirect();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+
+                        if ($c->n && viaMethod($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyThatAMethodCalledInAClosureWritesByPassingThisToAFunction' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function reset(): void {
+                            resetCounter($this);
+                        }
+                    }
+
+                    function resetCounter(Counter $c): void {
+                        $c->n = 0;
+                    }
+
+                    function f(Counter $c): void {
+                        $f = function () use ($c): void {
+                            $c->reset();
+                        };
+
+                        if ($c->n) {
+                            $f();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertyOfAnArgumentThatAStaticMethodCalledOnTheClassOfAParameterWrites' => [
                 'code' => '<?php
                     final class Counter {
@@ -3441,6 +3559,16 @@ final class RedundantConditionTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'emptyOnAKeyAnUnsealedShapeLists' => [
+                'code' => '<?php
+                    /** @param array{a: stdClass, ...<string, stdClass>} $a */
+                    function unsealed(array $a): void {
+                        if (empty($a["a"])) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'comparisonOfAClassConstantDocblockTypeAfterANullCheckIsADocblockContradiction' => [
                 'code' => '<?php
                     final class C {
@@ -4870,6 +4998,32 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29 - $c->n has already been asserted',
+            ],
+            'propertyThatAMethodPassingThisToAFunctionDoesNotWrite' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                        public int $m = 1;
+
+                        public function resetM(): void {
+                            resetM($this);
+                        }
+                    }
+
+                    function resetM(Counter $c): void {
+                        $c->m = 0;
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n) {
+                            $c->resetM();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:33 - $c->n has already been asserted',
             ],
             'propertyOfAnotherArgumentThatAFunctionWrites' => [
                 'code' => '<?php
