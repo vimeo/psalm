@@ -32,9 +32,13 @@ final class DoTest extends TestCase
         return [
             'arrayAnItemIsWrittenToInADoWhileIsDefinedAfterIt' => [
                 'code' => '<?php
-                    do {
-                        $array[] = "hello";
-                    } while (rand(0, 1));',
+                    $array = (static function () {
+                        do {
+                            $array[] = "hello";
+                        } while (rand(0, 1));
+
+                        return $array;
+                    })();',
                 'assertions' => [
                     '$array===' => "non-empty-list<'hello'>",
                 ],

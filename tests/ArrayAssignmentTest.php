@@ -374,16 +374,62 @@ final class ArrayAssignmentTest extends TestCase
         return [
             'itemWrittenToAnUndefinedVariableCreatesTheArray' => [
                 'code' => '<?php
-                    $list[] = "example";
-                    $keyed["k"] = 1;
+                    $arrays = (static function () {
+                        $list[] = "example";
+                        $keyed["k"] = 1;
+                        $nested["a"][] = 1;
+                        [$destructured[]] = [5];
+
+                        return [$list, $keyed, $nested, $destructured];
+                    })();',
+                'assertions' => [
+                    '$arrays===' => "list{list{'example'}, array{k: 1}, array{a: non-empty-list<1>}, list{5}}",
+                ],
+            ],
+            'itemWrittenToAnUnknownGlobalVariableKeepsWhatTheIncludingFilePutInIt' => [
+                'code' => '<?php
+                    $menu[10][2] = "new";
+                    foreach ($menu as $data) {
+                        echo $data[1];
+                    }
+
+                    $list[] = "a";
+                    if (count($list) > 1) {
+                        echo "many";
+                    }
+
+                    $deep["a"]["b"]["c"] = 1;
                     $nested["a"][] = 1;
                     [$destructured[]] = [5];',
                 'assertions' => [
-                    '$list===' => "list{'example'}",
-                    '$keyed===' => 'array{k: 1}',
-                    '$nested===' => 'array{a: non-empty-list<1>}',
-                    '$destructured===' => 'list{5}',
+                    '$menu===' => "array{10: array{2: 'new', ...<array-key, mixed>}, ...<array-key, mixed>}",
+                    '$list===' => 'non-empty-array<array-key, mixed>',
+                    '$deep===' => 'array{a: array{b: array{c: 1, ...<array-key, mixed>}, ...<array-key, mixed>}, '
+                        . '...<array-key, mixed>}',
+                    '$nested===' => 'array{a: non-empty-array<array-key, mixed>, ...<array-key, mixed>}',
+                    '$destructured===' => 'non-empty-array<array-key, mixed>',
                 ],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess', 'MixedArgument'],
+            ],
+            'itemWrittenToAnUnknownGlobalVariableInANamespaceKeepsWhatTheIncludingFilePutInIt' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    $list[] = "a";
+                    if (\count($list) > 1) {
+                        echo "many";
+                    }',
+            ],
+            'itemWrittenInALoopToAnUnknownGlobalVariableKeepsWhatTheIncludingFilePutInIt' => [
+                'code' => '<?php
+                    foreach ([1, 2] as $id) {
+                        $menu[$id][2] = "new";
+                    }
+                    foreach ($menu as $data) {
+                        echo $data[1];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess', 'MixedArrayAssignment', 'MixedArgument'],
             ],
             'itemWrittenToAPossiblyUndefinedVariableCreatesTheArrayWhereItIsNot' => [
                 'code' => '<?php
@@ -5351,6 +5397,11 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nestedItemWrittenToASuperglobalAtFileScopeIsWrittenToMixed' => [
+                'code' => '<?php
+                    $_SESSION["a"]["b"] = 1;',
+                'error_message' => 'MixedArrayAssignment',
+            ],
             'compoundAssignmentToAnItemOfAnUndefinedVariableReadsIt' => [
                 'code' => '<?php
                     function f(): void {

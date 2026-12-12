@@ -308,8 +308,9 @@ final class VariableFetchAnalyzer
             ) {
                 if ($array_assignment || $assigned_to_reference) {
                     if ($array_assignment) {
-                        // writing an item to an undefined variable creates the array
-                        $stmt_type = Type::getEmptyArray();
+                        // writing an item to an undefined variable creates the array, but at file scope the
+                        // including file may have filled it already
+                        $stmt_type = $context->is_global ? Type::getArray() : Type::getEmptyArray();
                     } else {
                         // If a variable is assigned by reference to a variable that
                         // does not exist, they are automatically initialized as `null`

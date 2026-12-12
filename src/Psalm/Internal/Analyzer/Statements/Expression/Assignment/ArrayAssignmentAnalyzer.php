@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAn
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -161,6 +162,12 @@ final class ArrayAssignmentAnalyzer
         $child_stmts[] = $root_array_expr;
         $root_array_expr = $root_array_expr->var;
 
+        $may_be_defined_by_includer = $context->is_global
+            && $root_array_expr instanceof PhpParser\Node\Expr\Variable
+            && is_string($root_array_expr->name)
+            && !VariableFetchAnalyzer::isSuperGlobal('$' . $root_array_expr->name)
+            && !isset($context->vars_in_scope['$' . $root_array_expr->name]);
+
         ExpressionAnalyzer::analyze(
             $statements_analyzer,
             $root_array_expr,
@@ -211,6 +218,7 @@ final class ArrayAssignmentAnalyzer
             $current_dim,
             $offset_already_existed,
             $by_reference,
+            $may_be_defined_by_includer,
         );
 
         $root_is_string = $root_type->isString();
@@ -2358,6 +2366,8 @@ final class ArrayAssignmentAnalyzer
 
     /**
      * @param  non-empty-list<PhpParser\Node\Expr\ArrayDimFetch>  $child_stmts
+     * @param bool $may_be_defined_by_includer whether the root is a global variable first seen here, which the file
+     *     that includes this one may have filled: the arrays the write goes through may hold other items
      * @param-out PhpParser\Node\Expr $child_stmt
      */
     private static function analyzeNestedArrayAssignment(
@@ -2374,6 +2384,7 @@ final class ArrayAssignmentAnalyzer
         ?PhpParser\Node\Expr &$current_dim,
         bool &$offset_already_existed,
         bool $by_reference,
+        bool $may_be_defined_by_includer,
     ): void {
         $var_id_additions = [];
         $written_offsets = [];
@@ -2486,6 +2497,8 @@ final class ArrayAssignmentAnalyzer
             // the element an append creates holds nothing yet
             if (!$child_stmt->dim && !$is_last) {
                 $child_stmt_type = Type::getNever();
+            } elseif ($may_be_defined_by_includer && !$is_last) {
+                $child_stmt_type = Type::getArray();
             }
 
             $statements_analyzer->node_data->setType(

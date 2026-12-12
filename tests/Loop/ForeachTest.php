@@ -437,9 +437,13 @@ final class ForeachTest extends TestCase
         return [
             'arrayAnItemIsWrittenToInAForeachOverANonEmptyArrayIsDefinedAfterIt' => [
                 'code' => '<?php
-                    foreach ([1, 2, 3, 4] as $_b) {
-                        $array[] = "hello";
-                    }',
+                    $array = (static function () {
+                        foreach ([1, 2, 3, 4] as $_b) {
+                            $array[] = "hello";
+                        }
+
+                        return $array;
+                    })();',
                 'assertions' => [
                     '$array===' => "non-empty-list<'hello'>",
                 ],
