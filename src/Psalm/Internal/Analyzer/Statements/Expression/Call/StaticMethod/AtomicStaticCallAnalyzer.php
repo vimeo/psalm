@@ -60,7 +60,6 @@ use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
-use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function count;
@@ -1526,7 +1525,6 @@ final class AtomicStaticCallAnalyzer
     private static function getReceiver(Atomic $lhs_type_part, string $fq_class_name): Atomic
     {
         $bound = match (true) {
-            $lhs_type_part instanceof TTemplateParamClass => [],
             $lhs_type_part instanceof TClassString => $lhs_type_part->as_type !== null ? [$lhs_type_part->as_type] : [],
             $lhs_type_part instanceof TDependentGetClass => $lhs_type_part->as_type->getAtomicTypes(),
             $lhs_type_part instanceof TTemplateParam && $lhs_type_part->as->isSingleAtomic()
