@@ -1500,8 +1500,8 @@ final class TaintFlowResolution
                 } elseif (is_string($chain)) {
                     $this->skipped_chains[$from_id] = [$this->skipped_chain_ends[$chain] => $chain, $end_id => $to_id];
                 } else {
-                    unset($chain);
-                    $this->skipped_chains[$from_id][$end_id] = $to_id;
+                    $chain[$end_id] = $to_id;
+                    $this->skipped_chains[$from_id] = $chain;
                 }
 
                 $this->skipped_chain_ends[$to_id] = $end_id;
