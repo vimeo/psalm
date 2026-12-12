@@ -1412,6 +1412,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $fix_missing_throws = $codebase->alter_code
             && isset($project_analyzer->getIssuesToFix()['MissingThrowsDocblock']);
         $missing_throws_docblock_errors = [];
+        $class_storage = $context->self !== null
+            ? $codebase->classlike_storage_provider->get($context->self)
+            : null;
         foreach ($statements_analyzer->getUncaughtThrows($context) as $possibly_thrown_exception => $codelocations) {
             $is_expected = false;
             $declaring_templates = [];
@@ -1427,11 +1430,41 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     )
                 ) {
                     // `@throws E` covers what is thrown as an `E`, not any class of its bound
-                    if (isset($storage->throw_templates[$expected_exception])) {
-                        $declaring_templates = [
-                            ...$declaring_templates,
-                            ...$storage->throw_templates[$expected_exception],
-                        ];
+                    $expected_templates = [
+                        ...($storage->throw_templates[$expected_exception] ?? []),
+                        ...($storage->inherited_throw_templates[$expected_exception] ?? []),
+                    ];
+
+                    if ($expected_templates !== []) {
+                        $declaring_templates = [...$declaring_templates, ...$expected_templates];
+
+                        // a template of a parent class bound by `@extends Base<X>` is what `X` is
+                        $inherited_templates = $storage->inherited_throw_templates[$expected_exception] ?? [];
+
+                        foreach ($inherited_templates as [$template_name, $defining_entity]) {
+                            $bound_type = $class_storage->template_extended_params[$defining_entity][$template_name]
+                                ?? null;
+
+                            foreach ($bound_type?->getAtomicTypes() ?? [] as $bound_atomic) {
+                                if ($bound_atomic instanceof TTemplateParam) {
+                                    $declaring_templates[] = [$bound_atomic->param_name, $bound_atomic->defining_class];
+                                } elseif ($bound_atomic instanceof TNamedObject
+                                    && ($bound_atomic->value === $possibly_thrown_exception
+                                        || $codebase->classExtendsOrImplements(
+                                            $possibly_thrown_exception,
+                                            $bound_atomic->value,
+                                        )
+                                        || $codebase->interfaceExtends(
+                                            $possibly_thrown_exception,
+                                            $bound_atomic->value,
+                                        ))
+                                ) {
+                                    $is_expected = true;
+                                    break 3;
+                                }
+                            }
+                        }
+
                         continue;
                     }
 
@@ -1444,7 +1477,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $codelocations = array_filter(
                     $codelocations,
                     static fn(CodeLocation $codelocation): bool
-                        => !$statements_analyzer->isThrownAsTemplate($codelocation->getHash(), $declaring_templates),
+                        => !$statements_analyzer->isThrownAsTemplate(
+                            $codelocation->getHash(),
+                            $possibly_thrown_exception,
+                            $declaring_templates,
+                        ),
                 );
                 $is_expected = $codelocations === [];
             }

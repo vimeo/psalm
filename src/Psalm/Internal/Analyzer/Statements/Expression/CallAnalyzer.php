@@ -764,7 +764,6 @@ abstract class CallAnalyzer
             }
 
             $thrown_classes = [];
-            $thrown_templates = [];
 
             foreach ($templates as [$template_name, $defining_entity]) {
                 $lower_bounds = $template_result->lower_bounds[$template_name][$defining_entity] ?? null;
@@ -778,8 +777,7 @@ abstract class CallAnalyzer
                     continue 2;
                 }
 
-                $thrown_classes = [...$thrown_classes, ...$template_classes[0]];
-                $thrown_templates = [...$thrown_templates, ...$template_classes[1]];
+                $thrown_classes = [...$thrown_classes, ...$template_classes];
             }
 
             unset($context->possibly_thrown_exceptions[$bound_class][$hash]);
@@ -788,46 +786,48 @@ abstract class CallAnalyzer
                 unset($context->possibly_thrown_exceptions[$bound_class]);
             }
 
-            foreach ($thrown_classes as $thrown_class) {
+            foreach ($thrown_classes as [$thrown_class, $thrown_templates]) {
                 $context->possibly_thrown_exceptions[$thrown_class][$hash] = $code_location;
-            }
 
-            foreach ($thrown_templates as [$template_name, $defining_entity]) {
-                $statements_analyzer->markThrownAsTemplate($hash, $template_name, $defining_entity);
+                foreach ($thrown_templates as [$template_name, $defining_entity]) {
+                    $statements_analyzer->markThrownAsTemplate($hash, $thrown_class, $template_name, $defining_entity);
+                }
             }
         }
     }
 
     /**
-     * The classes of the exceptions of the given type, those of the bound of a template included, and the templates
-     * met on the way; null when it isn't only objects of classes
+     * The classes of the exceptions of the given type, those of the bound of a template included, each with the
+     * templates met on the way to it; null when it isn't only objects of classes
      *
-     * @return array{list<string>, list<array{string, string}>}|null
+     * @param list<array{string, string}> $templates the templates the type is the bound of
+     * @return list<array{string, list<array{string, string}>}>|null
      * @psalm-pure
      */
-    private static function getThrownClasses(Union $type): ?array
+    private static function getThrownClasses(Union $type, array $templates = []): ?array
     {
         $classes = [];
-        $templates = [];
 
         foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TTemplateParam) {
-                $bound = self::getThrownClasses($atomic->as);
+                $bound = self::getThrownClasses(
+                    $atomic->as,
+                    [...$templates, [$atomic->param_name, $atomic->defining_class]],
+                );
 
                 if ($bound === null) {
                     return null;
                 }
 
-                $classes = [...$classes, ...$bound[0]];
-                $templates = [...$templates, [$atomic->param_name, $atomic->defining_class], ...$bound[1]];
+                $classes = [...$classes, ...$bound];
             } elseif ($atomic instanceof TNamedObject) {
-                $classes[] = $atomic->value;
+                $classes[] = [$atomic->value, $templates];
             } else {
                 return null;
             }
         }
 
-        return [$classes, $templates];
+        return $classes;
     }
 
     /**
