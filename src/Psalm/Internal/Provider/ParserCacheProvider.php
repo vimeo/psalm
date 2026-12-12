@@ -76,6 +76,22 @@ class ParserCacheProvider
         $this->stmtCache->evictItem($file_path);
     }
 
+    /**
+     * Keeps the statements of a file in memory only serialized until they are read again (see Cache::packItem())
+     */
+    public function packStatements(string $file_path): void
+    {
+        $this->stmtCache->packItem($file_path);
+    }
+
+    /**
+     * Unserializes the packed statements of a file, for the reads of its analysis to share them
+     */
+    public function unpackStatements(string $file_path): void
+    {
+        $this->stmtCache->unpackItem($file_path);
+    }
+
     public function getHash(string $file_path): ?string
     {
         return $this->stmtCache->getHash($file_path);
