@@ -33,6 +33,7 @@ class ParserCacheProvider
             $composerLock,
             PHP_PARSER_VERSION,
             (string) filemtime(__DIR__.DIRECTORY_SEPARATOR.'StatementsProvider.php'),
+            (string) filemtime(__DIR__.DIRECTORY_SEPARATOR.'ParserCacheNodes.php'),
         ];
 
         $this->stmtCache = new Cache($config, self::PARSER_CACHE_DIRECTORY, $deps, $mode, true);

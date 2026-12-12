@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider;
 use Closure;
 use ReflectionClass;
 
+use function assert;
 use function get_object_vars;
 use function is_array;
 use function is_object;
@@ -32,7 +33,6 @@ final class ParserCacheNodes
     /** @var array<class-string, list{object, Closure(object, array<string, mixed>): void}> */
     private static array $builders = [];
 
-    /** @psalm-capabilities read-globals|write-globals */
     public static function toArrays(mixed $value): mixed
     {
         if (is_array($value)) {
@@ -68,7 +68,6 @@ final class ParserCacheNodes
         return $properties;
     }
 
-    /** @psalm-capabilities read-globals|write-globals */
     public static function fromArrays(mixed $value): mixed
     {
         if (!is_array($value)) {
@@ -90,20 +89,7 @@ final class ParserCacheNodes
         $class = $value[self::CLASS_KEY];
         unset($value[self::CLASS_KEY]);
 
-        [$prototype, $write] = self::$builders[$class] ??= [
-            (new ReflectionClass($class))->newInstanceWithoutConstructor(),
-            Closure::bind(
-                static function (object $object, array $properties): void {
-                    /** @psalm-suppress MixedAssignment */
-                    foreach ($properties as $key => $item) {
-                        /** @psalm-suppress MixedPropertyAssignment */
-                        $object->$key = $item;
-                    }
-                },
-                null,
-                $class,
-            ),
-        ];
+        [$prototype, $write] = self::$builders[$class] ??= self::makeBuilder($class);
 
         $object = clone $prototype;
         /** @var array<string, mixed> $value */
@@ -114,7 +100,29 @@ final class ParserCacheNodes
 
     /**
      * @param class-string $class
+     * @return list{object, Closure(object, array<string, mixed>): void}
+     */
+    private static function makeBuilder(string $class): array
+    {
+        $write = Closure::bind(
+            static function (object $object, array $properties): void {
+                /** @psalm-suppress MixedAssignment */
+                foreach ($properties as $key => $item) {
+                    $object->$key = $item;
+                }
+            },
+            null,
+            $class,
+        );
+        assert($write !== null);
+
+        return [(new ReflectionClass($class))->newInstanceWithoutConstructor(), $write];
+    }
+
+    /**
+     * @param class-string $class
      * @return (Closure(object): array<string, mixed>)|false
+     * @psalm-pure
      */
     private static function makeReader(string $class): Closure|false
     {

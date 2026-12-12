@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\Cache;
 
 /**
- * A class whose subclasses have a private property they can't see
+ * The parent of ParserCacheNodesChild
  *
  * @psalm-immutable
  */

@@ -563,7 +563,6 @@ final class Cache
             return null;
         }
 
-        /** @var T $content */
         $content = $this->unserializeItem(
             $from_consolidated ? $this->consolidated_serializer : $this->serializer,
             $entry[3],
@@ -644,7 +643,6 @@ final class Cache
             return;
         }
 
-        /** @var T $item */
         $item = $this->unserializeItem($this->serializer, $this->packed[$key]);
         $this->cache[$key] = [$this->packed_hashes[$key], $item];
         unset($this->packed[$key], $this->packed_hashes[$key]);

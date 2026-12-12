@@ -68,22 +68,33 @@ final class ParserCacheNodesTest extends TestCase
         }
         PHP;
 
+    /** One directory for the class, a cache directory under it for each test */
+    private static string $cache_root;
+
     private string $cache_directory;
+
+    #[Override]
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+
+        self::$cache_root = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-parser-nodes-' . uniqid('', true);
+    }
+
+    #[Override]
+    public static function tearDownAfterClass(): void
+    {
+        Config::removeCacheDirectory(self::$cache_root);
+
+        parent::tearDownAfterClass();
+    }
 
     #[Override]
     public function setUp(): void
     {
         parent::setUp();
 
-        $this->cache_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-parser-nodes-' . uniqid('', true);
-    }
-
-    #[Override]
-    public function tearDown(): void
-    {
-        Config::removeCacheDirectory($this->cache_directory);
-
-        parent::tearDown();
+        $this->cache_directory = self::$cache_root . DIRECTORY_SEPARATOR . uniqid('', true);
     }
 
     private function newProvider(CacheMode $mode): ParserCacheProvider
@@ -145,7 +156,7 @@ final class ParserCacheNodesTest extends TestCase
         $read_size = memory_get_usage() - $before;
 
         self::assertNotNull($read);
-        self::assertLessThan($parsed_size * 1.1, $read_size);
+        self::assertLessThan((float) $parsed_size * 1.1, $read_size);
     }
 
     #[DataProvider('provideModes')]
@@ -187,9 +198,9 @@ final class ParserCacheNodesTest extends TestCase
 
     public function testObjectsWithPrivatePropertiesOfAParentAreKept(): void
     {
-        $object = new class extends ParserCacheNodesParent {
-        };
+        $object = new ParserCacheNodesChild();
 
         self::assertSame($object, ParserCacheNodes::toArrays($object));
+        self::assertSame(1, $object->getHidden());
     }
 }
