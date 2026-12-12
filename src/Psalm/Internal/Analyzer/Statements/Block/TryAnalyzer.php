@@ -149,6 +149,8 @@ final class TryAnalyzer
         $catches_all = in_array('throwable', $try_scope->catch_classes, true)
             || (in_array('exception', $try_scope->catch_classes, true)
                 && in_array('error', $try_scope->catch_classes, true));
+        // a statement of the body that leaves it for the finally takes the variables as they are there
+        $enters_finally_from_body_end = $catches_all && !self::leavesThroughFinally($stmt->stmts);
         $try_end_vars_in_scope = $context->vars_in_scope;
 
         foreach ($context->vars_in_scope as $var_id => $type) {
@@ -167,7 +169,9 @@ final class TryAnalyzer
         }
 
         if ($try_context->finally_scope) {
-            foreach ($catches_all ? $try_end_vars_in_scope : $context->vars_in_scope as $var_id => $type) {
+            $vars_entering_finally = $enters_finally_from_body_end ? $try_end_vars_in_scope : $context->vars_in_scope;
+
+            foreach ($vars_entering_finally as $var_id => $type) {
                 $try_context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
                     $try_context->finally_scope->vars_in_scope[$var_id] ?? null,
                     $type,
@@ -792,6 +796,22 @@ final class TryAnalyzer
                 $other_nodes[] = $stmt;
             }
         }
+    }
+
+    /**
+     * Whether a statement, in a nested one or not, may leave for the finally from the middle of the statements
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     */
+    private static function leavesThroughFinally(array $stmts): bool
+    {
+        return (new PhpParser\NodeFinder())->findFirst(
+            $stmts,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\Return_
+                || $node instanceof PhpParser\Node\Stmt\Break_
+                || $node instanceof PhpParser\Node\Stmt\Continue_
+                || $node instanceof PhpParser\Node\Expr\Throw_,
+        ) !== null;
     }
 
     /**
