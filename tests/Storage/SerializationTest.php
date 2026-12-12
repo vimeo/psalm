@@ -10,6 +10,8 @@ use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\DataFlowNodeData;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Scanner\UnresolvedConstant\ClassConstant;
 use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
@@ -88,6 +90,8 @@ final class SerializationTest extends TestCase
         yield 'issue with a readonly property' => [
             static fn(): object => new TaintedHtml('message', self::location(), [], 'journey'),
         ];
+        yield 'issue data' => [self::issueData(...)];
+        yield 'taint trace node' => [self::traceNode(...)];
         yield 'atomic' => [static fn(): object => new TNamedObject('Foo', true)];
         yield 'atomic with default values' => [static fn(): object => new TString()];
         yield 'assertion' => [static fn(): object => new IsType(new TLiteralString('a'))];
@@ -102,6 +106,50 @@ final class SerializationTest extends TestCase
         yield 'Union with default values' => [static fn(): object => new Union([new TString()])];
         yield 'array shape' => [static fn(): object => Type::parseString('array{a: int, b?: list<string>}')];
         yield 'assertion with a readonly property' => [static fn(): object => new HasArrayKey('a')];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function issueData(): IssueData
+    {
+        $issue = new IssueData(
+            IssueData::SEVERITY_ERROR,
+            3,
+            4,
+            'TaintedHtml',
+            'message',
+            'a.php',
+            '/a.php',
+            'snippet',
+            'selected',
+            10,
+            20,
+            5,
+            30,
+            2,
+            12,
+            205,
+            1,
+            [self::traceNode()],
+            null,
+            'dupe',
+            null,
+            true,
+            null,
+            [79],
+        );
+        $issue->headline = 'headline';
+
+        return $issue;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function traceNode(): DataFlowNodeData
+    {
+        return new DataFlowNodeData('$a', 3, 3, 'a.php', '/a.php', 'snippet', 10, 12, 5, 2, 4);
     }
 
     /**
@@ -195,6 +243,41 @@ final class SerializationTest extends TestCase
         unset($serialized);
 
         $this->assertLessThan(64, (memory_get_usage() - $before) / 1_000);
+    }
+
+    /**
+     * Each worker sends the issues it finds to the main process, which keeps them for the whole run, and a warm
+     * cache gives back those of the last run: unserialized, they take no more memory than the ones the analysis makes
+     *
+     * @param Closure(): object $factory
+     */
+    #[DataProvider('providerReportedObjects')]
+    public function testUnserializeLeavesNoPropertyTable(Closure $factory): void
+    {
+        $serialized = serialize($factory());
+
+        $before = memory_get_usage();
+        $made = array_map(static fn(int $_i): object => $factory(), range(1, 1_000));
+        $made_size = memory_get_usage() - $before;
+
+        $before = memory_get_usage();
+        $unserialized = array_map(static fn(int $_i): mixed => unserialize($serialized), range(1, 1_000));
+        $unserialized_size = memory_get_usage() - $before;
+
+        $this->assertCount(1_000, $made);
+        $this->assertCount(1_000, $unserialized);
+        // the strings unserialize() makes are not shared like the literals of the factory; a property table triples it
+        $this->assertLessThan($made_size * 3, $unserialized_size);
+    }
+
+    /**
+     * @return iterable<string, array{Closure(): object}>
+     * @psalm-pure
+     */
+    public static function providerReportedObjects(): iterable
+    {
+        yield 'issue data' => [self::issueData(...)];
+        yield 'taint trace node' => [self::traceNode(...)];
     }
 
     /**

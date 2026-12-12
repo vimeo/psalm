@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider;
 
 use InvalidArgumentException;
+use Psalm\Internal\Codebase\Functions;
 use Psalm\Storage\FileStorage;
 
 use function strtolower;
@@ -128,11 +129,19 @@ final class FileStorageProvider
     }
 
     /**
-     * @param array<lowercase-string, FileStorage> $more
-     * @psalm-external-mutation-free
+     * @param array<lowercase-string, FileStorage> $more the storages another process scanned
+     * @psalm-capabilities read-props|write-props|write-refs|read-globals|write-globals
      */
-    public function addMore(array $more): void
+    public function addMore(array $more, Functions $functions): void
     {
+        foreach ($more as $file_path_lc => $storage) {
+            if (isset(self::$storage[$file_path_lc])) {
+                $functions->replaceGlobalFunctions(self::$storage[$file_path_lc], $storage);
+            }
+
+            $this->cache?->replace($storage);
+        }
+
         self::$new_storage = [...self::$new_storage, ...$more];
         self::$storage = [...self::$storage, ...$more];
     }

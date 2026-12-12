@@ -628,6 +628,20 @@ final class Cache
         }
     }
 
+    /**
+     * Swaps the item that this process holds in the array for one built from the same contents, which another
+     * process scanned
+     *
+     * @param T $item
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function replaceItem(string $key, array|object|string $item): void
+    {
+        if (isset($this->cache[$key])) {
+            $this->cache[$key][1] = $item;
+        }
+    }
+
     /** @return array{string, string, string, string}|null see readRecord() */
     private function readConsolidated(string $key, ?string $hash): ?array
     {

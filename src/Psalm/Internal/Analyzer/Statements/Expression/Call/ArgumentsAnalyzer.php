@@ -163,6 +163,15 @@ final class ArgumentsAnalyzer
     ];
 
     /**
+     * The internal functions whose by-reference arguments are passed by value when they aren't variables
+     * (`ZEND_SEND_PREFER_REF`)
+     */
+    private const PREFER_REF_FUNCTIONS = [
+        'extract' => true,
+        'array_multisort' => true,
+    ];
+
+    /**
      * @see self::getByRefFlowInputs()
      * @var array<lowercase-string, array<string, array<int|string, string>>>|null
      */
@@ -175,6 +184,33 @@ final class ArgumentsAnalyzer
         'array_any',
         'array_all',
     ];
+
+    /**
+     * Since PHP 8.1 `$GLOBALS` is read-only as a whole: passing it by reference throws an Error, and appending to it
+     * doesn't compile
+     */
+    private static function checkGlobalsByReference(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $arg_value,
+        int $argument_offset,
+        ?string $method_id,
+    ): void {
+        AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $arg_value, null);
+
+        if ($statements_analyzer->getCodebase()->analysis_php_version_id >= 8_01_00
+            && AssignmentAnalyzer::isGlobals($arg_value)
+            && !isset(self::PREFER_REF_FUNCTIONS[strtolower((string) $method_id)])
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidPassByReference(
+                    'Parameter ' . ($argument_offset + 1) . ($method_id !== null ? ' of ' . $method_id : '')
+                        . ' is passed by reference, which $GLOBALS can\'t be since PHP 8.1',
+                    new CodeLocation($statements_analyzer->getSource(), $arg_value),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
 
     /**
      * @param   list<PhpParser\Node\Arg>          $args
@@ -271,6 +307,7 @@ final class ArgumentsAnalyzer
             && isset($args[1])
         ) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $args[0]->value);
+            self::checkGlobalsByReference($statements_analyzer, $args[0]->value, 0, $method_id);
 
             if (ArrayFunctionArgumentsAnalyzer::handleAddition(
                 $statements_analyzer,
@@ -287,6 +324,7 @@ final class ArgumentsAnalyzer
 
         if ($method_id === 'array_splice' && $function_params && count($args) > 1) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $args[0]->value);
+            self::checkGlobalsByReference($statements_analyzer, $args[0]->value, 0, $method_id);
 
             if (ArrayFunctionArgumentsAnalyzer::handleSplice($statements_analyzer, $args, $context) === false) {
                 return false;
@@ -350,6 +388,7 @@ final class ArgumentsAnalyzer
                 $by_ref_type = $param->type ?: Type::getMixed();
 
                 AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $arg->value);
+                self::checkGlobalsByReference($statements_analyzer, $arg->value, $argument_offset, $method_id);
             }
 
             if ($by_ref
