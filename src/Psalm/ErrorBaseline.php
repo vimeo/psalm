@@ -210,7 +210,6 @@ final class ErrorBaseline
      */
     private static function countIssueTypesByFile(array $issues): array
     {
-        // a loop, not array_reduce(): writing to the carry copies it each time, which makes a large baseline slow
         $groupedIssues = [];
 
         foreach ($issues as $file_issues) {
