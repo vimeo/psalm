@@ -49,6 +49,7 @@ use function array_unique;
 use function array_values;
 use function assert;
 use function count;
+use function explode;
 use function implode;
 use function in_array;
 use function is_array;
@@ -2449,17 +2450,11 @@ final class Context
      */
     private static function isInSuperGlobal(string $var_id): bool
     {
-        $position = 0;
-
-        do {
-            $root_id = substr($var_id, $position, strcspn($var_id, '[-]', $position + 1) + 1);
-
-            if (VariableFetchAnalyzer::isSuperGlobal($root_id)) {
+        foreach (explode('[$', substr($var_id, 1)) as $path) {
+            if (VariableFetchAnalyzer::isSuperGlobal('$' . substr($path, 0, strcspn($path, '[-]')))) {
                 return true;
             }
-
-            $position = strpos($var_id, '[$', $position);
-        } while ($position !== false && ++$position);
+        }
 
         return false;
     }

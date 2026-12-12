@@ -2733,9 +2733,9 @@ final class SimpleAssertionReconciler extends Reconciler
     /**
      * Whether the type only stands for what a later iteration of the loop assigns, which the next pass knows
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
-    private static function isLoopPlaceholder(Union $type): bool
+    public static function isLoopPlaceholder(Union $type): bool
     {
         return $type->isSingleAtomic()
             && ($mixed = $type->getSingleAtomic()) instanceof TMixed

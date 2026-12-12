@@ -1,8 +1,8 @@
 # UnsupportedReferenceUsage
 
 Emitted when Psalm encounters a reference that it is not currently able to track (for instance a reference to an array
-offset whose key is the result of a call: `$foo = &$bar[strrev($baz)]`). When an unsupported reference is encountered, Psalm will issue this
-warning and treat the variable as though it wasn't actually a reference.
+offset whose key is the result of a call: `$foo = &$bar[strrev($baz)]`). When an unsupported reference is encountered,
+Psalm will issue this warning and treat the variable as though it wasn't actually a reference.
 
 Assigning a function or method result returned by reference to a local variable (for example,
 `$value = &getReference()`) is supported. Psalm treats writes through that variable as potentially affecting external state, even when it cannot

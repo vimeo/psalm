@@ -1446,6 +1446,52 @@ final class EmptyTest extends TestCase
                         }
                     }',
             ],
+            'literalOffsetUnsetInLoopKeepsArray' => [
+                'code' => '<?php
+                    /** @param list<string> $values */
+                    function f(array $values): void {
+                        foreach ($values as $value) {
+                            if (isset($last["k"])) {
+                                echo $last["k"];
+                                unset($last["k"]);
+                            }
+                            $last["k"] = $value;
+                        }
+                    }',
+            ],
+            'literalOffsetUnsetInNestedLoopKeepsArray' => [
+                'code' => '<?php
+                    /** @param list<string> $values */
+                    function f(array $values): void {
+                        foreach ($values as $value) {
+                            while (isset($last["k"])) {
+                                echo $last["k"];
+                                unset($last["k"]);
+                            }
+                            $last["k"] = $value;
+                        }
+                    }',
+            ],
+            'literalOffsetWrittenInNestedLoopKeepsArray' => [
+                'code' => '<?php
+                    /** @param list<string> $values */
+                    function f(array $values): void {
+                        foreach ($values as $value) {
+                            while (isset($last["k"]) && $last["k"] !== "") {
+                                echo $last["k"];
+                                $last["k"] = "";
+                            }
+                            $last["k"] = $value;
+                        }
+                    }',
+            ],
+            'issetOfAStringOffsetThatIsAnArrayItemKeepsTheString' => [
+                'code' => '<?php
+                    /** @param array{i: int} $d */
+                    function f(string $s, array $d): string {
+                        return isset($s[$d["i"]]) ? $s[$d["i"]] : "";
+                    }',
+            ],
             'notEmptyOffsetUnderAComputedKeyDefinesArray' => [
                 'code' => '<?php
                     function f(string $k): int {

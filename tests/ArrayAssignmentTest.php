@@ -6128,6 +6128,20 @@ final class ArrayAssignmentTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:12'
                     . ' - Possibly undefined array key $hooks[$def[\'l\'][\'a\']][\'path\'] on array',
             ],
+            'writeThroughAReferenceForgetsTheItemUnderAKeyTakenFromTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array{path?: string}> $a
+                     * @param array{k: string} $d
+                     */
+                    function f(array $a, array $d): string {
+                        $r = &$d;
+                        $a[$d["k"]] = ["path" => "x"];
+                        $r["k"] = "y";
+                        return $a[$d["k"]]["path"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
             'arrayAssignmentForgetsTheItemUnderAKeyTakenFromIt' => [
                 'code' => <<<'PHP'
                     <?php

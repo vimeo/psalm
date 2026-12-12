@@ -666,20 +666,21 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      * variable of that name in the closure is another one
      *
      * @param array<PhpParser\Node\ClosureUse> $uses
+     * @psalm-capabilities read-props
      */
     private static function usesUncapturedVar(string $var_id, array $uses): bool
     {
         // a quoted key (`$a['$k']`) has no variable, and `A::$k` is a static property
         $unquoted_var_id = (string) preg_replace("/'(?:[^'\\\\]|\\\\.)*'/s", '', $var_id);
-        preg_match_all('/(?<!:)\$(\w+)/', $unquoted_var_id, $matches);
+        preg_match_all('/(?<!:)\$\w+/', $unquoted_var_id, $matches);
 
-        $captured_names = ['this'];
+        $captured_var_ids = ['$this'];
 
         foreach ($uses as $use) {
-            $captured_names[] = $use->var->name;
+            $captured_var_ids[] = '$' . $use->var->name;
         }
 
-        return array_diff($matches[1], $captured_names) !== [];
+        return array_diff($matches[0] ?? [], $captured_var_ids) !== [];
     }
 
     /**

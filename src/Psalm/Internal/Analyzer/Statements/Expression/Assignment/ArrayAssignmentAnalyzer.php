@@ -31,6 +31,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\ArrayTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\SimpleAssertionReconciler;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
@@ -1346,7 +1347,8 @@ final class ArrayAssignmentAnalyzer
                 ]),
                 $codebase,
                 true,
-                false,
+                // the array written replaces what only stands for it in a loop
+                SimpleAssertionReconciler::isLoopPlaceholder($child_stmt_type),
             );
         }
 
@@ -2543,7 +2545,9 @@ final class ArrayAssignmentAnalyzer
         }
 
         if ($root_var_id !== null) {
-            self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets);
+            foreach ([$root_var_id, ...$context->getVarsBoundTo($root_var_id)] as $written_root_id) {
+                self::removeAliasedOffsets($codebase, $context, $written_root_id, $written_offsets);
+            }
         }
 
         self::markExternalReferenceAsUsed($statements_analyzer, $context, $root_var_id, $root_var);
