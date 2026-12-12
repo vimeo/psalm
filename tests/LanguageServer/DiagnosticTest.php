@@ -511,6 +511,138 @@ final class DiagnosticTest extends AsyncTestCase
         );
     }
 
+    private const CLASS_CODE = "\nclass C {\n    public function foo(): void {}\n    public function bar(): void { \$this->foo(1); }\n}";
+
+    public function testClosingAFileForgetsItsAnalysis(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, self::CLASS_CODE)],
+            2,
+            after_published: [$this->didClose('a.php')],
+            published_before: 1,
+        );
+
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile(self::filePath('a.php')));
+        $this->assertArrayNotHasKey(self::filePath('a.php'), $this->codebase->analyzer->getAnalyzedMethods());
+        $this->assertArrayNotHasKey(
+            self::filePath('a.php'),
+            $this->codebase->file_reference_provider->getExistingIssues(),
+        );
+    }
+
+    public function testAFileOpenedAgainIsAnalyzedInFull(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, self::CLASS_CODE)],
+            3,
+            null,
+            $times,
+            $responses,
+            $issue_types,
+            after_published: [
+                $this->didClose('a.php'),
+                $this->didOpen('a.php', 1, self::CLASS_CODE),
+                $this->request(1, 'textDocument/definition', 'a.php', ['line' => 4, 'character' => 41]),
+            ],
+            published_before: 1,
+        );
+
+        $this->assertSame([['a.php', 1], ['a.php', null], ['a.php', 1]], $published);
+        $this->assertSame(['TooManyArguments'], $issue_types['a.php'] ?? null);
+        $this->assertStringContainsString(
+            '"start":{"line":3,"character":20}',
+            json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR),
+        );
+    }
+
+    public function testTheAnalysisOfAFileThatIsNotOpenIsForgotten(): void
+    {
+        $published = $this->publishedDiagnostics([
+            [
+                'id' => 1,
+                'method' => 'workspace/executeCommand',
+                'params' => ['command' => 'psalm.analyze.uri', 'arguments' => ['uri' => self::fileUri('b.php')]],
+            ],
+        ], 1, disk: ['b.php' => self::CLASS_CODE]);
+
+        $this->assertSame([['b.php', null]], $published);
+        $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile(self::filePath('b.php')));
+    }
+
+    public function testAFileThatAnOpenFileIncludesKeepsNoAnalysis(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('b.php', 1, self::CLASS_CODE)],
+            3,
+            disk: ['b.php' => self::CLASS_CODE],
+            after_published: [$this->didClose('b.php'), $this->didOpen('a.php', 1, "\nrequire __DIR__ . '/b.php';")],
+            published_before: 1,
+        );
+
+        $this->assertSame([['b.php', 1], ['b.php', null], ['a.php', 1]], $published);
+        $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile(self::filePath('b.php')));
+        $this->assertArrayNotHasKey(self::filePath('b.php'), $this->codebase->analyzer->getAnalyzedMethods());
+        $this->assertArrayNotHasKey(
+            self::filePath('b.php'),
+            $this->codebase->file_reference_provider->getExistingIssues(),
+        );
+    }
+
+    public function testAFileClosedDuringAnAnalysisThatIncludesItKeepsNoAnalysis(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('b.php', 1, self::CLASS_CODE)],
+            3,
+            disk: ['b.php' => self::CLASS_CODE],
+            after_published: [$this->didOpen('a.php', 1, "\nrequire __DIR__ . '/b.php';"), $this->didClose('b.php')],
+            published_before: 1,
+        );
+
+        $this->assertSame(['b.php', 1], $published[0]);
+        $this->assertContains(['b.php', null], $published);
+        $this->assertContains(['a.php', 1], $published);
+        $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile(self::filePath('b.php')));
+        $this->assertArrayNotHasKey(self::filePath('b.php'), $this->codebase->analyzer->getAnalyzedMethods());
+        $this->assertArrayNotHasKey(
+            self::filePath('b.php'),
+            $this->codebase->file_reference_provider->getExistingIssues(),
+        );
+    }
+
+    /**
+     * @param array{line: int, character: int} $position
+     */
+    #[DataProvider('providerRequestsAboutTheChangedCode')]
+    public function testARequestAboutAFileThatIsNotOpenReadsItsAnalysis(
+        string $method,
+        array $position,
+        string $expected,
+    ): void {
+        // a change without an open, like a file that the server read from disk
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didChange(
+                    'a.php',
+                    2,
+                    "\n\n\n\nfunction foo(int \$x): void {}\nfoo(1);"
+                    . "\nclass A { public function bar(): void {} }\n\$a = new A;\n\$a->",
+                ),
+            ],
+            2,
+            null,
+            $times,
+            $responses,
+            after_published: [$this->request(1, $method, 'a.php', $position), $this->didOpen('b.php', 1, '')],
+            published_before: 1,
+        );
+
+        // with no diagnostics of the request's analysis
+        $this->assertSame([['a.php', 2], ['b.php', 1]], $published);
+        $this->assertStringContainsString($expected, json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR));
+        $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile(self::filePath('a.php')));
+    }
+
     public function testASaveAfterAChangeOverTheLineLimitPublishesNoVersion(): void
     {
         $clientConfiguration = new ClientConfiguration();
@@ -689,7 +821,7 @@ final class DiagnosticTest extends AsyncTestCase
      * @return iterable<string, array{string, array{line: int, character: int}, string}>
      * @psalm-pure
      */
-    public static function providerRequestsAboutAPendingChange(): iterable
+    public static function providerRequestsAboutTheChangedCode(): iterable
     {
         $call = ['line' => 6, 'character' => 1];
         yield 'definition' => ['textDocument/definition', $call, '"start":{"line":5,"character":9}'];
@@ -702,7 +834,7 @@ final class DiagnosticTest extends AsyncTestCase
     /**
      * @param array{line: int, character: int} $position
      */
-    #[DataProvider('providerRequestsAboutAPendingChange')]
+    #[DataProvider('providerRequestsAboutTheChangedCode')]
     public function testARequestReadsTheAnalysisOfThePendingChange(
         string $method,
         array $position,

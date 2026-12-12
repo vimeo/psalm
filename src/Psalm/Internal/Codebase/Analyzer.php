@@ -35,6 +35,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\FileProvider;
+use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -1720,6 +1721,36 @@ final class Analyzer
         }
 
         return $file_maps;
+    }
+
+    /**
+     * Forgets the analysed methods, issues and maps of a file, so that the next analysis of it analyses all of it
+     */
+    public function forgetAnalysisOfFile(FileReferenceProvider $file_reference_provider, string $file_path): void
+    {
+        unset(
+            $this->analyzed_methods[$file_path],
+            $this->existing_issues[$file_path],
+            $this->reference_map[$file_path],
+            $this->type_map[$file_path],
+            $this->argument_map[$file_path],
+        );
+
+        $file_reference_provider->forgetAnalysisOfFile($file_path);
+    }
+
+    /**
+     * The files that analysed methods, issues or maps are kept for
+     *
+     * @return array<string, mixed>
+     */
+    public function getFilesWithAnalysis(FileReferenceProvider $file_reference_provider): array
+    {
+        return $this->analyzed_methods
+            + $this->reference_map
+            + $this->type_map
+            + $this->argument_map
+            + $file_reference_provider->getExistingIssues();
     }
 
     /**
