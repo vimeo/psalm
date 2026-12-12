@@ -3289,6 +3289,51 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticCallOnAClassStringOfATemplateBindsTheTemplatedMixinOfItsBound' => [
+                'code' => '<?php
+                    final class Builder
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @mixin T
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @template T of Host<Builder>
+                     * @param class-string<T> $class
+                     */
+                    function viaClassString(string $class): int
+                    {
+                        return $class::read();
+                    }
+
+                    /**
+                     * @template T of Host<Builder>
+                     * @param T $host
+                     */
+                    function viaTemplateGetClass(Host $host): int
+                    {
+                        $class = get_class($host);
+                        return $class::read();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallOnAClassStringWithoutTemplateParamsReachesTheMixinOfTheClass' => [
                 'code' => '<?php
                     final class Builder
@@ -3677,6 +3722,42 @@ final class MixinAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'staticCallOnAClassStringOfATemplateDoesNotReachWhatTheMixinLacks' => [
+                'code' => '<?php
+                    final class Builder
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @mixin T
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @template T of Host<Builder>
+                     * @param class-string<T> $class
+                     */
+                    function missing(string $class): void
+                    {
+                        $class::write();
+                    }',
+                'error_message' => 'UndefinedMagicMethod - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:29:25 - Magic method Host::write does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallOnAUnionOfClassStringsIsNotOnlyTheLastMixin' => [
                 'code' => '<?php
                     final class IntMixin {
