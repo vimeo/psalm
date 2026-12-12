@@ -23,6 +23,7 @@ use function range;
 use function sort;
 
 use const DIRECTORY_SEPARATOR;
+use const PHP_INT_MAX;
 use const SORT_STRING;
 
 final class BinaryOperationTest extends TestCase
@@ -779,6 +780,88 @@ final class BinaryOperationTest extends TestCase
         $this->assertLessThan(5_000_000_000, $nanoseconds);
     }
 
+    public function testArithmeticOfLiteralsGivingMoreResultsThanTheLiteralLimitGivesTheirRange(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var ' . implode('|', range(0, 64)) . ' */
+                $a = $GLOBALS["a"];
+                /** @var ' . implode('|', range(0, 6400, 100)) . ' */
+                $b = $GLOBALS["b"];
+                /** @var ' . implode('|', range(-64, 0)) . ' */
+                $negative = $GLOBALS["negative"];
+                /** @var ' . implode('|', range(-6400, 0, 100)) . ' */
+                $negative_hundreds = $GLOBALS["negative_hundreds"];
+                /** @var ' . implode('|', range(-32, 32)) . ' */
+                $both_signs = $GLOBALS["both_signs"];
+
+                $sum = $a + $b;
+                $difference = $a - $b;
+                $product = $a * $b;
+                $negative_product = $negative * $b;
+                $product_of_negatives = $negative * $negative_hundreds;
+                $product_of_both_signs = $both_signs * $b;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame('int<0, 6464>', $context->vars_in_scope['$sum']->getId());
+        $this->assertSame('int<-6400, 64>', $context->vars_in_scope['$difference']->getId());
+        $this->assertSame('int<0, 409600>', $context->vars_in_scope['$product']->getId());
+        $this->assertSame('int<-409600, 0>', $context->vars_in_scope['$negative_product']->getId());
+        $this->assertSame('int<0, 409600>', $context->vars_in_scope['$product_of_negatives']->getId());
+        $this->assertSame('int<-204800, 204800>', $context->vars_in_scope['$product_of_both_signs']->getId());
+    }
+
+    public function testArithmeticOfLiteralsKeepsUpToTheLiteralLimitOfResults(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var ' . implode('|', range(0, 255)) . ' */
+                $a = $GLOBALS["a"];
+                /** @var ' . implode('|', range(0, 256)) . ' */
+                $b = $GLOBALS["b"];
+                /** @var 0|1|256 */
+                $c = $GLOBALS["c"];
+
+                $as_many_as_the_limit = $a + $c;
+                $one_more = $b + $c;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame(
+            implode('|', range(0, 511)),
+            self::sortedIntLiterals($context->vars_in_scope['$as_many_as_the_limit']),
+        );
+        $this->assertSame('int<0, 512>', $context->vars_in_scope['$one_more']->getId());
+    }
+
+    public function testArithmeticOfManyLiteralsPastTheBoundsOfAnIntKeepsTheFloat(): void
+    {
+        $near_the_max = array_map(static fn(int $step): int => PHP_INT_MAX - 30_000 + 1_000 * $step, range(0, 30));
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var ' . implode('|', $near_the_max) . ' */
+                $a = $GLOBALS["a"];
+                /** @var ' . implode('|', range(0, 256)) . ' */
+                $b = $GLOBALS["b"];
+
+                $sum = $a + $b;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertTrue($context->vars_in_scope['$sum']->hasFloat());
+    }
+
     public function testBitwiseOperationInALoopKeepsUpToTheLiteralLimit(): void
     {
         $this->addFile(
@@ -922,11 +1005,11 @@ final class BinaryOperationTest extends TestCase
                     $nonNegative = $a + $b;
                     $withNegatives = $a - $b;',
                 'assertions' => [
-                    '$nonNegative===' => 'int<0, max>',
-                    '$withNegatives===' => 'literal-int',
+                    '$nonNegative===' => 'int<0, 899>',
+                    '$withNegatives===' => 'int<-870, 29>',
                 ],
             ],
-            'arithmeticOnUnionsOfLiteralsWidensByTheFirstResultsPastTheLiteralLimit' => [
+            'arithmeticOnUnionsOfLiteralsPastTheLiteralLimitIsTheRangeOfTheLiterals' => [
                 'code' => '<?php
                     /** @var ' . implode('|', [...range(1000, 1028), -5000]) . ' */
                     $a = $GLOBALS["a"];
@@ -935,7 +1018,7 @@ final class BinaryOperationTest extends TestCase
 
                     $difference = $a - $b;',
                 'assertions' => [
-                    '$difference===' => '-5870|-5840|-5810|-5780|-5750|-5720|int<-5690, -5000>|int<0, max>',
+                    '$difference===' => 'int<-5870, 1028>',
                 ],
             ],
             'concatOfAMixedAndAUnionOfStringLiterals' => [
@@ -1731,6 +1814,55 @@ final class BinaryOperationTest extends TestCase
                             clear(static::$value);
 
                             return Base::$value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'parentStaticPropertyTheClassRedeclaresIsTheOneOfTheClassItExtends' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    final class Child extends Base
+                    {
+                        public static ?int $count = null;
+
+                        public static function get(): int
+                        {
+                            parent::$count = 5;
+
+                            return Base::$count;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'parentStaticPropertyTheClassDoesNotRedeclareIsTheSelfOne' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    final class Child extends Base
+                    {
+                        public static function viaSelf(): int
+                        {
+                            self::$count = 5;
+
+                            return parent::$count;
+                        }
+
+                        public static function viaParent(): int
+                        {
+                            parent::$count = 5;
+
+                            return self::$count;
                         }
                     }',
                 'assertions' => [],
@@ -2557,6 +2689,86 @@ final class BinaryOperationTest extends TestCase
                     '$d' => 'string',
                 ],
                 'ignored_issues' => ['ImplicitFloatToIntCast'],
+            ],
+            'bitwiseNotOfAnIntRangeIsTheMirroredRange' => [
+                'code' => '<?php
+                    /**
+                     * @param positive-int $positive
+                     * @param int<0, 255> $byte
+                     * @param int<min, -1> $negative
+                     * @param int-mask<1, 2> $mask
+                     */
+                    function f(int $positive, int $byte, int $negative, int $mask, int $flags): void {
+                        $a = ~$positive;
+                        $b = ~$byte;
+                        $c = ~$negative;
+                        $d = ~$mask;
+                        $e = $flags & ~$positive;
+                        /** @psalm-check-type-exact $a = int<min, -2> */
+                        /** @psalm-check-type-exact $b = int<-256, -1> */
+                        /** @psalm-check-type-exact $c = int<0, max> */
+                        /** @psalm-check-type-exact $d = -4|-3|-2|-1 */
+                        /** @psalm-check-type-exact $e = int */
+                    }',
+            ],
+            'bitwiseNotOfAStringKeepsOnlyItsLength' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $digits
+                     * @param class-string $class
+                     * @param non-falsy-string $nonFalsy
+                     * @param non-empty-literal-string $literal
+                     * @param literal-int $literalInt
+                     */
+                    function f(string $digits, string $class, string $nonFalsy, string $s, string $literal, int $literalInt): void {
+                        $a = ~$digits;
+                        $b = ~$class;
+                        $c = ~$nonFalsy;
+                        $d = ~$s;
+                        $e = ~$literal;
+                        $f = ~$literalInt;
+                        /** @psalm-check-type-exact $a = non-empty-string */
+                        /** @psalm-check-type-exact $b = non-empty-string */
+                        /** @psalm-check-type-exact $c = non-empty-string */
+                        /** @psalm-check-type-exact $d = string */
+                        /** @psalm-check-type-exact $e = non-empty-literal-string */
+                        /** @psalm-check-type-exact $f = literal-int */
+                    }',
+            ],
+            'bitwiseNotOfATemplateOrANumberUsesItsType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of positive-int
+                     * @param T $t
+                     * @param numeric $n
+                     */
+                    function f(int $t, $n): void {
+                        $a = ~$t;
+                        $b = ~$n;
+                        /** @psalm-check-type-exact $a = int<min, -2> */
+                        /** @psalm-check-type-exact $b = int|non-empty-string */
+                    }',
+            ],
+            'bitwiseNotOfSeveralKindsCombinesTheirResults' => [
+                'code' => '<?php
+                    /**
+                     * @template T of non-empty-string
+                     * @template K of array-key
+                     * @param numeric|string $n
+                     * @param array-key $k
+                     * @param T|string $t
+                     * @param K $key
+                     */
+                    function f($n, $k, $t, $key): void {
+                        $a = ~$n;
+                        $b = ~$k;
+                        $c = ~$t;
+                        $d = ~$key;
+                        /** @psalm-check-type-exact $a = int|string */
+                        /** @psalm-check-type-exact $b = int|string */
+                        /** @psalm-check-type-exact $c = string */
+                        /** @psalm-check-type-exact $d = int|string */
+                    }',
             ],
             'decrementedStrings' => [
                 'code' => '<?php
@@ -4139,6 +4351,101 @@ final class BinaryOperationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
+            'parentStaticPropertyTheClassRedeclaresIsNotTheSelfOne' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    final class Child extends Base
+                    {
+                        public static ?int $count = null;
+
+                        public function get(): int
+                        {
+                            self::$count = 5;
+
+                            return parent::$count;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'parentStaticPropertyOfATraitBothClassesUseIsNotTheSelfOne' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    class Base
+                    {
+                        use T;
+                    }
+
+                    final class Child extends Base
+                    {
+                        use T;
+
+                        public static function get(): int
+                        {
+                            self::$count = 5;
+
+                            return parent::$count;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'parentStaticPropertyInheritedFromAGrandparentIsNotTheSelfOne' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    class Middle extends Base {}
+
+                    final class Child extends Middle
+                    {
+                        public static ?int $count = null;
+
+                        public static function get(): int
+                        {
+                            self::$count = 5;
+
+                            return parent::$count;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'selfStaticPropertyTheClassRedeclaresIsNotTheParentOne' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    final class Child extends Base
+                    {
+                        public static ?int $count = null;
+
+                        public function get(): int
+                        {
+                            parent::$count = 5;
+
+                            return self::$count;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'assignmentToStaticPropertyForgetsTheNarrowingOfAChildClassOne' => [
                 'code' => '<?php
                     class Base
@@ -4433,6 +4740,15 @@ final class BinaryOperationTest extends TestCase
                     $f = 1.5;
                     echo ~$f;',
                 'error_message' => 'ImplicitFloatToIntCast',
+            ],
+            'bitwiseNotOfAScalarMayBeOfABool' => [
+                'code' => '<?php
+                    /** @param scalar $s */
+                    function f($s): void {
+                        echo ~$s;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:30 - Cannot negate a non-numeric non-string type bool',
             ],
             'bitwiseOrWithAFractionalLiteral' => [
                 'code' => '<?php
