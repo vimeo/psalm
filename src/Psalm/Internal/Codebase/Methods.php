@@ -150,7 +150,7 @@ final class Methods
         }
 
         // the references below are edges of the code use graph
-        $record_edges = $codebase->code_use_graph->record_edges;
+        $record_edges = $codebase->code_use_graph->recordsEdges();
 
         $source_file_path = $source ? $source->getFilePath() : $source_file_path;
 
@@ -284,7 +284,8 @@ final class Methods
             return true;
         }
 
-        if (!$record_edges) {
+        // a method that doesn't exist is none of the targets a graph recording only some edges records
+        if (!$codebase->code_use_graph->record_edges) {
             return false;
         }
 

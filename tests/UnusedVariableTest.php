@@ -899,6 +899,36 @@ final class UnusedVariableTest extends TestCase
                     }
                     echo $a[0];',
             ],
+            'offsetBoundToAnOffsetInALoopWithAContinue' => [
+                'code' => '<?php
+                    function f(array $items, array $a, array $b, bool $c, bool $d): array {
+                        foreach ($items as $_) {
+                            echo $c && $d ? "c and d" : "";
+
+                            if ($c) {
+                                continue;
+                            }
+
+                            $a[0] = &$b[0];
+                        }
+
+                        return [$a, $b];
+                    }',
+            ],
+            'valueWrittenTwiceUnderAComputedKeyIsUsed' => [
+                'code' => '<?php
+                    /** @param list<string> $types */
+                    function f(array $types): array {
+                        $rules = [];
+                        foreach ($types as $type) {
+                            $rules[$type] = ["id" => $type];
+                            $doc = file_get_contents($type);
+                            $rules[$type]["help"]["markdown"] = $doc;
+                            $rules[$type]["help"]["text"] = $doc;
+                        }
+                        return $rules;
+                    }',
+            ],
             'foreachVarSetInValue' => [
                 'code' => '<?php
                     /** @param string[] $arr */
@@ -2886,7 +2916,6 @@ final class UnusedVariableTest extends TestCase
             'instantArrayAssignment' => [
                 'code' => '<?php
                     function foo(string $b) : array {
-                        /** @psalm-suppress PossiblyUndefinedVariable */
                         $arr["foo"] = $b;
 
                         return $arr;
@@ -4455,6 +4484,19 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnusedVariable',
             ],
+            'doWhileOverwrittenBeforeContinueWithoutReference' => [
+                'code' => '<?php
+                    $a = 5;
+                    do {
+                        $a = rand(0, 1);
+                        if ($a) {
+                            continue;
+                        }
+                        echo "";
+                    } while (rand(0, 1));
+                    echo $a;',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',
+            ],
             'loopAssignmentAfterReferenceWithBreak' => [
                 'code' => '<?php
                     $a = 0;
@@ -4850,7 +4892,6 @@ final class UnusedVariableTest extends TestCase
             'noUseOfInstantArrayAssignment' => [
                 'code' => '<?php
                     function foo() : void {
-                        /** @psalm-suppress PossiblyUndefinedVariable */
                         $arr["foo"] = 1;
                     }',
                 'error_message' => 'UnusedVariable',
