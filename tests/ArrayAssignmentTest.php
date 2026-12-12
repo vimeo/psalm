@@ -3677,8 +3677,8 @@ final class ArrayAssignmentTest extends TestCase
                     '$from_the_end===' => '\'abcX\'',
                     '$first_character===' => '\'Xbcd\'',
                     '$either===' => '\'aX\'|\'cX\'',
-                    '$at_an_unknown_offset===' => 'non-empty-string',
-                    '$of_an_unknown_character===' => 'non-empty-string',
+                    '$at_an_unknown_offset===' => 'non-empty-literal-string',
+                    '$of_an_unknown_character===' => 'non-empty-literal-string',
                 ],
             ],
             'characterWrittenPastTheEndOfALiteralStringPadsItWithSpaces' => [
@@ -3712,6 +3712,80 @@ final class ArrayAssignmentTest extends TestCase
                     '$static_property===' => 'non-empty-string',
                     '$i===' => 'non-empty-string',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'characterWrittenIntoAStringKeepsTheLiteralAndLowercaseFlavoursItKeeps' => [
+                'code' => '<?php
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var string $any */
+                    $any = "";
+
+                    /** @var lowercase-string $lower */
+                    $lower = "abc";
+                    $lower[0] = "q";
+                    $lower_at_an_offset = $lower;
+
+                    /** @var lowercase-string $lower_unknown */
+                    $lower_unknown = "abc";
+                    $lower_unknown[$i] = "q";
+
+                    /** @var lowercase-string $upper */
+                    $upper = "abc";
+                    $upper[0] = "Q";
+
+                    /** @var lowercase-string $upper_unknown */
+                    $upper_unknown = "abc";
+                    $upper_unknown[$i] = "Q";
+
+                    /** @var lowercase-string $non_ascii */
+                    $non_ascii = "abc";
+                    $non_ascii[0] = "é";
+
+                    /** @var literal-string $literal */
+                    $literal = "abc";
+                    $literal[0] = "Z";
+
+                    /** @var literal-string $literal_unknown */
+                    $literal_unknown = "abc";
+                    $literal_unknown[$i] = "Z";
+
+                    /** @var literal-string $literal_of_any */
+                    $literal_of_any = "abc";
+                    $literal_of_any[0] = $any;
+
+                    /** @var numeric-string $numeric */
+                    $numeric = "12";
+                    $numeric[0] = "a";',
+                'assertions' => [
+                    '$lower_at_an_offset===' => 'non-empty-lowercase-string',
+                    '$lower_unknown===' => 'non-empty-lowercase-string',
+                    '$upper===' => 'non-empty-string',
+                    '$upper_unknown===' => 'non-empty-string',
+                    '$non_ascii===' => 'non-empty-string',
+                    '$literal===' => 'non-empty-literal-string',
+                    '$literal_unknown===' => 'non-empty-literal-string',
+                    '$literal_of_any===' => 'non-empty-string',
+                    '$numeric===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'characterWrittenIntoAPropertyOfAFlavourKeepsItsType' => [
+                'code' => '<?php
+                    final class P {
+                        /** @var non-empty-lowercase-string */
+                        public string $l = "abc";
+                        /** @var literal-string */
+                        public string $ls = "abc";
+                    }
+
+                    function f(P $p): void {
+                        $p->l[0] = "a";
+                        $p->ls[0] = "z";
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],

@@ -52,11 +52,15 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNonEmptyLowercaseString;
+use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
@@ -80,6 +84,7 @@ use function end;
 use function implode;
 use function is_int;
 use function is_string;
+use function ord;
 use function preg_match;
 use function reset;
 use function sort;
@@ -88,6 +93,7 @@ use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
+use function strtolower;
 use function substr;
 
 /**
@@ -1192,7 +1198,7 @@ final class ArrayAssignmentAnalyzer
         bool $is_nested_write,
     ): Union {
         if ($root_type->isString()) {
-            return self::writeCharacterAtAnUnknownOffset($root_type);
+            return self::writeCharacterAtAnUnknownOffset($root_type, $current_type);
         }
 
         return self::writeUnderAComputedKey(
@@ -1214,12 +1220,57 @@ final class ArrayAssignmentAnalyzer
      *
      * @psalm-pure
      */
-    private static function writeCharacterAtAnUnknownOffset(Union $strings): Union
+    private static function writeCharacterAtAnUnknownOffset(Union $strings, Union $value): Union
     {
         return $strings->setTypes(array_map(
-            static fn(Atomic $string): Atomic => $string instanceof TString ? new TNonEmptyString() : $string,
+            static fn(Atomic $string): Atomic => $string instanceof TString
+                ? self::writeCharacterIntoString($string, $value)
+                : $string,
             $strings->getAtomicTypes(),
         ));
+    }
+
+    /**
+     * A string with a character written into it is not empty, and is as literal or lowercase as it was
+     * if the character is too
+     *
+     * @psalm-pure
+     */
+    private static function writeCharacterIntoString(TString $string, Union $value): TString
+    {
+        $is_literal_value = true;
+        $is_lowercase_value = true;
+
+        foreach ($value->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TLiteralString && !$atomic instanceof TNonspecificLiteralString) {
+                $is_literal_value = false;
+            }
+
+            if ($atomic instanceof TLiteralString) {
+                $is_lowercase_value = $is_lowercase_value
+                    && $atomic->value !== ''
+                    && ord($atomic->value[0]) < 128
+                    && strtolower($atomic->value[0]) === $atomic->value[0];
+            } elseif (!$atomic instanceof TLowercaseString && !$atomic instanceof TNonEmptyLowercaseString) {
+                $is_lowercase_value = false;
+            }
+        }
+
+        if ($is_literal_value
+            && ($string instanceof TLiteralString || $string instanceof TNonspecificLiteralString)
+        ) {
+            return new TNonEmptyNonspecificLiteralString();
+        }
+
+        if ($is_lowercase_value
+            && ($string instanceof TLowercaseString
+                || $string instanceof TNonEmptyLowercaseString
+                || ($string instanceof TLiteralString && strtolower($string->value) === $string->value))
+        ) {
+            return new TNonEmptyLowercaseString();
+        }
+
+        return new TNonEmptyString();
     }
 
     /**
@@ -1262,7 +1313,7 @@ final class ArrayAssignmentAnalyzer
             return Type::getAtomicStringFromLiteral($written);
         }
 
-        return new TNonEmptyString();
+        return self::writeCharacterIntoString($string, $value);
     }
 
     /**
