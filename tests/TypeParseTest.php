@@ -234,6 +234,8 @@ final class TypeParseTest extends TestCase
         yield 'keyed array with two fields' => ['array{a: int, b: string,'];
         yield 'callable' => ['callable(int,'];
         yield 'closure' => ['\\Closure(int, string,'];
+        yield 'callable without parameters' => ['callable('];
+        yield 'closure without parameters' => ['\\Closure('];
     }
 
     #[DataProvider('unterminatedBracketAfterACommaProvider')]
@@ -253,6 +255,24 @@ final class TypeParseTest extends TestCase
         yield 'generic' => ['array<int, string,>', 'array<int, string>'];
         yield 'keyed array' => ['array{a: int,}', 'array{a: int}'];
         yield 'callable' => ['callable(int,): string', 'callable[impure](int):string'];
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function callableWithoutParametersProvider(): iterable
+    {
+        yield 'callable' => ['callable()', 'callable[impure]()'];
+        yield 'callable with a return type' => ['callable(): void', 'callable[impure]():void'];
+        yield 'closure' => ['\\Closure()', 'Closure[impure]()'];
+        yield 'nested' => ['array<int, callable()>', 'array<int, callable[impure]()>'];
+    }
+
+    #[DataProvider('callableWithoutParametersProvider')]
+    public function testCallableWithoutParametersIsClosed(string $type, string $expected): void
+    {
+        $this->assertSame($expected, (string) Type::parseString($type));
     }
 
     #[DataProvider('trailingCommaProvider')]
