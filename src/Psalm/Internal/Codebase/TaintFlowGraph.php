@@ -2912,12 +2912,13 @@ final class TaintFlowGraph extends DataFlowGraph
 
         // which call stacks a node is reached with first matters to linkGeneratorSends(), and the graphs of the
         // forked workers are merged in any order
-        foreach ($reverse as $to_id => $origins) {
+        foreach ($reverse as &$origins) {
             if (!is_string($origins)) {
                 ksort($origins, SORT_STRING);
-                $reverse[$to_id] = $origins;
             }
         }
+
+        unset($origins);
 
         return $reverse;
     }
