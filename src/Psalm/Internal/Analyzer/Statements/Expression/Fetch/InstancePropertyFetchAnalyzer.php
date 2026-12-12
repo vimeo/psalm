@@ -803,6 +803,7 @@ final class InstancePropertyFetchAnalyzer
                                 $stmt,
                                 $property_id,
                                 $declaring_class_storage->properties[$stmt->name->name],
+                                $declaring_class_storage,
                                 $context,
                                 $stmt_var_type->reference_free && $stmt_var_type->allow_mutations,
                                 $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) !== true,
