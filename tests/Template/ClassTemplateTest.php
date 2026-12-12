@@ -90,6 +90,149 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'methodOfTheSameClassCalledOnAnotherInstanceKeepsTheCallersClassTemplate' => [
+                'code' => '<?php
+                    /** @template A */
+                    final class Box {
+                        /** @param A $a */
+                        public function __construct(public mixed $a) {}
+
+                        /**
+                         * @template B
+                         * @param callable(A): B $ab
+                         * @return Box<B>
+                         */
+                        public function map(callable $ab): Box {
+                            return new Box($ab($this->a));
+                        }
+
+                        /**
+                         * @template C
+                         * @param Box<C> $other
+                         * @return Box<A>
+                         */
+                        public function replaceWithOwn(Box $other): Box {
+                            return $other->map(fn(mixed $_): mixed => $this->a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodOfTheSameClassCalledOnAnInstanceOfItsMethodTemplateKeepsTheCallersClassTemplate' => [
+                'code' => '<?php
+                    /** @template A */
+                    final class Box {
+                        /** @param A $a */
+                        public function __construct(public mixed $a) {}
+
+                        /**
+                         * @template B
+                         * @param callable(A): B $ab
+                         * @return Box<B>
+                         */
+                        public function map(callable $ab): Box {
+                            $boxOfB = new Box($ab($this->a));
+                            $this->takeBoxOfA($boxOfB->map(fn(mixed $_): mixed => $this->a));
+                            return $boxOfB;
+                        }
+
+                        /**
+                         * @template B
+                         * @param callable(A): B $ab
+                         * @return Box<A>
+                         */
+                        public function tap(callable $ab): Box {
+                            return $this->map($ab)->map(fn(mixed $_): mixed => $this->a);
+                        }
+
+                        /** @param Box<A> $box */
+                        private function takeBoxOfA(Box $box): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodOfTheSameClassGivenACallableReturningTheClassTemplateKeepsIt' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     */
+                    final class Box
+                    {
+                        /**
+                         * @template B
+                         *
+                         * @param callable(A): B $ab
+                         * @return Box<A>
+                         */
+                        public function tap(callable $ab): Box
+                        {
+                            $boxB = $this->map($ab);
+
+                            $boxA = $boxB->map($this->toA());
+
+                            return $boxA;
+                        }
+
+                        /**
+                         * @template B
+                         *
+                         * @param callable(A): B $ab
+                         * @return Box<B>
+                         */
+                        public function map(callable $ab): Box
+                        {
+                            throw new RuntimeException("???");
+                        }
+
+                        /**
+                         * @return callable(): A
+                         */
+                        public function toA(): callable
+                        {
+                            throw new RuntimeException("???");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument'],
+            ],
+            'methodCalledWithAClosureOutsideTheClassStillTakesTheReceiversTemplate' => [
+                'code' => '<?php
+                    /** @template A */
+                    final class Box {
+                        /** @param A $a */
+                        public function __construct(public mixed $a) {}
+
+                        /**
+                         * @template B
+                         * @param callable(A): B $ab
+                         * @return Box<B>
+                         */
+                        public function map(callable $ab): Box {
+                            return new Box($ab($this->a));
+                        }
+
+                        /**
+                         * @template U of A
+                         * @param U|null $u
+                         * @return U|null
+                         */
+                        public function orNull(mixed $u = null): mixed {
+                            return $u;
+                        }
+                    }
+
+                    $box = new Box(1);
+                    $mapped = $box->map(fn(int $x): int => $x);
+                    $kept = $box->orNull();',
+                'assertions' => [
+                    '$mapped===' => 'Box<1>',
+                    '$kept===' => '1|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'argumentOfATemplateTypeKeepsItWhenGivenToAParameterOfItsGenericBound' => [
                 'code' => '<?php
                     /** @template TItem */
