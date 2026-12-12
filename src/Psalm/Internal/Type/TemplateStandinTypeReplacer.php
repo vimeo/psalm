@@ -388,6 +388,9 @@ final class TemplateStandinTypeReplacer
                     'possibly_undefined' => $union_type->possibly_undefined,
                     'had_template' => $had_template,
                     'parent_nodes' => $union_type->parent_nodes,
+                    // a template replaced with never leaves no value of its own: it doesn't say the function may
+                    // not return, as a `|never` the type was written with does
+                    'explicit_never' => $union_type->explicit_never,
                 ]);
             }
 
@@ -397,6 +400,7 @@ final class TemplateStandinTypeReplacer
                 'possibly_undefined' => $union_type->possibly_undefined,
                 'had_template' => $had_template,
                 'parent_nodes' => $union_type->parent_nodes,
+                'explicit_never' => $union_type->explicit_never,
             ]);
         }
 
@@ -1553,12 +1557,6 @@ final class TemplateStandinTypeReplacer
 
         $replacement_type = $template_type;
 
-        $param_name_key = $atomic_type->param_name;
-
-        if (strpos($key, '&')) {
-            $param_name_key = $key;
-        }
-
         $extra_types = [];
 
         if ($atomic_type->extra_types) {
@@ -1745,6 +1743,15 @@ final class TemplateStandinTypeReplacer
 
             $generic_param = null;
 
+            // an atom that cannot be `T&Foo` (`null`, `int`) is not a lower bound of `T`
+            if ($input_type && !$add_lower_bound && $atomic_type->extra_types) {
+                $input_type = self::withoutAtomsOutsideIntersection(
+                    $codebase,
+                    $input_type,
+                    $atomic_type->extra_types,
+                );
+            }
+
             if ($input_type && !$template_result->readonly) {
                 $generic_param = $input_type->getBuilder();
 
@@ -1785,53 +1792,62 @@ final class TemplateStandinTypeReplacer
                 $generic_param->possibly_undefined = false;
                 $generic_param = $generic_param->setFromDocblock()->freeze();
 
-                if (isset(
-                    $template_result->lower_bounds[$param_name_key][$atomic_type->defining_class],
-                ) && !self::isConstraintFallbackOnly(
-                    $template_result->lower_bounds[$param_name_key][$atomic_type->defining_class],
-                )) {
-                    $existing_lower_bounds = $template_result->lower_bounds
-                        [$param_name_key]
-                        [$atomic_type->defining_class];
+                // read back by the template name, and also under `T&Foo`, where the upper bound is compared
+                $lower_bound_keys = [$atomic_type->param_name];
 
-                    $has_matching_lower_bound = false;
+                if (strpos($key, '&') !== false && $key !== $atomic_type->param_name) {
+                    $lower_bound_keys[] = $key;
+                }
 
-                    foreach ($existing_lower_bounds as $existing_lower_bound) {
-                        $existing_depth = $existing_lower_bound->appearance_depth;
-                        $existing_arg_offset = $existing_lower_bound->arg_offset ?? $input_arg_offset;
+                foreach ($lower_bound_keys as $lower_bound_key) {
+                    if (isset(
+                        $template_result->lower_bounds[$lower_bound_key][$atomic_type->defining_class],
+                    ) && !self::isConstraintFallbackOnly(
+                        $template_result->lower_bounds[$lower_bound_key][$atomic_type->defining_class],
+                    )) {
+                        $existing_lower_bounds = $template_result->lower_bounds
+                            [$lower_bound_key]
+                            [$atomic_type->defining_class];
 
-                        if ($existing_depth === $depth
-                            && $input_arg_offset === $existing_arg_offset
-                            && $existing_lower_bound->type->getId() === $generic_param->getId()
-                            // types that differ by a long literal string have the same id
-                            && $existing_lower_bound->type->equals($generic_param, false, false, false)
-                            && $existing_lower_bound->equality_bound_classlike === $bound_equality_classlike
-                        ) {
-                            $has_matching_lower_bound = true;
-                            break;
+                        $has_matching_lower_bound = false;
+
+                        foreach ($existing_lower_bounds as $existing_lower_bound) {
+                            $existing_depth = $existing_lower_bound->appearance_depth;
+                            $existing_arg_offset = $existing_lower_bound->arg_offset ?? $input_arg_offset;
+
+                            if ($existing_depth === $depth
+                                && $input_arg_offset === $existing_arg_offset
+                                && $existing_lower_bound->type->getId() === $generic_param->getId()
+                                // types that differ by a long literal string have the same id
+                                && $existing_lower_bound->type->equals($generic_param, false, false, false)
+                                && $existing_lower_bound->equality_bound_classlike === $bound_equality_classlike
+                            ) {
+                                $has_matching_lower_bound = true;
+                                break;
+                            }
                         }
-                    }
 
-                    if (!$has_matching_lower_bound) {
-                        $template_result->lower_bounds
-                            [$param_name_key]
-                            [$atomic_type->defining_class]
-                            [] = new TemplateBound(
+                        if (!$has_matching_lower_bound) {
+                            $template_result->lower_bounds
+                                [$lower_bound_key]
+                                [$atomic_type->defining_class]
+                                [] = new TemplateBound(
+                                    $generic_param,
+                                    $depth,
+                                    $input_arg_offset,
+                                    $bound_equality_classlike,
+                                );
+                        }
+                    } else {
+                        $template_result->lower_bounds[$lower_bound_key][$atomic_type->defining_class] = [
+                            new TemplateBound(
                                 $generic_param,
                                 $depth,
                                 $input_arg_offset,
                                 $bound_equality_classlike,
-                            );
+                            ),
+                        ];
                     }
-                } else {
-                    $template_result->lower_bounds[$param_name_key][$atomic_type->defining_class] = [
-                        new TemplateBound(
-                            $generic_param,
-                            $depth,
-                            $input_arg_offset,
-                            $bound_equality_classlike,
-                        ),
-                    ];
                 }
             }
 
@@ -1934,8 +1950,11 @@ final class TemplateStandinTypeReplacer
             if ($generic_param !== null && !$bound_part_is_generic && !$generic_param->isUnionEmpty()) {
                 $generic_param = $generic_param->freeze();
 
+                // limiting `T&Foo` does not limit `T`, so this upper bound stays under that key
+                $upper_bound_key = strpos($key, '&') ? $key : $atomic_type->param_name;
+
                 $upper_bound = $template_result->upper_bounds
-                    [$param_name_key]
+                    [$upper_bound_key]
                     [$atomic_type->defining_class] ?? null;
 
                 if ($upper_bound) {
@@ -1966,7 +1985,7 @@ final class TemplateStandinTypeReplacer
                         $upper_bound->type = Type::getMixed();
                     }
                 } else {
-                    $template_result->upper_bounds[$param_name_key][$atomic_type->defining_class] = new TemplateBound(
+                    $template_result->upper_bounds[$upper_bound_key][$atomic_type->defining_class] = new TemplateBound(
                         $generic_param,
                     );
                 }
@@ -2335,6 +2354,35 @@ final class TemplateStandinTypeReplacer
             return $joined;
         }
 
+        $current_type = null;
+
+        foreach (self::getMostSpecificBounds($lower_bounds, $codebase) as $template_bound) {
+            $current_type = Type::combineUnionTypes(
+                $current_type,
+                $template_bound->type,
+                $codebase,
+            );
+        }
+
+        return $current_type;
+    }
+
+    /**
+     * The bounds the most specific type is made of: an argument is bound by its deepest bounds (`1` rather than
+     * `list{1}` for `T|list<T>`), unless they are never and `$keep_never` is false; the arguments together by all of
+     * theirs
+     *
+     * @param non-empty-list<TemplateBound> $lower_bounds
+     * @return non-empty-list<TemplateBound>
+     * @psalm-external-mutation-free
+     */
+    public static function getMostSpecificBounds(array $lower_bounds, ?Codebase $codebase, bool $keep_never = false): array
+    {
+        // a purity template must allow everything each position it was inferred from requires, however deep
+        if (self::areAllPurityBounds($lower_bounds)) {
+            return $lower_bounds;
+        }
+
         usort(
             $lower_bounds,
             static fn(TemplateBound $bound_a, TemplateBound $bound_b): int => $bound_b->appearance_depth <=> $bound_a->appearance_depth,
@@ -2343,10 +2391,9 @@ final class TemplateStandinTypeReplacer
         $current_depth = null;
         $current_type = null;
         $had_invariant = false;
-        // an argument is bound by its deepest bounds (`1` rather than `list{1}` for `T|list<T>`), unless they are
-        // never; the arguments together by the union of theirs
         $argument_depths = [];
         $argument_types = [];
+        $most_specific_bounds = [];
 
         foreach ($lower_bounds as $template_bound) {
             $depth = $template_bound->appearance_depth;
@@ -2360,7 +2407,7 @@ final class TemplateStandinTypeReplacer
 
             if (isset($argument_depths[$argument])
                 && $argument_depths[$argument] !== $depth
-                && !$argument_types[$argument]->isNever()
+                && ($keep_never || !$argument_types[$argument]->isNever())
             ) {
                 continue;
             }
@@ -2380,9 +2427,12 @@ final class TemplateStandinTypeReplacer
                 $template_bound->type,
                 $codebase,
             );
+
+            $most_specific_bounds[] = $template_bound;
         }
 
-        return $current_type ?? Type::getMixed();
+        // the first bound is always taken
+        return $most_specific_bounds ?: $lower_bounds;
     }
 
     /**
@@ -2411,6 +2461,40 @@ final class TemplateStandinTypeReplacer
         $template_collector->traverseArray($type->getAtomicTypes());
 
         return $template_collector->getTemplateTypes() !== [];
+    }
+
+    /**
+     * The input with the atoms that cannot be every intersected type removed (`null` and `int` for `T&Countable`).
+     * An atom that might still be one of them (`object`, `mixed`) stays.
+     *
+     * @param non-empty-array<array-key, Atomic> $extra_types
+     */
+    private static function withoutAtomsOutsideIntersection(
+        Codebase $codebase,
+        Union $input_type,
+        array $extra_types,
+    ): ?Union {
+        $builder = $input_type->getBuilder();
+
+        foreach ($input_type->getAtomicTypes() as $atomic_key => $input_atomic_type) {
+            foreach ($extra_types as $extra_type) {
+                $comparison = new TypeComparisonResult();
+
+                if (!AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    $input_atomic_type,
+                    $extra_type,
+                    false,
+                    false,
+                    $comparison,
+                ) && !$comparison->type_coerced && !$comparison->type_coerced_from_mixed) {
+                    $builder->removeType($atomic_key);
+                    break;
+                }
+            }
+        }
+
+        return $builder->isUnionEmpty() ? null : $builder->freeze();
     }
 
     /**

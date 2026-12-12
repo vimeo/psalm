@@ -451,6 +451,15 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'ignoredFalsableReturnIsNotADocblockReturnType' => [
+                'code' => '<?php
+                    $f = /** @psalm-ignore-falsable-return */ function (): string|false { return "abc"; };
+                    $a = $f();
+                ',
+                'assertions' => ['$a===' => "'abc'"],
+                'ignored_issues' => ['LessSpecificReturnType'],
+                'php_version' => '8.0',
+            ],
             'containedEntriesOfAnUnsealedShape' => [
                 'code' => '<?php
                     /** @param array{id: int, ...<string, int>} $a */
@@ -4269,6 +4278,23 @@ final class FunctionCallTest extends TestCase
                     '$n' => 'int',
                     '$p1' => 'float|int|null|string',
                     '$p2' => 'float|int|null|string',
+                ],
+            ],
+            'strGetCsvOfABlankLineIsAListOfNull' => [
+                'code' => '<?php
+                    /** @var non-empty-string $line */
+                    $line = "\\r";
+                    $row = str_getcsv($line, ",", "\\"", "");
+                    $blank = $row === [null];
+                    $empty = str_getcsv("", ",", "\\"", "");
+                    $crlf = str_getcsv("\\r\\n", ",", "\\"", "");
+                    $fields = str_getcsv("a,b", ",", "\\"", "");',
+                'assertions' => [
+                    '$row===' => 'list{null|string, ...<string>}',
+                    '$blank===' => 'bool',
+                    '$empty===' => 'list{null}',
+                    '$crlf===' => 'list{null}',
+                    '$fields===' => 'non-empty-list<string>',
                 ],
             ],
             'writeArgsAllowed' => [

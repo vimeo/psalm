@@ -45,32 +45,32 @@ final class FileReferenceCacheProvider
 
     public function getCachedFileReferences(): ?array
     {
-        return $this->cache->getItem(self::REFERENCE_CACHE_NAME);
+        return $this->load(self::REFERENCE_CACHE_NAME);
     }
 
     public function getCachedClassLikeFiles(): ?array
     {
-        return $this->cache->getItem(self::CLASSLIKE_FILE_CACHE_NAME);
+        return $this->load(self::CLASSLIKE_FILE_CACHE_NAME);
     }
 
     public function getCachedMethodDependencies(): ?array
     {
-        return $this->cache->getItem(self::METHOD_DEPENDENCIES_CACHE_NAME);
+        return $this->load(self::METHOD_DEPENDENCIES_CACHE_NAME);
     }
 
     public function getCachedMixedMemberNameReferences(): ?array
     {
-        return $this->cache->getItem(self::UNKNOWN_MEMBER_CACHE_NAME);
+        return $this->load(self::UNKNOWN_MEMBER_CACHE_NAME);
     }
 
     public function getCachedMethodParamUses(): ?array
     {
-        return $this->cache->getItem(self::METHOD_PARAM_USE_CACHE_NAME);
+        return $this->load(self::METHOD_PARAM_USE_CACHE_NAME);
     }
 
     public function getCachedIssues(): ?array
     {
-        return $this->cache->getItem(self::ISSUES_CACHE_NAME);
+        return $this->load(self::ISSUES_CACHE_NAME);
     }
 
     /**
@@ -91,7 +91,21 @@ final class FileReferenceCacheProvider
          *     edges_recorded?: bool
          * }|null
          */
-        return $this->cache->getItem(self::CODE_USE_GRAPH_CACHE_NAME);
+        return $this->load(self::CODE_USE_GRAPH_CACHE_NAME);
+    }
+
+    /**
+     * FileReferenceProvider::loadReferenceCache() reads each item once and keeps its own copy, which the analysis then
+     * changes: only a reload reads the item again, from the disk or, without one, from its packed copy.
+     *
+     * The items are saved without a hash, so the latest record of each is read, not one of a consolidated cache.
+     */
+    private function load(string $key): ?array
+    {
+        $item = $this->cache->getItem($key, null);
+        $this->cache->packItem($key);
+
+        return $item;
     }
 
     public function setCachedFileReferences(array $file_references): void
@@ -143,7 +157,7 @@ final class FileReferenceCacheProvider
     public function getAnalyzedMethodCache(): array|false
     {
         /** @var null|array<string, array<string, int>> $cache_item */
-        $cache_item = $this->cache->getItem(self::ANALYZED_METHODS_CACHE_NAME);
+        $cache_item = $this->load(self::ANALYZED_METHODS_CACHE_NAME);
 
         return $cache_item ?? false;
     }
@@ -162,7 +176,7 @@ final class FileReferenceCacheProvider
     public function getFileMapCache(): array|false
     {
         /** @var array<string, FileMapType>|null $cache_item */
-        $cache_item = $this->cache->getItem(self::FILE_MAPS_CACHE_NAME);
+        $cache_item = $this->load(self::FILE_MAPS_CACHE_NAME);
 
         return $cache_item ?? false;
     }
@@ -181,7 +195,7 @@ final class FileReferenceCacheProvider
     public function getTypeCoverage(): array|false
     {
         /** @var array<string, array{int, int}>|null $cache_item */
-        $cache_item = $this->cache->getItem(self::TYPE_COVERAGE_CACHE_NAME);
+        $cache_item = $this->load(self::TYPE_COVERAGE_CACHE_NAME);
 
         return $cache_item ?? false;
     }
