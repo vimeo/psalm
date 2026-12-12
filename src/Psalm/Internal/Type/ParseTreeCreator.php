@@ -319,6 +319,20 @@ final class ParseTreeCreator
 
                 $this->t++;
             }
+
+            // a bracket still open is above the last leaf, whatever the type around it is
+            for ($open_leaf = $this->current_leaf; $open_leaf !== null; $open_leaf = $open_leaf->parent) {
+                if (($open_leaf instanceof GenericTree
+                        || $open_leaf instanceof CallableTree
+                        || $open_leaf instanceof KeyedArrayTree)
+                    && !$open_leaf->terminated
+                    && !($open_leaf instanceof GenericTree && $open_leaf->children === [])
+                ) {
+                    throw new TypeParseTreeException(
+                        'Unterminated bracket',
+                    );
+                }
+            }
         } finally {
             // Psalm runs with the GC off, so parent links left by an exception would never be freed.
             $this->parse_tree->cleanParents();

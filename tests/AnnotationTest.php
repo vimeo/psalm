@@ -3451,6 +3451,26 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
             ],
+            'returnTypeUnionWithAnUnterminatedBracketIsInvalid' => [
+                'code' => '<?php
+                    /** @return int|array<int */
+                    function unterminated(): int|array {
+                        return 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeNullableWithAnUnterminatedBracketIsInvalid' => [
+                'code' => '<?php
+                    /** @return ?array{a: int */
+                    function unterminated(): ?array {
+                        return null;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
+            ],
             'extendsTypeEndingInACommaInsideABracketIsUnterminated' => [
                 'code' => '<?php
                     /** @template T */
