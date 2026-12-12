@@ -49,6 +49,7 @@ use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\AtomicParts;
@@ -103,6 +104,7 @@ use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualAssign;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -110,6 +112,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
@@ -617,6 +620,22 @@ final class AssignmentAnalyzer
             }
         }
 
+        // the stamps tell whether the value writes what a nullsafe call in it is a receiver of; a value that a chained
+        // assignment evaluated already has written it before them
+        $remove_vars_before_value = null;
+
+        if ($assign_value !== null
+            && $assign_var instanceof PhpParser\Node\Expr\Variable
+            && !$statements_analyzer->node_data->isEvaluated($assign_value)
+        ) {
+            $receivers = [];
+            self::collectReceiversOfTruthyNullsafe($assign_value, null, $receivers);
+
+            if ($receivers !== []) {
+                $remove_vars_before_value = $context->parent_remove_vars;
+            }
+        }
+
         if ($assign_value) {
             if ($var_id && $assign_value instanceof PhpParser\Node\Expr\Closure) {
                 $assign_value->setAttribute('assigned_var_id', $var_id);
@@ -1000,6 +1019,7 @@ final class AssignmentAnalyzer
             $extended_var_id,
             $var_comments,
             $removed_taints,
+            $remove_vars_before_value,
         ) === false
         ) {
             return null;
@@ -1123,6 +1143,7 @@ final class AssignmentAnalyzer
 
     /**
      * @param list<VarDocblockComment> $var_comments
+     * @param ?array<string, int> $remove_vars_before_value
      * @return null|false
      */
     private static function analyzeAssignment(
@@ -1137,6 +1158,7 @@ final class AssignmentAnalyzer
         ?string $extended_var_id,
         array $var_comments,
         int $removed_taints,
+        ?array $remove_vars_before_value,
     ): ?bool {
         if ($assign_var instanceof PhpParser\Node\Expr\Variable) {
             self::analyzeAssignmentToVariable(
@@ -1147,6 +1169,7 @@ final class AssignmentAnalyzer
                 $assign_value_type,
                 $var_id,
                 $context,
+                $remove_vars_before_value,
             );
         } elseif ($assign_var instanceof PhpParser\Node\Expr\List_
             || $assign_var instanceof PhpParser\Node\Expr\Array_
@@ -3977,6 +4000,9 @@ final class AssignmentAnalyzer
         );
     }
 
+    /**
+     * @param ?array<string, int> $remove_vars_before_value
+     */
     private static function analyzeAssignmentToVariable(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -3985,6 +4011,7 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         ?string $var_id,
         Context $context,
+        ?array $remove_vars_before_value,
     ): void {
         if (is_string($assign_var->name)) {
             if ($var_id) {
@@ -4092,6 +4119,20 @@ final class AssignmentAnalyzer
                         $assign_value,
                     );
                 }
+
+                if ($remove_vars_before_value !== null
+                    && $assign_value !== null
+                    && ($assign_value_type->isBool() || self::isNullableBool($codebase, $assign_value_type))
+                ) {
+                    self::addNullsafeReceiverClauses(
+                        $statements_analyzer,
+                        $context,
+                        $var_id,
+                        spl_object_id($assign_var),
+                        $assign_value,
+                        $remove_vars_before_value,
+                    );
+                }
             }
         } else {
             $was_inside_general_use = $context->inside_general_use;
@@ -4119,6 +4160,157 @@ final class AssignmentAnalyzer
 
             // `$$name = ...` may write any variable
             self::markAllCapturedByRefWritten($statements_analyzer, $context);
+        }
+    }
+
+    private static function isNullableBool(Codebase $codebase, Union $type): bool
+    {
+        return $type->isNullable()
+            && UnionTypeComparator::isContainedBy($codebase, $type, new Union([new TBool(), new TNull()]));
+    }
+
+    /**
+     * Collects the receivers of the nullsafe calls and property fetches whose truthy value the truthy $expr entails:
+     * $expr is one itself, is one compared `=== true`, or is a `&&` chain with such a conjunct. A truthy chain ran
+     * every `?->` in it, so the receivers of the earlier ones are collected too (`$a` and `$a?->b` in
+     * `$a?->b?->c()`). Where the types of the operands are known ($node_data), the other operand of `===` must be a
+     * constant of type true, which the operand compared to it cannot change: a name `true` may be a constant that is
+     * not the literal. Before they are, any constant may be.
+     *
+     * @param list<PhpParser\Node\Expr> $receivers
+     * @param-out list<PhpParser\Node\Expr> $receivers
+     * @psalm-capabilities write-refs|read-props
+     */
+    private static function collectReceiversOfTruthyNullsafe(
+        PhpParser\Node\Expr $expr,
+        ?NodeDataProvider $node_data,
+        array &$receivers,
+    ): void {
+        if ($expr instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            || $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+        ) {
+            foreach (AssertionFinder::getReceiversOfNullsafeLinks($expr) as $receiver) {
+                $receivers[] = $receiver;
+            }
+
+            return;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            self::collectReceiversOfTruthyNullsafe($expr->left, $node_data, $receivers);
+            self::collectReceiversOfTruthyNullsafe($expr->right, $node_data, $receivers);
+
+            return;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+            $receiver_count = count($receivers);
+
+            foreach ([[$expr->left, $expr->right], [$expr->right, $expr->left]] as [$call, $true]) {
+                if ($true instanceof PhpParser\Node\Expr\ConstFetch
+                    && ($node_data === null || $node_data->getType($true)?->isTrue())
+                ) {
+                    self::collectReceiversOfTruthyNullsafe($call, $node_data, $receivers);
+
+                    if (count($receivers) !== $receiver_count) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether $expr is a variable or a property path, whose writes Psalm sees, unlike writes to an array item or to
+     * what a call depends on
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isVariableOrPropertyPath(PhpParser\Node\Expr $expr): bool
+    {
+        while ($expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+        ) {
+            if (!$expr->name instanceof PhpParser\Node\Identifier) {
+                return false;
+            }
+
+            $expr = $expr->var;
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name);
+    }
+
+    /**
+     * Where a variable holding the result of a condition is truthy, the receiver of a nullsafe call or property
+     * fetch that the condition requires to be truthy is not null (`$ok = $p?->m() === true`). The receiver is a
+     * path Psalm tracks, and the condition did not write it.
+     *
+     * @param array<string, int> $remove_vars_before_condition
+     */
+    private static function addNullsafeReceiverClauses(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        int $var_object_id,
+        PhpParser\Node\Expr $assign_value,
+        array $remove_vars_before_condition,
+    ): void {
+        $receivers = [];
+        self::collectReceiversOfTruthyNullsafe($assign_value, $statements_analyzer->node_data, $receivers);
+
+        $receiver_ids = [];
+
+        foreach ($receivers as $receiver) {
+            if (!self::isVariableOrPropertyPath($receiver)) {
+                continue;
+            }
+
+            $receiver_id = ExpressionIdentifier::getExtendedVarId(
+                FormulaGenerator::withoutNullsafeFetches($receiver),
+                $context->self,
+                $statements_analyzer,
+            );
+
+            if ($receiver_id === null) {
+                continue;
+            }
+
+            // a path out of scope may be computed (`__get`, a hook) or written through an alias Psalm doesn't see
+            if (($context->vars_in_scope[$receiver_id] ?? null)?->isNullable()) {
+                $receiver_ids[$receiver_id] = true;
+            }
+        }
+
+        if ($receiver_ids === []) {
+            return;
+        }
+
+        foreach ($context->parent_remove_vars as $changed_var_id => $stamp) {
+            if (($remove_vars_before_condition[$changed_var_id] ?? null) === $stamp) {
+                continue;
+            }
+
+            foreach ($receiver_ids as $receiver_id => $_) {
+                if ($receiver_id === $changed_var_id
+                    || str_starts_with($receiver_id, $changed_var_id . '->')
+                    || str_starts_with($receiver_id, $changed_var_id . '[')
+                ) {
+                    unset($receiver_ids[$receiver_id]);
+                }
+            }
+        }
+
+        $not_null = new IsNotType(new TNull());
+
+        foreach ($receiver_ids as $receiver_id => $_) {
+            $context->clauses[] = new Clause(
+                [$var_id => ['falsy' => new Falsy()], $receiver_id => [(string) $not_null => $not_null]],
+                $var_object_id,
+                $var_object_id,
+            );
         }
     }
 

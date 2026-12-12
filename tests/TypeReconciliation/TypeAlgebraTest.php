@@ -3180,6 +3180,86 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'php_version' => '8.1',
             ],
+            'nullsafeCallResultStoredInAVariableNarrowsTheReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Box
+                    {
+                        public function check(): bool { return (bool) rand(0, 1); }
+                        public function use(): void {}
+                    }
+                    function comparedToTrue(?Box $box): void {
+                        $ok = $box?->check() === true;
+                        if ($ok) {
+                            $box->use();
+                        }
+                    }
+                    function anotherConditionAnded(?Box $box, bool $enabled): void {
+                        $ok = $enabled && $box?->check() === true;
+                        if ($ok) {
+                            $box->use();
+                        }
+                    }
+                    function truthyResult(?Box $box): void {
+                        $ok = $box?->check();
+                        if ($ok) {
+                            $box->use();
+                        }
+                    }
+                    function literalOnTheLeft(?Box $box): void {
+                        $ok = true === $box?->check();
+                        if ($ok) {
+                            $box->use();
+                        }
+                    }
+                    function nonAsciiName(?Box $boîte): void {
+                        $ok = $boîte?->check();
+                        if ($ok) {
+                            $boîte->use();
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeChainResultStoredInAVariableNarrowsEveryReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Leaf
+                    {
+                        public bool $ready = true;
+                        public function check(): bool { return (bool) rand(0, 1); }
+                    }
+                    final class Branch
+                    {
+                        public ?Leaf $leaf = null;
+                        /** @var list<?Leaf> */
+                        public array $leaves = [];
+                        public function leaf(): ?Leaf { return $this->leaf; }
+                        public function use(): void {}
+                    }
+                    function propertyChain(?Branch $branch): void {
+                        $ok = $branch?->leaf?->ready;
+                        if ($ok) {
+                            $branch->use();
+                        }
+                    }
+                    function offsetInTheChain(?Branch $branch): void {
+                        $ok = $branch?->leaves[0]?->ready;
+                        if ($ok) {
+                            $branch->use();
+                        }
+                    }
+                    function callInTheChain(?Branch $branch): void {
+                        $ok = $branch?->leaf()?->check() === true;
+                        if ($ok) {
+                            $branch->use();
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'php_version' => '8.1',
+            ],
             'nullsafeCallWhoseArgumentsMayReassignTheReceiver' => [
                 'code' => <<<'PHP'
                     <?php
@@ -8199,6 +8279,309 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+            ],
+            'nullsafeCallResultStoredInAVariableSaysNothingOfTheReceiverWhereItIsFalsy' => [
+                'code' => '<?php
+                    final class Box
+                    {
+                        public function check(): ?bool { return rand(0, 1) ? true : null; }
+                        public function use(): void {}
+                    }
+
+                    function foo(?Box $box): void {
+                        $ok = $box?->check();
+                        if (!$ok) {
+                            $box->use();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeCallResultStoredInAVariableDoesNotKeepAnAssertionOfItsCallOverAWrite' => [
+                'code' => '<?php
+                    final class Holder
+                    {
+                        public ?stdClass $item;
+
+                        public function __construct()
+                        {
+                            $this->item = new stdClass();
+                        }
+
+                        public function clear(): void
+                        {
+                            $this->item = null;
+                        }
+                    }
+
+                    final class Guard
+                    {
+                        /** @psalm-assert-if-true stdClass $holder->item */
+                        public function present(Holder $holder): ?bool
+                        {
+                            return $holder->item !== null ? true : null;
+                        }
+                    }
+
+                    function need(stdClass $item): void {}
+
+                    function foo(?Guard $guard, Holder $holder): void {
+                        $ok = $guard?->present($holder);
+                        $holder->clear();
+                        if ($ok) {
+                            need($holder->item);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionStoredInAVariableSaysNothingOfOtherVariablesThroughRepeatedPropertyReads' => [
+                'code' => '<?php
+                    final class Toggle
+                    {
+                        private bool $state = false;
+
+                        public bool $next {
+                            get => $this->state = !$this->state;
+                        }
+                    }
+
+                    function needObject(stdClass $object): void {}
+
+                    function foo(Toggle $toggle, ?stdClass $other): void {
+                        $ok = ($toggle->next || $other !== null) && !$toggle->next;
+                        if ($ok) {
+                            needObject($other);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'nullsafeCallResultUnderADisjunctionStoredInAVariableSaysNothingOfTheReceiver' => [
+                'code' => '<?php
+                    interface Box
+                    {
+                        public function check(): bool;
+                    }
+
+                    final class State
+                    {
+                        public bool $ready = true;
+
+                        public function clear(): bool
+                        {
+                            $this->ready = false;
+                            return true;
+                        }
+                    }
+
+                    function needBox(Box $box): void {}
+
+                    function foo(?Box $box, State $state, bool $fallback): void {
+                        $ok = ($fallback || $box?->check())
+                            && ($state->ready || $box !== null)
+                            && $state->clear()
+                            && !$state->ready;
+                        if ($ok) {
+                            needBox($box);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeCallResultStoredInAVariableSaysNothingOfAnArrayItemTheConditionWritesByReference' => [
+                'code' => '<?php
+                    final class Box
+                    {
+                        public function check(): bool { return true; }
+                    }
+
+                    function needBox(Box $box): void {}
+                    function clear(?Box &$box): bool { $box = null; return true; }
+
+                    /** @param array{?Box} $items */
+                    function foo(array $items): void {
+                        $ok = $items[0]?->check() === true && clear($items[0]);
+                        if ($ok) {
+                            needBox($items[0]);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeCallResultStoredInAVariableSaysNothingOfAReceiverThatIsACallOnAChangedArgument' => [
+                'code' => '<?php
+                    final class Box
+                    {
+                        public function ok(): bool { return true; }
+                    }
+
+                    function needBox(Box $box): void {}
+
+                    /** @psalm-pure */
+                    function loadBox(bool $active): ?Box { return $active ? new Box() : null; }
+
+                    function deactivate(bool &$active): bool { $active = false; return true; }
+
+                    function foo(bool $active): void {
+                        $ok = loadBox($active)?->ok() === true && deactivate($active);
+                        if ($ok) {
+                            needBox(loadBox($active));
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeCallResultStoredInAVariableSaysNothingOfAPropertyTheConditionClears' => [
+                'code' => '<?php
+                    interface Box
+                    {
+                        public function check(): bool;
+                    }
+
+                    final class Holder
+                    {
+                        public ?Box $box = null;
+
+                        public function reset(): bool
+                        {
+                            $this->box = null;
+                            return true;
+                        }
+                    }
+
+                    function needBox(Box $box): void {}
+
+                    function foo(Holder $holder): void {
+                        $ok = $holder->box?->check() === true && $holder->reset();
+                        if ($ok) {
+                            needBox($holder->box);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeCallResultStoredInAVariableSaysNothingOfAReceiverReassignedAfterwards' => [
+                'code' => '<?php
+                    final class Box
+                    {
+                        public function check(): bool { return true; }
+                        public function use(): void {}
+                    }
+
+                    function foo(?Box $box): void {
+                        $ok = $box?->check();
+                        $box = rand(0, 1) ? new Box() : null;
+                        if ($ok) {
+                            $box->use();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeCallResultStoredInAVariableSaysNothingOfAPropertyAMethodClearsAfterwards' => [
+                'code' => '<?php
+                    interface Box
+                    {
+                        public function check(): bool;
+                    }
+
+                    final class Holder
+                    {
+                        public ?Box $box = null;
+
+                        public function reset(): void
+                        {
+                            $this->box = null;
+                        }
+                    }
+
+                    function needBox(Box $box): void {}
+
+                    function foo(Holder $holder): void {
+                        $ok = $holder->box?->check();
+                        $holder->reset();
+                        if ($ok) {
+                            needBox($holder->box);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeChainResultStoredInAVariableSaysNothingOfAComputedProperty' => [
+                'code' => '<?php
+                    final class Leaf
+                    {
+                        public function check(): bool { return true; }
+                    }
+
+                    /** @property-read ?Leaf $leaf */
+                    final class Branch
+                    {
+                        private bool $first = false;
+
+                        public function __get(string $name): ?Leaf
+                        {
+                            return ($this->first = !$this->first) ? new Leaf() : null;
+                        }
+                    }
+
+                    function foo(?Branch $branch): void {
+                        $ok = $branch?->leaf?->check() === true;
+                        if ($ok) {
+                            $branch->leaf->check();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeCallResultStoredByAChainedAssignmentSaysNothingOfAReceiverItsValueWrites' => [
+                'code' => '<?php
+                    final class Box
+                    {
+                        public function check(?Box &$box): bool { $box = null; return true; }
+                        public function use(): void {}
+                    }
+
+                    function foo(?Box $box): void {
+                        $copy = $ok = $box?->check($box);
+                        if ($ok) {
+                            $box->use();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nullsafeCallResultComparedToAVariableItChangesSaysNothingOfTheReceiver' => [
+                'code' => '<?php
+                    final class Box
+                    {
+                        public function check(): bool { return true; }
+                    }
+
+                    function change(bool &$value): bool { $value = false; return true; }
+
+                    function foo(?Box $box): void {
+                        $expected = true;
+                        $ok = $expected === (change($expected) && $box?->check());
+                        if ($ok) {
+                            $box->check();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'possiblyNullAfterFalsyNullsafeMethodCall' => [
                 'code' => '<?php
