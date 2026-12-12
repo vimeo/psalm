@@ -2544,21 +2544,7 @@ final class ArrayAssignmentAnalyzer
 
         if ($root_var_id !== null) {
             self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets);
-            $written_array_id = $root_var_id;
-
-            // a reference may be bound to any of the arrays the item is in
-            foreach ($var_id_additions as $depth => $var_id_addition) {
-                foreach ($context->getVarsBoundTo($written_array_id) as $bound_var_id) {
-                    self::removeAliasedOffsets(
-                        $codebase,
-                        $context,
-                        $bound_var_id,
-                        array_slice($written_offsets, $depth),
-                    );
-                }
-
-                $written_array_id .= $var_id_addition;
-            }
+            self::removeOffsetsOfBoundArrays($codebase, $context, $root_var_id, $var_id_additions, $written_offsets);
         }
 
         self::markExternalReferenceAsUsed($statements_analyzer, $context, $root_var_id, $root_var);
@@ -2929,6 +2915,29 @@ final class ArrayAssignmentAnalyzer
                 $context->remove($var_id, false);
                 $context->removeVarFromConflictingClauses($var_id);
             }
+        }
+    }
+
+    /**
+     * Forgets the offsets (see removeAliasedOffsets()) of what is bound by reference to the arrays the written item is
+     * in: `$d['l']['k'] = 1` writes `$r['k']` with `$r = &$d['l']`
+     *
+     * @param list<string> $var_id_additions
+     * @param list<array{string, Union}|null> $written_offsets
+     */
+    private static function removeOffsetsOfBoundArrays(
+        Codebase $codebase,
+        Context $context,
+        string $array_id,
+        array $var_id_additions,
+        array $written_offsets,
+    ): void {
+        foreach ($var_id_additions as $depth => $var_id_addition) {
+            foreach ($context->getVarsBoundTo($array_id) as $bound_var_id) {
+                self::removeAliasedOffsets($codebase, $context, $bound_var_id, array_slice($written_offsets, $depth));
+            }
+
+            $array_id .= $var_id_addition;
         }
     }
 
