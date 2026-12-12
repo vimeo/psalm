@@ -228,6 +228,60 @@ final class ClassStringMapTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'passNestedClassStringMapsWithSwappedTemplateNames' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    interface Pair {}
+
+                    /** @param class-string-map<T, class-string-map<S, Pair<T, S>>> $map */
+                    function takesPairs(array $map): void {}
+
+                    /** @param class-string-map<S, class-string-map<T, Pair<S, T>>> $map */
+                    function f(array $map): void {
+                        takesPairs($map);
+                    }',
+            ],
+            'passNestedClassStringMapsWhereTheInnerTemplateHidesTheOuterOne' => [
+                'code' => '<?php
+                    interface Service {}
+
+                    /** @param class-string-map<T as Service, class-string-map<S as Service, S>> $map */
+                    function takesMaps(array $map): void {}
+
+                    /** @param class-string-map<S as Service, class-string-map<S as Service, S>> $map */
+                    function f(array $map): void {
+                        takesMaps($map);
+                    }',
+            ],
+            'returnClassStringMapOfAnItemOfATemplateWithAnotherTemplateName' => [
+                'code' => '<?php
+                    /**
+                     * @template A of array<string, int>
+                     * @template K of key-of<A>
+                     * @param class-string-map<S, A[K]> $map
+                     * @param A $items
+                     * @param K $key
+                     * @return class-string-map<T, A[K]>
+                     */
+                    function f(array $map, array $items, string $key): array {
+                        return $map;
+                    }',
+            ],
+            'passClassStringMapOfPropertiesWithAnotherTemplateName' => [
+                'code' => '<?php
+                    interface Service {}
+
+                    /** @param class-string-map<T as Service, properties-of<T>> $map */
+                    function takesProperties(array $map): void {}
+
+                    /** @param class-string-map<S as Service, properties-of<S>> $map */
+                    function f(array $map): void {
+                        takesProperties($map);
+                    }',
+            ],
             'overrideMethodWithAnotherClassStringMapTemplateName' => [
                 'code' => '<?php
                     interface Service {}
@@ -468,6 +522,17 @@ final class ClassStringMapTest extends TestCase
                     /** @param class-string-map<S as Service, S> $map */
                     function f(array $map): void {
                         takesLists($map);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'passNestedClassStringMapsHoldingTheTemplateOfTheOtherMap' => [
+                'code' => '<?php
+                    /** @param class-string-map<T, class-string-map<S, S>> $map */
+                    function takesInner(array $map): void {}
+
+                    /** @param class-string-map<S, class-string-map<T, S>> $map */
+                    function f(array $map): void {
+                        takesInner($map);
                     }',
                 'error_message' => 'InvalidArgument',
             ],
