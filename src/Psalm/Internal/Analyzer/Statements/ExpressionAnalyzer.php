@@ -171,7 +171,7 @@ final class ExpressionAnalyzer
         if (($stmt instanceof PhpParser\Node\Expr\Array_
                 || $stmt instanceof PhpParser\Node\Scalar\String_
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat)
-            && $codebase->code_use_graph->record_edges
+            && $codebase->code_use_graph->recordsEdges()
         ) {
             self::addCallableLiteralUse($statements_analyzer, $stmt, $context);
         }
@@ -795,10 +795,6 @@ final class ExpressionAnalyzer
             )
         ) {
             foreach ($new_issues as $offset => $issue_type) {
-                if ($issue_type === 'InaccessibleMethod') {
-                    continue;
-                }
-
                 IssueBuffer::addUnusedSuppression(
                     $statements_analyzer->getFilePath(),
                     $offset,
@@ -814,7 +810,7 @@ final class ExpressionAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     public static function isMock(string $fq_class_name): bool
     {

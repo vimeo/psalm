@@ -340,6 +340,40 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'addMissingTypeWithAnEnumCaseDefault' => [
+                'input' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    class A {
+                        public $suit = Suit::Hearts;
+
+                        public function change(): void {
+                            $this->suit = Suit::Spades;
+                        }
+                    }',
+                'output' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    class A {
+                        /**
+                         * @var Suit::Hearts|Suit::Spades
+                         */
+                        public Suit $suit = Suit::Hearts;
+
+                        public function change(): void {
+                            $this->suit = Suit::Spades;
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
             'dontAddMissingPropertyTypeInTrait' => [
                 'input' => '<?php
                     trait T {

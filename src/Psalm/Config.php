@@ -314,6 +314,11 @@ final class Config
     public ?string $global_cache_directory = null;
 
     /**
+     * The global cache directory, as a search of the project's directories finds it, when it exists
+     */
+    private ?string $searched_cache_directory = null;
+
+    /**
      * Path to the autoader
      */
     public ?string $autoloader = null;
@@ -516,6 +521,11 @@ final class Config
 
     public bool $find_unused_baseline_entry = true;
 
+    /**
+     * Whether --set-baseline may run: when false, the baseline only shrinks with --update-baseline
+     */
+    public bool $allow_add_baseline_entries = true;
+
     public bool $find_unused_issue_handler_suppression = true;
 
     public bool $run_taint_analysis = true;
@@ -562,6 +572,11 @@ final class Config
     public int $max_avg_path_length = 70;
 
     public int $max_shaped_array_size = 100;
+
+    /**
+     * How many array shapes a union keeps apart before combining them into one
+     */
+    public int $max_disjoint_shapes = 8;
 
     public float $long_scan_warning = 10.0;
 
@@ -1444,6 +1459,7 @@ final class Config
             'findUnusedPsalmSuppress' => 'find_unused_psalm_suppress',
             'markAllNonInternalCodeAsApi' => 'mark_all_non_internal_code_as_api',
             'findUnusedBaselineEntry' => 'find_unused_baseline_entry',
+            'allowAddBaselineEntries' => 'allow_add_baseline_entries',
             'findUnusedIssueHandlerSuppression' => 'find_unused_issue_handler_suppression',
             'reportInfo' => 'report_info',
             'restrictReturnTypes' => 'restrict_return_types',
@@ -1556,6 +1572,14 @@ final class Config
 
         $config->global_cache_directory = $config->cache_directory;
 
+        if ($config->global_cache_directory !== null) {
+            $searched_cache_directory = realpath(Path::makeAbsolute($config->global_cache_directory, $base_dir));
+
+            if ($searched_cache_directory !== false) {
+                $config->searched_cache_directory = $searched_cache_directory . DIRECTORY_SEPARATOR;
+            }
+        }
+
         if ($config->cache_directory !== null) {
             $config->cache_directory .= DIRECTORY_SEPARATOR . hash('xxh3', $base_dir);
         }
@@ -1649,6 +1673,11 @@ final class Config
         if (isset($config_xml['maxShapedArraySize'])) {
             $attribute_text = (int)$config_xml['maxShapedArraySize'];
             $config->max_shaped_array_size = $attribute_text;
+        }
+
+        if (isset($config_xml['maxDisjointShapes'])) {
+            $attribute_text = (int)$config_xml['maxDisjointShapes'];
+            $config->max_disjoint_shapes = $attribute_text;
         }
 
         if (isset($config_xml['longScanWarning'])) {
@@ -2013,7 +2042,7 @@ final class Config
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     public static function getInstance(): Config
     {
@@ -2815,7 +2844,9 @@ final class Config
      */
     public function isInProjectDirs(string $file_path): bool
     {
-        return $this->project_files && $this->project_files->allows($file_path);
+        return $this->project_files
+            && $this->project_files->allows($file_path)
+            && $file_path !== $this->searched_cache_directory;
     }
 
     /**
@@ -2823,7 +2854,9 @@ final class Config
      */
     public function isInExtraDirs(string $file_path): bool
     {
-        return $this->extra_files && $this->extra_files->allows($file_path);
+        return $this->extra_files
+            && $this->extra_files->allows($file_path)
+            && $file_path !== $this->searched_cache_directory;
     }
 
     /**

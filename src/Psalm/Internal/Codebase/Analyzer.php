@@ -13,6 +13,8 @@ use Psalm\Config;
 use Psalm\Exception\CodeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
@@ -34,12 +36,14 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\IssueBuffer;
 use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use Throwable;
 use UnexpectedValueException;
@@ -204,6 +208,8 @@ final class Analyzer
      */
     public array $mutable_classes = [];
 
+    public bool $analyzed_data_consolidated = false;
+
     /**
      * @psalm-mutation-free
      */
@@ -309,9 +315,12 @@ final class Analyzer
         );
 
         // the private methods only running from the command line are found in the code use graph, if any method
-        // is known to (see CliOutput::getCliOnlyMethods())
-        if ($codebase->taint_flow_graph && CliOutput::declaresCliOnlyMethods($codebase)) {
-            $codebase->code_use_graph->record_edges = true;
+        // is known to (see CliOutput::getCliOnlyMethods()): from the edges to the private methods
+        if ($codebase->taint_flow_graph
+            && !$codebase->code_use_graph->record_edges
+            && CliOutput::declaresCliOnlyMethods($codebase)
+        ) {
+            $codebase->code_use_graph->recorded_targets = CliOutput::getPrivateMethodNodes($codebase);
         }
 
         Perf\Collector::stage('analysis.files');
@@ -321,6 +330,15 @@ final class Analyzer
 
         if ($codebase->taint_flow_graph) {
             Perf\Collector::stage('taint');
+            // the taint resolution, where the run peaks, reads none of what the analysis memoizes, and what runs after
+            // it memoizes again what it needs
+            TypeTokenizer::clearCache();
+            FunctionLikeAnalyzer::clearCache();
+            InternalCallMapHandler::clearCache();
+            Reconciler::clearCache();
+            InheritedMethodTaints::clearCache();
+            $project_analyzer->clearStatementsForMutations();
+
             $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
         }
 
@@ -333,6 +351,7 @@ final class Analyzer
         Perf\Collector::step('unused_code');
 
         if ($consolidate_analyzed_data) {
+            $this->analyzed_data_consolidated = true;
             $project_analyzer->consolidateAnalyzedData();
         }
 
@@ -422,27 +441,43 @@ final class Analyzer
 
             $this->progress->debug('Forking analysis' . "\n");
 
-            // Wait for all tasks to complete and collect the results.
             Perf\Collector::poolStart('analysis', count($this->files_to_analyze));
             await($pool->runAll(new InitAnalyzerTask));
             Perf\Collector::poolStep('init_us');
+            $remaining = count($this->files_to_analyze);
+            $merged = 0;
             try {
-                $pool->run($this->files_to_analyze, AnalyzerTask::class, $task_done_closure);
+                $pool->run(
+                    $this->files_to_analyze,
+                    AnalyzerTask::class,
+                    function (int $issues) use ($task_done_closure, $pool, &$remaining, &$merged): void {
+                        $task_done_closure($issues);
+
+                        // run() returns only once every worker is merged, so the merge phase starts with the last
+                        // file; workers merged before it are not part of it
+                        if (--$remaining === 0) {
+                            Perf\Collector::poolStep('run_us');
+                            Perf\Collector::stage('analysis.merge');
+                            $this->progress->debug('Collecting forked analysis results' . "\n");
+                            $this->progress->startPhase(Phase::MERGING_THREAD_RESULTS);
+                            $this->progress->expand($pool->threads - $merged);
+                        }
+                    },
+                    final_task: new ShutdownAnalyzerTask,
+                    // the results of a worker that has no files left, while the others still analyse theirs
+                    consume: function (array $pool_data) use ($codebase, &$remaining, &$merged): void {
+                        $this->mergeWorkerData($codebase, $pool_data);
+                        $merged++;
+
+                        if ($remaining === 0) {
+                            $this->progress->taskDone(0);
+                        }
+
+                        Perf\Collector::mergeDone();
+                    },
+                );
             } catch (TaskCrashedException $e) {
                 $this->throwUnlessFileChanged($codebase, $e);
-            }
-            Perf\Collector::poolStep('run_us');
-            Perf\Collector::stage('analysis.merge');
-            $this->progress->debug('Collecting forked analysis results' . "\n");
-            $this->progress->startPhase(Phase::MERGING_THREAD_RESULTS);
-            $this->progress->expand($pool->threads);
-
-            foreach ($pool->runAllThenKill(new ShutdownAnalyzerTask) as $pool_data) {
-                $this->mergeWorkerData($codebase, $pool_data);
-
-                $this->progress->taskDone(0);
-
-                Perf\Collector::mergeDone();
             }
 
             Perf\Collector::poolEnd();
@@ -1838,6 +1873,10 @@ final class Analyzer
 
         $perf_start = Perf\Collector::$enabled ? Perf\Collector::fileStart($file_path, $file_name) : null;
 
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        // packed after the scan: the analysis of the file reads them again and again
+        $codebase->statements_provider->unpackStatements($file_path);
+
         try {
             $file_analyzer->analyze();
         } catch (Throwable $e) {
@@ -1848,7 +1887,6 @@ final class Analyzer
         $file_analyzer->clearSourceBeforeDestruction();
         unset($file_analyzer);
 
-        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
         // the statements of the file are only needed again by the few analyses of other files that look into it, which
         // fetch them again. A diff run compares the next version of the file with them, and an editor analyses the file
         // again on each change.
