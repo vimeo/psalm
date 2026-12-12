@@ -147,8 +147,9 @@ final class StatementsAfterAnalysisTest extends TestCase
                 $cache_directory,
                 FilesystemIterator::SKIP_DOTS,
             ));
+            /** @var SplFileInfo $file */
             foreach ($files as $file) {
-                if ($file instanceof SplFileInfo && $file->getFilename() !== 'lock') {
+                if ($file->getFilename() !== 'lock') {
                     unlink($file->getPathname());
                     $records++;
                 }
