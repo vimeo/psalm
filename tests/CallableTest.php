@@ -1624,6 +1624,14 @@ final class CallableTest extends TestCase
                     $env = getenv(...);
                     $vars = $env();
                     $var = $env("PATH");
+                    /** @return (func_num_args() is 1 ? int : string) */
+                    function count_args(int $a = 0, int $b = 0, int ...$rest): int|string {
+                        return func_num_args() === 1 ? $a : "";
+                    }
+                    $count_args = count_args(...);
+                    $first = $count_args(a: 1);
+                    $skipped = $count_args(b: 1);
+                    $collected = $count_args(1, c: 1);
                     $hold = (new Holder())->hold(...);
                     $list = $hold(5);
                     $map = $hold(5, "a");',
@@ -1635,6 +1643,9 @@ final class CallableTest extends TestCase
                     '$unpacked===' => 'list<string>',
                     '$vars===' => 'array<string, string>',
                     '$var===' => 'false|string',
+                    '$first===' => 'int',
+                    '$skipped===' => 'string',
+                    '$collected===' => 'int',
                     '$list===' => 'list<5>',
                     '$map===' => 'array<string, 5>',
                 ],
@@ -1817,6 +1828,52 @@ final class CallableTest extends TestCase
                     $unbound = $with_unbound(1);',
                 'assertions' => [
                     '$unbound===' => 'list{1, mixed}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableInItsOwnFunctionKeepsTheTemplatesInScope' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (func_num_args() is 1 ? list<T> : array<string, T>)
+                     */
+                    function wrap(mixed $value, string $key = ""): array {
+                        $wrap = wrap(...);
+                        $wrapped = $wrap([$value]);
+                        /** @psalm-check-type-exact $wrapped = list<list{T}> */
+                        $keyed = $wrap([$value], "a");
+                        /** @psalm-check-type-exact $keyed = array<string, list{T}> */
+                        return func_num_args() === 1 ? [$value] : [$key => $value];
+                    }
+
+                    final class Wrapper {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return list<T>
+                         */
+                        public function wrap(mixed $value): array {
+                            $wrap = $this->wrap(...);
+                            $wrapped = $wrap([$value]);
+                            /** @psalm-check-type-exact $wrapped = list<list{T}> */
+                            return [$value];
+                        }
+                    }
+
+                    /**
+                     * @template A
+                     * @template B of A
+                     * @template C of B
+                     * @param A $value
+                     * @return array{A, B, C}
+                     */
+                    function chained(mixed $value): array { throw new LogicException(); }
+                    $chained = chained(...);
+                    $chain = $chained(1);',
+                'assertions' => [
+                    '$chain===' => 'list{1, 1, 1}',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',

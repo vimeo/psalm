@@ -118,6 +118,7 @@ use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
+use function max;
 use function preg_replace;
 use function reset;
 use function spl_object_id;
@@ -516,7 +517,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $real_stmt,
                 self::getCallableReturnType(
                     $codebase,
-                    $stmt,
+                    self::getFuncNumArgs($stmt->getArgs(), $function_call_info->function_params ?? []),
                     $function_call_info->callable_return_type,
                     $function_call_info->callable_template_types,
                     $template_result,
@@ -2003,6 +2004,38 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * What func_num_args() returns in a function called with $args: the params a named argument skips count, the
+     * named arguments a variadic param collects don't. Null if an argument is unpacked.
+     *
+     * @param array<PhpParser\Node\Arg> $args
+     * @param list<FunctionLikeParameter> $params
+     * @psalm-mutation-free
+     */
+    private static function getFuncNumArgs(array $args, array $params): ?int
+    {
+        $count = 0;
+
+        foreach ($args as $arg) {
+            if ($arg->unpack) {
+                return null;
+            }
+
+            if ($arg->name === null) {
+                $count++;
+                continue;
+            }
+
+            foreach ($params as $offset => $param) {
+                if (!$param->is_variadic && $param->name === $arg->name->name) {
+                    $count = max($count, $offset + 1);
+                }
+            }
+        }
+
+        return $count;
+    }
+
+    /**
      * The return type of a call of a first-class callable: the templates of the callable the arguments don't bind
      * stand for their defaults or bounds, as in the type of the closure, while those in scope where it's called stay
      *
@@ -2011,52 +2044,61 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      */
     private static function getCallableReturnType(
         Codebase $codebase,
-        PhpParser\Node\Expr\FuncCall $stmt,
+        ?int $arg_count,
         Union $return_type,
         array $callable_template_types,
         TemplateResult $template_result,
         array $callable_template_defaults = [],
     ): Union {
         $bounds_result = new TemplateResult([], []);
+        $declared_bounds = new TemplateResult([], []);
 
         // only the callable's own: the templates of the scope stay
         foreach ($callable_template_types as $template_name => $bounds) {
             $call_bound = match ($template_name) {
-                // an unpacked argument passes any number of them
-                'TFunctionArgCount' => array_any(
-                    $stmt->getArgs(),
-                    static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack,
-                ) ? null : Type::getInt(false, count($stmt->getArgs())),
+                'TFunctionArgCount' => $arg_count === null ? null : Type::getInt(false, $arg_count),
                 'TPhpMajorVersion' => Type::getInt(false, $codebase->getMajorAnalysisPhpVersion()),
                 'TPhpVersionId' => Type::getInt(false, $codebase->analysis_php_version_id),
                 default => null,
             };
 
             foreach ($bounds as $defining_class => $bound) {
-                $bounds_result->lower_bounds[$template_name][$defining_class]
-                    = $template_result->lower_bounds[$template_name][$defining_class]
-                        ?? [new TemplateBound(
-                            $call_bound ?? $callable_template_defaults[$template_name][$defining_class] ?? $bound,
-                        )];
-            }
-        }
-
-        // a bound may be another template of the callable (`@template B of A`)
-        for ($i = count($callable_template_types); $i >= 0; $i--) {
-            $return_type = TemplateInferredTypeReplacer::replace($return_type, $bounds_result, $codebase);
-            $replaced_all = true;
-
-            foreach ($return_type->getTemplateTypes() as $template_type) {
-                if (isset($callable_template_types[$template_type->param_name][$template_type->defining_class])) {
-                    $replaced_all = false;
-                    break;
+                if (isset($template_result->lower_bounds[$template_name][$defining_class])) {
+                    $bounds_result->lower_bounds[$template_name][$defining_class]
+                        = $template_result->lower_bounds[$template_name][$defining_class];
+                } else {
+                    $declared_bounds->lower_bounds[$template_name][$defining_class] = [new TemplateBound(
+                        $call_bound ?? $callable_template_defaults[$template_name][$defining_class] ?? $bound,
+                    )];
                 }
             }
+        }
 
-            if ($replaced_all) {
-                break;
+        // a declared bound may be another template of the callable (`@template B of A`), while a template in an
+        // inferred one is of the scope, even if it has the same name, as in a recursive call
+        $resolved_bounds = [];
+
+        foreach ($declared_bounds->lower_bounds as $template_name => $bounds) {
+            foreach ($bounds as $defining_class => [$bound]) {
+                $type = $bound->type;
+
+                for ($i = count($declared_bounds->lower_bounds); $i > 1; $i--) {
+                    $type = TemplateInferredTypeReplacer::replace($type, $declared_bounds, $codebase);
+                }
+
+                $resolved_bounds[$template_name][$defining_class] = [new TemplateBound(
+                    TemplateInferredTypeReplacer::replace($type, $bounds_result, $codebase),
+                )];
             }
         }
+
+        foreach ($resolved_bounds as $template_name => $bounds) {
+            foreach ($bounds as $defining_class => $bound) {
+                $bounds_result->lower_bounds[$template_name][$defining_class] = $bound;
+            }
+        }
+
+        $return_type = TemplateInferredTypeReplacer::replace($return_type, $bounds_result, $codebase);
 
         return TypeExpander::expandUnion($codebase, $return_type, null, null, null, true, false, false, true);
     }
