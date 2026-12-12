@@ -1027,8 +1027,6 @@ final class CliUtils
         $threads = Psalm::getThreads($options, $config, false);
         $scan_threads = Psalm::getThreads($options, $config, true);
 
-        Preloader::preload($threads, $scan_threads);
-
         $project_analyzer = new ProjectAnalyzer(
             $config,
             $providers,

@@ -825,6 +825,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $process->run();
 
         $this->assertStringContainsString('Forking process for scanning', $process->getErrorOutput());
+        // the scan preloads the classes for its workers, and the analysis forks with them already loaded
+        $this->assertSame(1, substr_count($process->getErrorOutput(), 'Preloading'));
 
         /** @var list<array{type: string, file_name: string}> $issues */
         $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
@@ -841,6 +843,41 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             ['partial.php: DuplicateFunction', 'view.php: InvalidReturnStatement', 'view.php: InvalidReturnType'],
             $compiled_issues,
         );
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{int, int}>
+     */
+    public static function providerFilesAndPreloads(): iterable
+    {
+        yield 'as many files as threads: nothing forks' => [2, 0];
+        yield 'more files than threads: the analysis forks' => [3, 1];
+    }
+
+    #[DataProvider('providerFilesAndPreloads')]
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testClassesArePreloadedOnlyWhenAPoolForks(int $files, int $preloads): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        for ($i = 0; $i < $files; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");
+        }
+
+        $process = new Process(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--debug', '--threads=2', '--scan-threads=2'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->setTimeout(self::PROCESS_TIMEOUT);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput());
+        $this->assertSame($preloads, substr_count($process->getErrorOutput(), 'Preloading'));
+        $this->assertSame($preloads, substr_count($process->getErrorOutput(), 'Forking analysis'));
     }
 
     #[RequiresPhpExtension('pcntl')]
