@@ -415,6 +415,27 @@ final class TaintFlowResolution
     private array $open_assignment_slots = [];
 
     /**
+     * The made open assignments of an expression type of $open_assignments, by their ids joined with commas
+     *
+     * @var array<string, list<int>>
+     */
+    private array $open_assignment_lists = [];
+
+    /**
+     * The made open assignments of $open_assignments, by the keys of their lists in $open_assignment_lists
+     *
+     * @var array<string, array{list<int>, list<int>}>
+     */
+    private array $open_assignment_made_pairs = [];
+
+    /**
+     * The closed counts of $open_assignments, by their values
+     *
+     * @var array<string, array{int, int}>
+     */
+    private array $open_assignment_closed_pairs = [];
+
+    /**
      * Slot id => [the marker of the foreach loop, the open assignment of the element the value fetch of the
      * loop closed, as a path type id]
      *
@@ -1206,6 +1227,9 @@ final class TaintFlowResolution
         $this->entry_caller_contexts = [];
         $this->link_ids = [];
         $this->open_assignments = [];
+        $this->open_assignment_lists = [];
+        $this->open_assignment_made_pairs = [];
+        $this->open_assignment_closed_pairs = [];
         $this->convergence_open_assignments = [];
         $this->call_entries_reaching = [];
         $this->reported_pointers = [];
@@ -1890,9 +1914,21 @@ final class TaintFlowResolution
 
         $id = count($this->open_assignments);
         $this->open_assignment_ids[$key] = $id;
+
+        // equal lists and pairs share one array
+        $array_made = $made[self::ARRAY_FAMILY] ?? [];
+        $property_made = $made[self::PROPERTY_FAMILY] ?? [];
+        $array_key = implode(',', $array_made);
+        $property_key = implode(',', $property_made);
+        $array_closed = $closed[self::ARRAY_FAMILY] ?? self::NO_CALL;
+        $property_closed = $closed[self::PROPERTY_FAMILY] ?? self::NO_CALL;
         $this->open_assignments[] = [
-            [$made[self::ARRAY_FAMILY] ?? [], $made[self::PROPERTY_FAMILY] ?? []],
-            [$closed[self::ARRAY_FAMILY] ?? self::NO_CALL, $closed[self::PROPERTY_FAMILY] ?? self::NO_CALL],
+            $this->open_assignment_made_pairs[$array_key . '|' . $property_key] ??= [
+                $this->open_assignment_lists[$array_key] ??= $array_made,
+                $this->open_assignment_lists[$property_key] ??= $property_made,
+            ],
+            $this->open_assignment_closed_pairs[$array_closed . '|' . $property_closed]
+                ??= [$array_closed, $property_closed],
         ];
         $this->open_assignment_slots[] = $slot;
 
