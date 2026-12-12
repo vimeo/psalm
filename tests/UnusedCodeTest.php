@@ -464,6 +464,67 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testParamsOfAFunctionWhoseAnalysisStoppedAtAMissingClassAreNotReportedUnused(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function pm_form_page(bool $replyto, string $userid): void {
+                    if ($replyto) {
+                        $userid = "a";
+                        User::lookup_id($userid);
+                    } elseif ($userid) {
+                        User::lookup_id($userid);
+                    }
+                }
+
+                function unused(int $unused): void {
+                    echo 1;
+                }
+
+                final class C {
+                    private function stops(int $first, int $second): void {
+                        if ($first) {
+                            Missing::call();
+                        }
+
+                        echo $second;
+                    }
+
+                    public function run(): void {
+                        $this->stops(1, 2);
+
+                        $closure = function (int $first, int $second): void {
+                            if ($first) {
+                                Missing::call();
+                            }
+
+                            echo $second;
+                        };
+                        $closure(1, 2);
+                    }
+                }
+
+                (new C())->run();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from;
+        }
+
+        $this->assertSame(
+            ['UndefinedClass 5', 'UnusedParam 11', 'UndefinedClass 18', 'UndefinedClass 29'],
+            $issues,
+        );
+    }
+
     public function testTheArgumentsOfACallOfAMissingClassAreNotAnalysedWhenItsIssueIsSuppressed(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -482,6 +543,43 @@ final class UnusedCodeTest extends TestCase
             [],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
         );
+    }
+
+    public function testACallThroughACircularInheritanceReferencesTheMethodOfEveryParent(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface K { public function k(): int; }
+                interface J2 extends I2 {}
+                interface I2 extends J2, K {}
+
+                final class Caller {
+                    public function f(J2 $j): int {
+                        return $j->k();
+                    }
+                }
+
+                /** @var J2 $j */
+                $j = null;
+                echo (new Caller())->f($j);',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            ['CircularReference'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+
+        $references = $this->project_analyzer->getCodebase()->code_use_graph->getAllReferences();
+
+        foreach (['j2', 'i2', 'k'] as $interface) {
+            $this->assertSame(['func caller::f' => true], $references['return ' . $interface . '::k'] ?? null);
+        }
     }
 
     public function testDeadDirectCallDoesNotTriggerUnusedReturnOnLiveOverride(): void
@@ -1265,6 +1363,48 @@ final class UnusedCodeTest extends TestCase
                 }
 
                 (new Factory())->run();',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+    }
+
+    public function testMethodOfAGenericMixinAnExistenceProviderConfirmsIsUsedByAStaticCall(): void
+    {
+        $this->project_analyzer->getCodebase()->methods->existence_provider->registerClosure(
+            'Box',
+            static fn(MethodExistenceProviderEvent $event): ?bool => $event->getMethodNameLowercase() === 'read'
+                ? true
+                : null,
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T */
+                final class Box {
+                    public function read(): int {
+                        return 42;
+                    }
+                }
+
+                /** @mixin Box<int> */
+                final class Host {
+                    /** @param list<mixed> $args */
+                    public static function __callStatic(string $name, array $args): mixed {
+                        $callable = [new Box(), $name];
+                        if (is_callable($callable)) {
+                            return call_user_func_array($callable, $args);
+                        }
+                        throw new LogicException();
+                    }
+                }
+
+                Host::__callStatic("read", []);
+                echo Host::read();',
         );
 
         $this->analyzeFile($file_path, new Context(), false);
@@ -2341,6 +2481,7 @@ final class UnusedCodeTest extends TestCase
 
                         return $foo;
                     }',
+                'ignored_issues' => ['LessSpecificReturnType'],
             ],
             'suppressUnusedMethod' => [
                 'code' => '<?php
@@ -3676,6 +3817,30 @@ final class UnusedCodeTest extends TestCase
                     (new Base())->run();
                     (new Child())->other();',
             ],
+            'suppressUnusedPropertyOnTheConstructorOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        /** @psalm-suppress PossiblyUnusedProperty */
+                        public function __construct(public bool $result)
+                        {
+                        }
+                    }
+
+                    new Test(true);',
+            ],
+            'suppressUnusedPrivatePropertyOnTheConstructorOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        /** @psalm-suppress UnusedProperty */
+                        public function __construct(private bool $result)
+                        {
+                        }
+                    }
+
+                    new Test(true);',
+            ],
             'suppressUnusedPropertyOnAPromotedProperty' => [
                 'code' => '<?php
                     final class Test
@@ -3945,6 +4110,30 @@ final class UnusedCodeTest extends TestCase
                         private function compute(): string { return "a"; }
                     }
                     echo (new Foo())->name;',
+            ],
+            'returnValueOfAnInheritedMethodIsUsedThroughTheChild' => [
+                'code' => '<?php
+                    class P {
+                        public function foo(): int {
+                            return 1;
+                        }
+                    }
+                    final class C extends P {}
+
+                    echo (new C())->foo();',
+            ],
+            'traitMethodOfAParentClassCalledThroughTheChild' => [
+                'code' => '<?php
+                    trait T {
+                        public function foo(): void {}
+                    }
+                    class P {
+                        use T;
+                    }
+                    class C extends P {}
+                    final class D extends C {}
+
+                    (new D())->foo();',
             ],
             'methodsNamedByCallablesGivenToAClosureParamAreUsed' => [
                 'code' => '<?php
@@ -5352,6 +5541,37 @@ final class UnusedCodeTest extends TestCase
 
                     (new Factory())->run();',
                 'error_message' => 'Cannot find any calls to method Factory::__callStatic',
+            ],
+            'suppressOnTheConstructorDoesNotCoverADeclaredProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        public bool $result = false;
+
+                        /** @psalm-suppress PossiblyUnusedProperty */
+                        public function __construct(bool $result)
+                        {
+                            echo $result;
+                        }
+                    }
+
+                    new Test(true);',
+                'error_message' => 'PossiblyUnusedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37',
+                'php_version' => '8.0',
+            ],
+            'suppressOfAnotherIssueOnTheConstructorDoesNotCoverAPromotedProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        /** @psalm-suppress PossiblyUnusedMethod */
+                        public function __construct(public bool $result)
+                        {
+                        }
+                    }
+
+                    new Test(true);',
+                'error_message' => 'PossiblyUnusedProperty',
+                'php_version' => '8.0',
             ],
             'suppressOnAPromotedPropertyDoesNotCoverTheNextOne' => [
                 'code' => '<?php

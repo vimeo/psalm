@@ -250,7 +250,7 @@ if( $result->hasException() ) {
 }
 ```
 
-The assertion on `$this->getException()` only holds because the class is annotated as [immutable](https://psalm.dev/docs/annotating_code/supported_annotations/#psalm-immutable). For a mutable class, enable [method call memoization](https://psalm.dev/docs/running_psalm/configuration/#memoizemethodcallresults) in the config file.
+The assertion on `$this->getException()` only holds because Psalm knows `getException()` doesn't change the object, here because the class is annotated as [immutable](https://psalm.dev/docs/annotating_code/supported_annotations/#psalm-immutable). A final class, or a getter annotated `@psalm-capabilities read-props`, works too. Otherwise, enable [method call memoization](https://psalm.dev/docs/running_psalm/configuration/#memoizemethodcallresults) in the config file.
 
 
 You can use `@psalm-this-out` to change the template arguments of a method after a method call, to reflect changes to the object's internal state.  

@@ -201,7 +201,8 @@ final class TypeTokenizer
                     $type_tokens[++$rtc] = ['', $i];
                 }
             } elseif ($was_space
-                && in_array(implode('', array_slice($chars, $i, 3)), ['as ', 'is ', 'of '])
+                && (in_array(implode('', array_slice($chars, $i, 3)), ['as ', 'is ', 'of '])
+                    || ($char === 's' && substr($string_type, $i, 6) === 'super '))
             ) {
                 [$keyword, $keyword_end] = self::readKeyword($string_type, $i);
                 $type_tokens[++$rtc] = [$keyword, $i - 1];
@@ -209,7 +210,8 @@ final class TypeTokenizer
                 $was_char = false;
                 continue;
             } elseif ($was_space
-                && in_array($type_tokens[$rtc][0], ['covariant', 'contravariant'], true)
+                && (in_array($type_tokens[$rtc][0], ['covariant', 'contravariant'], true)
+                    || self::isInvariantKeyword($type_tokens, $rtc))
             ) {
                 $type_tokens[++$rtc] = ['', $i];
             } elseif ($was_char) {
@@ -307,10 +309,15 @@ final class TypeTokenizer
             }
 
             if ($char === '.') {
-                if ($i + 1 < $c
-                    && is_numeric($chars[$i + 1])
-                    && $i > 0
-                    && is_numeric($chars[$i - 1])
+                // the point of `1.5`, or of a name like `v1.2`, or of the float literals `1.` and `.5`
+                $next_char = $chars[$i + 1] ?? '';
+                $is_next_digit = is_numeric($next_char);
+                $token = $type_tokens[$rtc][0];
+
+                if ((is_numeric($chars[$i - 1] ?? '')
+                        && ($is_next_digit
+                            || ($next_char !== '.' && preg_match('/^[+-]?[0-9][0-9_]*$/D', $token) === 1)))
+                    || ($is_next_digit && preg_match('/^[+-]?$/D', $token) === 1)
                 ) {
                     $type_tokens[$rtc][0] .= $char;
                     $was_char = false;
@@ -366,7 +373,7 @@ final class TypeTokenizer
     {
         $token = $type_tokens[count($type_tokens) - 1][0] ?? '';
 
-        if (!preg_match('/[a-zA-Z0-9_\x7f-\xff\\\\]$/', $token)
+        if (!preg_match('/(?:[a-zA-Z0-9_\x7f-\xff\\\\]|[0-9]\.)$/', $token)
             || !preg_match('/[a-zA-Z0-9_\x7f-\xff\\\\]/', $next_char)
         ) {
             return;
@@ -393,14 +400,15 @@ final class TypeTokenizer
     }
 
     /**
-     * Reads the `as`, `is`, `is not` or `of` keyword starting at $i.
+     * Reads the `as`, `is`, `is not`, `of` or `super` keyword starting at $i.
      *
      * @return array{string, int} the keyword, and the offset of its last character
      * @psalm-pure
      */
     private static function readKeyword(string $string_type, int $i): array
     {
-        $keyword = substr($string_type, $i, 2);
+        // `super` bounds a template of a callable type: `callable<T super int>(T): T`
+        $keyword = substr($string_type, $i, 5) === 'super' ? 'super' : substr($string_type, $i, 2);
 
         if ($keyword === 'is') {
             $j = $i + 2;
@@ -414,7 +422,7 @@ final class TypeTokenizer
             }
         }
 
-        return [$keyword, $i + 1];
+        return [$keyword, $i + strlen($keyword) - 1];
     }
 
     /**
@@ -466,12 +474,30 @@ final class TypeTokenizer
     }
 
     /**
+     * Whether the token at `$i` is the `invariant` keyword before a type argument (`Foo<invariant Bar>`), not a
+     * class named `invariant` (`Foo<invariant>`, `Foo<invariant|Bar>`)
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @psalm-pure
+     */
+    public static function isInvariantKeyword(array $type_tokens, int $i): bool
+    {
+        return $type_tokens[$i][0] === 'invariant'
+            && in_array($type_tokens[$i - 1][0] ?? '', ['<', ','], true)
+            && !in_array(
+                $type_tokens[$i + 1][0] ?? '',
+                [',', '>', '|', '&', '<', '[', ')', '}', '=', 'of', 'as', 'super', 'covariant', 'contravariant'],
+                true,
+            );
+    }
+
+    /**
      * Whether the token at `$i` is a key of a shape, optional or not
      *
      * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
      * @psalm-pure
      */
-    private static function isShapeKey(array $type_tokens, int $i): bool
+    public static function isShapeKey(array $type_tokens, int $i): bool
     {
         return isset($type_tokens[$i + 1])
             && $i > 0
@@ -522,7 +548,9 @@ final class TypeTokenizer
                     'is not', 'covariant', 'contravariant',
                 ],
                 true,
-            ) || ($string_type_token[0] === 'of' && self::isTemplateBoundOf($type_tokens, $i))) {
+            ) || self::isTemplateBoundOf($type_tokens, $i)
+                || self::isInvariantKeyword($type_tokens, $i)
+            ) {
                 continue;
             }
 
@@ -543,7 +571,9 @@ final class TypeTokenizer
                 continue;
             }
 
-            if ($first_byte === '-' && is_numeric($string_type_token[0])) {
+            if (($first_byte === '-' || $first_byte === '+' || $first_byte === '.')
+                && preg_match('/^[+-]?\.?[0-9]/', $string_type_token[0]) === 1
+            ) {
                 continue;
             }
 
@@ -619,12 +649,8 @@ final class TypeTokenizer
                 continue;
             }
 
-            // `Closure[purity]`, like `Closure(...)`, is the built-in type
-            if (($string_type_token[0] === 'Closure' || $string_type_token[0] === '\\Closure')
-                && isset($type_tokens[$i + 2])
-                && $type_tokens[$i + 1][0] === '['
-                && $type_tokens[$i + 2][0] !== ']'
-            ) {
+            // `Closure[purity]` and `Closure<T>(...)`, like `Closure(...)`, are the built-in type
+            if (self::isBuiltinClosure($type_tokens, $i)) {
                 continue;
             }
 
@@ -654,7 +680,8 @@ final class TypeTokenizer
                 if ($type_alias instanceof InlineTypeAlias) {
                     $replacement_tokens = $type_alias->replacement_tokens;
 
-                    array_unshift($replacement_tokens, ['(', $i]);
+                    // the brackets give the name of the alias, whose type is written where the alias is defined
+                    array_unshift($replacement_tokens, ['(', $i, $string_type_token[0]]);
                     $replacement_tokens[] = [')', $i];
 
                     $diff = count($replacement_tokens) - 1;
@@ -677,14 +704,58 @@ final class TypeTokenizer
     }
 
     /**
-     * Whether the token at `$i` is the `of` of a template bound (`<T of Foo`, `, T of Foo`), where ParseTreeCreator
-     * reads it as a keyword; elsewhere it is a class name
+     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @psalm-pure
+     */
+    private static function isBuiltinClosure(array $type_tokens, int $i): bool
+    {
+        return ($type_tokens[$i][0] === 'Closure' || $type_tokens[$i][0] === '\\Closure')
+            && isset($type_tokens[$i + 2])
+            && ($type_tokens[$i + 1][0] === '<'
+                ? self::isFollowedByParameters($type_tokens, $i + 1)
+                : $type_tokens[$i + 1][0] === '[' && $type_tokens[$i + 2][0] !== ']');
+    }
+
+    /**
+     * Whether the brackets opening at `$i` are followed by `(`: `Closure<T>(T): T` is the built-in type, while
+     * `Closure<int>` may be a class of the namespace
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @psalm-pure
+     */
+    private static function isFollowedByParameters(array $type_tokens, int $i): bool
+    {
+        $depth = 0;
+
+        for ($count = count($type_tokens); $i < $count; ++$i) {
+            $token = $type_tokens[$i][0];
+
+            if ($token === '<' || $token === '(' || $token === '{' || $token === '[') {
+                ++$depth;
+            } elseif (($token === '>' || $token === ')' || $token === '}' || $token === ']') && --$depth === 0) {
+                return ($type_tokens[$i + 1][0] ?? null) === '(';
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the token at `$i` is the `of` of a template bound (`<T of Foo`, `, T of Foo`), or the `super` of the
+     * bound of a template of a callable type (`callable<T super Foo>`, which follows a name or a closing bracket,
+     * where no type can start), where ParseTreeCreator reads it as a keyword; elsewhere it is a class name
      *
      * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
      * @psalm-pure
      */
     private static function isTemplateBoundOf(array $type_tokens, int $i): bool
     {
+        if ($type_tokens[$i][0] === 'super') {
+            return $i > 0
+                && isset($type_tokens[$i + 1])
+                && preg_match('/^[a-zA-Z0-9_\\\\>)}\]]/', $type_tokens[$i - 1][0]) === 1;
+        }
+
         return $type_tokens[$i][0] === 'of'
             && $i > 1
             && ($type_tokens[$i - 2][0] === '<' || $type_tokens[$i - 2][0] === ',')
