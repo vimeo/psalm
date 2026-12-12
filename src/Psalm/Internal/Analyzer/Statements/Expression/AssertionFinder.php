@@ -5696,6 +5696,23 @@ final class AssertionFinder
                     $inside_negation,
                 );
             }
+
+            // an object is an instance of a builtin class only where the class, and so its extension, is loaded
+            if ($conditional->class instanceof PhpParser\Node\Name
+                && !in_array(strtolower($conditional->class->getFirst()), ['self', 'static', 'parent'], true)
+                && $instanceof_assertions[0] instanceof IsType
+                && $instanceof_assertions[0]->type instanceof TNamedObject
+            ) {
+                $config = $codebase !== null ? $codebase->config : Config::getInstance();
+                $extensions = InternalCallMapHandler::getExtensions(
+                    $instanceof_assertions[0]->type->value,
+                    true,
+                    $config->getLowestComposerPhpVersionIdOf($source->getFilePath()),
+                );
+                foreach (array_keys($extensions) as $extension) {
+                    $if_types[Context::getExtensionVarId($extension)] = [[new IsType(new TTrue())]];
+                }
+            }
         }
 
         return $if_types ? [$if_types] : [];
