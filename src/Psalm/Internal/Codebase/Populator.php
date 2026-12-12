@@ -206,6 +206,7 @@ final class Populator
         Perf\Collector::step('populate.share_types');
 
         $this->shareEqualTypes();
+        $this->shareEqualIdTables();
 
         ClassLikeStorageProvider::populated();
         FileStorageProvider::populated();
@@ -278,6 +279,57 @@ final class Populator
         }
 
         return $types[serialize($type)] ??= $type;
+    }
+
+    /**
+     * Classes implementing the same interfaces or extending the same classes repeat the tables of the methods and
+     * properties they inherit (one table of overridden methods per method name), so the populated class-likes share
+     * one array per table value
+     */
+    private function shareEqualIdTables(): void
+    {
+        $tables = [];
+
+        foreach ($this->classlike_storage_provider->getNew() as $storage) {
+            $overridden_method_ids = $storage->overridden_method_ids;
+
+            foreach ($overridden_method_ids as $method_name => $ids) {
+                $overridden_method_ids[$method_name] = self::shareTable($ids, $tables);
+            }
+
+            $storage->overridden_method_ids = self::shareTable($overridden_method_ids, $tables);
+
+            $overridden_property_ids = $storage->overridden_property_ids;
+
+            foreach ($overridden_property_ids as $property_name => $ids) {
+                $overridden_property_ids[$property_name] = self::shareTable($ids, $tables);
+            }
+
+            $storage->overridden_property_ids = self::shareTable($overridden_property_ids, $tables);
+            $storage->documenting_method_ids = self::shareTable($storage->documenting_method_ids, $tables);
+            $storage->inherited_method_sources = self::shareTable($storage->inherited_method_sources, $tables);
+            $storage->class_implements = self::shareTable($storage->class_implements, $tables);
+            $storage->parent_classes = self::shareTable($storage->parent_classes, $tables);
+            $storage->declaring_property_ids = self::shareTable($storage->declaring_property_ids, $tables);
+            $storage->appearing_property_ids = self::shareTable($storage->appearing_property_ids, $tables);
+            $storage->inheritable_property_ids = self::shareTable($storage->inheritable_property_ids, $tables);
+        }
+    }
+
+    /**
+     * @template T of array
+     * @param T $table
+     * @param array<string, array> $tables
+     * @return T
+     */
+    private static function shareTable(array $table, array &$tables): array
+    {
+        if ($table === []) {
+            return $table;
+        }
+
+        /** @var T */
+        return $tables[serialize($table)] ??= $table;
     }
 
     /**
