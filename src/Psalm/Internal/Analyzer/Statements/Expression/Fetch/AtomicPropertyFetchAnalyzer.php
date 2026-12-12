@@ -457,6 +457,7 @@ final class AtomicPropertyFetchAnalyzer
             $has_magic_getter,
             $stmt_var_id,
             $naive_property_exists,
+            $is_property_of_self_on_child,
             $override_property_visibility,
             $class_exists,
             $declaring_property_class,
@@ -753,6 +754,7 @@ final class AtomicPropertyFetchAnalyzer
         bool &$has_magic_getter,
         ?string $stmt_var_id,
         bool $naive_property_exists,
+        bool $is_property_of_self_on_child,
         bool $override_property_visibility,
         bool $class_exists,
         ?string $declaring_property_class,
@@ -761,7 +763,9 @@ final class AtomicPropertyFetchAnalyzer
         bool $in_assignment,
         bool &$has_valid_fetch_type,
     ): bool {
-        if ((!$naive_property_exists
+        // the private property of the class the code is in is read directly, whatever the child has for __get()
+        if (!$is_property_of_self_on_child
+            && (!$naive_property_exists
                 || PropertyAccessAnalyzer::isInaccessibleFromOutside(
                     $statements_analyzer,
                     $stmt,
@@ -770,7 +774,8 @@ final class AtomicPropertyFetchAnalyzer
                     $fq_class_name,
                     $stmt_var_id,
                     false,
-                ))
+                )
+            )
             && PropertyAccessAnalyzer::magicMethodExists($statements_analyzer, $stmt, $context, $get_method_id)
         ) {
             $has_magic_getter = true;
