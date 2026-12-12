@@ -2008,7 +2008,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * named arguments a variadic param collects don't. Null if an argument is unpacked.
      *
      * @param array<PhpParser\Node\Arg> $args
-     * @param list<FunctionLikeParameter> $params
+     * @param array<int, FunctionLikeParameter> $params
      * @psalm-mutation-free
      */
     private static function getFuncNumArgs(array $args, array $params): ?int
