@@ -2270,6 +2270,16 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
             ],
+            'boolvalOfAnUnpackedListSaysNothingOfTheList' => [
+                'code' => '<?php
+                    /** @param list<?int> $a */
+                    function f(array $a): void {
+                        if (boolval(...$a)) {
+                            /** @psalm-check-type-exact $a = list<int|null> */
+                            echo 1;
+                        }
+                    }',
+            ],
             'aLoopRetryingUntilTheVariableItAssignsIsNotNullIsLeftWithItNotNull' => [
                 'code' => '<?php
                     function load(): ?int {

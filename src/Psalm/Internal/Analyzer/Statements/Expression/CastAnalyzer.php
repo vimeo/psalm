@@ -425,6 +425,8 @@ final class CastAnalyzer
 
     /**
      * What `(bool) $x` is, or with $negated what `!$x` and `empty($x)` are
+     *
+     * @psalm-pure
      */
     public static function getBoolCastType(?Union $operand_type, bool $negated = false): Union
     {

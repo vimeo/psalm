@@ -2926,11 +2926,15 @@ final class AssertionFinder
      */
     public static function getBoolvalArgument(PhpParser\Node\Expr $expr, FileSource $source): ?PhpParser\Node\Expr
     {
-        return $expr instanceof PhpParser\Node\Expr\FuncCall
-            && self::isFunctionCallToOneOf($expr, $source, ['boolval'], 1)
-            && !$expr->getArgs()[0]->unpack
-                ? $expr->getArgs()[0]->value
-                : null;
+        if (!$expr instanceof PhpParser\Node\Expr\FuncCall
+            || !self::isFunctionCallToOneOf($expr, $source, ['boolval'])
+        ) {
+            return null;
+        }
+
+        $argument = $expr->getArgs()[0] ?? null;
+
+        return $argument === null || $argument->unpack ? null : $argument->value;
     }
 
     /**

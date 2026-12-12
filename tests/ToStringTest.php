@@ -227,6 +227,8 @@ final class ToStringTest extends TestCase
                         $b = intval($bool);
                         /** @psalm-check-type-exact $c = 1.5 */
                         $c = floatval("1.5");
+                        /** @psalm-check-type-exact $j = 1.5 */
+                        $j = doubleval("1.5");
                         /** @psalm-check-type-exact $d = true */
                         $d = boolval("a");
                         /** @psalm-check-type-exact $e = false */
@@ -240,6 +242,8 @@ final class ToStringTest extends TestCase
                         /** @psalm-check-type-exact $i = bool */
                         $i = boolval(...$parts);
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
             ],
             'validToString' => [
                 'code' => '<?php
