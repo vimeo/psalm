@@ -94,9 +94,11 @@ use function assert;
 use function count;
 use function end;
 use function explode;
+use function file_exists;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_string;
 use function ltrim;
 use function pathinfo;
 use function preg_match;
@@ -328,10 +330,8 @@ final class ClassLikeNodeScanner
             $this->codebase->classlikes->addFullyQualifiedClassName($fq_classlike_name, $this->file_path);
 
             if ($node->extends) {
-                $parent_fqcln = ClassLikeAnalyzer::getFQCLNFromNameObject($node->extends, $this->aliases);
-                $parent_fqcln = $this->codebase->classlikes->getUnAliasedName($parent_fqcln);
-                $this->codebase->scanner->queueClassLikeForScanning(
-                    $parent_fqcln,
+                $parent_fqcln = $this->getExtendedClassLike(
+                    ClassLikeAnalyzer::getFQCLNFromNameObject($node->extends, $this->aliases),
                     $this->file_scanner->will_analyze,
                 );
                 $parent_fqcln_lc = strtolower($parent_fqcln);
@@ -344,10 +344,10 @@ final class ClassLikeNodeScanner
             $this->codebase->classlikes->addFullyQualifiedInterfaceName($fq_classlike_name, $this->file_path);
 
             foreach ($node->extends as $interface) {
-                $interface_fqcln = ClassLikeAnalyzer::getFQCLNFromNameObject($interface, $this->aliases);
-                $interface_fqcln = $this->codebase->classlikes->getUnAliasedName($interface_fqcln);
+                $interface_fqcln = $this->getExtendedClassLike(
+                    ClassLikeAnalyzer::getFQCLNFromNameObject($interface, $this->aliases),
+                );
                 $interface_fqcln_lc = strtolower($interface_fqcln);
-                $this->codebase->scanner->queueClassLikeForScanning($interface_fqcln);
                 $storage->parent_interfaces[$interface_fqcln_lc] = $interface_fqcln;
                 $storage->direct_interface_parents[$interface_fqcln_lc] = $interface_fqcln;
                 $this->file_storage->required_interfaces[$interface_fqcln_lc] = $interface_fqcln;
@@ -1288,6 +1288,31 @@ final class ClassLikeNodeScanner
         }
 
         return null;
+    }
+
+    /**
+     * The class-like an `extends` names, queued for scanning. A class_alias() that gives a name with a file of its own
+     * to another class-like can only run where that file isn't loaded: which of the two exists is left to the
+     * populator.
+     */
+    private function getExtendedClassLike(string $fq_classlike_name, bool $analyze_too = false): string
+    {
+        $aliased_classlike_name = $this->codebase->classlikes->getUnAliasedName($fq_classlike_name);
+
+        if ($aliased_classlike_name !== $fq_classlike_name) {
+            $file_path = $this->codebase->config->getComposerFilePathForClassLike($fq_classlike_name);
+
+            if (is_string($file_path) && file_exists($file_path)) {
+                $this->codebase->scanner->queueClassLikeForScanning($fq_classlike_name, $analyze_too);
+                $this->codebase->scanner->queueClassLikeForScanning($aliased_classlike_name, $analyze_too, false);
+
+                return $fq_classlike_name;
+            }
+        }
+
+        $this->codebase->scanner->queueClassLikeForScanning($aliased_classlike_name, $analyze_too);
+
+        return $aliased_classlike_name;
     }
 
     public function finish(PhpParser\Node\Stmt\ClassLike $node): ClassLikeStorage
@@ -2397,6 +2422,13 @@ final class ClassLikeNodeScanner
             }
 
             $property_id = $fq_classlike_name . '::$' . $property->name->name;
+
+            if ($signature_type_location !== null && $this->codebase->analysis_php_version_id < 7_04_00) {
+                $storage->docblock_issues[] = new ParseError(
+                    'Typed properties are only available in PHP 7.4 and later, but ' . $property_id . ' uses one',
+                    $signature_type_location,
+                );
+            }
 
             PropertyVisibilityResolver::resolve(
                 $this->codebase,
