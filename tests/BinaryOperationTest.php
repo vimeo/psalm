@@ -2381,11 +2381,21 @@ final class BinaryOperationTest extends TestCase
                 'code' => '<?php
                     /**
                      * @template T of array-key
+                     * @template TArray of array<array-key, array-key>
                      * @param array-key $key
                      * @param T $template
+                     * @param key-of<TArray> $key_of
+                     * @param value-of<TArray> $value_of
                      * @param int<0, max> $digits
                      */
-                    function f(int|string $key, int|string $template, string $any, int $digits): void {
+                    function f(
+                        int|string $key,
+                        int|string $template,
+                        int|string $key_of,
+                        int|string $value_of,
+                        string $any,
+                        int $digits,
+                    ): void {
                         $key_prefixed_interpolated = "x$key";
                         $key_prefixed_concatenated = "x" . $key;
                         /** @psalm-check-type-exact $key_prefixed_interpolated = non-falsy-string */
@@ -2415,10 +2425,60 @@ final class BinaryOperationTest extends TestCase
                         $template_digits_concatenated = $template . $digits;
                         /** @psalm-check-type-exact $template_digits_interpolated = non-empty-string */
                         /** @psalm-check-type-exact $template_digits_concatenated = non-empty-string */
+
+                        $key_of_prefixed_interpolated = "x$key_of";
+                        $key_of_prefixed_concatenated = "x" . $key_of;
+                        /** @psalm-check-type-exact $key_of_prefixed_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $key_of_prefixed_concatenated = non-falsy-string */
+
+                        $key_of_suffixed_interpolated = "$key_of$any";
+                        $key_of_suffixed_concatenated = $key_of . $any;
+                        /** @psalm-check-type-exact $key_of_suffixed_interpolated = string */
+                        /** @psalm-check-type-exact $key_of_suffixed_concatenated = string */
+
+                        $value_of_prefixed_interpolated = "x$value_of";
+                        $value_of_prefixed_concatenated = "x" . $value_of;
+                        /** @psalm-check-type-exact $value_of_prefixed_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $value_of_prefixed_concatenated = non-falsy-string */
+
+                        $value_of_suffixed_interpolated = "$value_of$any";
+                        $value_of_suffixed_concatenated = $value_of . $any;
+                        /** @psalm-check-type-exact $value_of_suffixed_interpolated = string */
+                        /** @psalm-check-type-exact $value_of_suffixed_concatenated = string */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'interpolationAndConcatenationOfAnObjectConvertingToAFalsyString' => [
+                'code' => '<?php
+                    final class Zero {
+                        /** @return numeric-string */
+                        public function __toString(): string {
+                            return "0";
+                        }
+                    }
+
+                    final class Name {
+                        /** @return non-falsy-string */
+                        public function __toString(): string {
+                            return "name";
+                        }
+                    }
+
+                    function f(Zero $zero, Name $name, string $any): void {
+                        $zero_interpolated = "$zero$any";
+                        $zero_concatenated = $zero . $any;
+                        /** @psalm-check-type-exact $zero_interpolated = non-empty-string */
+                        /** @psalm-check-type-exact $zero_concatenated = non-empty-string */
+
+                        $name_interpolated = "$name$any";
+                        $name_concatenated = $name . $any;
+                        /** @psalm-check-type-exact $name_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $name_concatenated = non-falsy-string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImplicitToStringCast'],
             ],
             'interpolationOfManyLiteralDigitsIsALiteral' => [
                 'code' => '<?php

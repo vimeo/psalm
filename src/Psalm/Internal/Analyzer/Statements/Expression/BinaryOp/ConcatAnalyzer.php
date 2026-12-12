@@ -37,6 +37,7 @@ use Psalm\Issue\PossiblyNullOperand;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TFalse;
@@ -513,11 +514,11 @@ final class ConcatAnalyzer
      */
     public static function getRefinements(Codebase $codebase, Union $type): int
     {
+        $type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $type);
+        $atomic_types = self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes()));
+
         // an array-key may be any string, but is contained by a union of int and any kind of string
-        if (array_any(
-            self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes())),
-            static fn(Atomic $atomic): bool => $atomic instanceof TArrayKey,
-        )) {
+        if (array_any($atomic_types, static fn(Atomic $atomic): bool => $atomic instanceof TArrayKey)) {
             return 0;
         }
 
@@ -534,13 +535,19 @@ final class ConcatAnalyzer
             $refinements |= StringRefinement::NON_EMPTY;
         }
 
+        // an object is truthy even if its __toString() gives "0"
+        $has_object = array_any(
+            $atomic_types,
+            static fn(Atomic $atomic): bool => !$atomic instanceof Scalar,
+        );
+
         // 0, 0.0 and '0' become the falsy '0'
         if (($refinements & StringRefinement::NON_EMPTY) !== 0
             && $type->isAlwaysTruthy()
             && UnionTypeComparator::isContainedBy(
                 $codebase,
                 $type,
-                new Union([...$numeric_types, new TNonFalsyString()]),
+                new Union($has_object ? [new TNonFalsyString()] : [...$numeric_types, new TNonFalsyString()]),
             )
         ) {
             $refinements |= StringRefinement::NON_FALSY;
@@ -587,6 +594,7 @@ final class ConcatAnalyzer
         Union $right_type,
         ?Union $right_string_type = null,
     ): int {
+        $right_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type);
         $right_refinements = self::getRefinements($codebase, $right_type);
 
         if ($right_string_type !== null) {
