@@ -1890,6 +1890,127 @@ final class ArrayAccessTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'intOffsetOfAShapeReadsOnlyItsIntKeysAndAFallbackOfIntKeys' => [
+                'code' => '<?php
+                    /** @param array{0: int, name: string, ...<string, float>} $p */
+                    function stringFallback(array $p, int $i): void {
+                        $w = $p[$i] ?? null;
+                        /** @psalm-check-type-exact $w = int|null */;
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = int */;
+                    }
+
+                    /** @param array{\'0\': int, name: string} $p */
+                    function numericStringKey(array $p, int $i): void {
+                        $v = $p[$i] ?? null;
+                        /** @psalm-check-type-exact $v = int|null */;
+                    }
+
+                    /**
+                     * @param array{0: int, 1: bool, name: string} $p
+                     * @param int<0, 1> $r
+                     * @param 0|1 $u
+                     * @param non-negative-int $n
+                     */
+                    function offsets(array $p, int $r, int $u, int $n): void {
+                        $x = $p[$r];
+                        /** @psalm-check-type-exact $x = bool|int */;
+                        $y = $p[$u];
+                        /** @psalm-check-type-exact $y = bool|int */;
+                        $z = $p[$n] ?? null;
+                        /** @psalm-check-type-exact $z = bool|int|null */;
+                        if (isset($p[$n])) {
+                            $q = $p[$n];
+                            /** @psalm-check-type-exact $q = bool|int */;
+                        }
+                    }',
+            ],
+            'intOffsetOfAShapeDoesNotReadItsStringKeys' => [
+                'code' => '<?php
+                    /** @param array{data: string, 0: int, ...<int, float>} $p */
+                    function intOffset(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                    }
+
+                    /**
+                     * @template T of int
+                     * @param array{data: string, 0: int, ...<int, float>} $p
+                     * @param T $i
+                     */
+                    function templateOffset(array $p, $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                    }
+
+                    /** @param array{data: string, 0: int, ...<array-key, float>} $p */
+                    function stringOffset(array $p, string $s): void {
+                        $v = $p[$s];
+                        /** @psalm-check-type-exact $v = float|int|string */;
+                    }
+
+                    /** @param array<array-key, array<string, int>> $p */
+                    function nestedWriteInALoop(array $p, int $n): array {
+                        $p["data"] = "x";
+                        $i = 0;
+                        while ($n-- > 0) {
+                            $p[$i]["a"] = 1;
+                            $i++;
+                        }
+                        return $p;
+                    }
+
+                    /** @param array<int, array<string, int>> $p */
+                    function nestedWrite(array $p, int $i): array {
+                        $p["data"] = "x";
+                        $p[$i]["a"] = 1;
+                        return $p;
+                    }
+',
+            ],
+            'intOffsetOfAShapeWithAMixedFallbackIsMixed' => [
+                'code' => '<?php
+                    /** @param array{data: string, 0: int, ...<int, mixed>} $p */
+                    function mixedFallback(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'intOffsetOfAShapeWithAFallbackKeyedByATemplateOfInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int
+                     * @param array{0: int, name: string, ...<K, float>} $p
+                     */
+                    function ofInt(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                    }
+
+                    /**
+                     * @template K of array-key
+                     * @param array{0: int, name: string, ...<K, float>} $p
+                     */
+                    function ofArrayKey(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                    }',
+            ],
+            'nestedIssetOnAShapeWithAFallbackKeyedByATemplateOfInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int
+                     * @param array{data: array{b: string}, 0: array{a: int}, ...<K, array{c: float}>} $p
+                     */
+                    function g(array $p, int $i): void {
+                        if (isset($p[$i]["c"])) {
+                            $w = $p[$i];
+                            /** @psalm-check-type-exact $w = array{c: float} */;
+                        }
+                    }',
+            ],
             'templateThatIsAnArrayKeyAsAnArrayOffset' => [ // #11477
                 'code' => '<?php
                     /**

@@ -2425,9 +2425,14 @@ class Reconciler
 
                             // the offset is possibly undefined only if an assertion is about it: as the array of a
                             // nested offset, it is what a read of it gives, like the offset of a generic array
-                            $new_base_type_candidate = $existing_key_type_part->getValueTypeOfUnknownKey(
-                                isset($new_assertions[$new_base_key]),
-                            );
+                            $possibly_undefined = isset($new_assertions[$new_base_key]);
+                            $new_base_type_candidate = (isset($existing_keys[$lookup_key])
+                                ? ArrayFetchAnalyzer::getValueTypeForIntOffset(
+                                    $existing_key_type_part,
+                                    $existing_keys[$lookup_key],
+                                    $possibly_undefined,
+                                )
+                                : null) ?? $existing_key_type_part->getValueTypeOfUnknownKey($possibly_undefined);
                         } else {
                             $array_properties = $existing_key_type_part->properties;
                             $new_base_type_candidate = null;
