@@ -15,9 +15,7 @@ use RuntimeException;
 use function array_count_values;
 use function array_filter;
 use function array_map;
-use function array_merge;
 use function array_reduce;
-use function array_values;
 use function get_loaded_extensions;
 use function implode;
 use function ksort;
@@ -212,49 +210,33 @@ final class ErrorBaseline
      */
     private static function countIssueTypesByFile(array $issues): array
     {
-        if ($issues === []) {
-            return [];
-        }
-        $groupedIssues = array_reduce(
-            array_merge(...array_values($issues)),
-            /**
-             * @param array<string,array<string,array{o:int, s:array<int, string>}>> $carry
-             * @return array<string,array<string,array{o:int, s:array<int, string>}>>
-             */
-            static function (array $carry, IssueData $issue): array {
+        $groupedIssues = [];
+
+        foreach ($issues as $file_issues) {
+            foreach ($file_issues as $issue) {
                 if ($issue->severity !== Config::REPORT_ERROR) {
-                    return $carry;
+                    continue;
                 }
 
-                $fileName = $issue->file_name;
-                $fileName = str_replace('\\', '/', $fileName);
+                $fileName = str_replace('\\', '/', $issue->file_name);
                 $issueType = $issue->type;
 
-                if (!isset($carry[$fileName])) {
-                    $carry[$fileName] = [];
-                }
+                $groupedIssues[$fileName][$issueType] ??= ['o' => 0, 's' => []];
 
-                if (!isset($carry[$fileName][$issueType])) {
-                    $carry[$fileName][$issueType] = ['o' => 0, 's' => []];
-                }
-
-                ++$carry[$fileName][$issueType]['o'];
-                $carry[$fileName][$issueType]['s'][] = BaselineMatcher::normalizeSelectedText(
+                ++$groupedIssues[$fileName][$issueType]['o'];
+                $groupedIssues[$fileName][$issueType]['s'][] = BaselineMatcher::normalizeSelectedText(
                     trim($issue->selected_text),
                 );
-
-                return $carry;
-            },
-            [],
-        );
+            }
+        }
 
         // Sort files first
         ksort($groupedIssues);
 
-        foreach ($groupedIssues as &$issues) {
-            ksort($issues);
+        foreach ($groupedIssues as &$fileIssues) {
+            ksort($fileIssues);
         }
-        unset($issues);
+        unset($fileIssues);
 
         return $groupedIssues;
     }
