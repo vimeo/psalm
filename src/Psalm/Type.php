@@ -23,12 +23,14 @@ use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Plugin\EventHandler\Event\StringInterpreterEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
@@ -62,6 +64,7 @@ use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TValueOf;
@@ -1402,8 +1405,23 @@ abstract class Type
             $allow_float_int_equality,
         );
 
+        if ($value_intersection === null
+            && self::haveNoValueInCommon(
+                $codebase,
+                $list->fallback_params[1],
+                $wider_value_type,
+                $allow_interface_equality,
+            )
+        ) {
+            $value_intersection = self::getNever();
+        }
+
         if ($value_intersection === null || ($list->isNonEmpty() && $value_intersection->isNever())) {
             return null;
+        }
+
+        if ($value_intersection->isNever()) {
+            return self::getEmptyArrayAtomic();
         }
 
         return $list->isNonEmpty()
@@ -1441,6 +1459,36 @@ abstract class Type
                 $allow_interface_equality,
                 $allow_float_int_equality,
             );
+        }
+
+        if ($type_1_atomic instanceof TKeyedArray
+            && $type_2_atomic instanceof TKeyedArray
+            && $type_1_atomic->isGenericList()
+            && $type_2_atomic->isGenericList()
+        ) {
+            // e.g. non-empty-list<string> and list<non-empty-string> are non-empty-list<non-empty-string>
+            $value_intersection = self::intersectUnionTypes(
+                $type_1_atomic->fallback_params[1],
+                $type_2_atomic->fallback_params[1],
+                $codebase,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            );
+
+            if ($value_intersection === null
+                && self::haveNoValueInCommon(
+                    $codebase,
+                    $type_1_atomic->fallback_params[1],
+                    $type_2_atomic->fallback_params[1],
+                    $allow_interface_equality,
+                )
+            ) {
+                $value_intersection = self::getNever();
+            }
+
+            if ($value_intersection !== null) {
+                return self::intersectGenericLists($type_1_atomic, $type_2_atomic, $value_intersection);
+            }
         }
 
         $array_iterable_intersection = self::intersectArrayWithIterable(
@@ -1483,6 +1531,58 @@ abstract class Type
         }
 
         return null;
+    }
+
+    /**
+     * Whether two value types intersectUnionTypes() could not intersect have no value in common. null can also mean
+     * that they could not be intersected, so only types whose atomics are known to intersect exactly (scalars, null
+     * and named objects) are taken as disjoint: canExpressionTypesBeIdentical() can't tell arrays that overlap
+     * without one containing the other apart, nor values that depend on a template.
+     */
+    private static function haveNoValueInCommon(
+        Codebase $codebase,
+        Union $type_1,
+        Union $type_2,
+        bool $allow_interface_equality,
+    ): bool {
+        foreach ([...$type_1->getAtomicTypes(), ...$type_2->getAtomicTypes()] as $atomic) {
+            if (!($atomic instanceof Scalar || $atomic instanceof TNull || $atomic instanceof TNamedObject)
+                || $atomic instanceof TTemplateParamClass
+            ) {
+                return false;
+            }
+        }
+
+        return !UnionTypeComparator::canExpressionTypesBeIdentical(
+            $codebase,
+            $type_1,
+            $type_2,
+            $allow_interface_equality,
+        );
+    }
+
+    /**
+     * The list of the values two generic lists have in common, non-empty if one of them is; the empty list when
+     * they have no value in common and both can be empty
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function intersectGenericLists(
+        TKeyedArray $type_1_atomic,
+        TKeyedArray $type_2_atomic,
+        Union $value_intersection,
+    ): ?Atomic {
+        $is_non_empty = $type_1_atomic->isNonEmpty() || $type_2_atomic->isNonEmpty();
+
+        if ($value_intersection->isNever()) {
+            return $is_non_empty ? null : self::getEmptyArrayAtomic();
+        }
+
+        $from_docblock = $type_1_atomic->from_docblock && $type_2_atomic->from_docblock;
+
+        return $is_non_empty
+            ? self::getNonEmptyListAtomic($value_intersection, $from_docblock)
+            : self::getListAtomic($value_intersection, $from_docblock);
     }
 
     private static function intersectAtomicTypes(

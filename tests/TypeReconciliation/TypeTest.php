@@ -1270,6 +1270,101 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
+            'identicalNullableNonEmptyListAndListOfNonEmptyString' => [
+                'code' => '<?php
+                    /**
+                     * @param ?non-empty-list<string> $a
+                     * @param ?list<non-empty-string> $b
+                     */
+                    function foo(?array $a, ?array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-list<non-empty-string>|null */
+                            /** @psalm-check-type-exact $b = non-empty-list<non-empty-string>|null */
+                        }
+                    }',
+            ],
+            'identicalNullableListsWithoutACommonValue' => [
+                'code' => '<?php
+                    /**
+                     * @param ?list<int> $a
+                     * @param ?list<string> $b
+                     * @param ?non-empty-list<int> $c
+                     */
+                    function foo(?array $a, ?array $b, ?array $c): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<never, never>|null */
+                        }
+                        if ($c === $b) {
+                            /** @psalm-check-type-exact $c = null */
+                        }
+                    }',
+            ],
+            'identicalNullableListsOfIntAndFloat' => [
+                'code' => '<?php
+                    /**
+                     * @param ?list<int> $a
+                     * @param ?list<float> $b
+                     */
+                    function foo(?array $a, ?array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<never, never>|null */
+                        }
+                    }',
+            ],
+            'identicalListsOfShapesThatCannotBeIntersected' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{x: int|string}> $a
+                     * @param ?list<array{x: int|bool}> $b
+                     */
+                    function nestedShapes(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfOverlappingArrays' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array<array-key, int>> $a
+                     * @param ?list<array<int, int|string>> $b
+                     */
+                    function nestedArrays(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfAShapeAndAnOverlappingArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{a: int|string}> $a
+                     * @param ?list<array<string, string|bool>> $b
+                     */
+                    function shapeVsArray(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfATemplateIndexedAccessAndStrings' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int|string>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @param list<T[K]> $a
+                     * @param ?list<string> $b
+                     */
+                    function indexedAccess(array $t, string $k, array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                        }
+                    }',
+            ],
             'identicalShapesWithOptionalKey' => [
                 'code' => '<?php
                     /**
