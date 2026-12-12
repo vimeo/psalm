@@ -289,13 +289,4 @@ final class LoopScope
     public function __construct(public Context $loop_context, public Context $loop_parent_context)
     {
     }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function __destruct()
-    {
-        unset($this->loop_context);
-        unset($this->loop_parent_context);
-    }
 }

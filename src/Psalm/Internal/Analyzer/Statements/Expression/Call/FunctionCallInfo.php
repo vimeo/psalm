@@ -39,6 +39,11 @@ final class FunctionCallInfo
 
     public bool $function_params_from_provider = false;
 
+    /**
+     * Whether the call of an object through its `__invoke()` analysed and counted the arguments in the type coverage
+     */
+    public bool $arguments_counted = false;
+
     public ?FunctionLikeStorage $function_storage = null;
 
     public ?PhpParser\Node\Name $new_function_name = null;

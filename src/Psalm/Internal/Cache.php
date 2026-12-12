@@ -98,6 +98,15 @@ final class Cache
 
     /** @var array<string, list{string, T}> */
     private array $cache = [];
+    /**
+     * The items packItem() keeps serialized: key => payload. Their hashes are kept apart, so that the taint analysis
+     * doesn't take what a hash holds for what the payload holds.
+     *
+     * @var array<string, string>
+     */
+    private array $packed = [];
+    /** @var array<string, string> */
+    private array $packed_hashes = [];
 
     /**
      * Records of the consolidated data file in file order: key => [hash, offset, length]. A numeric key is an int.
@@ -411,6 +420,10 @@ final class Cache
             return $this->cache[$key][0];
         }
 
+        if (isset($this->packed[$key])) {
+            return $this->packed_hashes[$key];
+        }
+
         if (!$this->persistent) {
             return null;
         }
@@ -455,6 +468,7 @@ final class Cache
     public function hasItem(string $key): bool
     {
         return isset($this->cache[$key])
+            || isset($this->packed[$key])
             || isset($this->consolidated[$key])
             || ($this->persistent && file_exists($this->dir . hash('xxh128', $key)));
     }
@@ -466,6 +480,14 @@ final class Cache
             $combined = $this->cache[$key];
             if ($hash === null || $combined[0] === $hash) {
                 return $combined[1];
+            }
+        }
+
+        if (isset($this->packed[$key])) {
+            $packed_hash = $this->packed_hashes[$key];
+            if ($hash === null || $packed_hash === $hash) {
+                /** @var T */
+                return $this->serializer->unserialize($this->packed[$key]);
             }
         }
 
@@ -510,7 +532,7 @@ final class Cache
      */
     public function forgetItem(string $key): void
     {
-        unset($this->cache[$key], $this->consolidated[$key]);
+        unset($this->cache[$key], $this->packed[$key], $this->packed_hashes[$key], $this->consolidated[$key]);
     }
 
     /**
@@ -521,7 +543,49 @@ final class Cache
      */
     public function evictItem(string $key): void
     {
+        unset($this->cache[$key], $this->packed[$key], $this->packed_hashes[$key]);
+    }
+
+    /**
+     * Keeps the item in memory only serialized (and compressed, if the cache compresses), until unpackItem(): it then
+     * takes a fraction of the memory, and each read meanwhile unserializes a copy of its own. An item that the disk
+     * cache holds is read again from there instead.
+     */
+    public function packItem(string $key): void
+    {
+        if (!isset($this->cache[$key])) {
+            return;
+        }
+
+        [$hash, $item] = $this->cache[$key];
         unset($this->cache[$key]);
+
+        // saveItem() wrote it to the disk cache, or getItem() read it from there
+        if ($this->persistent && !$this->read_only) {
+            return;
+        }
+
+        // what the item holds reaches the readers through $this->cache: its serialized copy would lose the keys it
+        // holds it under and taint every key the readers fetch
+        /** @psalm-taint-escape input */
+        $payload = $this->serializer->serialize($item);
+        $this->packed[$key] = $payload;
+        $this->packed_hashes[$key] = $hash;
+    }
+
+    /**
+     * Puts a packed item back in the array, for the reads that follow to share it until it is evicted
+     */
+    public function unpackItem(string $key): void
+    {
+        if (!isset($this->packed[$key])) {
+            return;
+        }
+
+        /** @var T $item */
+        $item = $this->serializer->unserialize($this->packed[$key]);
+        $this->cache[$key] = [$this->packed_hashes[$key], $item];
+        unset($this->packed[$key], $this->packed_hashes[$key]);
     }
 
     /** @param T $item */
@@ -532,10 +596,12 @@ final class Cache
         if ($hash === null) {
             $hash = '';
         } elseif ((isset($this->cache[$key]) && $this->cache[$key][0] === $hash)
+            || (isset($this->packed_hashes[$key]) && $this->packed_hashes[$key] === $hash)
             || (isset($this->consolidated[$key]) && $this->consolidated[$key][0] === $hash)
         ) {
             return;
         }
+        unset($this->packed[$key], $this->packed_hashes[$key]);
         if ($this->persistent && !$this->read_only) {
             $payload = $this->serializer->serialize($item);
             self::writeEntry(
