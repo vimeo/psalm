@@ -60,10 +60,6 @@ final class StrlenReturnTypeProvider implements FunctionReturnTypeProviderInterf
             $lengths[] = new TLiteralInt(strlen($atomic_type->value));
         }
 
-        if ($lengths === []) {
-            return null;
-        }
-
         return TypeCombiner::combine($lengths, $statements_source->getCodebase());
     }
 }
