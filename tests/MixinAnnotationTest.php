@@ -4184,6 +4184,7 @@ final class MixinAnnotationTest extends TestCase
 
                     (new A)->foo = "bar";',
                 'error_message' => 'UndefinedDocblockClass',
+                'error_levels' => ['UndefinedMagicPropertyAssignment'],
             ],
             'templatedMixinsOfTheSameClassWithGrowingTypeArgumentsEnd' => [
                 'code' => '<?php
