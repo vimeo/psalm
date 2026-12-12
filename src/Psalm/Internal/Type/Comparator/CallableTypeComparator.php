@@ -1027,9 +1027,8 @@ final class CallableTypeComparator
         ) {
             return new TClosure();
         } elseif ($input_type_part instanceof TNamedObject
-            && ($invokable = self::getInvokeMember($codebase, $input_type_part)) !== null
-            && ($codebase->classExists($invokable->value, null, $context)
-                || $codebase->classlikes->enumExists($invokable->value))
+            && ($invokable = self::getFittingInvokeMember($codebase, $input_type_part, $container_type_part)) !== null
+            && $codebase->classOrInterfaceOrEnumExists($invokable->value, null, $context)
         ) {
             $invoke_id = new MethodIdentifier(
                 $invokable->value,
@@ -1326,27 +1325,59 @@ final class CallableTypeComparator
     }
 
     /**
-     * The member of an object type whose `__invoke` it has: the type itself, or else the first class of those it is
+     * The member of an object type whose `__invoke` it has: the type itself, or else the first of those it is
      * intersected with
      */
     public static function getInvokeMember(Codebase $codebase, TNamedObject $object): ?TNamedObject
     {
-        if ($codebase->classOrInterfaceOrEnumExists($object->value)
-            && $codebase->methodExists(new MethodIdentifier($object->value, '__invoke'))
-        ) {
-            return $object;
-        }
+        return self::getInvokeMembers($codebase, $object)[0] ?? null;
+    }
 
-        foreach ($object->getIntersectionTypes() as $member) {
+    /**
+     * @return list<TNamedObject>
+     */
+    private static function getInvokeMembers(Codebase $codebase, TNamedObject $object): array
+    {
+        $members = [];
+
+        foreach ([$object, ...$object->getIntersectionTypes()] as $member) {
             if ($member instanceof TNamedObject
-                && ($codebase->classExists($member->value) || $codebase->classlikes->enumExists($member->value))
+                && $codebase->classOrInterfaceOrEnumExists($member->value)
                 && $codebase->methodExists(new MethodIdentifier($member->value, '__invoke'))
             ) {
-                return $member;
+                $members[] = $member;
             }
         }
 
-        return null;
+        return $members;
+    }
+
+    /**
+     * The object is an instance of every member with `__invoke`, so it fits the expected callable if the `__invoke`
+     * of any of them does: the first that fits, or else the first
+     */
+    private static function getFittingInvokeMember(
+        Codebase $codebase,
+        TNamedObject $object,
+        ?TCallable $container_type_part,
+    ): ?TNamedObject {
+        $members = self::getInvokeMembers($codebase, $object);
+
+        if ($container_type_part !== null && count($members) > 1) {
+            foreach ($members as $member) {
+                $callable = self::getCallableFromAtomic(
+                    $codebase,
+                    $member->setIntersectionTypes([]),
+                    $container_type_part,
+                );
+
+                if ($callable !== null && self::isContainedBy($codebase, $callable, $container_type_part, null)) {
+                    return $member;
+                }
+            }
+        }
+
+        return $members[0] ?? null;
     }
 
     /**
