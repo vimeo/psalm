@@ -436,7 +436,7 @@ final class FunctionLikeNodeScanner
                 $this->file_storage,
                 $this->classlike_storage,
                 $this->aliases,
-                $this->codebase->analysis_php_version_id,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                 $stmt instanceof PhpParser\Node\Expr\Closure || $stmt instanceof PhpParser\Node\Expr\ArrowFunction,
             );
 
@@ -1183,7 +1183,7 @@ final class FunctionLikeNodeScanner
                 $this->file_storage,
                 $this->classlike_storage,
                 $this->aliases,
-                $this->codebase->analysis_php_version_id,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                 $stmt instanceof PhpParser\Node\Expr\Closure || $stmt instanceof PhpParser\Node\Expr\ArrowFunction,
             );
 

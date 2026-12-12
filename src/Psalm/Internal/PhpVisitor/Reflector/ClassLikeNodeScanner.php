@@ -1807,7 +1807,9 @@ final class ClassLikeNodeScanner
         ClassLikeStorage $storage,
         string $fq_classlike_name,
     ): void {
-        if ($storage->is_trait && $this->codebase->analysis_php_version_id < 8_02_00) {
+        if ($storage->is_trait
+            && TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path) < 8_02_00
+        ) {
             $this->file_storage->scan_issues[] = new ConstantDeclarationInTrait(
                 'Traits cannot declare constants until PHP 8.2.0',
                 new CodeLocation($this->file_scanner, $stmt),
@@ -1986,7 +1988,7 @@ final class ClassLikeNodeScanner
                     $this->file_storage,
                     $storage,
                     $this->aliases,
-                    $this->codebase->analysis_php_version_id,
+                    TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                 ),
                 $taint_source_types,
                 $this->getValueConstants($const->value, $fq_classlike_name, $storage->parent_class),
@@ -2279,7 +2281,7 @@ final class ClassLikeNodeScanner
                 $this->file_storage,
                 $this->storage,
                 $this->aliases,
-                $this->codebase->analysis_php_version_id,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
             );
         }
 
@@ -2503,7 +2505,7 @@ final class ClassLikeNodeScanner
                             $this->file_storage,
                             $this->storage,
                             $this->aliases,
-                            $this->codebase->analysis_php_version_id,
+                            TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                         );
                     }
                     $hook_storage = new PropertyHookStorage(

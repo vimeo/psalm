@@ -96,7 +96,8 @@ final class StatementsProvider
      */
     private const MAX_KEPT_NESTING = 128;
 
-    private static ?Parser $parser = null;
+    /** @var array<int, Parser> */
+    private static array $parsers = [];
 
     /**
      * @psalm-mutation-free
@@ -144,6 +145,10 @@ final class StatementsProvider
         bool $is_stub_file = false,
     ): array {
         unset($this->errors[$file_path]);
+
+        if ($is_stub_file) {
+            $analysis_php_version_id = self::getPhpVersionIdOfStubs($analysis_php_version_id);
+        }
 
         if ($progress === null) {
             $progress = new VoidProgress();
@@ -469,12 +474,14 @@ final class StatementsProvider
         ?array  $existing_statements = null,
         ?array  $file_changes = null,
     ): array {
-        if (!self::$parser) {
+        if (!isset(self::$parsers[$analysis_php_version_id])) {
             $major_version = Codebase::transformPhpVersionId($analysis_php_version_id, 10_000);
             $minor_version = Codebase::transformPhpVersionId($analysis_php_version_id % 10_000, 100);
             $php_version = PhpVersion::fromComponents($major_version, $minor_version);
-            self::$parser = (new PhpParser\ParserFactory())->createForVersion($php_version);
+            self::$parsers[$analysis_php_version_id] = (new PhpParser\ParserFactory())->createForVersion($php_version);
         }
+
+        $parser = self::$parsers[$analysis_php_version_id];
 
         $used_cached_statements = false;
 
@@ -483,7 +490,7 @@ final class StatementsProvider
         if ($existing_statements && $file_changes && $existing_file_contents) {
             $clashing_traverser = new CustomTraverser;
             $offset_analyzer = new PartialParserVisitor(
-                self::$parser,
+                $parser,
                 $error_handler,
                 $file_changes,
                 $existing_file_contents,
@@ -498,7 +505,7 @@ final class StatementsProvider
             } else {
                 try {
                     /** @var list<Stmt> */
-                    $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
+                    $stmts = $parser->parse($file_contents, $error_handler) ?: [];
                 } catch (Throwable) {
                     $stmts = [];
 
@@ -508,7 +515,7 @@ final class StatementsProvider
         } else {
             try {
                 /** @var list<Stmt> */
-                $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
+                $stmts = $parser->parse($file_contents, $error_handler) ?: [];
             } catch (Throwable) {
                 $stmts = [];
 
@@ -664,6 +671,15 @@ final class StatementsProvider
      */
     public static function clearParser(): void
     {
-        self::$parser = null;
+        self::$parsers = [];
+    }
+
+    /**
+     * A stub declares code for every PHP version psalm analyses, so it is read in the newest one: its `object` or
+     * `mixed` is the type, not a class of that name
+     */
+    public static function getPhpVersionIdOfStubs(int $analysis_php_version_id): int
+    {
+        return max($analysis_php_version_id, PhpVersion::getNewestSupported()->id);
     }
 }
