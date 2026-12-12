@@ -251,7 +251,6 @@ final class MixinLookup
      * Whether $type is a type argument of each of $receivers, or of one of their type arguments
      *
      * @param list<Atomic> $receivers
-     *
      * @psalm-pure
      */
     private static function unwrapsAll(TNamedObject $type, array $receivers): bool
