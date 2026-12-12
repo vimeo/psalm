@@ -2481,6 +2481,7 @@ final class UnusedCodeTest extends TestCase
 
                         return $foo;
                     }',
+                'ignored_issues' => ['LessSpecificReturnType'],
             ],
             'suppressUnusedMethod' => [
                 'code' => '<?php
@@ -3815,6 +3816,30 @@ final class UnusedCodeTest extends TestCase
 
                     (new Base())->run();
                     (new Child())->other();',
+            ],
+            'suppressUnusedPropertyOnTheConstructorOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        /** @psalm-suppress PossiblyUnusedProperty */
+                        public function __construct(public bool $result)
+                        {
+                        }
+                    }
+
+                    new Test(true);',
+            ],
+            'suppressUnusedPrivatePropertyOnTheConstructorOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        /** @psalm-suppress UnusedProperty */
+                        public function __construct(private bool $result)
+                        {
+                        }
+                    }
+
+                    new Test(true);',
             ],
             'suppressUnusedPropertyOnAPromotedProperty' => [
                 'code' => '<?php
@@ -5516,6 +5541,37 @@ final class UnusedCodeTest extends TestCase
 
                     (new Factory())->run();',
                 'error_message' => 'Cannot find any calls to method Factory::__callStatic',
+            ],
+            'suppressOnTheConstructorDoesNotCoverADeclaredProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        public bool $result = false;
+
+                        /** @psalm-suppress PossiblyUnusedProperty */
+                        public function __construct(bool $result)
+                        {
+                            echo $result;
+                        }
+                    }
+
+                    new Test(true);',
+                'error_message' => 'PossiblyUnusedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37',
+                'php_version' => '8.0',
+            ],
+            'suppressOfAnotherIssueOnTheConstructorDoesNotCoverAPromotedProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        /** @psalm-suppress PossiblyUnusedMethod */
+                        public function __construct(public bool $result)
+                        {
+                        }
+                    }
+
+                    new Test(true);',
+                'error_message' => 'PossiblyUnusedProperty',
+                'php_version' => '8.0',
             ],
             'suppressOnAPromotedPropertyDoesNotCoverTheNextOne' => [
                 'code' => '<?php
