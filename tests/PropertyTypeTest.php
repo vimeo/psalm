@@ -86,6 +86,43 @@ final class PropertyTypeTest extends TestCase
         );
     }
 
+    public function testStaticPropertyFetchOnAPossiblyNullTemplateIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public static int $p = 1;
+                }
+
+                final class B {
+                    public static int $p = 2;
+                }
+
+                /**
+                 * @template T of ?A
+                 * @param T|B $a
+                 */
+                function f($a): int {
+                    return $a::$p;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['PossiblyNullPropertyFetch: Cannot get property on possibly null variable $a of type B|(T:fn-f as A|null)'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testForgetPropertyAssignments(): void
     {
         $this->expectExceptionMessage('NullableReturnStatement');
@@ -1208,6 +1245,34 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticPropertyFetchOnAPossiblyNullObjectHasThePropertyType' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(?K $x): void {
+                        /** @psalm-suppress PossiblyNullPropertyFetch */
+                        $r = $x::$k;
+                        /** @psalm-check-type-exact $r = int */;
+                    }',
+            ],
+            'staticPropertyFetchOnAPossiblyNullTemplateHasThePropertyType' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    /**
+                     * @template T of ?K
+                     * @param T $x
+                     */
+                    function f($x): void {
+                        /** @psalm-suppress PossiblyNullPropertyFetch */
+                        $r = $x::$k;
+                        /** @psalm-check-type-exact $r = int */;
+                    }',
+            ],
             'propertyOfAnArgumentKeptByACycleOfCallsThatWritesNothing' => [
                 'code' => '<?php
                     final class Obj {
@@ -6973,6 +7038,88 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'issetOfAStaticPropertyOnAPossiblyNullObjectIsPossiblyNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(?K $x): void {
+                        if (isset($x::$k)) {
+                            echo "set";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'issetOfAStaticPropertyOnAPossiblyNullTemplateIsPossiblyNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    /**
+                     * @template T of ?K
+                     * @param T $x
+                     */
+                    function f($x): void {
+                        if (isset($x::$k)) {
+                            echo "set";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:35',
+            ],
+            'staticPropertyFetchOnAPossiblyNullObjectIsPossiblyNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(?K $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot get property on possibly null variable $x of type K|null',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchOnNullNamesTheExpression' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(null $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'NullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot get property on null variable $x',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchOnMixedNamesTheVariable' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(mixed $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'MixedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot fetch property on mixed var $x',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchOnAnIntNamesTheVariable' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(int $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'InvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot fetch property on non-object $x of type int',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
             'propertyOfAnArgumentWrittenThroughACycleOfCallsResolvedFromAnotherMemberFirst' => [
                 'code' => '<?php
                     final class Obj {

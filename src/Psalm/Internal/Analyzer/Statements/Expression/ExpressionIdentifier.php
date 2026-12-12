@@ -43,6 +43,9 @@ use function var_export;
  */
 final class ExpressionIdentifier
 {
+    /** what the messages call a virtual expression standing for another one */
+    public const NAME_FOR_MESSAGE_ATTRIBUTE = 'psalmNameForMessage';
+
     private const MAX_LITERAL_PROPERTY_NAMES = 8;
 
     /**
@@ -215,6 +218,13 @@ final class ExpressionIdentifier
      */
     public static function getNameForMessage(?string $var_id, PhpParser\Node\Expr $expr): string
     {
+        /** @var string|null $name_for_message set by StaticPropertyFetchAnalyzer */
+        $name_for_message = $expr->getAttribute(self::NAME_FOR_MESSAGE_ATTRIBUTE);
+
+        if ($name_for_message !== null) {
+            return $name_for_message;
+        }
+
         return $var_id ?? (string) preg_replace(
             '/\s+/',
             ' ',
