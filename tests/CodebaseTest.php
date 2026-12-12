@@ -40,8 +40,12 @@ use Psalm\Type;
 use function array_keys;
 use function array_map;
 use function array_values;
+use function debug_zval_dump;
 use function get_class;
 use function getcwd;
+use function ob_get_clean;
+use function ob_start;
+use function preg_match;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -312,6 +316,76 @@ final class CodebaseTest extends TestCase
         );
     }
 
+    #[Test]
+    public function equalIdTablesShareOneArray(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+                interface I {
+                    public function m(): void;
+                }
+                interface J {
+                    public function n(): void;
+                }
+                class P {
+                    public int $x = 0;
+                    public int $y = 0;
+                }
+                class A extends P implements I {
+                    public int $x = 1;
+                    public function m(): void {}
+                }
+                class P2 extends P {
+                    public int $w = 0;
+                }
+                class B extends P2 implements I, J {
+                    public int $x = 2;
+                    public function m(): void {}
+                    public function n(): void {}
+                }
+                class D extends P implements I {
+                    public function m(): void {}
+                }
+                class Q {
+                    public int $x = 0;
+                }
+                class C extends Q implements \Countable {
+                    public int $x = 1;
+                    public function count(): int { return 0; }
+                }
+            ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context);
+
+        $provider = $this->codebase->classlike_storage_provider;
+        $a = $provider->get('Psalm\CurrentTest\A');
+        $c = $provider->get('Psalm\CurrentTest\C');
+
+        // A shares its tables of overridden members with B, its other tables with D; C's are its own
+        self::assertGreaterThan(
+            self::refcount($c->overridden_method_ids['count']),
+            self::refcount($a->overridden_method_ids['m']),
+        );
+        self::assertGreaterThan(
+            self::refcount($c->overridden_property_ids['x']),
+            self::refcount($a->overridden_property_ids['x']),
+        );
+        self::assertGreaterThan(self::refcount($c->class_implements), self::refcount($a->class_implements));
+        self::assertGreaterThan(self::refcount($c->parent_classes), self::refcount($a->parent_classes));
+    }
+
+    private static function refcount(array $table): int
+    {
+        ob_start();
+        debug_zval_dump($table);
+
+        return preg_match('/^array\(\d+\) (?:packed )?refcount\((\d+)\)/', (string) ob_get_clean(), $matches) === 1
+            ? (int) $matches[1]
+            : 0;
+    }
     #[Test]
     public function aSharedTypeIsCheckedAgainWhereAnIssueWasSuppressed(): void
     {
