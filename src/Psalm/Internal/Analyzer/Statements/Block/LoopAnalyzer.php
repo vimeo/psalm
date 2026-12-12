@@ -35,6 +35,9 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -365,6 +368,8 @@ final class LoopAnalyzer
             $max_passes = $assignment_depth;
             $data_flow_pass_added = false;
             $widening_passes = 0;
+            $string_passes = 0;
+            $growing_string_var_ids = [];
             $propagation_passes = 0;
             $feeding_var_ids = $assignment_mapper->getFeedingVarIds();
             $max_propagation_passes = count($feeding_var_ids);
@@ -742,6 +747,34 @@ final class LoopAnalyzer
                     } else {
                         $widening_passes = 4;
                     }
+                }
+
+                // a string each pass changes (`$s .= 'a'`) would be another one still on the iterations not analysed.
+                // One more pass tells it from one the passes were too few to settle (`$s = 'ab'`); if it changes
+                // again its literals are widened to any string
+                if ($i + 1 === $max_passes && $string_passes < 2) {
+                    $widened_strings = self::getWidenedStrings(
+                        array_diff_key($vars_at_iteration_start, array_flip($always_assigned_before_loop_body_vars)),
+                        self::getVarsStartingNextIteration($continue_context, $loop_scope, $post_expressions),
+                    );
+
+                    if ($string_passes === 0 && $widened_strings) {
+                        $growing_string_var_ids = $widened_strings;
+                        ++$max_passes;
+                    } elseif ($string_passes === 1) {
+                        $widened_strings = array_intersect_key($widened_strings, $growing_string_var_ids);
+
+                        foreach ($widened_strings as $var_id => $widened_type) {
+                            $continue_context->vars_in_scope[$var_id] = $widened_type;
+                        }
+
+                        if ($widened_strings) {
+                            ++$max_passes;
+                            $force_pass = true;
+                        }
+                    }
+
+                    ++$string_passes;
                 }
 
                 // the passes counted from the assignment map don't cover every chain of copies (`$a = $b; $b = $c;
@@ -2727,6 +2760,76 @@ final class LoopAnalyzer
         }
 
         return $widened_var_types;
+    }
+
+    /**
+     * The variables with a literal string at the end of an iteration that they didn't start it with, with their
+     * literals widened to any string, a non-empty one if none is empty
+     *
+     * @param array<string, Union> $vars_at_start
+     * @param array<string, Union> $vars_at_end
+     * @return array<string, Union>
+     * @psalm-pure
+     */
+    private static function getWidenedStrings(array $vars_at_start, array $vars_at_end): array
+    {
+        $widened_var_types = [];
+
+        foreach ($vars_at_end as $var_id => $end_type) {
+            if (!isset($vars_at_start[$var_id])) {
+                continue;
+            }
+
+            $widened_type = self::widenGrowingStrings($vars_at_start[$var_id], $end_type);
+
+            if ($widened_type !== $end_type) {
+                $widened_var_types[$var_id] = $widened_type;
+            }
+        }
+
+        return $widened_var_types;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function widenGrowingStrings(Union $start_type, Union $end_type): Union
+    {
+        $start_values = [];
+
+        foreach ($start_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TLiteralString) {
+                $start_values[] = $atomic->value;
+            }
+        }
+
+        if ($start_values === []) {
+            return $end_type;
+        }
+
+        $grows = false;
+        $non_empty = !in_array('', $start_values, true);
+        $types = [];
+
+        foreach ($end_type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TLiteralString) {
+                $types[] = $atomic;
+
+                continue;
+            }
+
+            $non_empty = $non_empty && $atomic->value !== '';
+
+            $grows = $grows || !in_array($atomic->value, $start_values, true);
+        }
+
+        if (!$grows) {
+            return $end_type;
+        }
+
+        $types[] = $non_empty ? new TNonEmptyString() : new TString();
+
+        return $end_type->setTypes($types);
     }
 
     /**
