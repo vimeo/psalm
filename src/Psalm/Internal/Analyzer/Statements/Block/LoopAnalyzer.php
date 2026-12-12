@@ -63,10 +63,8 @@ use function reset;
 use function sort;
 use function spl_object_id;
 use function str_contains;
-use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
-use function strlen;
 use function strrpos;
 use function substr;
 
@@ -751,9 +749,9 @@ final class LoopAnalyzer
                     }
                 }
 
-                // a string each pass makes longer (`$s .= 'a'`) would be longer still on the iterations not analysed.
-                // One more pass tells it from one the passes were too few to settle (`$s = 'ab'`); if it grows again
-                // its literals are widened to any string
+                // a string each pass changes (`$s .= 'a'`) would be another one still on the iterations not analysed.
+                // One more pass tells it from one the passes were too few to settle (`$s = 'ab'`); if it changes
+                // again its literals are widened to any string
                 if ($i + 1 === $max_passes && $string_passes < 2) {
                     $widened_strings = self::getWidenedStrings(
                         array_diff_key($vars_at_iteration_start, array_flip($always_assigned_before_loop_body_vars)),
@@ -2765,8 +2763,8 @@ final class LoopAnalyzer
     }
 
     /**
-     * The variables whose literal strings at the end of an iteration extend those it started with, with them
-     * widened to any string, a non-empty one if none is empty
+     * The variables with a literal string at the end of an iteration that they didn't start it with, with their
+     * literals widened to any string, a non-empty one if none is empty
      *
      * @param array<string, Union> $vars_at_start
      * @param array<string, Union> $vars_at_end
@@ -2822,19 +2820,7 @@ final class LoopAnalyzer
 
             $non_empty = $non_empty && $atomic->value !== '';
 
-            if ($grows || in_array($atomic->value, $start_values, true)) {
-                continue;
-            }
-
-            foreach ($start_values as $start_value) {
-                if (strlen($atomic->value) > strlen($start_value)
-                    && (str_starts_with($atomic->value, $start_value) || str_ends_with($atomic->value, $start_value))
-                ) {
-                    $grows = true;
-
-                    break;
-                }
-            }
+            $grows = $grows || !in_array($atomic->value, $start_values, true);
         }
 
         if (!$grows) {
