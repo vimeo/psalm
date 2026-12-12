@@ -1040,6 +1040,7 @@ final class IssetTest extends TestCase
                 'code' => '<?php
                     final class Ext {
                         public int $w = 0;
+                        public ?Ext $parent = null;
                     }
 
                     /** @param array<string, Ext> $list */
@@ -1055,6 +1056,25 @@ final class IssetTest extends TestCase
                     /** @param array{a?: Ext} $arr */
                     function optionalOffset(array $arr): int {
                         return $arr["a"]?->w ?? -1;
+                    }
+
+                    /** @param array<string, Ext> $list */
+                    function issetOfTwo(array $list, string $k, string $j): bool {
+                        return isset($list[$k]?->w, $list[$j]?->w);
+                    }
+
+                    /** @param array{a?: Ext} $arr */
+                    function narrowedByIsset(array $arr): int {
+                        if (isset($arr["a"]?->w)) {
+                            return $arr["a"]->w;
+                        }
+
+                        return 0;
+                    }
+
+                    /** @param array{a?: Ext} $arr */
+                    function narrowedByEmpty(array $arr): int {
+                        return !empty($arr["a"]?->parent) ? $arr["a"]->w : 0;
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RedundantNullsafeOperator'],
