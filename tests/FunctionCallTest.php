@@ -249,7 +249,7 @@ final class FunctionCallTest extends TestCase
                     /** @param array{a?: array-key, b: array-key} $arr */
                     function shaped(array $arr): void {
                         $r = filter_var($arr, FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);
-                        /** @psalm-check-type-exact $r = array{a?: false|int, b: false|int}|false */;
+                        /** @psalm-check-type-exact $r = array{a?: false|int, b: false|int} */;
                     }
 
                     /** @param list<array-key> $keys */
