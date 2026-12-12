@@ -42,6 +42,7 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -135,14 +136,24 @@ final class MethodCallReturnTypeFetcher
                     $statements_analyzer,
                 );
 
+                // a trait method's self is the class using the trait, an inherited one's the declaring class
+                $self_fq_class_name = $fq_class_name;
+                $codebase->methods->getMethodReturnType(
+                    $codebase,
+                    $method_id,
+                    $self_fq_class_name,
+                    $statements_analyzer,
+                );
+
                 $closure_type = self::getFirstClassCallableType(
                     $codebase,
                     $stmt,
                     $closure,
                     $template_result,
                     $method_template_types,
-                    $fq_class_name,
-                    $static_type,
+                    $self_fq_class_name,
+                    // `static` is the enum, whichever case the callable is called on
+                    $static_type instanceof TEnumCase ? $static_type->value : $static_type,
                     $class_storage->parent_class,
                     $final_receiver,
                     true,
