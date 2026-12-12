@@ -38,6 +38,17 @@ final class CallTargetsVars
      */
     private ?array $first_target_vars = null;
 
+    /**
+     * What the target that analysed the arguments leaves, for the targets that skip them: the variables the arguments
+     * assigned are theirs too
+     *
+     * @var array<string, Union>|null
+     */
+    private ?array $arguments_target_vars = null;
+
+    /** @var array<string, ReferenceConstraint>|null */
+    private ?array $arguments_target_byref_constraints = null;
+
     private int $target_count = 0;
 
     /** @var list<array<string, ReferenceConstraint>> */
@@ -75,9 +86,20 @@ final class CallTargetsVars
         );
     }
 
-    public function startTarget(Context $context): void
+    /**
+     * @param bool $arguments_analyzed whether an earlier target analysed the arguments, which this one skips
+     */
+    public function startTarget(Context $context, bool $arguments_analyzed = false): void
     {
         if ($this->target_count++ > 0) {
+            if ($arguments_analyzed && $this->arguments_target_vars !== null) {
+                $context->vars_in_scope = Context::copyVarsInScope($this->arguments_target_vars);
+                $context->byref_constraints = $this->arguments_target_byref_constraints
+                    ?? $this->call_byref_constraints;
+
+                return;
+            }
+
             $context->vars_in_scope = Context::copyVarsInScope($this->call_vars);
             $context->byref_constraints = $this->call_byref_constraints;
         }
@@ -85,10 +107,16 @@ final class CallTargetsVars
 
     /**
      * @param bool $returns whether the call of the target can return: what a target that can't leaves doesn't count
+     * @param bool $analyzed_arguments whether the target is the one that analysed the arguments
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function endTarget(Context $context, bool $returns = true): void
+    public function endTarget(Context $context, bool $returns = true, bool $analyzed_arguments = false): void
     {
+        if ($analyzed_arguments && $this->arguments_target_vars === null) {
+            $this->arguments_target_vars = $context->vars_in_scope;
+            $this->arguments_target_byref_constraints = $context->byref_constraints;
+        }
+
         // a member of an intersection that leaves the variables as they were says nothing of them
         if ($returns && (!$this->intersection || $context->vars_in_scope !== $this->call_vars)) {
             $this->targets_vars[] = $context->vars_in_scope;
@@ -108,14 +136,15 @@ final class CallTargetsVars
             $context->vars_in_scope = $this->intersection
                 ? self::intersect($this->targets_vars, $codebase)
                 : self::combine($this->targets_vars, $codebase);
-        } elseif ($this->first_target_vars !== null && !$this->intersection) {
-            $context->vars_in_scope = $this->first_target_vars;
+        } elseif (($this->arguments_target_vars ?? $this->first_target_vars) !== null && !$this->intersection) {
+            $context->vars_in_scope = $this->arguments_target_vars ?? $this->first_target_vars;
         }
 
         if ($this->targets_byref_constraints) {
             $context->byref_constraints = self::combineByRefConstraints($this->targets_byref_constraints, $codebase);
-        } elseif ($this->first_target_byref_constraints !== null) {
-            $context->byref_constraints = $this->first_target_byref_constraints;
+        } elseif (($this->arguments_target_byref_constraints ?? $this->first_target_byref_constraints) !== null) {
+            $context->byref_constraints = $this->arguments_target_byref_constraints
+                ?? $this->first_target_byref_constraints;
         }
     }
 

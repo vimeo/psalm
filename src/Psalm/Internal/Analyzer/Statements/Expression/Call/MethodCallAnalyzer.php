@@ -654,7 +654,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
             foreach ($method_names as $method_name) {
-                $targets_vars?->startTarget($context);
+                $targets_vars?->startTarget($context, $result->arguments_analyzed);
+                $arguments_analyzed_before = $result->arguments_analyzed;
 
                 $aside = $result->setAsideFoundMethods();
 
@@ -723,7 +724,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 // a correlated call's missing methods are reported once every receiver is known
                 $result->addBackFoundMethods($aside, $correlated_call);
 
-                $targets_vars?->endTarget($context, $returns);
+                $targets_vars?->endTarget(
+                    $context,
+                    $returns,
+                    !$arguments_analyzed_before && $result->arguments_analyzed,
+                );
 
                 if ($call_count > 1) {
                     if ($returns) {
