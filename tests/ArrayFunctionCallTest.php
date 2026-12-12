@@ -5719,6 +5719,64 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $b = list{0: 1|string, 1?: 1|string, ...<1|string>} */
                     }',
             ],
+            'arrayPushLeavesAPossiblyUndefinedVariableDefined' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        if ($b) {
+                            $arr = [2];
+                        }
+                        try {
+                            $tried = [random_int(3, 4)];
+                        } catch (Exception $_e) {
+                        }
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        array_push($arr, 1);
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        array_push($tried, 1);
+                        /** @psalm-check-type-exact $arr = list{2, 1} */
+                        /** @psalm-check-type-exact $tried = list{int<3, 4>, 1} */
+                        return count($arr) + count($tried);
+                    }',
+            ],
+            'arrayPushOnASuperglobalAssignedOnSomePathsKeepsItsDefaultType' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $_SESSION = ["a" => 1];
+                        }
+                        array_push($_SESSION, 5);
+                        /** @psalm-check-type-exact $_SESSION = non-empty-array<int<0, max>|non-empty-string, mixed> */
+                    }',
+            ],
+            'arrayPushOnAVariableExtractMayDefineKeepsItMixed' => [
+                'code' => '<?php
+                    function f(array $values, bool $b): void {
+                        extract($values);
+                        if ($b) {
+                            $arr = [2];
+                        }
+                        array_push($arr, 1);
+                        /** @psalm-check-type-exact $arr = mixed|non-empty-list<1> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedArgument'],
+            ],
+            'arrayPushOnDefinedVariablesIsNotReported' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $arr = [];
+                        }
+                        if (isset($arr)) {
+                            array_push($arr, 1);
+                        }
+                        $items[] = 1;
+                        array_push($items, 2);
+                        $groups = [[]];
+                        array_push($groups[0], 1);
+                    }
+                    array_push($_SESSION, 1);',
+            ],
             'arrayUnshiftOfMixedOnAListKeepsAList' => [
                 'code' => '<?php
                     function unshift(callable $get): void {
@@ -7827,6 +7885,69 @@ final class ArrayFunctionCallTest extends TestCase
                         array_unshift($data, $a);
                     }',
                 'error_message' => 'UndefinedVariable',
+            ],
+            'arrayPushUndefinedVariable' => [
+                'code' => '<?php
+                    function f(): void {
+                        array_push($arr, 1);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Cannot find'
+                    . ' referenced variable $arr',
+            ],
+            'arrayPushUndefinedGlobalVariable' => [
+                'code' => '<?php
+                    array_push($arr, 1);',
+                'error_message' => 'UndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - Cannot find'
+                    . ' referenced variable $arr in global scope',
+            ],
+            'arrayPushPossiblyUndefinedVariable' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $arr = [];
+                        }
+                        array_push($arr, 1);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - Possibly'
+                    . ' undefined variable $arr, first seen on line 4',
+            ],
+            'arrayPushVariableDefinedInTry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $arr = [random_int(0, 1)];
+                        } catch (Exception $_e) {
+                        }
+                        array_push($arr, 1);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Possibly'
+                    . ' undefined variable $arr defined in try block',
+            ],
+            'arrayPushItemOfUndefinedVariable' => [
+                'code' => '<?php
+                    function f(): void {
+                        array_push($arr["k"], 1);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Cannot find'
+                    . ' referenced variable $arr',
+            ],
+            'arrayPushUndefinedVariableInLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (rand(0, 1)) {
+                            array_push($arr, 1);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:40 - Possibly'
+                    . ' undefined variable $arr, first seen on line 4',
+            ],
+            'arrayPushUndefinedVariableReadByThePushedValue' => [
+                'code' => '<?php
+                    function f(): void {
+                        array_push($arr, count($arr));
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Cannot find'
+                    . ' referenced variable $arr',
             ],
             'arrayFilterTKeyedArray' => [
                 'code' => '<?php

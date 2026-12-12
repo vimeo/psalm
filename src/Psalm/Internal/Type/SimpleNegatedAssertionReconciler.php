@@ -8,7 +8,6 @@ use Closure;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Issue\DocblockTypeContradiction;
@@ -100,6 +99,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         int &$failed_reconciliation = Reconciler::RECONCILIATION_EMPTY,
         bool $is_equality = false,
         bool $inside_loop = false,
+        ?string $file_path = null,
     ): ?Union {
         $old_var_type_string = $existing_var_type->getId();
 
@@ -449,6 +449,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $existing_var_type,
                 $codebase,
                 $assertion_type,
+                $file_path ?? $code_location?->file_path,
             );
         }
 
@@ -459,11 +460,12 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         Union $existing_var_type,
         Codebase $codebase,
         TCallable $assertion_type,
+        ?string $file_path,
     ): Union {
         $existing_var_type = $existing_var_type->getBuilder();
         foreach ($existing_var_type->getAtomicTypes() as $atomic_key => $type) {
             if ($type instanceof TLiteralString
-                && InternalCallMapHandler::inCallMap($type->value)
+                && $codebase->functions->isNameOfAFunction($type->value, $file_path)
             ) {
                 $existing_var_type->removeType($atomic_key);
                 continue;

@@ -434,25 +434,27 @@ final class TaintFlowResolution
     private array $foreach_markers = [];
 
     /**
-     * Open assignments key => path type => the open assignments after taking an edge of that type, IGNORED
-     * or OBSERVES_CALL
+     * Open assignments key and path type, packed (see packKey()) => the open assignments after taking an edge of
+     * that type, IGNORED or OBSERVES_CALL. Like the tables of open assignments below, it holds a few entries per open
+     * assignments key: an array for each took several times the memory.
      *
-     * @var array<int, array<int, int>>
+     * @var array<int, int>
      */
     private array $open_assignment_transitions = [];
 
     /**
-     * Open assignments key of a call => open assignments key of a flow of its body walk => the open
-     * assignments of that flow in the context of the call
+     * Open assignments key of a call and open assignments key of a flow of its body walk, packed (see packKey()) =>
+     * the open assignments of that flow in the context of the call
      *
-     * @var array<int, array<int, int>>
+     * @var array<int, int>
      */
     private array $open_assignment_compositions = [];
 
     /**
-     * Open assignments key => packed observable depths => the open assignments a fetch can observe
+     * Open assignments key and packed observable depths, packed (see packKey()) => the open assignments a fetch can
+     * observe
      *
-     * @var array<int, array<int, int>>
+     * @var array<int, int>
      */
     private array $open_assignment_truncations = [];
 
@@ -1958,8 +1960,10 @@ final class TaintFlowResolution
      */
     private function getNextOpenAssignments(int $open_assignments, int $path_type): int
     {
-        if (isset($this->open_assignment_transitions[$open_assignments][$path_type])) {
-            return $this->open_assignment_transitions[$open_assignments][$path_type];
+        $key = self::packKey($open_assignments, $path_type, 32);
+
+        if (isset($this->open_assignment_transitions[$key])) {
+            return $this->open_assignment_transitions[$key];
         }
 
         [$observed_family, $observed_key] = $this->path_type_effects[$path_type];
@@ -2050,7 +2054,7 @@ final class TaintFlowResolution
             $next = $this->applyPathType($open_assignments, $path_type);
         }
 
-        $this->open_assignment_transitions[$open_assignments][$path_type] = $next;
+        $this->open_assignment_transitions[$key] = $next;
 
         return $next;
     }
@@ -2322,8 +2326,10 @@ final class TaintFlowResolution
      */
     private function composeOpenAssignments(int $call_open_assignments, int $open_assignments): int
     {
-        if (isset($this->open_assignment_compositions[$call_open_assignments][$open_assignments])) {
-            return $this->open_assignment_compositions[$call_open_assignments][$open_assignments];
+        $key = self::packKey($call_open_assignments, $open_assignments, 32);
+
+        if (isset($this->open_assignment_compositions[$key])) {
+            return $this->open_assignment_compositions[$key];
         }
 
         [$call_made, $call_closed] = $this->open_assignments[$call_open_assignments];
@@ -2396,7 +2402,7 @@ final class TaintFlowResolution
         }
 
         $result = $this->internOpenAssignments($made, $closed, $slot);
-        $this->open_assignment_compositions[$call_open_assignments][$open_assignments] = $result;
+        $this->open_assignment_compositions[$key] = $result;
 
         return $result;
     }
@@ -2488,8 +2494,10 @@ final class TaintFlowResolution
     {
         $depths = $this->observable_depths[$node_id] ?? 0;
 
-        if (isset($this->open_assignment_truncations[$open_assignments][$depths])) {
-            return $this->open_assignment_truncations[$open_assignments][$depths];
+        $key = self::packKey($open_assignments, $depths, self::DEPTH_BITS * 2);
+
+        if (isset($this->open_assignment_truncations[$key])) {
+            return $this->open_assignment_truncations[$key];
         }
 
         [$made, $closed] = $this->open_assignments[$open_assignments];
@@ -2512,7 +2520,7 @@ final class TaintFlowResolution
         }
 
         $result = $this->internOpenAssignments($made, $closed, $this->open_assignment_slots[$open_assignments]);
-        $this->open_assignment_truncations[$open_assignments][$depths] = $result;
+        $this->open_assignment_truncations[$key] = $result;
 
         return $result;
     }
@@ -2899,7 +2907,7 @@ final class TaintFlowResolution
         string $to_id,
         int $path_type,
     ): void {
-        $next_open_assignments = $this->open_assignment_transitions[$open_assignments][$path_type]
+        $next_open_assignments = $this->open_assignment_transitions[self::packKey($open_assignments, $path_type, 32)]
             ?? $this->getNextOpenAssignments($open_assignments, $path_type);
 
         if ($next_open_assignments === self::IGNORED) {
