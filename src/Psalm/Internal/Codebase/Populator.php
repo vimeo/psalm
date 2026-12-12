@@ -960,6 +960,8 @@ final class Populator
 
         $this->populateOverriddenMethods($storage, $storage_provider);
 
+        $this->shareMethodIdTables($storage);
+
         $this->progress->debug('Have populated ' . $storage->name . "\n");
 
         $storage->populated = true;
@@ -1110,6 +1112,35 @@ final class Populator
         foreach ($this->stale_class_storages as $dependency => $storages) {
             if (isset($storages[$from_lc])) {
                 $this->stale_class_storages[$dependency][strtolower($storage->name)] = $storage;
+            }
+        }
+    }
+
+    /**
+     * A class often holds method id tables equal to each other or to those of its parent: one array then serves them
+     */
+    private function shareMethodIdTables(ClassLikeStorage $storage): void
+    {
+        if ($storage->inheritable_method_ids === $storage->declaring_method_ids) {
+            $storage->inheritable_method_ids = $storage->declaring_method_ids;
+        }
+
+        if ($storage->appearing_method_ids === $storage->declaring_method_ids) {
+            $storage->appearing_method_ids = $storage->declaring_method_ids;
+        }
+
+        if ($storage->parent_class === null || !$this->classlike_storage_provider->has($storage->parent_class)) {
+            return;
+        }
+
+        $parent_storage = $this->classlike_storage_provider->get($storage->parent_class);
+
+
+        foreach ($storage->overridden_method_ids as $method_name => $overridden_method_ids) {
+            if (isset($parent_storage->overridden_method_ids[$method_name])
+                && $parent_storage->overridden_method_ids[$method_name] === $overridden_method_ids
+            ) {
+                $storage->overridden_method_ids[$method_name] = $parent_storage->overridden_method_ids[$method_name];
             }
         }
     }

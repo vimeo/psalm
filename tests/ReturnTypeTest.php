@@ -2152,6 +2152,32 @@ final class ReturnTypeTest extends TestCase
                         return $a;
                     }',
             ],
+            'arrayOfLiteralKeysWithNeverValuesIsAnEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<"from", never> $a
+                     * @return array{from?: bool}
+                     */
+                    function toShape(array $a) : array {
+                        return $a;
+                    }
+
+                    /**
+                     * @param array<0, never> $a
+                     * @return list<bool>
+                     */
+                    function toList(array $a) : array {
+                        return $a;
+                    }
+
+                    /**
+                     * @param array<0, never> $a
+                     * @return array<string, bool>
+                     */
+                    function toArrayOfOtherKeys(array $a) : array {
+                        return $a;
+                    }',
+            ],
             'returnStaticThis' => [
                 'code' => '<?php
                     namespace Foo;
@@ -3647,6 +3673,17 @@ final class ReturnTypeTest extends TestCase
                     /**
                      * @param array{a: Base} $a
                      * @return array{a: Child, b: int}
+                     */
+                    function f(array $a): array {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'arrayOfLiteralKeysWithNeverValuesIsNoNonEmptyShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array<"from", never> $a
+                     * @return array{from: bool}
                      */
                     function f(array $a): array {
                         return $a;
