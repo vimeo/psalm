@@ -109,7 +109,7 @@ return array (
       0 => 'false|resource',
       'session' => 'resource',
       'command' => 'string',
-      'pty=' => 'bool',
+      'pty=' => 'null|string',
       'env=' => 'array<array-key, mixed>|null',
       'width=' => 'int',
       'height=' => 'int',
@@ -539,6 +539,83 @@ return array (
         'length' => 'int<0, max>',
       ),
     ),
+    'swoole\\coroutine\\http\\client::setdata' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'data' => 'array<array-key, mixed>|string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'data' => 'array<array-key, mixed>|string',
+        'length=' => 'int|null',
+      ),
+    ),
+    'swoole\\http\\response::sendfile' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'filename' => 'string',
+        'offset=' => 'int',
+        'length=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'filename' => 'string',
+        'offset=' => 'int',
+        'length=' => 'int',
+        'delete_file=' => 'bool',
+      ),
+    ),
+    'swoole\\server::sendfile' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'conn_fd' => 'int',
+        'filename' => 'string',
+        'offset=' => 'int',
+        'length=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'conn_fd' => 'int',
+        'filename' => 'string',
+        'offset=' => 'int',
+        'length=' => 'int',
+        'delete_file=' => 'bool',
+      ),
+    ),
+    'swoole\\server\\port::set' => 
+    array (
+      'old' => 
+      array (
+        0 => 'void',
+        'settings' => 'array<array-key, mixed>',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'settings' => 'array<array-key, mixed>',
+      ),
+    ),
+    'swoole\\table::count' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'mode=' => 'int',
+      ),
+    ),
     'swoole_get_local_ip' => 
     array (
       'old' => 
@@ -549,6 +626,38 @@ return array (
       array (
         0 => 'array<array-key, mixed>',
         'family=' => 'int',
+      ),
+    ),
+    'swoole_timer_after' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'ms' => 'int',
+        'callback' => 'callable',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'ms' => 'int',
+        'callback' => 'callable',
+        '...params=' => 'mixed',
+      ),
+    ),
+    'swoole_timer_tick' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'ms' => 'int',
+        'callback' => 'callable',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'ms' => 'int',
+        'callback' => 'callable',
+        '...params=' => 'mixed',
       ),
     ),
   ),
