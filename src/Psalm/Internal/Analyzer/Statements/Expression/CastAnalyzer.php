@@ -309,7 +309,7 @@ final class CastAnalyzer
      *
      * @psalm-pure
      */
-    private static function cantExist(?Union $type): bool
+    public static function cantExist(?Union $type): bool
     {
         return $type !== null && $type->isNever() && !$type->isFromTypeVariable();
     }
