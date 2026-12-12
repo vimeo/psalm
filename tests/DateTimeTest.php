@@ -242,6 +242,34 @@ final class DateTimeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'dateOfTheXFormatIsNumericOnlyWhereItExists' => [
+                'code' => '<?php
+                    $before = date("x");
+                    $before_gm = gmdate("x");
+                    $escaped = date("\\\\x");
+                    $year = date("Y");
+                    $timestamp = gmdate("U");',
+                'assertions' => [
+                    '$before===' => 'string',
+                    '$before_gm===' => 'string',
+                    '$escaped===' => 'string',
+                    '$year===' => 'numeric-string',
+                    '$timestamp===' => 'numeric-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'dateOfTheXFormatIsNumericFromPhp82' => [
+                'code' => '<?php
+                    $format = date("x");
+                    $format_gm = gmdate("x");',
+                'assertions' => [
+                    '$format===' => 'numeric-string',
+                    '$format_gm===' => 'numeric-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'formatOfANumericFormatMayFailBeforePhp8WhereItsDeclaredTypeSaysSo' => [
                 'code' => '<?php
                     $timestamp = (new DateTime())->format("U");
