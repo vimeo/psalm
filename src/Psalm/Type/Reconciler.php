@@ -4298,4 +4298,13 @@ class Reconciler
 
         return $removed_taints;
     }
+
+    /**
+     * @internal
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$broken_paths = [];
+    }
 }

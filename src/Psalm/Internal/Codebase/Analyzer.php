@@ -13,6 +13,8 @@ use Psalm\Config;
 use Psalm\Exception\CodeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
@@ -34,12 +36,14 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\IssueBuffer;
 use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use Throwable;
 use UnexpectedValueException;
@@ -324,6 +328,15 @@ final class Analyzer
 
         if ($codebase->taint_flow_graph) {
             Perf\Collector::stage('taint');
+            // the taint resolution, where the run peaks, reads none of what the analysis memoizes, and what runs after
+            // it memoizes again what it needs
+            TypeTokenizer::clearCache();
+            FunctionLikeAnalyzer::clearCache();
+            InternalCallMapHandler::clearCache();
+            Reconciler::clearCache();
+            InheritedMethodTaints::clearCache();
+            $project_analyzer->clearStatementsForMutations();
+
             $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
         }
 
