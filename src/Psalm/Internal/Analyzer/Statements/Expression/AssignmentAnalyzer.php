@@ -2977,19 +2977,51 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The type of an item destructured from an ArrayAccess object: what it gives when traversed, else the values of
-     * its ArrayAccess parameters.
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * The type of an item destructured from an ArrayAccess object, which offsetGet() gives: the values of its
+     * ArrayAccess parameters, else the return type of its offsetGet(), else what it gives when traversed.
      */
-    private static function getArrayAccessItemType(Atomic $atomic_type, Codebase $codebase): Union
-    {
+    private static function getArrayAccessItemType(
+        StatementsAnalyzer $statements_analyzer,
+        Atomic $atomic_type,
+        Codebase $codebase,
+    ): Union {
+        $array_access_value_type = null;
+
+        // of the part of an intersection that has offsetGet()
+        if ($atomic_type instanceof TNamedObject) {
+            foreach ([$atomic_type, ...$atomic_type->getIntersectionTypes()] as $part) {
+                if (!$part instanceof TNamedObject) {
+                    continue;
+                }
+
+                $array_access_value_type = ForeachAnalyzer::getArrayAccessValueType($part, $codebase)
+                    ?? $array_access_value_type;
+
+                if ($array_access_value_type && !$array_access_value_type->isMixed()) {
+                    return $array_access_value_type;
+                }
+
+                $offset_get_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(
+                    $codebase,
+                    $part,
+                    $statements_analyzer,
+                );
+
+                if ($offset_get_type && !$offset_get_type->isMixed()) {
+                    return $offset_get_type;
+                }
+            }
+        }
+
         $key_type = null;
         $value_type = null;
 
         ForeachAnalyzer::getKeyValueParamsForTraversableObject($atomic_type, $codebase, $key_type, $value_type);
 
-        return $value_type ?? ForeachAnalyzer::getArrayAccessValueType($atomic_type, $codebase) ?? Type::getMixed();
+        return $value_type
+            ?? $array_access_value_type
+            ?? ForeachAnalyzer::getArrayAccessValueType($atomic_type, $codebase)
+            ?? Type::getMixed();
     }
 
     /**
@@ -3502,7 +3534,7 @@ final class AssignmentAnalyzer
                 $can_be_empty,
             );
         } elseif ($assign_value_atomic_type->hasArrayAccessInterface($codebase)) {
-            $item_type = self::getArrayAccessItemType($assign_value_atomic_type, $codebase);
+            $item_type = self::getArrayAccessItemType($statements_analyzer, $assign_value_atomic_type, $codebase);
         }
 
         if (!$item_type) {
@@ -3521,11 +3553,12 @@ final class AssignmentAnalyzer
 
     /**
      * The type of the item a nested destructuring takes from one of the types of the destructured value
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getNestedDestructuredItemType(Atomic $atomic_type, Codebase $codebase): Union
-    {
+    private static function getNestedDestructuredItemType(
+        StatementsAnalyzer $statements_analyzer,
+        Atomic $atomic_type,
+        Codebase $codebase,
+    ): Union {
         if ($atomic_type instanceof TKeyedArray) {
             $atomic_type = $atomic_type->getGenericArrayType();
         }
@@ -3533,7 +3566,7 @@ final class AssignmentAnalyzer
         if ($atomic_type instanceof TArray) {
             $item_type = $atomic_type->type_params[1];
         } elseif ($atomic_type->hasArrayAccessInterface($codebase)) {
-            $item_type = self::getArrayAccessItemType($atomic_type, $codebase);
+            $item_type = self::getArrayAccessItemType($statements_analyzer, $atomic_type, $codebase);
         } elseif ($atomic_type instanceof TNull || $atomic_type instanceof Scalar) {
             // PHP gives null for any item of a value that is not an array
             return Type::getNull();
@@ -3793,7 +3826,11 @@ final class AssignmentAnalyzer
                             $array_id,
                             $assign_value_type,
                             $offset_value,
-                            self::getNestedDestructuredItemType($assign_value_atomic_type, $codebase),
+                            self::getNestedDestructuredItemType(
+                                $statements_analyzer,
+                                $assign_value_atomic_type,
+                                $codebase,
+                            ),
                         ),
                         $item_value_type,
                         allow_mixed_union: false,

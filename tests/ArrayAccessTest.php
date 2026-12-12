@@ -3680,6 +3680,61 @@ final class ArrayAccessTest extends TestCase
                         return $v->value();
                     }',
             ],
+            'destructureArrayAccessObjectGivesWhatOffsetGetGivesNotWhatItIterates' => [
+                'code' => '<?php
+                    /**
+                     * @implements ArrayAccess<string, int>
+                     * @implements IteratorAggregate<int, string>
+                     */
+                    final class WordCounts implements ArrayAccess, IteratorAggregate {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): int { return 0; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                        public function getIterator(): Iterator { return new ArrayIterator(["the"]); }
+                    }
+
+                    /** @implements IteratorAggregate<int, string> */
+                    final class Counts implements ArrayAccess, IteratorAggregate {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): int { return 0; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                        public function getIterator(): Iterator { return new ArrayIterator(["the"]); }
+                    }
+
+                    final class Item {}
+
+                    /** @var SplObjectStorage<Item, string> */
+                    $labels = new SplObjectStorage();
+
+                    ["the" => $n] = new WordCounts();
+                    [["the" => $nested]] = [new WordCounts()];
+                    [$unannotated] = new Counts();
+                    [$label] = $labels;',
+                'assertions' => [
+                    '$n===' => 'int',
+                    '$nested===' => 'int',
+                    '$unannotated===' => 'int',
+                    '$label===' => 'string',
+                ],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'destructureAnArrayAccessIntersectedWithATraversable' => [
+                'code' => '<?php
+                    /** @param Traversable<int, string>&ArrayAccess<int, float> $x */
+                    function f($x): float {
+                        [$v] = $x;
+                        return $v;
+                    }
+
+                    /** @param ArrayAccess<int, float> $x */
+                    function g($x): float {
+                        [$v] = $x;
+                        return $v;
+                    }',
+            ],
             'allowEmptyList' => [
                 'code' => '<?php
                     function test(): void {

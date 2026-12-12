@@ -3293,34 +3293,7 @@ final class ArrayFetchAnalyzer
                     $call_array_access_type = Type::getVoid();
                 } elseif ($context->inside_isset && $context->isset_root_id === spl_object_id($stmt)) {
                     // a plain isset() never calls offsetGet: only its declared type is of interest
-                    $call_array_access_type = Type::getMixed();
-                    $get_method_id = new MethodIdentifier($type->value, 'offsetget');
-
-                    if ($codebase->methods->methodExists($codebase, $get_method_id)) {
-                        $self_class = $type->value;
-                        $call_array_access_type = $codebase->methods->getMethodReturnType(
-                            $codebase,
-                            $get_method_id,
-                            $self_class,
-                        ) ?? Type::getMixed();
-
-                        // with the type arguments of the object, as a call would have
-                        $class_template_params = ClassTemplateParamCollector::collect(
-                            $codebase,
-                            $codebase->methods->getClassLikeStorageForMethod($get_method_id),
-                            $codebase->classlike_storage_provider->get($type->value),
-                            'offsetget',
-                            $type,
-                        );
-
-                        if ($class_template_params !== null) {
-                            $call_array_access_type = TemplateInferredTypeReplacer::replace(
-                                $call_array_access_type,
-                                new TemplateResult([], $class_template_params),
-                                $codebase,
-                            );
-                        }
-                    }
+                    $call_array_access_type = self::getDeclaredOffsetGetType($codebase, $type) ?? Type::getMixed();
                 } else {
                     $fake_get_method_call = new VirtualMethodCall(
                         $stmt->var,
@@ -3612,6 +3585,51 @@ final class ArrayFetchAnalyzer
         }
 
         return [$bad_types, $good_types];
+    }
+
+    /**
+     * The return type the offsetGet() of an object declares, with the type arguments of the object, as a call would
+     * have them. Without an analyzer, a method that only has a signature return type gives the docblock type of the
+     * method it overrides.
+     */
+    public static function getDeclaredOffsetGetType(
+        Codebase $codebase,
+        TNamedObject $type,
+        ?StatementsAnalyzer $statements_analyzer = null,
+    ): ?Union {
+        $get_method_id = new MethodIdentifier($type->value, 'offsetget');
+
+        if (!$codebase->methods->methodExists($codebase, $get_method_id)) {
+            return null;
+        }
+
+        $self_class = $type->value;
+        $return_type = $codebase->methods->getMethodReturnType(
+            $codebase,
+            $get_method_id,
+            $self_class,
+            $statements_analyzer,
+        );
+
+        if ($return_type === null) {
+            return null;
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $codebase->methods->getClassLikeStorageForMethod($get_method_id),
+            $codebase->classlike_storage_provider->get($type->value),
+            'offsetget',
+            $type,
+        );
+
+        return $class_template_params !== null
+            ? TemplateInferredTypeReplacer::replace(
+                $return_type,
+                new TemplateResult([], $class_template_params),
+                $codebase,
+            )
+            : $return_type;
     }
 
     /**
