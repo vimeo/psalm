@@ -1998,6 +1998,21 @@ final class ArrayAccessTest extends TestCase
                         /** @psalm-check-type-exact $v = float|int */;
                     }',
             ],
+            'intOffsetOfAShapeWithAFallbackKeyedByTheKeyOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int, string>
+                     * @param T $keys
+                     * @param array{name: string, 0: int, ...<key-of<T>, float>} $p
+                     */
+                    function f(array $keys, array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                        if (is_float($v)) {
+                            echo "float";
+                        }
+                    }',
+            ],
             'nestedIssetOnAShapeWithAFallbackKeyedByATemplateOfInt' => [
                 'code' => '<?php
                     /**
