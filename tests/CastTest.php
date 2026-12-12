@@ -758,10 +758,26 @@ final class CastTest extends TestCase
             $file_path,
             '<?php
                 /** @param positive-int $i */
-                function f(int $i): void {
+                function a(int $i): void {
                     if ($i <= 0) {
                         echo intval($i);
+                    }
+                }
+                /** @param positive-int $i */
+                function b(int $i): void {
+                    if ($i <= 0) {
                         echo floatval($i);
+                    }
+                }
+                /** @param positive-int $i */
+                function c(int $i): void {
+                    if ($i <= 0) {
+                        echo boolval($i);
+                    }
+                }
+                /** @param positive-int $i */
+                function d(int $i): void {
+                    if ($i <= 0) {
                         echo strlen($i);
                         echo implode(",", [$i]);
                     }
@@ -778,7 +794,13 @@ final class CastTest extends TestCase
         self::assertSame(
             [
                 'DocblockTypeContradiction 4:25',
-                'NoValue 7:37',
+                'NoValue 5:30',
+                'DocblockTypeContradiction 10:25',
+                'NoValue 11:30',
+                'DocblockTypeContradiction 16:25',
+                'NoValue 17:30',
+                'DocblockTypeContradiction 22:25',
+                'NoValue 23:37',
             ],
             $issues,
         );
