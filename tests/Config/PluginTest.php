@@ -2053,6 +2053,18 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testTheCheckerOfAnExtensionMustExtendFileAnalyzer(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('This plugin must extend Psalm\Internal\Analyzer\FileAnalyzer');
+
+        $this->initializePluginFiles(
+            '<fileExtensions>
+                <extension name=".phtml" checker="examples/plugins/StringChecker.php" />
+            </fileExtensions>',
+        );
+    }
+
     public function testAPluginFileMustDeclareAClass(): void
     {
         try {
