@@ -30,6 +30,153 @@ final class DoTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'doWhileOnlyLeftByABreakAfterAnAssignmentDropsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        $a = 2;
+                        break;
+                    } while (false);',
+                'assertions' => [
+                    '$a===' => '2',
+                ],
+            ],
+            'doWhileLeftByABreakOrItsConditionAfterAnAssignmentDropsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        if (rand(0, 1)) {
+                            $a = 2;
+                            break;
+                        }
+                        $a = 3;
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$a===' => '2|3',
+                ],
+            ],
+            'doWhileLeftByABreakOrItsConditionLeavesTheNegatedConditionOnTheConditionExit' => [
+                'code' => '<?php
+                    function f(int $a): int {
+                        do {
+                            if (rand(0, 1)) {
+                                $a = 0;
+                                break;
+                            }
+                            $a++;
+                        } while ($a < 10);
+
+                        if ($a >= 10) {
+                            return 1;
+                        }
+
+                        return $a;
+                    }
+
+                    function g(int $a): bool {
+                        do {
+                            if (rand(0, 1)) {
+                                $a = 0;
+                                break;
+                            }
+                            $a++;
+                        } while ($a < 10);
+
+                        if ($a === 0) {
+                            return true;
+                        }
+
+                        return $a >= 10;
+                    }',
+            ],
+            'doWhileLeftByABreakOrItsConditionExitsWithTheNegatedCondition' => [
+                'code' => '<?php
+                    /** @var int $a */
+                    $a = 5;
+                    do {
+                        if (rand(0, 1)) {
+                            $a = 0;
+                            break;
+                        }
+                        $a++;
+                    } while ($a < 10);',
+                'assertions' => [
+                    '$a===' => '0|int<10, max>',
+                ],
+            ],
+            'doWhileLeftByABreakOrItsConditionOfANullableExitsWithTheNegatedCondition' => [
+                'code' => '<?php
+                    /** @var int|null $n */
+                    $n = null;
+                    do {
+                        if ($n === null) {
+                            $n = 0;
+                            break;
+                        }
+                        $n = $n + 1;
+                    } while ($n < 10);',
+                'assertions' => [
+                    '$n===' => '0|int<10, max>',
+                ],
+            ],
+            'doWhileLeftByABreakBeforeAnAssignmentKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                        $a = 2;
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                        $a = 3;
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$a===' => '1|2|3',
+                ],
+            ],
+            'doWhileLeftByABreakOfAnInnerLoopBeforeAnAssignmentKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                break 2;
+                            }
+                        }
+                        $a = 2;
+                        break;
+                    } while (false);',
+                'assertions' => [
+                    '$a===' => '1|2',
+                ],
+            ],
+            'doWhileContinuedBeforeAnAssignmentKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    do {
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        $a = 2;
+                        break;
+                    } while (rand(0, 1));',
+                'assertions' => [
+                    '$a===' => '1|2',
+                ],
+            ],
+            'whileLeftByABreakAfterAnAssignmentKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    $a = 1;
+                    while (rand(0, 1)) {
+                        $a = 2;
+                        break;
+                    }',
+                'assertions' => [
+                    '$a===' => '1|2',
+                ],
+            ],
             'arrayAnItemIsWrittenToInADoWhileIsDefinedAfterIt' => [
                 'code' => '<?php
                     do {
@@ -383,7 +530,7 @@ final class DoTest extends TestCase
                     '$a' => 'bool',
                 ],
             ],
-            'SKIPPED-doWhileVarWithPossibleBreakThatSetsToTrue' => [ // #13757
+            'doWhileVarWithPossibleBreakThatSetsToTrue' => [
                 'code' => '<?php
                     $a = false;
                     $b = false;
