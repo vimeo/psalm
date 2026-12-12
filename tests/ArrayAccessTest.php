@@ -1127,6 +1127,17 @@ final class ArrayAccessTest extends TestCase
                  * @param T|false $s
                  */
                 function templateNoOffsets($s): void { echo $s[0]; }
+                /**
+                 * @template T
+                 * @param T|false $s
+                 */
+                function templateOfMixed($s): void { $s[0]; }
+                function xml(SimpleXMLElement|false $s): ?SimpleXMLElement { return $s[0]; }
+                function xmlWrite(SimpleXMLElement|false $s): void { $s[0] = "a"; }
+                function xmlIsset(SimpleXMLElement|false $s): bool { return isset($s[0]); }
+                /** @psalm-suppress PossiblyFalseReference */
+                function dom(DOMNodeList|false $s): mixed { return $s[0]; }
+                function objectIsset(string|object $s): bool { return isset($s[0]); }
             ',
         );
 
@@ -1151,6 +1162,12 @@ final class ArrayAccessTest extends TestCase
                 '22 Invalid' . $read . 'int',
                 '22 Invalid' . $read . 'false',
                 '22 MixedArgument Argument 1 of echo cannot be mixed, expecting string',
+                '27 MixedArrayAccess Cannot access array value on mixed variable $s',
+                '27 PossiblyInvalid' . $read . 'false',
+                '28 PossiblyInvalid' . $read . 'false',
+                '29 PossiblyInvalid' . $write . 'false',
+                '32 PossiblyInvalid' . $read . 'false',
+                '33 PossiblyInvalid' . $read . 'object',
             ],
             $issues,
         );

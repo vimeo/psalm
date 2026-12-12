@@ -1139,6 +1139,7 @@ final class ArrayFetchAnalyzer
                         $by_reference,
                     );
 
+                    $has_array_access = true;
                     $has_valid_expected_offset = true;
 
                     continue;
@@ -1291,7 +1292,7 @@ final class ArrayFetchAnalyzer
             } elseif (!$array_type->hasMixed()) {
                 $non_array_types[] = (string)$type;
 
-                if ($type instanceof TNamedObject) {
+                if ($type instanceof TNamedObject || $type instanceof TObject) {
                     $non_indexable_object_types[] = (string)$type;
                 }
             }
@@ -3112,6 +3113,8 @@ final class ArrayFetchAnalyzer
         ?Union $replacement_type,
         bool $is_written_into,
     ): void {
+        $has_array_access = true;
+
         $codebase = $statements_analyzer->getCodebase();
         if (strtolower($type->value) === 'simplexmlelement'
             || ($codebase->classExists($type->value, null, $context)
@@ -3364,8 +3367,6 @@ final class ArrayFetchAnalyzer
             if ($outer_receiver_type !== null) {
                 $statements_analyzer->node_data->setType($stmt->var, $outer_receiver_type);
             }
-
-            $has_array_access = true;
 
             if (!isset($suppressed_issues['PossiblyNullReference'])
                 && ($context->inside_isset || $context->inside_unset)
