@@ -1114,6 +1114,53 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'aVariableAssignedByAnArgumentOfACallWithAMissingMethodIsKnownAfterIt' => [
+                'code' => '<?php
+                    interface Entity {}
+
+                    function nullable(?Entity $o): void {
+                        $o->getTranslation($v = 1);
+                        /** @psalm-check-type-exact $v = 1 */
+                    }
+
+                    function falsable(Entity|false $o): void {
+                        $o->getTranslation($v = 1);
+                        /** @psalm-check-type-exact $v = 1 */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedInterfaceMethod', 'PossiblyNullReference', 'PossiblyFalseReference'],
+                'php_version' => '8.0',
+            ],
+            'aPropertyReadByAnArgumentOfACallWithAMissingMethodIsRememberedAfterIt' => [
+                'code' => '<?php
+                    interface Entity {}
+
+                    final class Item {
+                        public ?string $langcode = null;
+                    }
+
+                    function f(?Entity $entity, Item $item): void {
+                        $entity->getTranslation($item->langcode);
+                        /** @psalm-check-type-exact $item->langcode = null|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedInterfaceMethod', 'PossiblyNullReference'],
+                'php_version' => '8.0',
+            ],
+            'aVariableAssignedByAnArgumentOfACallOnATemplateOrAnObjectIsKnownAfterIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|object $r
+                     */
+                    function f(mixed $r): void {
+                        $r->foo($x = 1);
+                        /** @psalm-check-type-exact $x = 1 */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
             'aPropertyOnlyOneTargetOfACallAssignsIsNotRememberedForTheOthers' => [
                 'code' => '<?php
                     final class Handler {}
