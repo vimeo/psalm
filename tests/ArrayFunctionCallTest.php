@@ -585,7 +585,7 @@ final class ArrayFunctionCallTest extends TestCase
                         $mapped = array_map(array: $ints, callback: fn($int) => $int . "a");
                         /** @psalm-check-type-exact $combined = array{k: string} */;
                         /** @psalm-check-type-exact $combinedNamed = non-empty-array<string, "x"> */;
-                        /** @psalm-check-type-exact $padded = non-empty-list<string> */;
+                        /** @psalm-check-type-exact $padded = list{"a", string, string} */;
                         /** @psalm-check-type-exact $reversed = list{string, "a"} */;
                         /** @psalm-check-type-exact $imploded = string */;
                         /** @psalm-check-type-exact $mapped = list<non-empty-lowercase-string> */;
@@ -4808,8 +4808,8 @@ final class ArrayFunctionCallTest extends TestCase
                     $d = array_pad($array, 10, "");',
                 'assertions' => [
                     '$a' => 'non-empty-array<int|string, int>',
-                    '$b' => 'non-empty-list<string>',
-                    '$c' => 'non-empty-list<int>',
+                    '$b' => 'list{string, string, string, string, string, string, string, string, string, string}',
+                    '$c' => 'list{int, int, int, int, int, int, int, int, int, int, ...<int>}',
                     '$d' => 'non-empty-array<int|string, string>',
                 ],
             ],
@@ -4848,8 +4848,8 @@ final class ArrayFunctionCallTest extends TestCase
                     $d = array_pad($array, 5, null);',
                 'assertions' => [
                     '$a' => 'non-empty-array<int|string, false|int|string>',
-                    '$b' => 'non-empty-list<float|int|null|string>',
-                    '$c' => 'non-empty-list<bool|int|string>',
+                    '$b' => 'list{string, int, float, null, null}',
+                    '$c' => 'list{bool|int|string, bool|int|string, bool|int|string, bool|int|string, bool|int|string, ...<bool|string>}',
                     '$d' => 'non-empty-array<int|string, null|string>',
                 ],
             ],
@@ -4865,9 +4865,33 @@ final class ArrayFunctionCallTest extends TestCase
                     $d = array_pad($array, 5, null);',
                 'assertions' => [
                     '$a' => 'non-empty-array<int|string, mixed|null>',
-                    '$b' => 'non-empty-list<mixed|null>',
-                    '$c' => 'non-empty-list<mixed|null>',
+                    '$b' => 'list{mixed, mixed, null, null, null}',
+                    '$c' => 'list{mixed|null, mixed|null, mixed|null, mixed|null, mixed|null, ...<mixed>}',
                     '$d' => 'non-empty-array<array-key, mixed|null>',
+                ],
+            ],
+            'arrayPadListToALiteralLength' => [
+                'code' => '<?php
+                    /** @var string $foo */
+                    $foo = "1:2";
+                    [$a, $b] = array_pad(explode(":", $foo), 2, null);
+                    /** @var list<string> $list */
+                    $list = [];
+                    $prepended = array_pad($list, -2, 0);
+                    /** @var list{0: int, 1?: int} $shape */
+                    $shape = [1];
+                    $padded = array_pad($shape, 3, null);
+                    $prependedShape = array_pad($shape, -3, null);
+                    $prependedLiteral = array_pad(["a", "b"], -3, null);
+                    $unchanged = array_pad(["a", "b"], 2, null);',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'null|string',
+                    '$prepended===' => 'list{0|string, 0|string, ...<string>}',
+                    '$padded===' => 'list{int, int|null, null}',
+                    '$prependedShape===' => 'list{null, int|null, int}',
+                    '$prependedLiteral===' => "list{null, 'a', 'b'}",
+                    '$unchanged===' => "list{'a', 'b'}",
                 ],
             ],
             'arrayPadFallback' => [
@@ -5718,6 +5742,64 @@ final class ArrayFunctionCallTest extends TestCase
                         array_push($b, ...$more, 1);
                         /** @psalm-check-type-exact $b = list{0: 1|string, 1?: 1|string, ...<1|string>} */
                     }',
+            ],
+            'arrayPushLeavesAPossiblyUndefinedVariableDefined' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        if ($b) {
+                            $arr = [2];
+                        }
+                        try {
+                            $tried = [random_int(3, 4)];
+                        } catch (Exception $_e) {
+                        }
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        array_push($arr, 1);
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        array_push($tried, 1);
+                        /** @psalm-check-type-exact $arr = list{2, 1} */
+                        /** @psalm-check-type-exact $tried = list{int<3, 4>, 1} */
+                        return count($arr) + count($tried);
+                    }',
+            ],
+            'arrayPushOnASuperglobalAssignedOnSomePathsKeepsItsDefaultType' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $_SESSION = ["a" => 1];
+                        }
+                        array_push($_SESSION, 5);
+                        /** @psalm-check-type-exact $_SESSION = non-empty-array<int<0, max>|non-empty-string, mixed> */
+                    }',
+            ],
+            'arrayPushOnAVariableExtractMayDefineKeepsItMixed' => [
+                'code' => '<?php
+                    function f(array $values, bool $b): void {
+                        extract($values);
+                        if ($b) {
+                            $arr = [2];
+                        }
+                        array_push($arr, 1);
+                        /** @psalm-check-type-exact $arr = mixed|non-empty-list<1> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedArgument'],
+            ],
+            'arrayPushOnDefinedVariablesIsNotReported' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $arr = [];
+                        }
+                        if (isset($arr)) {
+                            array_push($arr, 1);
+                        }
+                        $items[] = 1;
+                        array_push($items, 2);
+                        $groups = [[]];
+                        array_push($groups[0], 1);
+                    }
+                    array_push($_SESSION, 1);',
             ],
             'arrayUnshiftOfMixedOnAListKeepsAList' => [
                 'code' => '<?php
@@ -7827,6 +7909,69 @@ final class ArrayFunctionCallTest extends TestCase
                         array_unshift($data, $a);
                     }',
                 'error_message' => 'UndefinedVariable',
+            ],
+            'arrayPushUndefinedVariable' => [
+                'code' => '<?php
+                    function f(): void {
+                        array_push($arr, 1);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Cannot find'
+                    . ' referenced variable $arr',
+            ],
+            'arrayPushUndefinedGlobalVariable' => [
+                'code' => '<?php
+                    array_push($arr, 1);',
+                'error_message' => 'UndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - Cannot find'
+                    . ' referenced variable $arr in global scope',
+            ],
+            'arrayPushPossiblyUndefinedVariable' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $arr = [];
+                        }
+                        array_push($arr, 1);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - Possibly'
+                    . ' undefined variable $arr, first seen on line 4',
+            ],
+            'arrayPushVariableDefinedInTry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $arr = [random_int(0, 1)];
+                        } catch (Exception $_e) {
+                        }
+                        array_push($arr, 1);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Possibly'
+                    . ' undefined variable $arr defined in try block',
+            ],
+            'arrayPushItemOfUndefinedVariable' => [
+                'code' => '<?php
+                    function f(): void {
+                        array_push($arr["k"], 1);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Cannot find'
+                    . ' referenced variable $arr',
+            ],
+            'arrayPushUndefinedVariableInLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (rand(0, 1)) {
+                            array_push($arr, 1);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:40 - Possibly'
+                    . ' undefined variable $arr, first seen on line 4',
+            ],
+            'arrayPushUndefinedVariableReadByThePushedValue' => [
+                'code' => '<?php
+                    function f(): void {
+                        array_push($arr, count($arr));
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Cannot find'
+                    . ' referenced variable $arr',
             ],
             'arrayFilterTKeyedArray' => [
                 'code' => '<?php
