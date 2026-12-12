@@ -2531,6 +2531,8 @@ final class ArrayAssignmentAnalyzer
                 }
 
                 $context->vars_in_scope[$rooted_parent_id] = $array_type;
+                // an assignment to an offset assigns the arrays that hold it
+                $context->assigned_var_ids[$rooted_parent_id] = (int) $child_stmt->var->getAttribute('startFilePos');
                 $context->possibly_assigned_var_ids[$rooted_parent_id] = true;
             }
 
