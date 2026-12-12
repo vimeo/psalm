@@ -97,10 +97,12 @@ final class FileReferenceCacheProvider
     /**
      * FileReferenceProvider::loadReferenceCache() reads each item once and keeps its own copy, which the analysis then
      * changes: only a reload reads the item again, from the disk or, without one, from its packed copy.
+     *
+     * The items are saved without a hash, so the latest record of each is read, not one of a consolidated cache.
      */
     private function load(string $key): ?array
     {
-        $item = $this->cache->getItem($key);
+        $item = $this->cache->getItem($key, null);
         $this->cache->packItem($key);
 
         return $item;

@@ -453,6 +453,21 @@ final class CacheTest extends TestCase
         yield 'memory' => [CacheMode::Memory];
     }
 
+    /** The items have no hash: the loose record a run writes after --consolidate-cache replaces the consolidated one */
+    public function testReferenceCacheReadsTheItemWrittenAfterConsolidation(): void
+    {
+        $writer = new FileReferenceCacheProvider($this->newConfig(), '');
+        $writer->setCachedMethodDependencies(['a::foo' => ['b::old' => true]]);
+        $writer->consolidate();
+        $writer->setCachedMethodDependencies(['a::foo' => ['b::new' => true]]);
+
+        self::assertSame(['a::foo' => ['b::new' => true]], $writer->getCachedMethodDependencies());
+        self::assertSame(['a::foo' => ['b::new' => true]], $writer->getCachedMethodDependencies());
+
+        $next_run = new FileReferenceCacheProvider($this->newConfig(), '');
+        self::assertSame(['a::foo' => ['b::new' => true]], $next_run->getCachedMethodDependencies());
+    }
+
     private static function saveReferenceCache(FileReferenceCacheProvider $cache): void
     {
         $cache->setCachedFileReferences(['a.php' => ['i' => ['b.php']]]);
