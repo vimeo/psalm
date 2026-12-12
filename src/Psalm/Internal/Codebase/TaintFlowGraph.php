@@ -2888,7 +2888,15 @@ final class TaintFlowGraph extends DataFlowGraph
             self::linkSpecialization($reverse, $from_id);
 
             foreach ($destinations as $to_id => $_) {
-                self::addOrigin($reverse, $to_id, $from_id);
+                // addOrigin(), inline: once per edge
+                if (!isset($reverse[$to_id])) {
+                    $reverse[$to_id] = $from_id;
+                } elseif (!is_string($reverse[$to_id])) {
+                    $reverse[$to_id][$from_id] = true;
+                } elseif ($reverse[$to_id] !== $from_id) {
+                    $reverse[$to_id] = [$reverse[$to_id] => true, $from_id => true];
+                }
+
                 self::linkSpecialization($reverse, $to_id);
             }
         }
