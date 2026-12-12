@@ -562,7 +562,9 @@ final class TypeExpander
         ) {
             $new_as_type = self::expandUnion(
                 $codebase,
-                $return_type->as,
+                $expand_generic
+                    ? TemplateDefaults::bindBareUsesToBounds($return_type->as, $codebase)
+                    : $return_type->as,
                 $self_class,
                 $static_class_type,
                 $parent_class,
@@ -1262,21 +1264,15 @@ final class TypeExpander
     }
 
     /**
-     * @param-out TNamedObject|TTemplateParam $return_type
+     * A class written without type arguments, as the defaults or the bounds of its templates
      */
-    private static function expandNamedObject(
+    private static function expandBareGeneric(
         Codebase $codebase,
-        TNamedObject &$return_type,
-        ?string $self_class,
-        string|TNamedObject|TTemplateParam|null $static_class_type,
-        ?string $parent_class,
-        bool $final = false,
-        bool &$expand_generic = false,
-        bool &$is_receiver = false,
-    ): TNamedObject|TTemplateParam {
+        TNamedObject $return_type,
+        bool &$expand_generic,
+    ): TNamedObject {
         // a static type is resolved to the called class below, with its own type arguments
-        if ($expand_generic
-            && $return_type::class === TNamedObject::class
+        if ($return_type::class === TNamedObject::class
             && !$return_type->extra_types
             && !($return_type->is_static && !$return_type->is_static_resolved)
             && $codebase->classOrInterfaceExists($return_type->value)
@@ -1284,7 +1280,11 @@ final class TypeExpander
             // null for a class that exists but is not scanned yet
             $container_class_storage = $codebase->classlikes->getStorageFor($return_type->value);
 
-            if ($container_class_storage !== null
+            if ($container_class_storage !== null && TemplateDefaults::hasTypeDefaults($container_class_storage)) {
+                $return_type = TemplateDefaults::getBareUse($return_type, $container_class_storage, $codebase);
+
+                $expand_generic = false;
+            } elseif ($container_class_storage !== null
                 && $container_class_storage->template_types !== null
                 && $container_class_storage->template_types !== []
                 && array_any(
@@ -1326,6 +1326,26 @@ final class TypeExpander
                 // we don't want to expand generic types recursively
                 $expand_generic = false;
             }
+        }
+
+        return $return_type;
+    }
+
+    /**
+     * @param-out TNamedObject|TTemplateParam $return_type
+     */
+    private static function expandNamedObject(
+        Codebase $codebase,
+        TNamedObject &$return_type,
+        ?string $self_class,
+        string|TNamedObject|TTemplateParam|null $static_class_type,
+        ?string $parent_class,
+        bool $final = false,
+        bool &$expand_generic = false,
+        bool &$is_receiver = false,
+    ): TNamedObject|TTemplateParam {
+        if ($expand_generic) {
+            $return_type = self::expandBareGeneric($codebase, $return_type, $expand_generic);
         }
 
         $return_type_lc = strtolower($return_type->value);
