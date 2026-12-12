@@ -1408,6 +1408,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $missing_throws_docblock_errors = [];
         foreach ($statements_analyzer->getUncaughtThrows($context) as $possibly_thrown_exception => $codelocations) {
             $is_expected = false;
+            $declaring_templates = [];
 
             foreach ($storage->throws as $expected_exception => $_) {
                 if ($expected_exception === $possibly_thrown_exception
@@ -1419,9 +1420,27 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         )
                     )
                 ) {
+                    // `@throws E` covers what is thrown as an `E`, not any class of its bound
+                    if (isset($storage->throw_templates[$expected_exception])) {
+                        $declaring_templates = [
+                            ...$declaring_templates,
+                            ...$storage->throw_templates[$expected_exception],
+                        ];
+                        continue;
+                    }
+
                     $is_expected = true;
                     break;
                 }
+            }
+
+            if (!$is_expected && $declaring_templates !== []) {
+                $codelocations = array_filter(
+                    $codelocations,
+                    static fn(CodeLocation $codelocation): bool
+                        => !$statements_analyzer->isThrownAsTemplate($codelocation->getHash(), $declaring_templates),
+                );
+                $is_expected = $codelocations === [];
             }
 
             if (!$is_expected) {

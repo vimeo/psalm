@@ -168,7 +168,14 @@ final class FunctionCallReturnTypeFetcher
         ) {
             $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
             $context->mergeFunctionExceptions($function_storage, $code_location, $codebase);
-            CallAnalyzer::bindThrownTemplates($context, $function_storage, $code_location, $template_result, $codebase);
+            CallAnalyzer::bindThrownTemplates(
+                $statements_analyzer,
+                $context,
+                $function_storage,
+                $code_location,
+                $template_result,
+                $codebase,
+            );
         }
 
         if (!$stmt_type) {

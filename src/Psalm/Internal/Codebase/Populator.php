@@ -1114,6 +1114,8 @@ final class Populator
                                 $method_storage->throws += $interface_method_storage->throws;
                                 $method_storage->throw_intersections += $interface_method_storage->throw_intersections;
                                 $method_storage->throws_alone += $interface_method_storage->throws_alone;
+                                $method_storage->inherited_throw_templates += $interface_method_storage->throw_templates
+                                    + $interface_method_storage->inherited_throw_templates;
                             }
                         }
                     }
@@ -1250,6 +1252,8 @@ final class Populator
                         $method_storage->throws += $declaring_method_storage->throws;
                         $method_storage->throw_intersections += $declaring_method_storage->throw_intersections;
                         $method_storage->throws_alone += $declaring_method_storage->throws_alone;
+                        $method_storage->inherited_throw_templates += $declaring_method_storage->throw_templates
+                            + $declaring_method_storage->inherited_throw_templates;
                     }
 
                     // a method without its own tag keeps the tag of the method it overrides, while a method that

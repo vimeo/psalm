@@ -132,6 +132,11 @@ final class ThrowAnalyzer
                     // a value of a template type is thrown as what its bound is
                     while (($throw_atomic_type = array_pop($throw_atomic_types)) !== null) {
                         if ($throw_atomic_type instanceof TTemplateParam) {
+                            $statements_analyzer->markThrownAsTemplate(
+                                $hash,
+                                $throw_atomic_type->param_name,
+                                $throw_atomic_type->defining_class,
+                            );
                             $throw_atomic_types = [
                                 ...$throw_atomic_types,
                                 ...array_values($throw_atomic_type->as->getAtomicTypes()),
