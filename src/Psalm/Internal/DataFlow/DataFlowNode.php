@@ -371,6 +371,17 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * The id of the function-like of id $cased_method_id in the ids of the nodes of its parameters (see
+     * getForMethodArgument() and getFunctionLikeOfArgument())
+     *
+     * @psalm-external-mutation-free
+     */
+    public static function getFunctionLikeId(string $cased_method_id): string
+    {
+        return strtolower($cased_method_id) . (self::$method_suffixes[strtolower($cased_method_id)] ?? '');
+    }
+
+    /**
      * The id of the function-like the node of id $id (see getForMethodArgument()) is an argument of, with the suffix
      * of a body analyzed for an inheriting class, null if it is another node
      *

@@ -2427,6 +2427,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $this->body_taint_id = $cased_method_id
             ?? ($this instanceof ClosureAnalyzer ? $this->getClosureId() : null);
 
+        if ($this->body_taint_id !== null && $statements_analyzer->taint_flow_graph !== null) {
+            $statements_analyzer->taint_flow_graph->addBody(
+                DataFlowNode::getFunctionLikeId($this->body_taint_id),
+                $statements_analyzer->getFilePath(),
+                (int) $this->function->getAttribute('startFilePos'),
+                (int) $this->function->getAttribute('endFilePos'),
+            );
+        }
+
         // what the function-like declares itself, without the types it takes from the methods it overrides
         $own_params = ($storage instanceof MethodStorage ? $storage->own_signature?->params : null) ?? $storage->params;
 
