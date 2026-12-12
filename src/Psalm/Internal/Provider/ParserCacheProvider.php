@@ -77,13 +77,21 @@ class ParserCacheProvider
     }
 
     /**
-     * Does evictStatements() for every file whose statements are in memory and not packed
+     * Does evictStatements() for every file
      *
      * @psalm-capabilities read-props|write-props|write-refs
      */
     public function evictAllStatements(): void
     {
         $this->stmtCache->evictAll();
+    }
+
+    /**
+     * Does packStatements() for every file whose statements are in memory and not packed
+     */
+    public function packAllStatements(): void
+    {
+        $this->stmtCache->packAll();
     }
 
     /**

@@ -590,13 +590,25 @@ final class Cache
     }
 
     /**
-     * Drops every item of the array, as evictItem() does; packed items stay packed
+     * Does evictItem() for every item
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function evictAll(): void
     {
         $this->cache = [];
+        $this->packed = [];
+        $this->packed_hashes = [];
+    }
+
+    /**
+     * Does packItem() for every item of the array
+     */
+    public function packAll(): void
+    {
+        foreach (array_keys($this->cache) as $key) {
+            $this->packItem($key);
+        }
     }
 
     /**

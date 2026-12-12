@@ -25,6 +25,7 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
 
+use function array_keys;
 use function basename;
 use function gc_collect_cycles;
 use function microtime;
@@ -104,6 +105,8 @@ final class StatementsAfterAnalysisTest extends TestCase
     public function tearDown(): void
     {
         RuntimeCaches::clearAll();
+        StatementsReader::$file_path = '';
+        StatementsReader::$reads = [];
 
         parent::tearDown();
     }
@@ -155,6 +158,42 @@ final class StatementsAfterAnalysisTest extends TestCase
         }
     }
 
+    #[TestWith([false], 'memory cache')]
+    #[TestWith([true], 'disk cache')]
+    public function testStatementsReadByTheAnalysisOfAFileAreNotKeptForTheNextOne(bool $disk_cache): void
+    {
+        $cache_directory = $disk_cache
+            ? sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-statements-test-' . uniqid('', true)
+            : null;
+        StatementsReader::$file_path = $this->src_dir . 'a.php';
+        $parser_cache = null;
+        try {
+            [$parser_cache, $issues] = $this->analyze(cache_directory: $cache_directory);
+
+            self::assertSame(['b.php', 'c.php'], array_keys(StatementsReader::$reads));
+            self::assertNotSame(StatementsReader::$reads['b.php'], StatementsReader::$reads['c.php']);
+            self::assertSame(self::ISSUES, $issues);
+        } finally {
+            if ($cache_directory !== null) {
+                unset($parser_cache);
+                $this->setUpProjectAnalyzer();
+                gc_collect_cycles();
+                Config::removeCacheDirectory($cache_directory);
+            }
+        }
+    }
+
+    public function testAnEditorKeepsTheStatementsReadByTheAnalysisOfAFile(): void
+    {
+        StatementsReader::$file_path = $this->src_dir . 'a.php';
+
+        [, $issues] = $this->analyze(language_server: true);
+
+        self::assertSame(['b.php', 'c.php'], array_keys(StatementsReader::$reads));
+        self::assertSame(StatementsReader::$reads['b.php'], StatementsReader::$reads['c.php']);
+        self::assertSame(self::ISSUES, $issues);
+    }
+
     public function testAnEditorKeepsTheStatements(): void
     {
         [$parser_cache, $issues] = $this->analyze(language_server: true);
@@ -198,6 +237,7 @@ final class StatementsAfterAnalysisTest extends TestCase
             $config->cache_directory = $cache_directory;
         }
         $config->setIncludeCollector(new IncludeCollector());
+        $config->eventDispatcher->registerClass(StatementsReader::class);
 
         $file_provider = new FakeFileProvider();
         foreach (self::FILES as $name => $contents) {

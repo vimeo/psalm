@@ -327,8 +327,9 @@ final class Analyzer
         Perf\Collector::stage('analysis.files');
         $this->doAnalysis($project_analyzer, $pool_size, $in_copy);
 
-        // analysisWorker() evicted the statements of each file it analysed, but the analyses of other files read some
-        // of them again afterwards, which the memo of the statements for mutations holds too
+        // analysisWorker() evicted or packed the statements each analysis read, and the later reads are rare: without a
+        // disk cache, parsing a file again costs less than keeping the packed copies. The memo of the statements for
+        // mutations holds some of them too.
         $project_analyzer->clearStatementsForMutations();
         if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
             $codebase->statements_provider->evictAllStatements();
@@ -1901,6 +1902,9 @@ final class Analyzer
         // version of the file with them, and an editor analyses the file again on each change.
         if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
             $codebase->statements_provider->evictStatements($file_path);
+            // the files the analysis looked into (parent classes, traits, constants): kept as they are, all of them
+            // would stay in memory until the end of the analysis
+            $codebase->statements_provider->packAllStatements();
             $codebase->file_provider->forgetContents($file_path);
         }
 
