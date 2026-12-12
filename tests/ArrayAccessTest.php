@@ -179,6 +179,28 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testEnsureArrayIntOffsetsExistForTheFirstItemOfAListAfterANestedIssetCheck(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedIntArrayOffset - somefile.php:5');
+
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param list<array{host?: string, path: string}> $a */
+                function f(array $a): string {
+                    if (!isset($a[0]["host"])) {
+                        return $a[0]["path"];
+                    }
+                    return "";
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testOffsetPassedByReferenceIsNullWhenItMayBeMissing(): void
     {
         $this->expectException(CodeException::class);

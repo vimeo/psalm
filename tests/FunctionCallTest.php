@@ -27,6 +27,22 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'hashOptionsTakeASeedOrASecret' => [
+                'code' => '<?php
+                    $secret = str_repeat("a", 136);
+
+                    echo hash("xxh3", "data", false, ["secret" => $secret]);
+                    echo hash("xxh3", "data", false, ["seed" => 42]);
+                    echo hash("xxh3", "data", false, []);
+                    echo hash_file("xxh3", __FILE__, false, ["secret" => $secret]);
+
+                    $context = hash_init("xxh3", 0, "", ["secret" => $secret]);
+                    hash_update($context, "data");
+                    echo hash_final($context);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayIsListOfAnArrayKeyedByATemplateIsAListOfItsValues' => [
                 'code' => '<?php
                     /**
@@ -6102,6 +6118,13 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'hashOptionsSeedIsAnInt' => [
+                'code' => '<?php
+                    echo hash("xxh3", "data", false, ["seed" => "42"]);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'iteratorToArrayOfAnArrayOrAGeneratorKeepsTheValuesOfTheArray' => [
                 'code' => '<?php
                     /**
@@ -6235,6 +6258,36 @@ final class FunctionCallTest extends TestCase
                         if (array_is_list($items)) {}
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayIsListOfADocblockListWithAClassConstantContradictsTheDocblock' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = 1;
+
+                        /** @param list{int, self::FOO} $items */
+                        public function guardList(array $items): void {
+                            if (!array_is_list($items)) {
+                                throw new InvalidArgumentException("Expected a list.");
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34 - Docblock-defined type list{int, 1} for $items is always list',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayIsListOfADocblockListWithStaticContradictsTheDocblock' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param list{int, static} $items */
+                        public function guardList(array $items): void {
+                            if (!array_is_list($items)) {
+                                throw new InvalidArgumentException("Expected a list.");
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34 - Docblock-defined type list{int, A} for $items is always list',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
