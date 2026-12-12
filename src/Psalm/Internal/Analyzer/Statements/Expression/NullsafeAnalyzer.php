@@ -22,6 +22,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNull;
 
 use function array_all;
 use function is_string;
@@ -306,6 +307,15 @@ final class NullsafeAnalyzer
             $var_type = $statements_analyzer->node_data->getType($stmt->var);
         }
 
+        // an item the array may not have is null when it is missing, which the item read in place doesn't say
+        $item_may_be_missing = $var_type !== null
+            && $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && !AssignmentAnalyzer::isOffsetSet($statements_analyzer, $stmt->var);
+
+        if ($item_may_be_missing && !$var_type->isNullable()) {
+            $var_type = $var_type->getBuilder()->addType(new TNull())->freeze();
+        }
+
         if ($receiver_id !== null) {
             // a chain of variables and properties is analysed as it stands, so that what is known of it applies
             $tmp_var = $stmt->var;
@@ -313,7 +323,7 @@ final class NullsafeAnalyzer
             // a property, static property or array item is the one the call acts on: what the call does to the
             // object (what it stores in it, for the taint analysis) would be lost on a temporary variable
             if ($var_type
-                && !self::isStoredInPlace($statements_analyzer, $stmt->var)
+                && ($item_may_be_missing || !self::isStoredInPlace($statements_analyzer, $stmt->var))
             ) {
                 $tmp_name = '__tmp_nullsafe__' . (int) $stmt->var->getAttribute('startFilePos');
 

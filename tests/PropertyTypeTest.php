@@ -6025,6 +6025,67 @@ final class PropertyTypeTest extends TestCase
                         echo $foo->{$b} ?? null;
                     }',
             ],
+            'nullsafeFetchOfAnItemTheArrayMayNotHaveIsNullable' => [
+                'code' => '<?php
+                    final class E {
+                        public int $weight = 0;
+
+                        public function weight(): int {
+                            return $this->weight;
+                        }
+                    }
+
+                    /** @var array<string, E> $items */
+                    $items = [];
+                    /** @var string $key */
+                    $key = "";
+
+                    $weight = $items[$key]?->weight;
+                    $method = $items[$key]?->weight();
+
+                    if ($items[$key]?->weight > 0) {
+                        $inside = $items[$key];
+                    }',
+                'assertions' => [
+                    '$weight===' => 'int|null',
+                    '$method===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeFetchOfAnItemTheArrayMayNotHaveIsNullWhereItIsMissing' => [
+                'code' => '<?php
+                    final class E {
+                        public int $weight = 0;
+
+                        public function weight(): int {
+                            return $this->weight;
+                        }
+                    }
+
+                    /** @param array<string, E> $items */
+                    function byKey(array $items, string $key): int {
+                        return $items[$key]?->weight ?? -1;
+                    }
+
+                    /** @param array<string, E> $items */
+                    function byLiteralKey(array $items): int {
+                        return $items["x"]?->weight ?? -1;
+                    }
+
+                    /** @param list<E> $items */
+                    function byIndex(array $items, int $index): int {
+                        return $items[$index]?->weight ?? -1;
+                    }
+
+                    /** @param array<string, E> $items */
+                    function byMethod(array $items, string $key): int {
+                        return $items[$key]?->weight() ?? -1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
             'nullCoalesceWithNullablePropertyAccess' => [
                 'code' => '<?php
                     class Bar {
@@ -6973,6 +7034,21 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nullsafeFetchOfAnItemTheArrayHasIsRedundant' => [
+                'code' => '<?php
+                    final class E {
+                        public int $weight = 0;
+                    }
+
+                    /** @param array{a: E} $items */
+                    function f(array $items): int {
+                        return $items["a"]?->weight ?? -1;
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:8:32 - E does not contain null',
+                'error_levels' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
             'propertyOfAnArgumentWrittenThroughACycleOfCallsResolvedFromAnotherMemberFirst' => [
                 'code' => '<?php
                     final class Obj {
