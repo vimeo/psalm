@@ -3580,7 +3580,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TBool
-                || ($assertion_type instanceof TString && self::canBeStringableObject($codebase, $atomic_type))
+                || ($assertion_type && self::canBeLooselyEqualToObject($codebase, $atomic_type, $assertion_type))
             ) {
                 $kept_types[] = $atomic_type;
             } elseif ($atomic_type instanceof TTemplateParam
@@ -3628,6 +3628,15 @@ final class SimpleAssertionReconciler extends Reconciler
         return new Union($other_type->isNever()
             ? $kept_types
             : [...$kept_types, ...array_values($other_type->getAtomicTypes())]);
+    }
+
+    /**
+     * Whether one of the types is a string and the other an object with a `__toString()` it can be loosely equal to
+     */
+    public static function canBeLooselyEqualToObject(Codebase $codebase, Atomic $type, Atomic $other_type): bool
+    {
+        return ($type instanceof TString && self::canBeStringableObject($codebase, $other_type))
+            || ($other_type instanceof TString && self::canBeStringableObject($codebase, $type));
     }
 
     /**
