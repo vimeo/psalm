@@ -14,6 +14,7 @@ use Psalm\Exception\ConfigCreationException;
 use Psalm\Exception\ConfigException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
@@ -86,7 +87,6 @@ use function sort;
 use function str_starts_with;
 use function strlen;
 use function strval;
-use function substr;
 use function trim;
 use function wordwrap;
 
@@ -448,6 +448,11 @@ final class Psalm
 
         if ($config->run_taint_analysis || $run_taint_analysis) {
             $is_diff = false;
+        }
+
+        $taint_flow_graph = $project_analyzer->getCodebase()->taint_flow_graph;
+        if ($taint_flow_graph !== null && isset($options['dump-taint-graph'])) {
+            $taint_flow_graph->keep_edges = true;
         }
 
         // Prime cache
@@ -1307,15 +1312,7 @@ final class Psalm
         }
 
         if ($paths_to_check !== null) {
-            $filtered_issue_baseline = [];
-            foreach ($paths_to_check as $path_to_check) {
-                // +1 to remove the initial slash from $path_to_check
-                $path_to_check = substr($path_to_check, strlen($config->base_dir) + 1);
-                if (isset($issue_baseline[$path_to_check])) {
-                    $filtered_issue_baseline[$path_to_check] = $issue_baseline[$path_to_check];
-                }
-            }
-            $issue_baseline = $filtered_issue_baseline;
+            $issue_baseline = BaselineMatcher::getEntriesOfPaths($issue_baseline, $config->base_dir, $paths_to_check);
         }
 
         return $issue_baseline;
