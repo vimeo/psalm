@@ -3690,6 +3690,22 @@ final class ArrayFunctionCallTest extends TestCase
                     '$n===' => 'non-empty-string',
                 ],
             ],
+            'implodeWithASingleArrayArgument' => [
+                'code' => '<?php
+                    /** @param non-empty-string $s */
+                    function f(string $s): void {
+                        $a = implode(["a", $s]);
+                        $b = implode([$s, $s]);
+                        $c = join(["a", "b"]);
+                        $d = implode(["", ""]);
+                    }',
+                'assertions' => [
+                    '$a===' => 'non-falsy-string',
+                    '$b===' => 'non-empty-string',
+                    '$c===' => '\'ab\'',
+                    '$d===' => 'string',
+                ],
+            ],
             'key' => [
                 'code' => '<?php
                     $a = ["one" => 1, "two" => 3];
