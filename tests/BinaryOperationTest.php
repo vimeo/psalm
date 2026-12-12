@@ -2593,6 +2593,69 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => ['ImplicitFloatToIntCast'],
             ],
+            'bitwiseNotOfAnIntRangeIsTheNegatedRange' => [
+                'code' => '<?php
+                    /**
+                     * @param int<1, 10> $bounded
+                     * @param positive-int $positive
+                     * @param negative-int $negative
+                     * @param int<min, 5> $below
+                     * @param int $any
+                     * @param int<-5, 5> $around
+                     */
+                    function f(int $bounded, int $positive, int $negative, int $below, int $any, int $around): void {
+                        $a = ~$bounded;
+                        $b = ~$positive;
+                        $c = ~$negative;
+                        $d = ~$below;
+                        $e = ~$any;
+                        $f = ~$around;
+                        /** @psalm-check-type-exact $a = int<-11, -2> */;
+                        /** @psalm-check-type-exact $b = int<min, -2> */;
+                        /** @psalm-check-type-exact $c = int<0, max> */;
+                        /** @psalm-check-type-exact $d = int<-6, max> */;
+                        /** @psalm-check-type-exact $e = int */;
+                        /** @psalm-check-type-exact $f = int<-6, 4> */;
+                    }',
+            ],
+            'bitwiseNotOfARefinedStringIsAString' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $numeric
+                     * @param class-string $class
+                     * @param lowercase-string $lower
+                     * @param non-empty-string $nonEmpty
+                     * @param non-falsy-string $nonFalsy
+                     * @param string $any
+                     */
+                    function f(string $numeric, string $class, string $lower, string $nonEmpty, string $nonFalsy, string $any): void {
+                        $a = ~$numeric;
+                        $b = ~$class;
+                        $c = ~$lower;
+                        $d = ~$nonEmpty;
+                        $e = ~$nonFalsy;
+                        $f = ~$any;
+                        /** @psalm-check-type-exact $a = non-empty-string */;
+                        /** @psalm-check-type-exact $b = string */;
+                        /** @psalm-check-type-exact $c = string */;
+                        /** @psalm-check-type-exact $d = non-empty-string */;
+                        /** @psalm-check-type-exact $e = non-empty-string */;
+                        /** @psalm-check-type-exact $f = string */;
+                    }',
+            ],
+            'bitwiseNotOfAUnionKeepsEachMemberCorrect' => [
+                'code' => '<?php
+                    /** @param int<1, 3>|numeric-string|null $x */
+                    function f(int|string|null $x): void {
+                        if ($x !== null) {
+                            $a = ~$x;
+                            /** @psalm-check-type-exact $a = int<-4, -2>|non-empty-string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'bitwiseNot' => [
                 'code' => '<?php
                     $a = ~4;

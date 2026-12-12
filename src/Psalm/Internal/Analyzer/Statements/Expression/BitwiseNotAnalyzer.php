@@ -19,9 +19,11 @@ use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
@@ -52,11 +54,7 @@ final class BitwiseNotAnalyzer
             $stmt_expr_type = $stmt_expr_type->getBuilder();
             foreach ($stmt_expr_type->getAtomicTypes() as $type_string => $type_part) {
                 if ($type_part instanceof TInt || $type_part instanceof TString) {
-                    if ($type_part instanceof TLiteralInt) {
-                        $type_part = new TLiteralInt(~$type_part->value);
-                    } elseif ($type_part instanceof TLiteralString) {
-                        $type_part = Type::getAtomicStringFromLiteral(~$type_part->value);
-                    }
+                    $type_part = self::getNegatedAtomic($type_part);
 
                     $acceptable_types[] = $type_part;
                     $has_valid_operand = true;
@@ -114,6 +112,38 @@ final class BitwiseNotAnalyzer
         self::addDataFlow($statements_analyzer, $stmt, $stmt->expr);
 
         return true;
+    }
+
+    /**
+     * `~` turns an int into `-$int - 1`, and a string into a string of the same length that is anything else
+     * about the original
+     *
+     * @psalm-pure
+     */
+    private static function getNegatedAtomic(TInt|TString $type_part): TInt|TString
+    {
+        if ($type_part instanceof TLiteralInt) {
+            return new TLiteralInt(~$type_part->value);
+        }
+
+        if ($type_part instanceof TLiteralString) {
+            return Type::getAtomicStringFromLiteral(~$type_part->value);
+        }
+
+        if ($type_part instanceof TIntRange) {
+            return $type_part->min_bound === null && $type_part->max_bound === null
+                ? new TInt()
+                : new TIntRange(
+                    $type_part->max_bound === null ? null : ~$type_part->max_bound,
+                    $type_part->min_bound === null ? null : ~$type_part->min_bound,
+                );
+        }
+
+        if ($type_part instanceof TInt) {
+            return new TInt();
+        }
+
+        return $type_part instanceof TNonEmptyString ? new TNonEmptyString() : new TString();
     }
 
     private static function addDataFlow(
