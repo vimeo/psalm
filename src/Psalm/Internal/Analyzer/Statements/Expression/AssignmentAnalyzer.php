@@ -291,6 +291,46 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * Since PHP 8.1 `$GLOBALS` is a read-only copy of the global variables: only its items may be written
+     * (`$GLOBALS['x'] = 1`, `unset($GLOBALS['x'])`). Writing, unsetting or binding it as a whole, which reports
+     * $whole_write_error, or appending to it is a compile error.
+     */
+    public static function checkGlobalsWrite(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $assign_var,
+        ?string $whole_write_error = '$GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax',
+    ): void {
+        if ($statements_analyzer->getCodebase()->analysis_php_version_id < 8_01_00) {
+            return;
+        }
+
+        $error = self::isGlobals($assign_var) ? $whole_write_error : null;
+
+        for ($var = $assign_var; $var instanceof PropertyFetch || $var instanceof ArrayDimFetch; $var = $var->var) {
+            if ($var instanceof ArrayDimFetch && $var->dim === null && self::isGlobals($var->var)) {
+                $error = 'Cannot append to $GLOBALS';
+            }
+        }
+
+        if ($error !== null) {
+            IssueBuffer::maybeAdd(
+                new ParseError($error, new CodeLocation($statements_analyzer->getSource(), $assign_var)),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public static function isGlobals(Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\Variable
+            && ($expr->name === 'GLOBALS'
+                || ($expr->name instanceof PhpParser\Node\Scalar\String_ && $expr->name->value === 'GLOBALS'));
+    }
+
+    /**
      * @param  PhpParser\Node\Expr|null $assign_value  This has to be null to support list destructuring
      * @param ?array<string, true> $not_ignored_docblock_var_ids the variables whose @var can be reported as
      *                                                       unnecessary, all of them when null
@@ -306,6 +346,7 @@ final class AssignmentAnalyzer
         ?PhpParser\Node\Expr $assign_expr = null,
     ): ?Union {
         self::checkConstantObjectWrite($statements_analyzer, $assign_var);
+        self::checkGlobalsWrite($statements_analyzer, $assign_var);
 
         // the keys of an array item are evaluated before the value, so a variable a key assigns is set in the value
         $keys = $assign_value !== null && $assign_var instanceof PhpParser\Node\Expr\ArrayDimFetch
@@ -1778,6 +1819,8 @@ final class AssignmentAnalyzer
         ?PhpParser\Node\Stmt $from_stmt,
     ): bool {
         self::checkConstantObjectWrite($statements_analyzer, $stmt->expr);
+        self::checkGlobalsWrite($statements_analyzer, $stmt->var);
+        self::checkGlobalsWrite($statements_analyzer, $stmt->expr, 'Cannot acquire reference to $GLOBALS');
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt->var);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt->expr);
 
@@ -1809,8 +1852,24 @@ final class AssignmentAnalyzer
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
         $context->inside_general_use = $was_inside_general_use;
 
+        $rhs_var_id = ExpressionIdentifier::getExtendedVarId(
+            $stmt->expr,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
         if ($stmt->expr instanceof ArrayDimFetch) {
             self::makeReferencedArrayNonNull($statements_analyzer, $stmt->expr, $context);
+
+            // the binding creates the item: the array has it, whatever an assertion on a nested offset left of it
+            if ($rhs_var_id !== null
+                && isset($context->vars_in_scope[$rhs_var_id])
+                && $context->vars_in_scope[$rhs_var_id]->possibly_missing_offset
+            ) {
+                $context->vars_in_scope[$rhs_var_id] = $context->vars_in_scope[$rhs_var_id]->setProperties([
+                    'possibly_missing_offset' => false,
+                ]);
+            }
         }
 
         if ($stmt->var instanceof PhpParser\Node\Expr\StaticPropertyFetch
@@ -1821,12 +1880,6 @@ final class AssignmentAnalyzer
 
         $lhs_var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->var,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-
-        $rhs_var_id = ExpressionIdentifier::getExtendedVarId(
-            $stmt->expr,
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
@@ -3407,6 +3460,12 @@ final class AssignmentAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+
+        foreach ($assign_var->items as $item) {
+            if ($item !== null) {
+                self::checkGlobalsWrite($statements_analyzer, $item->value);
+            }
+        }
     }
 
     /**
@@ -4029,6 +4088,18 @@ final class AssignmentAnalyzer
                 if (($graph = $statements_analyzer->data_flow_graph)
                     && $assign_value_type->parent_nodes
                 ) {
+                    // a closure capturing the variable by reference reads what is assigned to it later
+                    if ($statements_analyzer->isReadThroughReference($var_id)) {
+                        $graph->addPath(
+                            DataFlowNode::getForAssignment(
+                                $var_id,
+                                new CodeLocation($statements_analyzer, $assign_var),
+                            ),
+                            DataFlowNode::getForVariableUse(),
+                            'variable-use',
+                        );
+                    }
+
                     if (isset($context->references_to_external_scope[$var_id])
                         || isset($context->references_in_scope[$var_id])
                         || isset($context->referenced_counts[$var_id]) && $context->referenced_counts[$var_id] > 0

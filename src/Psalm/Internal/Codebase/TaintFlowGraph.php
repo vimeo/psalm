@@ -66,6 +66,7 @@ use function count;
 use function ctype_digit;
 use function end;
 use function explode;
+use function gc_mem_caches;
 use function get_object_vars;
 use function implode;
 use function in_array;
@@ -168,6 +169,11 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $sinks = [];
 
     private NodeTable $table;
+
+    /**
+     * Whether the graph keeps its edges once resolved, for --dump-taint-graph to print them
+     */
+    public bool $keep_edges = false;
 
     /**
      * Unspecialized ID => (Specialization key => Specialized ID)
@@ -620,6 +626,8 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
         }
+
+        $this->speculative_calls = [];
     }
 
     /**
@@ -877,6 +885,81 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
         }
+    }
+
+    /**
+     * What flows into an element of a property bag (see PropertyBagTaints) loses the taints a value of the type the
+     * array property declares for it can't hold (see Union::getTaintsToRemove()), whichever way it gets there: a write
+     * of the element, a flow of a method setting properties by name, a copy of all the properties of another object...
+     * With `@var array{id: int|string|null, ...<string, mixed>}` on the property bag, the property `id` doesn't carry
+     * what only an array or an object can. Only the paths into that property lose them: the other properties of the
+     * class, and the node of any of its properties (`Class::$*`), keep theirs.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function removeTaintsPropertyTypesCantHold(Codebase $codebase): void
+    {
+        $input_taints = $codebase->getInputTaints();
+        $removed_taints_by_node = [];
+
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            foreach ($destinations as $to_id => $path) {
+                if (!isset($removed_taints_by_node[$to_id])) {
+                    $removed_taints_by_node[$to_id] = self::getTaintsPropertyTypeCantHold(
+                        $codebase,
+                        $to_id,
+                        $input_taints,
+                    );
+                }
+
+                $removed_taints = $removed_taints_by_node[$to_id];
+                if ($removed_taints !== 0 && ($path->removed_taints & $removed_taints) !== $removed_taints) {
+                    $this->forward_edges[$from_id][$to_id] = $this->getPath(
+                        $path->type,
+                        $path->length,
+                        $path->added_taints & ~$removed_taints,
+                        $path->removed_taints | $removed_taints,
+                        $path->restored_taints & ~$removed_taints,
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * The taints of user input that the element of the property bag the node $node_id is of can't hold, given the type
+     * of the array property, if it is the node of such an element (`Class::$name`, `Class::$name inherited`, and their
+     * variants per object or call)
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getTaintsPropertyTypeCantHold(Codebase $codebase, string $node_id, int $input_taints): int
+    {
+        if (preg_match('/^([^ $]+)::\$(\w+)(?: |$)/', $node_id, $matches) !== 1) {
+            return 0;
+        }
+
+        [, $class_name, $property_name] = $matches;
+        if (!$codebase->classlike_storage_provider->has($class_name)) {
+            return 0;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($class_name);
+        if ($class_storage->taint_property_bag === null
+            || ReceiverPropertyTaints::isHeldOutsideBag($codebase, $class_storage, $property_name)
+        ) {
+            return 0;
+        }
+
+        $removed_taints = ReceiverPropertyTaints::getElementTaintsToRemove(
+            $codebase,
+            $class_storage,
+            $class_storage->taint_property_bag,
+            $property_name,
+            $input_taints,
+        );
+
+        return $removed_taints | TaintShadows::of($removed_taints);
     }
 
     /**
@@ -1306,6 +1389,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['forward_edges'],
             $data['call_specialized_dispatches'],
             $data['memory_streams'],
+            $data['keep_edges'],
         );
 
         $ids = [];
@@ -1740,6 +1824,9 @@ final class TaintFlowGraph extends DataFlowGraph
         Perf\Collector::step('taint.prepare.cli_output');
         $this->removeCliOutputTaints($codebase);
 
+        Perf\Collector::step('taint.prepare.property_types');
+        $this->removeTaintsPropertyTypesCantHold($codebase);
+
         Perf\Collector::step('taint.prepare.despecialize');
         $this->despecializeImpureCalls($codebase);
 
@@ -1792,8 +1879,21 @@ final class TaintFlowGraph extends DataFlowGraph
             $codebase,
         );
 
+        // the resolution changes its own copy of the edges and of the specializations: kept here too, both would stay
+        // in memory for the whole resolution
+        if (!$this->keep_edges) {
+            $this->forward_edges = [];
+        }
+
+        $this->specializations = [];
+
         $this->sinks = [];
         $this->sources = [];
+
+        // PHP keeps a page of small values assigned to their size even once all of them are freed. The analysis and
+        // the preparation above leave up to a few hundred MB of such pages, in sizes the walk hardly uses: handed back,
+        // the walk, where the run peaks, reuses them rather than taking new memory
+        gc_mem_caches();
 
         $resolution->resolve($progress);
 
