@@ -20,6 +20,7 @@ use Psalm\Issue\TaintedCustom;
 use Psalm\Issue\TaintedEval;
 use Psalm\Issue\TaintedExtract;
 use Psalm\Issue\TaintedFile;
+use Psalm\Issue\TaintedHardcodedSecret;
 use Psalm\Issue\TaintedHeader;
 use Psalm\Issue\TaintedHtml;
 use Psalm\Issue\TaintedHtmlAttribute;
@@ -56,6 +57,7 @@ use function array_column;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_flip;
+use function array_intersect_key;
 use function array_keys;
 use function array_pop;
 use function array_reverse;
@@ -591,6 +593,38 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->addPath($nested_node, $node, $path_type);
 
         return true;
+    }
+
+    /**
+     * Whether addPathsFromNestedParentNodes() would add any path from $type
+     *
+     * @psalm-pure
+     */
+    public static function hasNestedParentNodes(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TKeyedArray) {
+                foreach ($atomic_type->properties as $property_type) {
+                    if ($property_type->parent_nodes || self::hasNestedParentNodes($property_type)) {
+                        return true;
+                    }
+                }
+
+                $type_params = $atomic_type->fallback_params;
+            } elseif ($atomic_type instanceof TArray) {
+                $type_params = $atomic_type->type_params;
+            } else {
+                continue;
+            }
+
+            foreach ($type_params ?? [] as $type_param) {
+                if ($type_param->parent_nodes || self::hasNestedParentNodes($type_param)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1830,23 +1864,40 @@ final class TaintFlowGraph extends DataFlowGraph
         Perf\Collector::step('taint.prepare.despecialize');
         $this->despecializeImpureCalls($codebase);
 
+        Perf\Collector::step('taint.prepare.hardcoded_secrets');
+        $hardcoded_reach = $this->findHardcodedSecretReach();
+
         if ($this->generator_sends) {
             Perf\Collector::step('taint.prepare.reverse_edges');
             $reverse = $this->getReverseEdges();
             Perf\Collector::step('taint.prepare.generator_sends');
             $this->linkGeneratorSends($reverse);
             unset($reverse);
+
+            // what the sends reached link to (see findHardcodedSecretReach())
+            foreach ($this->generator_sends as $id => $_) {
+                foreach (isset($hardcoded_reach[$id]) ? $this->forward_edges[$id] ?? [] : [] as $to_id => $_) {
+                    $hardcoded_reach[$to_id] = true;
+                }
+            }
         }
 
-        $this->connectTimingComparisons($codebase->getInputTaints());
+        $hardcoded_paths = $this->connectTimingComparisons($codebase->getInputTaints(), $hardcoded_reach);
 
         Perf\Collector::step('taint.prepare.specializations');
+
+        // the ones with outgoing edges only values written in the code take
+        $hardcoded_specializations = [];
 
         // Remove all specializations without an outgoing edge
         foreach ($this->specializations as $k => &$map) {
             foreach ($map as $kk => $specialized_id) {
                 if (!isset($this->forward_edges[$specialized_id])) {
                     unset($map[$kk]);
+
+                    if (isset($hardcoded_paths[$specialized_id])) {
+                        $hardcoded_specializations[$k][$kk] = $specialized_id;
+                    }
                 }
             }
             if (!$map) {
@@ -1862,44 +1913,213 @@ final class TaintFlowGraph extends DataFlowGraph
             count($this->specializations),
         );
 
-        $resolution = new TaintFlowResolution(
-            $this,
-            $this->forward_edges,
-            $this->nodes,
-            $this->sources,
-            $this->sinks,
-            $this->specializations,
-            $this->specialized_calls,
-            $this->despecialized_calls,
-            $this->impure_functions,
-            $this->shared_state,
-            $this->table,
-            Config::getInstance(),
-            $project_analyzer,
-            $codebase,
-        );
+        // The resolutions take the edges of a node in the same order whichever order the analysis of the files added
+        // them in: the traces of the flows reported depend on the order the states are walked in. Sorted here, they
+        // are sorted in place, and the resolutions share them unless they leave some out.
+        foreach ($this->forward_edges as &$destinations) {
+            if (count($destinations) > 1) {
+                ksort($destinations, SORT_STRING);
+            }
+        }
 
-        // the resolution changes its own copy of the edges and of the specializations: kept here too, both would stay
-        // in memory for the whole resolution
+        unset($destinations);
+
+        // Each string written in the code is a source of HARDCODED_SECRET, which only the few sinks of keys take (see
+        // HardcodedSecrets). Those flows are resolved on their own: else they would reach the states the others share,
+        // changing how they converge. Most of their sources go nowhere, and most of the others only to a call
+        // returning them where they aren't keys: they only take the edges between the nodes from which a flow can
+        // reach one of their sinks, matching the calls and their returns (see HardcodedSecretReach), and the other
+        // flows don't take the edges only they take (see removePathsOfSecrets()).
+        $sources = [];
+        $sinks = [];
+        $hardcoded_sources = [];
+        $hardcoded_sinks = [];
+
+        foreach ($this->sources as $id => $row) {
+            $taints = $this->table->getTaints($row);
+
+            if (($taints & ~TaintKind::HARDCODED_SECRET) !== 0) {
+                $sources[$id] = $row;
+            }
+
+            if (($taints & TaintKind::HARDCODED_SECRET) !== 0 && isset($hardcoded_reach[$id])) {
+                $hardcoded_sources[$id] = $row;
+            }
+        }
+
+        foreach ($this->sinks as $id => $row) {
+            $taints = $this->table->getTaints($row);
+
+            if (($taints & TaintKind::HARDCODED_SECRET) !== 0) {
+                $hardcoded_sinks[$id] = $row;
+            }
+
+            if ($taints !== TaintKind::HARDCODED_SECRET) {
+                $sinks[$id] = $row;
+            }
+        }
+
+        $hardcoded_edges = [];
+
+        // a node keeps its edges, if only to none: one without any is entered or left through its specializations
+        foreach ($hardcoded_sources === [] ? [] : $hardcoded_reach as $id => $_) {
+            if (isset($hardcoded_paths[$id])) {
+                $destinations = array_intersect_key($this->forward_edges[$id] ?? [], $hardcoded_reach)
+                    + $hardcoded_paths[$id];
+                ksort($destinations, SORT_STRING);
+                $hardcoded_edges[$id] = $destinations;
+            } elseif (isset($this->forward_edges[$id])) {
+                $destinations = array_intersect_key($this->forward_edges[$id], $hardcoded_reach);
+
+                // the same array when it keeps all of them
+                $hardcoded_edges[$id] = count($destinations) === count($this->forward_edges[$id])
+                    ? $this->forward_edges[$id]
+                    : $destinations;
+            }
+        }
+
+        unset($hardcoded_reach, $hardcoded_paths);
+
+        $this->sinks = [];
+        $this->sources = [];
+
+        // no other flow starts from the sources of the values written in the code only, nor reaches them
+        foreach ($this->keep_edges ? [] : $hardcoded_sources as $id => $row) {
+            if ($this->table->getTaints($row) === TaintKind::HARDCODED_SECRET) {
+                unset($this->forward_edges[$id]);
+            }
+        }
+
+        $resolutions = [];
+
+        foreach ([~TaintKind::HARDCODED_SECRET, TaintKind::HARDCODED_SECRET] as $followed_taints) {
+            $is_hardcoded_secret = $followed_taints === TaintKind::HARDCODED_SECRET;
+            $followed_sources = $is_hardcoded_secret ? $hardcoded_sources : $sources;
+            $followed_sinks = $is_hardcoded_secret ? $hardcoded_sinks : $sinks;
+            $sources = [];
+            $sinks = [];
+
+            // the other resolution, constructed first, has its own
+            foreach ($is_hardcoded_secret ? $hardcoded_specializations : [] as $id => $map) {
+                $this->specializations[$id] = ($this->specializations[$id] ?? []) + $map;
+            }
+
+            if ($followed_sources !== [] && $followed_sinks !== []) {
+                $resolution = new TaintFlowResolution(
+                    $this,
+                    $is_hardcoded_secret ? $hardcoded_edges : $this->forward_edges,
+                    $this->nodes,
+                    $followed_sources,
+                    $followed_sinks,
+                    $this->specializations,
+                    $this->specialized_calls,
+                    $this->despecialized_calls,
+                    $this->impure_functions,
+                    $this->shared_state,
+                    $this->table,
+                    Config::getInstance(),
+                    $project_analyzer,
+                    $codebase,
+                    $followed_taints,
+                    $is_hardcoded_secret,
+                );
+
+                // each keeps the edges from which one of its sinks is reachable: the graph's go before either starts
+                $resolution->prepare();
+                $resolutions[] = $resolution;
+                unset($resolution);
+            }
+
+            unset($followed_sources, $followed_sinks);
+        }
+
+        unset($hardcoded_edges, $hardcoded_specializations);
+
+        // the resolutions change their own copies of the edges and of the specializations: kept here too, both would
+        // stay in memory for the whole resolution
         if (!$this->keep_edges) {
             $this->forward_edges = [];
         }
 
         $this->specializations = [];
 
-        $this->sinks = [];
-        $this->sources = [];
+        // the flows of the values written in the code first: the other resolution takes more memory as it goes
+        while ($resolutions !== []) {
+            // PHP keeps a page of small values assigned to their size even once all of them are freed. The analysis
+            // and the preparation above leave up to a few hundred MB of such pages, in sizes the walk hardly uses:
+            // handed back, the walk, where the run peaks, reuses them rather than taking new memory
+            gc_mem_caches();
 
-        // PHP keeps a page of small values assigned to their size even once all of them are freed. The analysis and
-        // the preparation above leave up to a few hundred MB of such pages, in sizes the walk hardly uses: handed back,
-        // the walk, where the run peaks, reuses them rather than taking new memory
-        gc_mem_caches();
-
-        $resolution->resolve($progress);
+            array_pop($resolutions)->resolve($progress);
+        }
 
         $this->reportTimingComparisons();
 
         $progress->taskDone(0);
+    }
+
+    /**
+     * The nodes from which a flow of a value written in the code can reach one of the sinks of keys (see
+     * HardcodedSecretReach), with the sources of those values among them. The sources of only those values elsewhere
+     * are left out, with their edges: no other flow starts from them, nor reaches them.
+     *
+     * It is found before the graph is searched backwards for the generators (see linkGeneratorSends()), and before
+     * the sinks of the comparisons are added, whose edges values written in the code don't take, as they don't take
+     * the paths left out with them (see connectTimingComparisons()): else those sources would take the memory of the
+     * graph all along. The edges linking the generators start from the sends: past them, the flows reaching the sends
+     * only take nodes from which one of the sinks can be reached.
+     *
+     * @return array<string, true>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function findHardcodedSecretReach(): array
+    {
+        $hardcoded_sinks = [];
+        $has_sources = false;
+
+        foreach ($this->sinks as $id => $row) {
+            if (($this->table->getTaints($row) & TaintKind::HARDCODED_SECRET) !== 0) {
+                $hardcoded_sinks[$id] = $row;
+            }
+        }
+
+        foreach ($hardcoded_sinks === [] ? [] : $this->sources as $row) {
+            if (($this->table->getTaints($row) & TaintKind::HARDCODED_SECRET) !== 0) {
+                $has_sources = true;
+
+                break;
+            }
+        }
+
+        // what is sent to a generator is only linked to what the generator receives later (see
+        // linkGeneratorSends()), by paths from the sends: a flow reaching a send may reach one of the sinks past them
+        foreach ($has_sources ? $this->generator_sends : [] as $id => $_) {
+            $hardcoded_sinks[$id] = $this->nodes[$id];
+        }
+
+        $reach = !$has_sources ? [] : HardcodedSecretReach::find(
+            $this->forward_edges,
+            $this->nodes,
+            $this->sources,
+            $hardcoded_sinks,
+            $this->specializations,
+            $this->despecialized_calls,
+            $this->impure_functions,
+            $this->shared_state,
+            $this->table,
+        );
+
+        foreach ($this->sources as $id => $row) {
+            if (!isset($reach[$id]) && $this->table->getTaints($row) === TaintKind::HARDCODED_SECRET) {
+                unset($this->sources[$id]);
+
+                if (!$this->keep_edges) {
+                    unset($this->forward_edges[$id]);
+                }
+            }
+        }
+
+        return $reach;
     }
 
     /**
@@ -1910,8 +2130,13 @@ final class TaintFlowGraph extends DataFlowGraph
      *
      * Removes the paths only secrets take, such as those of hashes, where no secret can reach: a path from a node
      * keeps its specializations (see connectSinksAndSources()), which changes how flows of user input leave them.
+     * Values written in the code, resolved on their own, take those between the nodes they can take, which are
+     * returned.
+     *
+     * @param array<string, true> $hardcoded_reach see findHardcodedSecretReach()
+     * @return array<string, array<string, Path>>
      */
-    private function connectTimingComparisons(int $input_taints): void
+    private function connectTimingComparisons(int $input_taints, array $hardcoded_reach): array
     {
         Perf\Collector::step('taint.prepare.secrets_reach');
         $reached = $this->getNodesSecretsMayReach();
@@ -1951,7 +2176,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
         // the paths only secrets take were followed above
         Perf\Collector::step('taint.prepare.secret_paths');
-        $this->removePathsOfSecrets($reached);
+        $hardcoded_paths = $this->removePathsOfSecrets($reached, $hardcoded_reach);
         Perf\Collector::step('taint.prepare.timing_sinks');
 
         foreach ($compared_hashes as [$operand, $hash]) {
@@ -2001,22 +2226,38 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $this->timing_sinks = $timing_sinks;
         $this->comparison_paths = $this->hashes = [];
+
+        return $hardcoded_paths;
     }
 
     /**
+     * Removes the paths that take no taint but secrets where no secret can reach, or but values written in the code,
+     * which the other flows don't take (see connectSinksAndSources()): those values written in the code take are
+     * returned.
+     *
      * @param array<string, int> $reached see getNodesSecretsMayReach()
+     * @param array<string, true> $hardcoded_reach see findHardcodedSecretReach()
+     * @return array<string, array<string, Path>>
      * @psalm-capabilities read-props|write-this-props
      */
-    private function removePathsOfSecrets(array $reached): void
+    private function removePathsOfSecrets(array $reached, array $hardcoded_reach): array
     {
+        $hardcoded_paths = [];
+
         foreach ($this->forward_edges as $from_id => $destinations) {
-            if (isset($reached[$from_id])) {
-                continue;
-            }
+            $taken_taints = isset($reached[$from_id])
+                ? ~TaintKind::HARDCODED_SECRET
+                : ~(self::COMPARED_SECRETS | TaintKind::HARDCODED_SECRET);
 
             foreach ($destinations as $to_id => $path) {
-                if ($path->added_taints === 0 && (~$path->removed_taints & ~self::COMPARED_SECRETS) === 0) {
+                if (($path->added_taints & ~TaintKind::HARDCODED_SECRET) === 0
+                    && (~$path->removed_taints & $taken_taints) === 0
+                ) {
                     unset($destinations[$to_id]);
+
+                    if (isset($hardcoded_reach[$from_id], $hardcoded_reach[$to_id])) {
+                        $hardcoded_paths[$from_id][$to_id] = $path;
+                    }
                 }
             }
 
@@ -2026,6 +2267,8 @@ final class TaintFlowGraph extends DataFlowGraph
                 $this->forward_edges[$from_id] = $destinations;
             }
         }
+
+        return $hardcoded_paths;
     }
 
     /**
@@ -3068,6 +3311,12 @@ final class TaintFlowGraph extends DataFlowGraph
                 TaintKind::SECRET_KEY => new TaintedTimingComparison(
                     'Detected a secret compared in a time that depends on how much of it the other value matches:'
                         . ' use hash_equals()',
+                    $issue_location,
+                    $issue_trace,
+                    $path,
+                ),
+                TaintKind::HARDCODED_SECRET => new TaintedHardcodedSecret(
+                    'Detected a key, passphrase, IV, nonce or salt written in the code: anyone who has the code has it',
                     $issue_location,
                     $issue_trace,
                     $path,

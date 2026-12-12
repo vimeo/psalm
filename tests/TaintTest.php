@@ -539,7 +539,7 @@ final class TaintTest extends TestCase
         yield 'secretReturnedByAHelper' => [
             '<?php
                 function sign(string $value): string {
-                    return hash_hmac("sha256", $value, "key");
+                    return hash_hmac("sha256", $value, (string) getenv("SIGNING_KEY"));
                 }
                 function check(string $value, string $signature): bool {
                     $expected = sign($value);
@@ -551,7 +551,7 @@ final class TaintTest extends TestCase
         yield 'secretInAnArrayReturnedThroughAClosure' => [
             '<?php
                 function sign(string $value): string {
-                    return hash_hmac("sha256", $value, "key");
+                    return hash_hmac("sha256", $value, (string) getenv("SIGNING_KEY"));
                 }
                 /** @return list<array{href: string}> */
                 function links(string $url): array {
@@ -3521,7 +3521,8 @@ final class TaintTest extends TestCase
 
         $taint_issues = [];
         foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
-            if (str_starts_with($issue->type, 'Tainted')) {
+            // the keys written in these examples are reported apart (see providerHardcodedSecrets())
+            if (str_starts_with($issue->type, 'Tainted') && $issue->type !== 'TaintedHardcodedSecret') {
                 $taint_issues[$issue->line_from][] = $issue->type;
             }
         }
@@ -4237,6 +4238,449 @@ final class TaintTest extends TestCase
 
         foreach ($cases as $name => $code) {
             $code = '<?php function stored(): string { return ""; }' . $code;
+            $data[$name] = [$code, false];
+            $data[$name . ' tracking unused variables'] = [$code, true];
+        }
+
+        return $data;
+    }
+
+    /**
+     * The sources of the values written in the code (see providerHardcodedSecrets()) use no variable: the paths only they
+     * flow into don't count towards the complexity of a method
+     */
+    public function testValuesWrittenInTheCodeDontMakeAMethodComplex(): void
+    {
+        $this->trackUnusedVariables();
+
+        $config = $this->project_analyzer->getConfig();
+        $config->limit_method_complexity = true;
+        $config->max_graph_size = 0;
+        $config->max_avg_path_length = 0;
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Settings {
+                /** @return array<string, array<string, string>> */
+                public static function get(): array {
+                    return [
+                        "a" => [
+                            "b" => "c",
+                            "d" => "e",
+                        ],
+                        "f" => [
+                            "g" => "h",
+                            "i" => "j",
+                        ],
+                    ];
+                }
+            }');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame([], array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
+     * The taint issues expected are those named by the comments ending the lines of the code
+     */
+    #[DataProvider('providerHardcodedSecrets')]
+    public function testHardcodedSecrets(string $code, bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $taint_issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $taint_issues[$issue->line_from][] = $issue->type;
+            }
+        }
+        ksort($taint_issues);
+
+        $expected_issues = [];
+        foreach (explode("\n", $code) as $i => $line) {
+            if (preg_match('~// (Tainted\w+)$~', $line, $matches)) {
+                $expected_issues[$i + 1][] = $matches[1];
+            }
+        }
+
+        self::assertSame($expected_issues, $taint_issues);
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerHardcodedSecrets(): array
+    {
+        $cases = [
+            'literals' => '
+                $data = (string) $_GET["d"];
+                $iv = random_bytes(16);
+                openssl_encrypt($data, "aes-256-cbc", "0123456789abcdef0123456789abcdef", 0, $iv); // TaintedHardcodedSecret
+                openssl_decrypt($data, "aes-256-cbc", "0123456789abcdef0123456789abcdef", 0, $iv); // TaintedHardcodedSecret
+                hash_hmac("sha256", $data, "key"); // TaintedHardcodedSecret
+                hash_pbkdf2("sha256", "password", random_bytes(16), 100000); // TaintedHardcodedSecret
+                sodium_crypto_secretbox($data, "012345678901234567890123", sodium_crypto_secretbox_keygen()); // TaintedHardcodedSecret
+                sodium_crypto_secretbox($data, random_bytes(24), "01234567890123456789012345678901"); // TaintedHardcodedSecret
+                sodium_crypto_aead_xchacha20poly1305_ietf_encrypt($data, "", "012345678901234567890123", sodium_crypto_aead_xchacha20poly1305_ietf_keygen()); // TaintedHardcodedSecret',
+            // the cipher, the data, the additional data, the salt of hash_hkdf() and the info aren't keys
+            'otherParameters' => '
+                $key = (string) getenv("KEY");
+                openssl_encrypt("data", "aes-256-cbc", $key, 0, random_bytes(16));
+                openssl_decrypt("data", "aes-256-cbc", $key, 0, random_bytes(16));
+                hash_hmac("sha256", "data", $key);
+                hash_pbkdf2("sha256", $key, random_bytes(16), 100000);
+                hash_hkdf("sha256", $key, 32, "info", "salt");
+                sodium_crypto_aead_xchacha20poly1305_ietf_encrypt("message", "additional data", random_bytes(24), $key);
+                sodium_crypto_secretbox("message", random_bytes(24), $key);',
+            // what a builtin method returns of the literal one call gives it, other calls don't return
+            'literalsGivenToOtherCalls' => '
+                function format(DateTime $date): void {
+                    $date->format("Y-m-d");
+                }
+                function sign(DateTimeInterface $date, string $data): string {
+                    return hash_hmac("sha256", $data, $date->format((string) getenv("FORMAT")));
+                }',
+            'constants' => '
+                const GLOBAL_KEY = "0123456789abcdef";
+                final class SecurityHelper {
+                    public const URL_SECURED_KEY = "0123456789abcdef";
+                    public static function encryptAes(string $key, string $data): string {
+                        $iv = random_bytes(16);
+                        return $iv . (string) openssl_encrypt($data, "aes-128-cbc", $key, 0, $iv); // TaintedHardcodedSecret
+                    }
+                    public static function encryptUrl(string $url): string {
+                        return self::encryptAes(self::URL_SECURED_KEY, $url);
+                    }
+                }
+                hash_hmac("sha256", "data", GLOBAL_KEY); // TaintedHardcodedSecret
+                SecurityHelper::encryptUrl((string) $_GET["u"]);',
+            'wrappersGivenKeysFromTheEnvironment' => '
+                final class Encrypter {
+                    public static function encrypt(string $key, string $data): string {
+                        $iv = random_bytes(16);
+                        return $iv . (string) openssl_encrypt($data, "aes-128-cbc", $key, 0, $iv);
+                    }
+                }
+                Encrypter::encrypt((string) getenv("KEY"), "data");
+                Encrypter::encrypt($_ENV["KEY"], "data");',
+            'propertiesAndReturns' => '
+                final class Cipher {
+                    private const KEY = "0123456789abcdef";
+                    private string $key;
+                    public function __construct() { $this->key = self::KEY; }
+                    public function encrypt(string $data): string {
+                        $iv = random_bytes(16);
+                        return $iv . (string) openssl_encrypt($data, "aes-128-cbc", $this->key, 0, $iv); // TaintedHardcodedSecret
+                    }
+                }
+                function secretKey(): string { return "0123456789abcdef"; }
+                function sign(string $data): string {
+                    return hash_hmac("sha256", $data, secretKey()); // TaintedHardcodedSecret
+                }',
+            // what joins values all written in the code is written in the code
+            'joinedLiterals' => '
+                final class Keys { public const PREFIX = "app"; }
+                hash_hmac("sha256", "data", str_pad("short", 32, "\0")); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", (string) base64_decode("c2VjcmV0")); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", sprintf("%s:%s", Keys::PREFIX, "key")); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", Keys::PREFIX . ":key"); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", implode(":", [Keys::PREFIX, "key"])); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", strtr("c2Vj-cmV0", "-_", "+/")); // TaintedHardcodedSecret
+                $keys = ["mac" => "0123456789abcdef"];
+                hash_hmac("sha256", "data", $keys["mac"]); // TaintedHardcodedSecret',
+            // a value written in the code joined with one that may not be isn't written in the code
+            'joinedWithOtherValues' => '
+                $key = (string) getenv("KEY");
+                hash_hmac("sha256", "data", "prefix" . $key);
+                hash_hmac("sha256", "data", $key . "suffix");
+                hash_hmac("sha256", "data", "prefix" . getenv("KEY"));
+                hash_hmac("sha256", "data", "prefix{$key}suffix");
+                hash_hmac("sha256", "data", sprintf("%s:%s", "app", $key));
+                hash_hmac("sha256", "data", sprintf("app:%s", $key));
+                hash_hmac("sha256", "data", str_pad($key, 32, "\0"));
+                hash_hmac("sha256", "data", str_pad("short", 32, $key));
+                hash_hmac("sha256", "data", implode(":", ["app", $key]));
+                hash_hmac("sha256", "data", vsprintf("%s:%s", ["app", $key]));
+                hash_hmac("sha256", "data", strtr($key, "-_", "+/"));
+                hash_hmac("sha256", "data", strtr($key, ["-" => "+"]));
+                hash_hmac("sha256", "data", strtr("a-b", "-", $key));',
+            // a key a hash derives from values written in the code is written in the code too
+            'derivedKeys' => '
+                final class Keys { public const SECRET = "secret"; }
+                $data = (string) $_GET["d"];
+                $iv = random_bytes(16);
+                openssl_encrypt($data, "aes-256-cbc", hash("sha256", "secret", true), 0, $iv); // TaintedHardcodedSecret
+                hash_hmac("sha256", $data, md5(Keys::SECRET)); // TaintedHardcodedSecret
+                hash_hmac("sha256", $data, hash("sha256", (string) getenv("KEY")));
+                hash_hmac("sha256", $data, hash("sha256", "app:" . getenv("KEY")));',
+            // a constant declared as a source of another taint is a source of both
+            'declaredSources' => '
+                final class Signer {
+                    /** @psalm-taint-source secret_key */
+                    private const SALT = "MIASfjaspijf0";
+                    public static function sign(string $data): string {
+                        return hash_hmac("sha256", $data, self::SALT); // TaintedHardcodedSecret
+                    }
+                    public static function check(string $given): bool {
+                        return hash("sha256", "a" . self::SALT) === $given; // TaintedTimingComparison
+                    }
+                }',
+            'declaredSink' => '
+                /** @psalm-taint-sink hardcoded_secret $key */
+                function useKey(string $key): void {} // TaintedHardcodedSecret
+                useKey("0123456789abcdef");
+                useKey((string) getenv("KEY"));',
+            // a PEM key is longer than max_string_length: it has no literal type, but is written in the code
+            'privateKeys' => '
+                $data = (string) $_GET["d"];
+                $key = (string) getenv("KEY");
+                $pem = "-----BEGIN PRIVATE KEY-----\n' . str_repeat('A', 1200) . '\n-----END PRIVATE KEY-----";
+                openssl_sign($data, $signature, $pem); // TaintedHardcodedSecret
+                openssl_private_encrypt($data, $encrypted, "-----BEGIN PRIVATE KEY-----"); // TaintedHardcodedSecret
+                openssl_private_decrypt($data, $decrypted, "-----BEGIN PRIVATE KEY-----"); // TaintedHardcodedSecret
+                openssl_pkey_get_private("-----BEGIN PRIVATE KEY-----"); // TaintedHardcodedSecret
+                openssl_pkey_get_private($key, "passphrase"); // TaintedHardcodedSecret
+                openssl_pkey_get_private([$key, "passphrase"]); // TaintedHardcodedSecret
+                openssl_pkcs7_sign("in.txt", "out.txt", "file:///etc/ssl/cert.pem", "-----BEGIN PRIVATE KEY-----", []); // TaintedHardcodedSecret
+                openssl_pkcs12_export("file:///etc/ssl/cert.pem", $pkcs12, $key, "passphrase"); // TaintedHardcodedSecret
+                openssl_csr_sign("file:///etc/ssl/csr.pem", null, "-----BEGIN PRIVATE KEY-----", 365); // TaintedHardcodedSecret
+                openssl_open($data, $opened, $key, "-----BEGIN PRIVATE KEY-----", "aes-256-cbc", random_bytes(16)); // TaintedHardcodedSecret
+                openssl_pkey_export($key, $exported, "passphrase"); // TaintedHardcodedSecret
+                sodium_crypto_sign_detached($data, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"); // TaintedHardcodedSecret
+                sodium_crypto_box_seed_keypair("01234567890123456789012345678901"); // TaintedHardcodedSecret
+                sodium_crypto_box_publickey_from_secretkey("01234567890123456789012345678901"); // TaintedHardcodedSecret
+                sodium_crypto_sign_seed_keypair("01234567890123456789012345678901"); // TaintedHardcodedSecret',
+            'privateKeyWrappers' => '
+                final class Signer {
+                    private const PRIVATE_KEY = "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIBkg\n-----END EC PRIVATE KEY-----";
+                    public static function sign(string $data): string {
+                        return self::signWith($data, self::PRIVATE_KEY);
+                    }
+                    private static function signWith(string $data, string $key): string {
+                        openssl_sign($data, $signature, $key); // TaintedHardcodedSecret
+                        return (string) $signature;
+                    }
+                }
+                Signer::sign((string) $_GET["d"]);',
+            // openssl reads the key of `file://` and a path from that file; public keys and certificates aren't secrets
+            'privateKeyFilesAndPublicKeys' => '
+                const KEY_DIR = "/etc/ssl/private";
+                final class Keys { public const PATH = "/etc/ssl/private/app.pem"; }
+                function signWithFile(string $data, string $path): string {
+                    openssl_sign($data, $signature, $path);
+                    return (string) $signature;
+                }
+                $data = (string) $_GET["d"];
+                $key = (string) getenv("KEY");
+                $dir = KEY_DIR;
+                openssl_sign($data, $signature, "file:///etc/ssl/private/app.pem");
+                openssl_sign($data, $signature, "file://" . Keys::PATH);
+                openssl_sign($data, $signature, "file://" . KEY_DIR . "/app.pem");
+                openssl_sign($data, $signature, "file://{$dir}/app.pem");
+                openssl_sign($data, $signature, (string) file_get_contents("/etc/ssl/private/app.pem"));
+                openssl_pkey_get_private("file://" . Keys::PATH, (string) getenv("PASSPHRASE"));
+                signWithFile($data, "file://" . Keys::PATH);
+                openssl_verify($data, "signature", "-----BEGIN PUBLIC KEY-----");
+                openssl_public_encrypt($data, $encrypted, "-----BEGIN PUBLIC KEY-----");
+                openssl_pkcs7_sign("in.txt", "out.txt", "-----BEGIN CERTIFICATE-----", $key, []);
+                sodium_crypto_box_seal($data, "01234567890123456789012345678901");
+                sodium_crypto_sign_verify_detached("signature", $data, "01234567890123456789012345678901");',
+            // a salt written in the code is the same for every password
+            'salts' => '
+                $password = (string) $_POST["p"];
+                crypt($password, "\$2y\$10\$abcdefghijklmnopqrstuv"); // TaintedHardcodedSecret
+                hash_pbkdf2("sha256", $password, "salt", 100000); // TaintedHardcodedSecret
+                openssl_pbkdf2($password, "salt", 32, 100000); // TaintedHardcodedSecret
+                sodium_crypto_pwhash(32, $password, "0123456789abcdef", 2, 67108864); // TaintedHardcodedSecret
+                sodium_crypto_pwhash_scryptsalsa208sha256(32, $password, "01234567890123456789012345678901", 524288, 16777216); // TaintedHardcodedSecret
+                password_hash($password, PASSWORD_BCRYPT, ["salt" => "0123456789abcdef012345", "cost" => 12]); // TaintedHardcodedSecret',
+            'saltWrappers' => '
+                function deriveKey(string $password, string $salt): string {
+                    return hash_pbkdf2("sha256", $password, $salt, 100000); // TaintedHardcodedSecret
+                }
+                deriveKey((string) $_POST["p"], "static salt");',
+            'saltsNotWrittenInTheCode' => '
+                $password = (string) $_POST["p"];
+                $stored = (string) getenv("HASH");
+                crypt($password, $stored);
+                crypt($password, "\$2y\$10\$" . bin2hex(random_bytes(11)));
+                hash_pbkdf2("sha256", $password, random_bytes(16), 100000);
+                openssl_pbkdf2($password, random_bytes(16), 32, 100000);
+                sodium_crypto_pwhash(32, $password, random_bytes(SODIUM_CRYPTO_PWHASH_SALTBYTES), 2, 67108864);
+                password_hash($password, PASSWORD_BCRYPT, ["cost" => 12]);
+                password_hash($password, PASSWORD_DEFAULT);',
+            // a value written in the code under one key of an array or a property of an object copied whole doesn't
+            // reach what is fetched under another
+            'wholeCopies' => '
+                final class Account {
+                    /** @var array<string, string> */
+                    private array $properties = [];
+                    public function __construct(string $status, string $key) {
+                        $this->properties = ["status" => $status, "key" => $key];
+                    }
+                    /** @return array<string, string> */
+                    public function getProperties(): array {
+                        return $this->properties;
+                    }
+                    /** @param array<string, string> $properties */
+                    public function setProperties(array $properties): void {
+                        $this->properties = $properties;
+                    }
+                    public function getKey(): string {
+                        return $this->properties["key"];
+                    }
+                }
+                final class Settings {
+                    public function __construct(public string $mode, public string $key) {}
+                    /** @return array{mode: string, key: string} */
+                    public function toArray(): array {
+                        return ["mode" => $this->mode, "key" => $this->key];
+                    }
+                }
+                final class Vault {
+                    /** @var array<string, string> */
+                    private array $values = [];
+                    /** @param array<string, string> $values */
+                    public function setValues(array $values): void {
+                        $this->values = $values;
+                    }
+                    public function getKey(): string {
+                        return $this->values["key"];
+                    }
+                }
+                /** @param array<string, string> $values */
+                function keyOf(array $values): string {
+                    return $values["key"];
+                }
+                /**
+                 * @param array<string, string> $values
+                 * @return array<string, string>
+                 */
+                function copied(array $values): array {
+                    $copy = [];
+                    foreach ($values as $name => $value) {
+                        $copy[$name] = $value;
+                    }
+                    return $copy;
+                }
+                $account = new Account("unconfirmed", (string) getenv("KEY"));
+                $copy = new Account("", "");
+                $copy->setProperties($account->getProperties());
+                hash_hmac("sha256", "data", $copy->getKey());
+                $settings = new Settings("strict", (string) getenv("KEY"));
+                hash_hmac("sha256", "data", keyOf($settings->toArray()));
+                hash_hmac("sha256", "data", keyOf(["mode" => "strict", "key" => (string) getenv("KEY")]));
+                hash_hmac("sha256", "data", keyOf(["mode" => "strict", "key" => "0123456789abcdef"])); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", keyOf(copied(["mode" => "strict", "key" => "0123456789abcdef"]))); // TaintedHardcodedSecret
+                $vault = new Vault();
+                $vault->setValues(["status" => "unconfirmed", "key" => "0123456789abcdef"]);
+                hash_hmac("sha256", "data", $vault->getKey()); // TaintedHardcodedSecret',
+            // the IV or nonce of a decryption comes with the message: one written in the code is reported where the
+            // message is encrypted
+            'decryptionNonces' => '
+                function decrypt(string $message): string|false {
+                    $nonce = substr($message, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+                    $box = substr($message, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+                    return sodium_crypto_secretbox_open($box, $nonce, (string) getenv("KEY"));
+                }
+                $key = (string) getenv("KEY");
+                $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+                $row = ["status" => "unconfirmed", "password" => (string) getenv("STORED_PASSWORD")];
+                foreach ($row as $name => $value) {
+                    if ($name === "password") {
+                        decrypt($value);
+                    }
+                }
+                openssl_decrypt((string) $_GET["d"], "aes-128-cbc", $key, 0, "0123456789abcdef");
+                sodium_crypto_aead_xchacha20poly1305_ietf_decrypt((string) $_GET["d"], "", "012345678901234567890123", $key);
+                sodium_crypto_box_open((string) $_GET["d"], "012345678901234567890123", $key);
+                sodium_crypto_secretbox("data", "012345678901234567890123", $key); // TaintedHardcodedSecret
+                openssl_encrypt("data", "aes-128-cbc", $key, 0, "0123456789abcdef"); // TaintedHardcodedSecret
+                sodium_crypto_secretbox_open((string) $_GET["d"], $nonce, "01234567890123456789012345678901"); // TaintedHardcodedSecret
+                sodium_crypto_aead_xchacha20poly1305_ietf_decrypt((string) $_GET["d"], "", $nonce, "01234567890123456789012345678901"); // TaintedHardcodedSecret',
+            // the key of hash_init() matters only with HASH_HMAC, but means nothing otherwise
+            'hashInitKeys' => '
+                function hmacContext(string $key): HashContext {
+                    return hash_init("sha256", HASH_HMAC, $key); // TaintedHardcodedSecret
+                }
+                hash_init("sha256", HASH_HMAC, "key"); // TaintedHardcodedSecret
+                hash_init("sha256", HASH_HMAC, (string) getenv("KEY"));
+                hash_init("sha256");
+                hmacContext("0123456789abcdef");
+                hmacContext((string) getenv("KEY"));',
+            // what is sent to a generator is only linked to what it receives once the graph is built
+            'generatorSends' => '
+                /** @return Generator<int, int, string, void> */
+                function encrypter(): Generator {
+                    $key = yield 1;
+                    echo openssl_encrypt("data", "aes-256-cbc", $key, 0, random_bytes(16)); // TaintedHardcodedSecret
+                }
+                $encrypter = encrypter();
+                $encrypter->current();
+                $encrypter->send("0123456789abcdef0123456789abcdef");',
+            // what a call returns only takes paths no other taint does
+            'returnsOnlyLiteralsTake' => '
+                /** @psalm-taint-specialize */
+                function key(): string {
+                    return "0123456789abcdef0123456789abcdef";
+                }
+                /**
+                 * @psalm-taint-specialize
+                 * @psalm-taint-escape ~secret_key
+                 */
+                function derive(string $key): string {
+                    return $key;
+                }
+                /**
+                 * @psalm-taint-specialize
+                 * @psalm-taint-escape ($raw is true ? "~secret_key" : null)
+                 * @psalm-pure
+                 */
+                function conditional(string $key, bool $raw): string {
+                    return $key;
+                }
+                /**
+                 * @psalm-taint-specialize
+                 * @return "0123456789abcdef"
+                 */
+                function literal(): string {
+                    return "0123456789abcdef";
+                }
+                final class Keys {
+                    public static function get(): string {
+                        return "0123456789abcdef";
+                    }
+                }
+                $iv = random_bytes(16);
+                openssl_encrypt("data", "aes-256-cbc", key(), 0, $iv); // TaintedHardcodedSecret
+                openssl_encrypt("data", "aes-256-cbc", derive("0123456789abcdef"), 0, $iv); // TaintedHardcodedSecret
+                openssl_encrypt("data", "aes-256-cbc", conditional("0123456789abcdef", true), 0, $iv); // TaintedHardcodedSecret
+                $literals = ["key" => literal()];
+                openssl_encrypt("data", "aes-256-cbc", $literals["key"], 0, $iv); // TaintedHardcodedSecret
+                openssl_encrypt("data", "aes-256-cbc", hash("xxh128", Keys::get()), 0, $iv); // TaintedHardcodedSecret',
+        ];
+
+        $data = [];
+
+        foreach ($cases as $name => $code) {
+            $code = '<?php ' . $code;
             $data[$name] = [$code, false];
             $data[$name . ' tracking unused variables'] = [$code, true];
         }
@@ -10862,6 +11306,16 @@ final class TaintTest extends TestCase
                     $formatted = $date->format((string) $_GET["format"]);
                     echo $date->format("Y");',
             ],
+            // the virtual calls of the interface a builtin method implements don't return what another call gave it
+            'dontTaintVirtualCallsOfABuiltinMethodFromOtherCalls' => [
+                'code' => '<?php
+                    function format(DateTime $date): void {
+                        $date->format((string) $_GET["format"]);
+                    }
+                    function show(DateTimeInterface $date): void {
+                        echo $date->format("Y");
+                    }',
+            ],
             'rawUrlEncodeEscapesHtml' => [
                 'code' => '<?php
                     echo rawurlencode((string) $_GET["x"]);
@@ -11695,12 +12149,12 @@ final class TaintTest extends TestCase
                     echo md5((string) $_GET["x"]);
                     echo sha1((string) $_GET["x"]);
                     echo hash("sha256", (string) $_GET["x"]);
-                    echo hash_hmac("sha256", (string) $_GET["x"], "key");',
+                    echo hash_hmac("sha256", (string) $_GET["x"], (string) getenv("KEY"));',
             ],
             'hexadecimalDigestsAreNotTaintedBeforePhp8' => [
                 'code' => '<?php
                     echo hash("sha256", (string) $_GET["x"]);
-                    echo hash_hmac("sha256", (string) $_GET["x"], "key");',
+                    echo hash_hmac("sha256", (string) $_GET["x"], (string) getenv("KEY"));',
                 'php_version' => '7.4',
             ],
             'resultOfACallableArrayEscapingItsArgument' => [
@@ -14808,7 +15262,7 @@ final class TaintTest extends TestCase
             ],
             'taintedRawHmacBeforePhp8' => [
                 'code' => '<?php
-                    echo (string) hash_hmac("sha256", (string) $_GET["x"], "key", true);',
+                    echo (string) hash_hmac("sha256", (string) $_GET["x"], (string) getenv("KEY"), true);',
                 'error_message' => 'TaintedHtml',
                 'php_version' => '7.4',
             ],
@@ -32676,6 +33130,13 @@ final class TaintTest extends TestCase
                     echo (new DateTime())->format((string) $_GET["format"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintThroughVirtualCallOfCallMapOnlyMethod' => [
+                'code' => '<?php
+                    function show(DateTimeInterface $date): void {
+                        echo $date->format((string) $_GET["format"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintThroughStubbedArrayFunction' => [
                 'code' => '<?php
                     /** @var array<string, string> $a */
@@ -33570,6 +34031,15 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     $b = ["safe", ...explode(",", (string) $_GET["a"])];
                     echo $b[1];',
+                'error_message' => 'TaintedHtml',
+            ],
+            // the item before the array unpacked has paths of its own, but the unpacked items have none
+            'taintThroughSpreadAfterItemWithParentNodes' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $b = [$s, ...explode(",", (string) $_GET["a"])];
+                        echo $b[1];
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintThroughForeachOverSpread' => [

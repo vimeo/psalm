@@ -27,8 +27,9 @@ See [What Psalm can't see](index.md#what-psalm-cant-see).
 
 You can write `~(<taint-type>|<taint-type>)` (or `~<taint-type>` for one) for any `<taint-type>` in these annotations
 to match every taint except the ones you list. It matches built-in taints (`user_secret`, `system_secret` and
-`secret_key` too) and custom taints, even if another annotation registers them later. You can list aliases, like
-`input`. Write it without spaces.
+`secret_key` too) and custom taints, even if another annotation registers them later, but never `hardcoded_secret`
+(see [TaintedHardcodedSecret](../running_psalm/issues/TaintedHardcodedSecret.md)): a value written in the code isn't
+something coming in or going out. You can list aliases, like `input`. Write it without spaces.
 
 ```php
 <?php // --taint-analysis

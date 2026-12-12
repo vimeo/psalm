@@ -39,6 +39,7 @@ Fix the flow at the sink, for the kind of sink:
 | `TaintedHeader`, `TaintedCookie` | validate the value against the expected format |
 | `TaintedSSRF` | check the URL's host against an allow-list |
 | `TaintedTimingComparison` | compare with `hash_equals($secret, $input)` instead of `===` or `strcmp()` |
+| `TaintedHardcodedSecret` | load keys from the configuration, the environment or a secret store, and private keys from files (`file://` and a path); generate IVs, nonces and salts with `random_bytes()` for each message or password |
 
 A value can only carry the taints its type can hold: `(int) $_GET['id']` carries no SQL or HTML, and after
 `in_array($sort, ['name', 'date'], true)` the value is one of the literals and carries nothing. A pattern

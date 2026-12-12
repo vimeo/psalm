@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\PipeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
+use Psalm\Internal\Codebase\HardcodedSecrets;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
@@ -778,6 +779,14 @@ final class BinaryOpAnalyzer
                 ),
             $removed_taints | $left_context->getRemovedTaints(),
         ];
+
+        // a value written in the code concatenated with one that may not be isn't written in the code
+        $operand_removed_taints[0] |= HardcodedSecrets::removedFromJoined(
+            [$statements_analyzer->node_data->getType($stmt->right)],
+        );
+        $operand_removed_taints[1] |= HardcodedSecrets::removedFromJoined(
+            [$statements_analyzer->node_data->getType($stmt->left)],
+        ) | HardcodedSecrets::removedAfter(ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $stmt->left));
 
         // After the start of a URL fixing its server (the left operand's, and the right operand's own literal start
         // when the left operand is a literal), the right operand can't choose it. What the right operand's own start
