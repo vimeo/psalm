@@ -2458,6 +2458,43 @@ final class AssertionReconciler extends Reconciler
         return self::getCallableObject($codebase, $type_1_atomic, $refined_atomic, true) ?? $refined_atomic;
     }
 
+    /**
+     * The params of the first type filtered by those of the second, or null when one of them can't match
+     */
+    private static function filterTypeParamsWithAnother(
+        Codebase $codebase,
+        TGenericObject|TArray|TIterable $type_2_atomic,
+        TGenericObject|TArray|TIterable $type_1_atomic,
+        bool &$any_scalar_type_match_found,
+    ): ?Atomic {
+        $type_1_params = $type_1_atomic->type_params;
+        foreach ($type_2_atomic->type_params as $i => $type_2_param) {
+            $type_1_param = $type_1_params[$i];
+
+            $type_2_param_id = $type_2_param->getId();
+
+            $type_2_param = self::filterTypeWithAnother(
+                $codebase,
+                $type_1_param,
+                $type_2_param,
+                $any_scalar_type_match_found,
+            );
+
+            if ($type_2_param === null) {
+                return null;
+            }
+
+            if ($type_1_params[$i]->getId() !== $type_2_param_id) {
+                $type_1_params[$i] = $type_2_param;
+            }
+        }
+
+        /** @psalm-suppress ArgumentTypeCoercion */
+        return $type_1_atomic->setTypeParams(
+            $type_1_params,
+        );
+    }
+
     private static function filterAtomicWithAnother(
         Atomic &$type_1_atomic,
         Atomic $type_2_atomic,
@@ -2541,6 +2578,14 @@ final class AssertionReconciler extends Reconciler
         );
 
         if ($atomic_contained_by) {
+            // a template is contained by a class when one part of its bound is, so the other parts are filtered out
+            if ($type_1_atomic instanceof TTemplateParam
+                && $type_2_atomic instanceof TNamedObject
+                && !$type_1_atomic->as->isSingleAtomic()
+            ) {
+                return self::refineContainedAtomicWithAnother($type_1_atomic, $type_2_atomic, $codebase, false);
+            }
+
             return self::refineContainedAtomicWithAnother(
                 $type_2_atomic,
                 $type_1_atomic,
@@ -2628,35 +2673,19 @@ final class AssertionReconciler extends Reconciler
                 || $resolved_type_1_atomic instanceof TIterable)
             && count($type_2_atomic->type_params) === count($resolved_type_1_atomic->type_params)
         ) {
-            $type_1_atomic = $resolved_type_1_atomic;
-            $type_1_params = $type_1_atomic->type_params;
-            foreach ($type_2_atomic->type_params as $i => $type_2_param) {
-                $type_1_param = $type_1_params[$i];
-
-                $type_2_param_id = $type_2_param->getId();
-
-                $type_2_param = self::filterTypeWithAnother(
-                    $codebase,
-                    $type_1_param,
-                    $type_2_param,
-                    $any_scalar_type_match_found,
-                );
-
-                if ($type_2_param === null) {
-                    return null;
-                }
-
-                if ($type_1_params[$i]->getId() !== $type_2_param_id) {
-                    $type_1_params[$i] = $type_2_param;
-                }
-            }
-
-            /** @psalm-suppress ArgumentTypeCoercion */
-            $type_1_atomic = $type_1_atomic->setTypeParams(
-                $type_1_params,
+            $filtered_atomic = self::filterTypeParamsWithAnother(
+                $codebase,
+                $type_2_atomic,
+                $resolved_type_1_atomic,
+                $any_scalar_type_match_found,
             );
 
-            $matching_atomic_type = $type_1_atomic;
+            if ($filtered_atomic === null) {
+                return null;
+            }
+
+            $type_1_atomic = $filtered_atomic;
+            $matching_atomic_type = $filtered_atomic;
             $atomic_comparison_results->type_coerced = true;
         }
 

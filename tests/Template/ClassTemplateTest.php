@@ -4339,6 +4339,34 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'narrowTemplateOfAGenericClassOrAnotherWithInstanceof' => [
+                'code' => '<?php
+                    /** @template V */
+                    final class Box {
+                        /** @param V $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @return V */
+                        public function get(): mixed {
+                            return $this->v;
+                        }
+                    }
+
+                    final class Other {}
+
+                    /** @template T of Box<int>|Other */
+                    final class Holder {
+                        /** @param T $t */
+                        public function __construct(Box|Other $t) {
+                            if ($t instanceof Box) {
+                                echo $t->get();
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'flippedParamsMethodInside' => [
                 'code' => '<?php
                     /**

@@ -1095,6 +1095,109 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'enumAcceptedWhereEveryOneOfItsCasesIs' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    /** @param Status::Open|Status::Closed $status */
+                    function allCases(Status $status): void {}
+
+                    /** @param Status::Open $status */
+                    function onlyOpen(Status $status): void {}
+
+                    function f(Status $any): void {
+                        allCases($any);
+                        if ($any === Status::Open) {
+                            onlyOpen($any);
+                        }
+                        if ($any !== Status::Closed) {
+                            onlyOpen($any);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumAcceptedWhereEveryOneOfItsCasesAndAStaticOrATemplateIs' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    class Repo {
+                        /** @return Status::Open|Status::Closed|static */
+                        public function pick(Status $s): Status|static {
+                            return $s;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|Status::Open|Status::Closed $x
+                     */
+                    function viaTemplate(mixed $x): void {}
+
+                    function f(Status $s): void {
+                        viaTemplate($s);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericOfAnEnumCaseAcceptedWhereTheEnumIsTheInvariantArgument' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Id {
+                        case ARRAY;
+                        case ITERABLE;
+                        case NULL;
+                    }
+
+                    /** @template T of Id */
+                    final class Builtin {
+                        /** @param T $id */
+                        public function __construct(private Id $id) {}
+
+                        /** @return T */
+                        public function id(): Id {
+                            return $this->id;
+                        }
+                    }
+
+                    final class Generic {}
+
+                    /** @param Builtin<Id> $type */
+                    function takesAny(Builtin $type): void {}
+
+                    /** @return Builtin<Id::NULL> */
+                    function nullType(): Builtin {
+                        return new Builtin(Id::NULL);
+                    }
+
+                    takesAny(nullType());
+
+                    /** @template T of Builtin<Id::ARRAY>|Builtin<Id::ITERABLE>|Generic */
+                    final class Collection {
+                        /** @param T $type */
+                        public function __construct(Builtin|Generic $type) {
+                            if ($type instanceof Builtin && Id::ARRAY !== $type->id()) {
+                                echo $type->id()->name;
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nameTypeOnKnownCases' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1435,6 +1538,110 @@ final class EnumTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'enumGivenWhereOneOfItsCasesIsExpected' => [
+                'code' => '<?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    /** @param Status::Open $status */
+                    function onlyOpen(Status $status): void {}
+
+                    function f(Status $any): void {
+                        onlyOpen($any);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericOfOneCaseGivenWhereTheGenericOfTwoCasesIsExpected' => [
+                'code' => '<?php
+                    enum Id {
+                        case Open;
+                        case Closed;
+                    }
+
+                    /** @template T */
+                    final class Cell {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @param T $v */
+                        public function set(mixed $v): void {
+                            $this->v = $v;
+                        }
+                    }
+
+                    /** @param Cell<Id::Open|Id::Closed> $c */
+                    function wide(Cell $c): void {
+                        $c->set(Id::Closed);
+                    }
+
+                    /** @param Cell<Id::Open> $c */
+                    function narrow(Cell $c): void {
+                        wide($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalReturnOnACaseOfAnEnumTheGuideTakes' => [
+                'code' => '<?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    interface HasCode {
+                        /** @return int */
+                        public function code(Status $s): array|int;
+                    }
+
+                    final class Impl implements HasCode {
+                        /** @return ($s is Status::Open ? array : int) */
+                        public function code(Status $s): array|int {
+                            return $s === Status::Open ? [] : 1;
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
+            'enumAssignedToAPropertyOfOneOfItsCases' => [
+                'code' => '<?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    final class Ticket {
+                        /** @var Status::Open */
+                        public Status $status = Status::Open;
+
+                        public function set(Status $any): void {
+                            $this->status = $any;
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'enumReturnedWhereOneOfItsCasesIsDeclared' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case Hearts = "H";
+                        case Spades = "S";
+                    }
+
+                    /** @return Suit::Hearts */
+                    function hearts(Suit $s): Suit {
+                        return $s;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'enumCaseWithInvokeOfAnotherSignatureIsNotThatCallable' => [
                 'code' => '<?php
                     /**

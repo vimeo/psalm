@@ -572,7 +572,7 @@ final class AtomicTypeComparator
                 $atomic_comparison_result->type_coerced = true;
             }
 
-            return true;
+            return false;
         }
 
         // an object with properties that is also an instance of a class is contained by that class
