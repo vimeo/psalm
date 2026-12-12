@@ -291,6 +291,46 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * Since PHP 8.1 `$GLOBALS` is a read-only copy of the global variables: only its items may be written
+     * (`$GLOBALS['x'] = 1`, `unset($GLOBALS['x'])`). Writing, unsetting or binding it as a whole, which reports
+     * $whole_write_error, or appending to it is a compile error.
+     */
+    public static function checkGlobalsWrite(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $assign_var,
+        ?string $whole_write_error = '$GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax',
+    ): void {
+        if ($statements_analyzer->getCodebase()->analysis_php_version_id < 8_01_00) {
+            return;
+        }
+
+        $error = self::isGlobals($assign_var) ? $whole_write_error : null;
+
+        for ($var = $assign_var; $var instanceof PropertyFetch || $var instanceof ArrayDimFetch; $var = $var->var) {
+            if ($var instanceof ArrayDimFetch && $var->dim === null && self::isGlobals($var->var)) {
+                $error = 'Cannot append to $GLOBALS';
+            }
+        }
+
+        if ($error !== null) {
+            IssueBuffer::maybeAdd(
+                new ParseError($error, new CodeLocation($statements_analyzer->getSource(), $assign_var)),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public static function isGlobals(Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\Variable
+            && ($expr->name === 'GLOBALS'
+                || ($expr->name instanceof PhpParser\Node\Scalar\String_ && $expr->name->value === 'GLOBALS'));
+    }
+
+    /**
      * @param  PhpParser\Node\Expr|null $assign_value  This has to be null to support list destructuring
      * @param ?array<string, true> $not_ignored_docblock_var_ids the variables whose @var can be reported as
      *                                                       unnecessary, all of them when null
@@ -306,6 +346,7 @@ final class AssignmentAnalyzer
         ?PhpParser\Node\Expr $assign_expr = null,
     ): ?Union {
         self::checkConstantObjectWrite($statements_analyzer, $assign_var);
+        self::checkGlobalsWrite($statements_analyzer, $assign_var);
 
         // the keys of an array item are evaluated before the value, so a variable a key assigns is set in the value
         $keys = $assign_value !== null && $assign_var instanceof PhpParser\Node\Expr\ArrayDimFetch
@@ -1778,6 +1819,8 @@ final class AssignmentAnalyzer
         ?PhpParser\Node\Stmt $from_stmt,
     ): bool {
         self::checkConstantObjectWrite($statements_analyzer, $stmt->expr);
+        self::checkGlobalsWrite($statements_analyzer, $stmt->var);
+        self::checkGlobalsWrite($statements_analyzer, $stmt->expr, 'Cannot acquire reference to $GLOBALS');
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt->var);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt->expr);
 
@@ -3416,6 +3459,12 @@ final class AssignmentAnalyzer
                 new ParseError($compile_error, new CodeLocation($statements_analyzer->getSource(), $assign_var)),
                 $statements_analyzer->getSuppressedIssues(),
             );
+        }
+
+        foreach ($assign_var->items as $item) {
+            if ($item !== null) {
+                self::checkGlobalsWrite($statements_analyzer, $item->value);
+            }
         }
     }
 
