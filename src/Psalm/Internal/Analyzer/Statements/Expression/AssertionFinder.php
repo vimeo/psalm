@@ -402,6 +402,27 @@ final class AssertionFinder
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Smaller
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
         ) {
+            $null_position = self::hasNullVariable($conditional, $source);
+
+            if ($null_position !== null) {
+                // null is compared as false, or as '' with a string: `$a > null` holds where `$a != null` does and
+                // `$a <= null` where `$a == null` does, while `$a >= null` always holds and `$a < null` never does
+                $operand_is_greater = ($null_position === self::ASSIGNMENT_TO_RIGHT)
+                    === ($conditional instanceof Greater || $conditional instanceof GreaterOrEqual);
+                $strict = $conditional instanceof Greater || $conditional instanceof Smaller;
+
+                return $operand_is_greater === $strict
+                    ? self::getNullComparisonAssertions(
+                        $conditional,
+                        $this_class_name,
+                        $source,
+                        $codebase,
+                        $null_position,
+                        $operand_is_greater,
+                    )
+                    : [];
+            }
+
             return self::getOrderComparisonAssertions(
                 $conditional,
                 $source,
@@ -2222,7 +2243,7 @@ final class AssertionFinder
     }
 
     /**
-     * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @param Identical|Equal|NotIdentical|NotEqual|Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
      */
     private static function hasNullVariable(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -2724,7 +2745,8 @@ final class AssertionFinder
         PhpParser\Node\Expr\BinaryOp $conditional,
         ?int &$literal_value_comparison,
     ): bool|int {
-        $value_right = self::getIntLiteralValue($source, $conditional->right);
+        $value_right = self::getIntLiteralValue($source, $conditional->right)
+            ?? self::getIntExtremeValue($source, $conditional->right);
 
         if ($value_right !== null) {
             $literal_value_comparison = $value_right;
@@ -2732,7 +2754,8 @@ final class AssertionFinder
             return self::ASSIGNMENT_TO_RIGHT;
         }
 
-        $value_left = self::getIntLiteralValue($source, $conditional->left);
+        $value_left = self::getIntLiteralValue($source, $conditional->left)
+            ?? self::getIntExtremeValue($source, $conditional->left);
 
         if ($value_left !== null) {
             $literal_value_comparison = $value_left;
@@ -2782,6 +2805,38 @@ final class AssertionFinder
         }
 
         return null;
+    }
+
+    /**
+     * The value of `PHP_INT_MAX` or `PHP_INT_MIN`, whose type only says it is positive or negative, as its value
+     * depends on the platform: any integer is within them
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getIntExtremeValue(FileSource $source, PhpParser\Node\Expr $expr): ?int
+    {
+        if (!$source instanceof StatementsAnalyzer || !$expr instanceof PhpParser\Node\Expr\ConstFetch) {
+            return null;
+        }
+
+        $type = $source->node_data->getType($expr);
+        $range = $type !== null && $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+
+        if (!$range instanceof TIntRange) {
+            return null;
+        }
+
+        return match (true) {
+            $expr->name->name === 'PHP_INT_MAX'
+                && $range->max_bound === null
+                && $range->min_bound !== null
+                && $range->min_bound > 0 => PHP_INT_MAX,
+            $expr->name->name === 'PHP_INT_MIN'
+                && $range->min_bound === null
+                && $range->max_bound !== null
+                && $range->max_bound < 0 => PHP_INT_MIN,
+            default => null,
+        };
     }
 
     /**
@@ -3299,7 +3354,8 @@ final class AssertionFinder
     }
 
     /**
-     * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @param Identical|Equal|NotIdentical|NotEqual|Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
+     * @param bool $negated whether the operand is compared like with `!==` or `!=`
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
     private static function getNullComparisonAssertions(
