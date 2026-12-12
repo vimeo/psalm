@@ -827,7 +827,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                      *
                      * @psalm-return list<list<Baz&Qux>>
                      */
-                    function foo(array $s) {
+                    function foo(array $s): array {
                         return $s;
                     }',
                 'php_version' => '8.1',

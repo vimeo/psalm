@@ -1301,7 +1301,10 @@ final class FunctionLikeDocblockScanner
                 $storage_param->description = $docblock_param['description'];
             }
 
-            if (!$storage_param->type || $storage_param->type->hasMixed() || $storage->template_types) {
+            if (!$storage_param->type
+                || $storage_param->type->hasMixed()
+                || ($storage->template_types && $new_param_type->getTemplateTypes() !== [])
+            ) {
                 if ($existing_param_type_nullable
                     && !$new_param_type->isNullable()
                     && !$new_param_type->hasTemplate()
