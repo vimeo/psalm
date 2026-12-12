@@ -523,6 +523,37 @@ final class MagicPropertyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'magicPropertyOfACallResultIsAssignedAValueOfItsType' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @psalm-seal-properties
+                     */
+                    final class Model {
+                        /** @return mixed */
+                        public function __get(string $n) { return null; }
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void {}
+                    }
+
+                    function model(): Model { return new Model(); }
+
+                    /**
+                     * @property-read int $id
+                     * @psalm-no-seal-properties
+                     */
+                    final class Open {
+                        /** @return mixed */
+                        public function __get(string $n) { return null; }
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void {}
+                    }
+
+                    function open(): Open { return new Open(); }
+
+                    model()->name = "a";
+                    open()->anything = 1;',
+            ],
             'issetOfAMagicPropertyThatNeverReturnsNullCanFail' => [
                 'code' => '<?php
                     final class Bag {
@@ -2823,6 +2854,63 @@ final class MagicPropertyTest extends TestCase
 
                     $a = new A();
                     $a->foo = 5;',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'magicPropertyOfACallResultIsAssignedAValueOfTheWrongType' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @psalm-seal-properties
+                     */
+                    final class Model {
+                        /** @return mixed */
+                        public function __get(string $n) { return null; }
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void {}
+                    }
+
+                    function model(): Model { return new Model(); }
+
+                    model()->name = 5;',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'undefinedMagicPropertyOfACallResultOfASealedClassIsAssigned' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @psalm-seal-properties
+                     */
+                    final class Model {
+                        /** @return mixed */
+                        public function __get(string $n) { return null; }
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void {}
+                    }
+
+                    function model(): Model { return new Model(); }
+
+                    model()->nope = 1;',
+                'error_message' => 'UndefinedMagicPropertyAssignment',
+            ],
+            'magicPropertyOfAnArrayElementIsAssignedAValueOfTheWrongType' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @psalm-seal-properties
+                     */
+                    final class Model {
+                        /** @return mixed */
+                        public function __get(string $n) { return null; }
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void {}
+                    }
+
+                    function model(): Model { return new Model(); }
+
+                    /** @param list<Model> $models */
+                    function f(array $models): void {
+                        $models[0]->name = 5;
+                    }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'propertySealedDocblockUndefinedPropertyAssignment' => [
