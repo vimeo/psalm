@@ -1231,7 +1231,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['DeprecatedSyntax', 'DeprecatedInterface', 'MissingParamType'],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'initializationCheckInUnserialize' => [
                 'code' => '<?php
@@ -1312,22 +1312,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['DeprecatedSyntax', 'DeprecatedInterface', 'MissingParamType'],
-            ],
-            'objectAnalyzedOnceUnderOneOfSeveralNames' => [
-                'code' => '<?php
-                    final class A {
-                        public string $a = "";
-                        public string $b = "";
-                    }
-
-                    $objects = [new A(), new A(), new A()];
-                    $i = 0;
-                    $n = rand(0, 1) ? "a" : "b";
-                    $objects[$i++]->$n = "x";',
-                'assertions' => [
-                    '$i===' => '1',
-                ],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'propertyOfAnArgumentKeptByACycleOfCallsThatWritesNothing' => [
                 'code' => '<?php
@@ -1352,6 +1337,21 @@ final class PropertyTypeTest extends TestCase
                             n($a);
                         }
                     }',
+            ],
+            'objectAnalyzedOnceUnderOneOfSeveralNames' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                        public string $b = "";
+                    }
+
+                    $objects = [new A(), new A(), new A()];
+                    $i = 0;
+                    $n = rand(0, 1) ? "a" : "b";
+                    $objects[$i++]->$n = "x";',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
             ],
             'objectAnalyzedOnceUnderASingleLiteralName' => [
                 'code' => '<?php
@@ -7091,6 +7091,23 @@ final class PropertyTypeTest extends TestCase
                         public function reset(): void {
                             if (!isset($this->locale)) {
                                 $this->locale = "";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantPropertyInitializationCheck',
+            ],
+            'initializationCheckInAMethodNamedUnserializeOfAClassThatIsNotSerializable' => [
+                'code' => '<?php
+                    final class Cache {
+                        private array $items;
+
+                        public function __construct() {
+                            $this->items = [];
+                        }
+
+                        public function unserialize(string $s): void {
+                            if (!isset($this->items)) {
+                                $this->items = [];
                             }
                         }
                     }',
