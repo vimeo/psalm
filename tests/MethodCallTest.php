@@ -102,6 +102,60 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testTheIssuesOfACallWithSeveralTargetsAreReportedOncePerTarget(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public function m(string $_s): void {}
+
+                    public static function f(int $_i): void {}
+
+                    /** @param-out int $out */
+                    public function fill(mixed &$out): void {
+                        $out = 1;
+                    }
+                }
+
+                final class B {
+                    public function m(string $_s): void {}
+
+                    public static function f(?int $_i): void {}
+
+                    public function fill(mixed $_out = null): void {}
+                }
+
+                function f(A|B $o, mixed $x): ?int {
+                    (random_int(0, 1) ? A::class : B::class)::f(null);
+                    $o->m($x);
+                    $o->fill($out);
+                    return $out;
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // an issue of one target only is reported once, one of each target names the target; a variable only some
+        // targets set is undefined after the call when another one runs
+        self::assertSame(
+            [
+                'NullArgument 22 Argument 1 of A::f cannot be null, null value provided to parameter with type int',
+                'MixedArgument 23 Argument 1 of B::m cannot be mixed, expecting string',
+                'MixedArgument 23 Argument 1 of A::m cannot be mixed, expecting string',
+                'UndefinedVariable 24 Cannot find referenced variable $out',
+                'PossiblyUndefinedVariable 25 Possibly undefined variable $out, first seen on line 24',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * Without the soap stub (the project doesn't require ext-soap), the callmap gives the signature
      */
@@ -1026,6 +1080,416 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'argumentsOfACallWithSeveralTargetsAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        public static function f(int $i): void {}
+                        public function g(int $i): void {}
+                    }
+
+                    final class B {
+                        public static function f(int $i): void {}
+                        public function g(int $i): void {}
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+                        public function m(int $_x): void {}
+                    }
+
+                    $items = [1];
+                    (random_int(0, 1) ? A::class : B::class)::f(array_pop($items));
+
+                    $other_items = [1];
+                    (random_int(0, 1) ? new A() : new B())->g(array_pop($other_items));
+
+                    $box = random_int(0, 1) ? new Box(1) : new Box("a");
+                    $i = 0;
+                    $box->m(++$i);',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aVariableAssignedByAnArgumentOfACallWithAMissingMethodIsKnownAfterIt' => [
+                'code' => '<?php
+                    interface Entity {}
+
+                    function nullable(?Entity $o): void {
+                        $o->getTranslation($v = 1);
+                        /** @psalm-check-type-exact $v = 1 */
+                    }
+
+                    function falsable(Entity|false $o): void {
+                        $o->getTranslation($v = 1);
+                        /** @psalm-check-type-exact $v = 1 */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedInterfaceMethod', 'PossiblyNullReference', 'PossiblyFalseReference'],
+                'php_version' => '8.0',
+            ],
+            'aPropertyReadByAnArgumentOfACallWithAMissingMethodIsRememberedAfterIt' => [
+                'code' => '<?php
+                    interface Entity {}
+
+                    final class Item {
+                        public ?string $langcode = null;
+                    }
+
+                    function f(?Entity $entity, Item $item): void {
+                        $entity->getTranslation($item->langcode);
+                        /** @psalm-check-type-exact $item->langcode = null|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedInterfaceMethod', 'PossiblyNullReference'],
+                'php_version' => '8.0',
+            ],
+            'aVariableAssignedByAnArgumentOfACallOnATemplateOrAnObjectIsKnownAfterIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|object $r
+                     */
+                    function f(mixed $r): void {
+                        $r->foo($x = 1);
+                        /** @psalm-check-type-exact $x = 1 */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'aPropertyOnlyOneTargetOfACallAssignsIsNotRememberedForTheOthers' => [
+                'code' => '<?php
+                    final class Handler {}
+
+                    final class View {
+                        public ?Handler $handler = null;
+
+                        public function setDisplay(): void {
+                            $this->handler = new Handler();
+                        }
+                    }
+
+                    /** @var View|mixed $view */
+                    $view = null;
+                    $view->setDisplay();
+                    $handler = $view->handler;',
+                'assertions' => [
+                    '$handler===' => 'Handler|mixed|null',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'MixedMethodCall', 'MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'aVariableOfAUnionWithMixedStaysSoAfterACallWithSeveralTargets' => [
+                'code' => '<?php
+                    /** @var ArrayAccess|array<array-key, mixed>|mixed $data */
+                    $data = null;
+                    /** @var mixed $raw */
+                    $raw = null;
+                    $key = random_int(0, 1) ? "a" : $raw;
+                    $is_set = isset($data[$key]);',
+                'assertions' => [
+                    '$key===' => '\'a\'|mixed',
+                ],
+                'ignored_issues' => ['MixedArrayOffset', 'MixedArrayTypeCoercion', 'MixedAssignment'],
+            ],
+            'aReferenceStaysBoundAfterACallWithSeveralTargets' => [
+                'code' => '<?php
+                    final class A {
+                        public function m(): void {}
+                        public static function s(): void {}
+                    }
+
+                    final class B {
+                        public function m(): void {}
+                        public static function s(): void {}
+                    }
+
+                    interface I {
+                        public function n(mixed $x): void;
+                    }
+
+                    interface J {
+                        public function n(mixed $x): void;
+                    }
+
+                    final class IJ implements I, J {
+                        public function n(mixed $x): void {}
+                    }
+
+                    $info = [];
+                    $a = &$info["a"];
+                    (random_int(0, 1) ? new A() : new B())->m();
+                    $a = 5;
+
+                    $static_info = [];
+                    $s = &$static_info["a"];
+                    (random_int(0, 1) ? A::class : B::class)::s();
+                    $s = 5;
+
+                    /** @var I&J */
+                    $ij = new IJ();
+                    $member_info = [];
+                    $m = &$member_info["a"];
+                    $ij->n($b = 1);
+                    $m = 5;',
+                'assertions' => [
+                    '$info===' => 'array{a: 5}',
+                    '$static_info===' => 'array{a: 5}',
+                    '$member_info===' => 'array{a: 5}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aByReferenceArgumentTypedDifferentlyByTwoTargetsHoldsTheTypeOfEither' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param-out int $out */
+                        public function m(mixed &$out): void {
+                            $out = 1;
+                        }
+
+                        /** @param-out int $out */
+                        public static function f(mixed &$out): void {
+                            $out = 1;
+                        }
+                    }
+
+                    final class B {
+                        /** @param-out string $out */
+                        public function m(mixed &$out): void {
+                            $out = "s";
+                        }
+
+                        /** @param-out string $out */
+                        public static function f(mixed &$out): void {
+                            $out = "s";
+                        }
+                    }
+
+                    (random_int(0, 1) ? new A() : new B())->m($out);
+                    (random_int(0, 1) ? A::class : B::class)::f($static_out);',
+                'assertions' => [
+                    '$out===' => 'int|string',
+                    '$static_out===' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aVariablePassedByReferenceToTwoTargetsIsLimitedToWhatEitherAllows' => [
+                'code' => '<?php
+                    final class A {
+                        public function m(int &$x): void {
+                            $x = 1;
+                        }
+                    }
+
+                    final class B {
+                        public function m(int|string &$x): void {
+                            $x = "a";
+                        }
+                    }
+
+                    function aFirst(A|B $o): string {
+                        $x = 1;
+                        $o->m($x);
+                        $x = "b";
+                        return $x;
+                    }
+
+                    function bFirst(B|A $o): string {
+                        $x = 1;
+                        $o->m($x);
+                        $x = "b";
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOnAnIntersectionInAConstructorInitializesWhatTheCalleeDoes' => [
+                'code' => '<?php
+                    interface Resets {
+                        public function init(): void;
+                    }
+
+                    class A {
+                        private int $x;
+
+                        public function __construct() {
+                            assert($this instanceof Resets);
+                            $this->init();
+                        }
+
+                        final public function init(): void {
+                            $this->x = 1;
+                        }
+
+                        public function x(): int {
+                            return $this->x;
+                        }
+                    }',
+            ],
+            'aVariableOnlySomeTargetsOfACallAssertKeepsItsType' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert !null $x */
+                        public function check(mixed $x): void {}
+                    }
+
+                    final class B {
+                        public function check(mixed $x): void {}
+                    }
+
+                    /** @var mixed $raw */
+                    $raw = null;
+                    $x = random_int(0, 1) ? "a" : (random_int(0, 1) ? null : $raw);
+                    (random_int(0, 1) ? new A() : new B())->check($x);',
+                'assertions' => [
+                    '$x===' => '\'a\'|mixed|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'assertIfTrueOfACallWithSeveralTargetsNarrowsOnlyWhenEveryTargetAssertsIt' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert-if-true int $x */
+                        public function check(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    final class B {
+                        /** @psalm-assert-if-true int $x */
+                        public function check(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    final class C {
+                        public function check(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    function every(A|B $t, int|string $x): void {
+                        if ($t->check($x)) {
+                            /** @psalm-check-type-exact $x = int */;
+                        }
+                    }
+
+                    function some(A|C $t, int|string $x): void {
+                        if ($t->check($x)) {
+                            /** @psalm-check-type-exact $x = int|string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfACallOnAnIntersectionAreEvaluatedOnce' => [ // #13024
+                'code' => '<?php
+                    final class D {}
+
+                    class A {
+                        public function foo(?D $d, int $i = 0): void {}
+                    }
+
+                    interface B {
+                        public function bar(?D $d): void;
+                    }
+
+                    interface C {
+                        public function foo(?D $d, int $i = 0): void;
+                    }
+
+                    /** @psalm-no-seal-methods */
+                    class M {
+                        public function __call(string $name, array $args): mixed {
+                            return 1;
+                        }
+                    }
+
+                    /** @param A&B $o */
+                    function onlyTheFirstMemberHasIt(object $o, ?D $d): void {
+                        $o->foo($d ?? throw new LogicException());
+                    }
+
+                    /** @param A&B $o */
+                    function onlyTheSecondMemberHasIt(object $o, ?D $d): void {
+                        $o->bar($d ?? throw new LogicException());
+                    }
+
+                    /** @param A&C $o */
+                    function bothHaveIt(object $o, ?D $d): void {
+                        $o->foo($d ?? throw new LogicException());
+                    }
+
+                    /** @param M&B $o */
+                    function magicAndDeclared(object $o, ?D $d): void {
+                        $o->bar($d ?? throw new LogicException());
+                    }
+
+                    function narrowedByIsCallable(M $o, ?D $d): void {
+                        if (is_callable([$o, "x"])) {
+                            $o->x($d ?? throw new LogicException());
+                        }
+                    }
+
+                    /** @var A&C $o */
+                    $o = new A();
+                    $i = 0;
+                    $o->foo(null, ++$i);
+                    $o->foo($assigned = null);',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$assigned===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefArgumentOfATargetThatNeverReturnsDoesNotWidenTheOthers' => [
+                'code' => '<?php
+                    final class Writes {
+                        /** @param-out int $x */
+                        public function f(mixed &$x): void {
+                            $x = 1;
+                        }
+
+                        /** @param-out int $x */
+                        public static function s(mixed &$x): void {
+                            $x = 1;
+                        }
+                    }
+
+                    final class Fails {
+                        /** @param-out string $x */
+                        public function f(mixed &$x): never {
+                            throw new LogicException();
+                        }
+
+                        /** @param-out string $x */
+                        public static function s(mixed &$x): never {
+                            throw new LogicException();
+                        }
+                    }
+
+                    $o = random_int(0, 1) ? new Writes() : new Fails();
+                    $o->f($v);
+
+                    $class = random_int(0, 1) ? Writes::class : Fails::class;
+                    $class::s($w);',
+                'assertions' => [
+                    '$v===' => 'int',
+                    '$w===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'methodCallOnAnObjectShapeIntersectedWithAClassResolvesOnTheClass' => [
                 'code' => '<?php
                     class Card
@@ -5941,6 +6405,116 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'aByReferenceArgumentOnlySomeTargetsFillIsPossiblyUndefinedAfterTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param-out int $out */
+                        public function m(mixed &$out = null): void {
+                            $out = 1;
+                        }
+                    }
+
+                    final class B {
+                        public function m(mixed $_out = null): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedGlobalVariable */
+                    (random_int(0, 1) ? new A() : new B())->m($out);
+                    echo $out;',
+                'error_message' => 'PossiblyUndefinedGlobalVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'anIssueOfOnlyOneTargetOfACallIsReported' => [
+                'code' => '<?php
+                    final class A {
+                        public static function f(int $_i): void {}
+                    }
+
+                    final class B {
+                        public static function f(?int $_i): void {}
+                    }
+
+                    (random_int(0, 1) ? A::class : B::class)::f(null);',
+                'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'aVariablePassedByReferenceToTwoTargetsIsLimitedToTheTypesOfBoth' => [
+                'code' => '<?php
+                    final class A {
+                        public function m(int &$x): void {
+                            $x = 1;
+                        }
+                    }
+
+                    final class B {
+                        public function m(int|string &$x): void {
+                            $x = "a";
+                        }
+                    }
+
+                    function aFirst(A|B $o): float {
+                        $x = 1;
+                        $o->m($x);
+                        $x = 2.5;
+                        return $x;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:25 - Variable $x is limited to values of type int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'aVariablePassedByReferenceToATargetThatNeverReturnsIsNotLimitedByIt' => [
+                'code' => '<?php
+                    final class A {
+                        public function m(int &$x): void {
+                            $x = 1;
+                        }
+                    }
+
+                    final class B {
+                        public function m(int|string &$x): never {
+                            $x = "a";
+                            exit;
+                        }
+                    }
+
+                    function f(A|B $o): string {
+                        $x = 1;
+                        $o->m($x);
+                        $x = "b";
+                        return $x;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:25 - Variable $x is limited to values of type int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'aVariablePassedByReferenceToAStaticTargetThatNeverReturnsIsNotLimitedByIt' => [
+                'code' => '<?php
+                    final class A {
+                        public static function m(int &$x): void {
+                            $x = 1;
+                        }
+                    }
+
+                    final class B {
+                        public static function m(int|string &$x): never {
+                            $x = "a";
+                            exit;
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<B> $c */
+                    function f(string $c): string {
+                        $x = 1;
+                        $c::m($x);
+                        $x = "b";
+                        return $x;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:25 - Variable $x is limited to values of type int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'isCallableOfAPublicMethodIsRedundant' => [
                 'code' => '<?php
                     final class Task {

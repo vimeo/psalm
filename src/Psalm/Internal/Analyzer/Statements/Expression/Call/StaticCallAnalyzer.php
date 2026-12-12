@@ -409,14 +409,15 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $targets_if_true_assertions = [];
         $targets_if_false_assertions = [];
 
-        $union_receiver_assertions = UnionReceiverAssertions::startCall(
-            $stmt,
-            $context,
-            count($lhs_type_parts) * count($method_names),
-        );
+        $target_count = count($lhs_type_parts) * count($method_names);
+
+        $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $target_count);
+        $targets_vars = CallTargetsVars::startCall($context, $target_count);
 
         foreach ($lhs_type_parts as $lhs_type_part) {
             foreach ($method_names as $method_name) {
+                $targets_vars?->startTarget($context);
+
                 $union_receiver_assertions?->startReceiver();
 
                 $stmt->name = $method_name;
@@ -464,9 +465,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $union_receiver_assertions?->endReceiver();
                 }
 
-                if (count($lhs_type_parts) * count($method_names) > 1) {
-                    // nor does a call of a class without the method return
-                    if ($found_method && !$never_returns) {
+                // nor does a call of a class without the method return
+                $returns = $found_method && !$never_returns;
+
+                $targets_vars?->endTarget($context, $returns);
+
+                if ($target_count > 1) {
+                    if ($returns) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
                             ?? [];
                         $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)
@@ -478,6 +483,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 }
             }
         }
+
+        $targets_vars?->endCall($context, $statements_analyzer->getCodebase());
 
         $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
 
