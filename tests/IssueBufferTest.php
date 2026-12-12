@@ -5,14 +5,20 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Closure;
+use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use Psalm\CodeLocation;
+use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
 use Psalm\Config;
+use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\EventDispatcher;
+use Psalm\Issue\CodeIssue;
+use Psalm\Issue\MixedIssue;
 use Psalm\IssueBuffer;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
@@ -142,6 +148,82 @@ final class IssueBufferTest extends TestCase
         $output = (string) ob_get_clean();
         $this->assertStringContainsString('No errors found!', $output, 'all issues baselined');
         IssueBuffer::clear();
+    }
+
+    /**
+     * The place a mixed value comes from follows the first line of a message that explains a type mismatch; the
+     * origin message of another issue is kept as it is
+     */
+    #[DataProvider('provideMixedOriginMessages')]
+    public function testTheOriginOfAMixedValueFollowsTheHeadline(
+        string $message,
+        ?string $headline,
+        string $origin_message,
+        string $expected,
+    ): void {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php');
+        $location = new Raw('<?php', $file_path, 'somefile.php', 0, 5);
+
+        $issue = new class ($message, $location, $origin_message) extends CodeIssue implements MixedIssue {
+            /**
+             * @psalm-capabilities read-props
+             */
+            public function __construct(
+                string $message,
+                CodeLocation $location,
+                private readonly string $origin_message,
+            ) {
+                parent::__construct($message, $location);
+            }
+
+            #[Override]
+            public function getMixedOriginMessage(): string
+            {
+                return $this->origin_message;
+            }
+
+            /**
+             * @psalm-pure
+             */
+            #[Override]
+            public function getOriginalLocation(): ?CodeLocation
+            {
+                return null;
+            }
+        };
+
+        if ($headline !== null) {
+            IssueBuffer::setHeadline($issue, $headline, null);
+        }
+
+        try {
+            IssueBuffer::add($issue);
+            $this->fail('The issue was not thrown');
+        } catch (CodeException $e) {
+            $this->assertStringEndsWith(' - ' . $expected, $e->getMessage());
+        }
+    }
+
+    /**
+     * @return iterable<string, list{string, ?string, string, string}>
+     * @psalm-pure
+     */
+    public static function provideMixedOriginMessages(): iterable
+    {
+        yield 'without a headline' => ['alpha', null, 'custom origin', 'custom origin'];
+        yield 'with a headline' => [
+            "alpha\n  reason",
+            'alpha',
+            "alpha\n  reason. Consider improving the type at somefile.php:1:1",
+            "alpha. Consider improving the type at somefile.php:1:1\n  reason",
+        ];
+        yield 'with a headline the origin message does not start with' => [
+            "alpha\n  reason",
+            'alpha',
+            'custom origin',
+            'custom origin',
+        ];
     }
 
     #[DataProvider('providerWorkerOrders')]

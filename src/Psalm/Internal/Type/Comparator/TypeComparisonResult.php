@@ -7,6 +7,7 @@ namespace Psalm\Internal\Type\Comparator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
+use WeakMap;
 
 use function array_merge;
 
@@ -63,6 +64,16 @@ final class TypeComparisonResult
      * @var ?list<MismatchReason>
      */
     public ?array $mismatch_reasons = null;
+
+    /**
+     * The results whose reasons name the keys of array shapes only, each entry with its types in full: within a union
+     * of several types, a type param, the keys or values of an array or a part of a callable could read as that of
+     * another type, one that fits or the one the value is meant for. Kept out of the results, which the comparison
+     * that explains no mismatch creates too.
+     *
+     * @var ?WeakMap<self, true>
+     */
+    private static ?WeakMap $keys_only_results = null;
 
     /**
      * The input always has a key the sealed shape it was compared with does not declare, so it is no parent type
@@ -155,5 +166,35 @@ final class TypeComparisonResult
         $this->mismatch_reasons = null;
 
         return $this;
+    }
+
+    /**
+     * Records the reasons of a part of the comparison $parent explains, as $parent records them
+     */
+    public function recordReasonsAs(self $parent): void
+    {
+        $this->mismatch_reasons = [];
+
+        if ($parent->recordsKeysOnly()) {
+            $this->recordKeysOnly();
+        }
+    }
+
+    /**
+     * Has the comparators record the reasons of the keys of array shapes only, in this result and in those of its
+     * parts
+     */
+    public function recordKeysOnly(): void
+    {
+        self::$keys_only_results ??= new WeakMap();
+        self::$keys_only_results[$this] = true;
+    }
+
+    /**
+     * Whether the reasons of this result name the keys of array shapes only. Ask only when it records reasons.
+     */
+    public function recordsKeysOnly(): bool
+    {
+        return self::$keys_only_results !== null && isset(self::$keys_only_results[$this]);
     }
 }

@@ -34,6 +34,34 @@ Argument 1 of save expects array{id: int, name: string}, but array{id: '1'} prov
   offset 'id' expects int, '1' provided
 ```
 
+For a generic object or a callable, they name the type param, the parameter or the return type that does not fit:
+
+```php
+<?php
+
+/** @template-covariant T */
+final class Box {}
+
+/** @param Box<int> $box */
+function take(Box $box): void {}
+
+/** @param callable(string): int $parse */
+function parseAll(callable $parse): void {}
+
+/** @param Box<string> $box */
+function give(Box $box): void {
+    take($box); // InvalidArgument
+    parseAll(fn (string $s): string => $s); // InvalidArgument
+}
+```
+
+```
+Argument 1 of take expects Box<int>, but Box<string> provided
+  @template T expects int, string provided
+Argument 1 of parseAll expects callable[impure](string):int, but Closure[pure](string):string provided
+  the callable returns string, int expected
+```
+
 ## Why it’s bad
 
 Calling functions with incorrect values will cause a fatal error at runtime.

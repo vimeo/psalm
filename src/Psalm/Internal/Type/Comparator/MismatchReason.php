@@ -8,8 +8,9 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
 /**
- * Why an entry of an array shape, named by its key, does not fit the container, as the comparator that compared it
- * found it. It holds the types themselves: MismatchReasonPrinter builds the text once an issue is reported.
+ * Why a part of a type (an entry of an array shape, a type param, a parameter of a callable…), named by $part and
+ * $name, does not fit the container, as the comparator that compared it found it. It holds the types themselves:
+ * MismatchReasonPrinter builds the text once an issue is reported.
  *
  * @internal
  * @psalm-immutable
@@ -17,11 +18,16 @@ use Psalm\Type\Union;
 final class MismatchReason
 {
     /**
-     * @param Atomic $owner the shape that has the key: the container for a key it requires or types differently, the
-     *                      input for a key the container does not allow
-     * @param ?Union $expected the type of the entry in the container, for MismatchKind::NotContained
-     * @param ?Union $provided the type of the entry in the input, for MismatchKind::NotContained
-     * @param ?non-empty-list<self> $because the entries of $provided that do not fit $expected, when each of them has
+     * @param int|string $name the key of an entry, the template of a type param, or the position from 1 of a
+     *                         parameter of a callable
+     * @param Atomic $owner the type that has the part: for an entry, the shape that requires it or types it
+     *                      differently, or the input shape for a key the container does not allow; for a parameter
+     *                      the input callable requires, the container callable, which passes only its own
+     * @param ?Union $expected the type of the part in the container, or, for a parameter of a callable, the type the
+     *                         input callable takes
+     * @param ?Union $provided the type of the part in the input, or, for a parameter of a callable, the type the
+     *                         container callable passes
+     * @param ?non-empty-list<self> $because the parts of $provided that do not fit $expected, when each of them has
      *                                       a reason
      * @param bool $among_others whether the list of the reason leaves out reasons that only some of the shapes the
      *                           value or the expected type may be give
@@ -34,7 +40,52 @@ final class MismatchReason
         public readonly ?Union $provided = null,
         public readonly ?array $because = null,
         public readonly bool $among_others = false,
+        public readonly MismatchPart $part = MismatchPart::Offset,
     ) {
+    }
+
+    /**
+     * The reason the keys (offset 0) or the values (offset 1) of an array or an iterable do not fit
+     *
+     * @param ?list<self> $because
+     * @psalm-pure
+     */
+    public static function ofKeysOrValues(
+        int $offset,
+        Atomic $owner,
+        Union $expected,
+        Union $provided,
+        ?array $because = null,
+    ): self {
+        return new self(
+            MismatchKind::NotContained,
+            $offset,
+            $owner,
+            $expected,
+            $provided,
+            $because === [] ? null : $because,
+            false,
+            $offset === 0 ? MismatchPart::Keys : MismatchPart::Values,
+        );
+    }
+
+    /**
+     * Whether the reasons, and those within them, are all about keys of array shapes
+     *
+     * @param list<self> $reasons
+     * @psalm-pure
+     */
+    public static function nameKeysOnly(array $reasons): bool
+    {
+        foreach ($reasons as $reason) {
+            if ($reason->part !== MismatchPart::Offset
+                || ($reason->because !== null && !self::nameKeysOnly($reason->because))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -51,7 +102,7 @@ final class MismatchReason
     }
 
     /**
-     * The reasons that are in both lists: those of the same key that fail the same way, against the same types. They
+     * The reasons that are in both lists: those of the same part that fail the same way, against the same types. They
      * are among others: the reasons of either list may not be all of them.
      *
      * @param list<self> $reasons
@@ -65,7 +116,10 @@ final class MismatchReason
 
         foreach ($reasons as $reason) {
             foreach ($other_reasons as $other_reason) {
-                if ($other_reason->name === $reason->name && $other_reason->failsLike($reason)) {
+                if ($other_reason->part === $reason->part
+                    && $other_reason->name === $reason->name
+                    && $other_reason->failsLike($reason)
+                ) {
                     $common_reasons[] = $reason;
                     break;
                 }
@@ -97,6 +151,7 @@ final class MismatchReason
                     $reason->provided,
                     $reason->because,
                     true,
+                    $reason->part,
                 );
         }
 

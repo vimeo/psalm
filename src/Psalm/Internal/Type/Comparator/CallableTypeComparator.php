@@ -70,6 +70,8 @@ final class CallableTypeComparator
         Atomic $container_type_part,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
+        $explains = $atomic_comparison_result?->mismatch_reasons !== null
+            && !$atomic_comparison_result->recordsKeysOnly();
         // the params and the return type are compared into this result, which is not one created for them
         $atomic_comparison_result = $atomic_comparison_result?->stopRecordingReasons();
 
@@ -141,7 +143,41 @@ final class CallableTypeComparator
             return false;
         }
 
+        if (self::areSignaturesContainedBy(
+            $codebase,
+            $input_type_part,
+            $container_type_part,
+            $atomic_comparison_result,
+        )) {
+            return true;
+        }
+
+        if ($explains && $atomic_comparison_result) {
+            // the params and the return type compared once more, each named as a part with its types in full
+            $reasons = [];
+            self::areSignaturesContainedBy($codebase, $input_type_part, $container_type_part, null, $reasons);
+            $atomic_comparison_result->mismatch_reasons = $reasons === [] ? null : $reasons;
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the callable given takes what the expected one passes, and returns what it returns. With $reasons, it
+     * goes on past each param or return type that does not fit to name it, and sets $reasons to null at a part it
+     * cannot name.
+     *
+     * @param ?list<MismatchReason> $reasons
+     */
+    private static function areSignaturesContainedBy(
+        Codebase $codebase,
+        TClosure|TCallable $input_type_part,
+        TClosure|TCallable $container_type_part,
+        ?TypeComparisonResult $atomic_comparison_result,
+        ?array &$reasons = null,
+    ): bool {
         $input_variadic_param_idx = null;
+        $param_not_passed = false;
 
         if ($input_type_part->params !== null && $container_type_part->params !== null) {
             foreach ($input_type_part->params as $i => $input_param) {
@@ -166,11 +202,34 @@ final class CallableTypeComparator
                         break;
                     }
 
+                    // a param that may be left out ends the params the callable needs, unless it is among those after
+                    // one that is never passed, which are each named
                     if ($input_param->is_optional) {
+                        if ($param_not_passed) {
+                            continue;
+                        }
+
                         break;
                     }
 
-                    return false;
+                    if ($reasons === null) {
+                        return false;
+                    }
+
+                    // the expected callable passes no argument for this param
+                    $reasons[] = new MismatchReason(
+                        MismatchKind::Missing,
+                        $i + 1,
+                        $container_type_part,
+                        null,
+                        null,
+                        null,
+                        false,
+                        MismatchPart::CallableParam,
+                    );
+                    $param_not_passed = true;
+
+                    continue;
                 }
 
                 // a callee that takes the argument by reference can't be called with a value: it is a subtype all the
@@ -185,19 +244,32 @@ final class CallableTypeComparator
                     && !$input_param->is_optional
                     && !$input_param->is_variadic
                 ) {
+                    $reasons = null;
+
                     return false;
                 }
 
-                if ($container_param->type
-                    && !$container_param->type->hasMixed()
-                    && !self::isParamContainedBy(
+                if (!$container_param->type || $container_param->type->hasMixed()) {
+                    continue;
+                }
+
+                if ($reasons === null) {
+                    if (!self::isParamContainedBy(
                         $codebase,
                         $container_param->type,
                         $input_param->type ?: Type::getMixed(),
                         $atomic_comparison_result,
-                    )
-                ) {
-                    return false;
+                    )) {
+                        return false;
+                    }
+
+                    continue;
+                }
+
+                $reason = self::getParamReason($codebase, $input_type_part, $input_param, $i, $container_param->type);
+
+                if ($reason !== null) {
+                    $reasons[] = $reason;
                 }
             }
         }
@@ -206,16 +278,34 @@ final class CallableTypeComparator
             $input_param = $input_type_part->params[$input_variadic_param_idx];
 
             foreach (array_slice($container_type_part->params ?? [], $input_variadic_param_idx) as $container_param) {
-                if ($container_param->type
-                    && !$container_param->type->hasMixed()
-                    && !self::isParamContainedBy(
+                if (!$container_param->type || $container_param->type->hasMixed()) {
+                    continue;
+                }
+
+                if ($reasons === null) {
+                    if (!self::isParamContainedBy(
                         $codebase,
                         $container_param->type,
                         $input_param->type ?: Type::getMixed(),
                         $atomic_comparison_result,
-                    )
-                ) {
-                    return false;
+                    )) {
+                        return false;
+                    }
+
+                    continue;
+                }
+
+                $reason = self::getParamReason(
+                    $codebase,
+                    $input_type_part,
+                    $input_param,
+                    $input_variadic_param_idx,
+                    $container_param->type,
+                );
+
+                // a line of a reason the variadic param already gives is printed once
+                if ($reason !== null) {
+                    $reasons[] = $reason;
                 }
             }
         }
@@ -227,13 +317,15 @@ final class CallableTypeComparator
                     $atomic_comparison_result->type_coerced_from_mixed = true;
                 }
 
+                $reasons = null;
+
                 return false;
             }
 
             $input_return = $input_type_part->return_type;
 
             if ($input_return->isVoid() && $container_type_part->return_type->isNullable()) {
-                return true;
+                return $reasons === null || $reasons === [];
             }
 
             if (!$container_type_part->return_type->isVoid()
@@ -246,11 +338,53 @@ final class CallableTypeComparator
                     $atomic_comparison_result,
                 )
             ) {
-                return false;
+                if ($reasons === null) {
+                    return false;
+                }
+
+                $reasons[] = new MismatchReason(
+                    MismatchKind::NotContained,
+                    0,
+                    $input_type_part,
+                    $container_type_part->return_type,
+                    $input_return,
+                    null,
+                    false,
+                    MismatchPart::CallableReturn,
+                );
             }
         }
 
-        return true;
+        return $reasons === null || $reasons === [];
+    }
+
+    /**
+     * The reason a param of the callable given does not take what the expected callable passes for it; null when it
+     * takes it
+     */
+    private static function getParamReason(
+        Codebase $codebase,
+        TClosure|TCallable $input_type_part,
+        FunctionLikeParameter $input_param,
+        int $offset,
+        Union $container_param_type,
+    ): ?MismatchReason {
+        $input_param_type = $input_param->type ?: Type::getMixed();
+
+        if (self::isParamContainedBy($codebase, $container_param_type, $input_param_type, null)) {
+            return null;
+        }
+
+        return new MismatchReason(
+            MismatchKind::NotContained,
+            $offset + 1,
+            $input_type_part,
+            $input_param_type,
+            $container_param_type,
+            null,
+            false,
+            MismatchPart::CallableParam,
+        );
     }
 
     /**

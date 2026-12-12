@@ -179,6 +179,11 @@ final class ClassLikeStringComparator
                     : $input_type_part->value,
             );
 
+        // the objects are not the class strings the result was created for: their type params would be named
+        if ($atomic_comparison_result?->mismatch_reasons !== null && !$atomic_comparison_result->recordsKeysOnly()) {
+            $atomic_comparison_result->stopRecordingReasons();
+        }
+
         $isContainedBy = AtomicTypeComparator::isContainedBy(
             $codebase,
             $fake_input_object,

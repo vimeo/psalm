@@ -8,6 +8,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -116,6 +117,9 @@ final class UnionTypeComparator
         // every input part no container part accepts is examined before the comparison fails, so that the result
         // does not depend on the order of the input parts
         $failed_parts = [];
+
+        // set once the comparison records reasons
+        $records_keys_only = null;
 
         // an ignored null or false still flows into a type variable, and has to be recorded as its bound
         $has_type_variable_part = false;
@@ -257,53 +261,41 @@ final class UnionTypeComparator
                     continue;
                 }
 
-                // if params are specified
+                // if params are specified, too few or too many non-optional params provided in callback
                 if ($container_type_part instanceof TCallable
                     && is_array($container_type_part->params)
                     && $input_type_part instanceof TCallable
+                    && !self::takesTheArgumentsPassed($container_type_part->params, $input_type_part)
                 ) {
-                    $container_all_param_count = count($container_type_part->params);
-                    $container_fixed_param_count = $container_all_param_count;
-                    $container_required_param_count = 0;
-                    foreach ($container_type_part->params as $index => $container_param) {
-                        if ($container_param->is_variadic === true) {
-                            // a variadic parameter and the optional ones before it may get no argument at all
-                            $container_all_param_count = PHP_INT_MAX;
-                            $container_fixed_param_count = $container_required_param_count;
-                        } elseif (!$container_param->is_optional) {
-                            $container_required_param_count = $index + 1;
+                    // the callable comparison gives no reasons for the params it is never passed
+                    if ($union_comparison_result?->mismatch_reasons !== null) {
+                        $records_keys_only ??= self::recordsKeysOnly(
+                            $union_comparison_result,
+                            $input_atomic_types,
+                            $container_type,
+                        );
+
+                        if (!$records_keys_only) {
+                            $part_reasons = null;
                         }
                     }
 
-                    $input_required_param_count = 0;
-                    if (!is_array($input_type_part->params)) {
-                        // it's not declared, there can be an arbitrary number of params
-                        $input_all_param_count = PHP_INT_MAX;
-                    } else {
-                        $input_all_param_count = count($input_type_part->params);
-                        foreach ($input_type_part->params as $index => $input_param) {
-                            if ($input_param->is_variadic === true) {
-                                $input_all_param_count = PHP_INT_MAX;
-                            } elseif (!$input_param->is_optional) {
-                                $input_required_param_count = $index + 1;
-                            }
-                        }
-                    }
-
-                    // too few or too many non-optional params provided in callback
-                    if ($container_fixed_param_count > $input_all_param_count
-                        || $container_required_param_count > $input_all_param_count
-                        || $input_required_param_count > $container_all_param_count
-                        || $input_required_param_count > $container_required_param_count
-                    ) {
-                        continue;
-                    }
+                    continue;
                 }
 
                 if ($union_comparison_result) {
                     $atomic_comparison_result = new TypeComparisonResult();
                     if ($union_comparison_result->mismatch_reasons !== null) {
                         $atomic_comparison_result->mismatch_reasons = [];
+                        $records_keys_only ??= self::recordsKeysOnly(
+                            $union_comparison_result,
+                            $input_atomic_types,
+                            $container_type,
+                        );
+
+                        if ($records_keys_only) {
+                            $atomic_comparison_result->recordKeysOnly();
+                        }
                     }
                 } else {
                     $atomic_comparison_result = null;
@@ -503,9 +495,6 @@ final class UnionTypeComparator
             $all_coerced_from_scalar = true;
             $any_scalar_match = false;
             $all_scalar_match = true;
-            // the reasons every failed part gives: those of one part would read as those of the whole input
-            $mismatch_reasons = null;
-            $first_failed_part = true;
 
             foreach ($failed_parts as $failed_part) {
                 $all_coerced = $all_coerced && $failed_part['coerced'];
@@ -518,16 +507,6 @@ final class UnionTypeComparator
                 // a part that only fails because it is mixed says nothing about the scalar match of the others
                 $all_scalar_match = $all_scalar_match
                     && ($failed_part['scalar_match'] || $failed_part['coerced_from_mixed']);
-
-                if ($failed_part['reasons'] === null || $failed_part['reasons'] === []) {
-                    $mismatch_reasons = null;
-                } elseif ($first_failed_part) {
-                    $mismatch_reasons = $failed_part['reasons'];
-                } elseif ($mismatch_reasons !== null) {
-                    $mismatch_reasons = MismatchReason::getCommon($mismatch_reasons, $failed_part['reasons']);
-                }
-
-                $first_failed_part = false;
             }
 
             if ($all_coerced) {
@@ -550,7 +529,9 @@ final class UnionTypeComparator
                 $union_comparison_result->scalar_type_match_found = false;
             }
 
-            $union_comparison_result->mismatch_reasons = $mismatch_reasons;
+            if ($union_comparison_result->mismatch_reasons !== null) {
+                $union_comparison_result->mismatch_reasons = self::getReasonsOfFailedParts($failed_parts);
+            }
         }
 
         if ($failed_parts) {
@@ -558,6 +539,107 @@ final class UnionTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * Whether a callable given takes as many arguments as the expected callable passes, and needs no more
+     *
+     * @param list<FunctionLikeParameter> $container_params
+     * @psalm-mutation-free
+     */
+    private static function takesTheArgumentsPassed(array $container_params, TCallable $input_type_part): bool
+    {
+        $container_all_param_count = count($container_params);
+        $container_fixed_param_count = $container_all_param_count;
+        $container_required_param_count = 0;
+        foreach ($container_params as $index => $container_param) {
+            if ($container_param->is_variadic === true) {
+                // a variadic parameter and the optional ones before it may get no argument at all
+                $container_all_param_count = PHP_INT_MAX;
+                $container_fixed_param_count = $container_required_param_count;
+            } elseif (!$container_param->is_optional) {
+                $container_required_param_count = $index + 1;
+            }
+        }
+
+        $input_required_param_count = 0;
+        if (!is_array($input_type_part->params)) {
+            // it's not declared, there can be an arbitrary number of params
+            $input_all_param_count = PHP_INT_MAX;
+        } else {
+            $input_all_param_count = count($input_type_part->params);
+            foreach ($input_type_part->params as $index => $input_param) {
+                if ($input_param->is_variadic === true) {
+                    $input_all_param_count = PHP_INT_MAX;
+                } elseif (!$input_param->is_optional) {
+                    $input_required_param_count = $index + 1;
+                }
+            }
+        }
+
+        return $container_fixed_param_count <= $input_all_param_count
+            && $container_required_param_count <= $input_all_param_count
+            && $input_required_param_count <= $container_all_param_count
+            && $input_required_param_count <= $container_required_param_count;
+    }
+
+    /**
+     * Whether the reasons of the comparison name the keys of array shapes only: as those of the comparison it is part
+     * of, or within a union of several types
+     *
+     * @param list<Atomic> $input_parts
+     */
+    private static function recordsKeysOnly(
+        TypeComparisonResult $union_comparison_result,
+        array $input_parts,
+        Union $container_type,
+    ): bool {
+        return $union_comparison_result->recordsKeysOnly()
+            || self::countArms($input_parts) > 1
+            || self::countArms($container_type->getAtomicTypes()) > 1;
+    }
+
+    /**
+     * The types of a union besides null and false
+     *
+     * @param array<Atomic> $types
+     * @psalm-pure
+     */
+    private static function countArms(array $types): int
+    {
+        $count = 0;
+
+        foreach ($types as $type) {
+            if (!$type instanceof TNull && !$type instanceof TFalse) {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * The reasons every failed part of the input gives: those of one part would read as those of the whole input
+     *
+     * @param non-empty-list<array{reasons: ?list<MismatchReason>, ...}> $failed_parts
+     * @return ?list<MismatchReason>
+     * @psalm-pure
+     */
+    private static function getReasonsOfFailedParts(array $failed_parts): ?array
+    {
+        $reasons = [];
+
+        foreach ($failed_parts as $i => $failed_part) {
+            if ($failed_part['reasons'] === null || $failed_part['reasons'] === []) {
+                return null;
+            }
+
+            $reasons = $i === 0
+                ? $failed_part['reasons']
+                : MismatchReason::getCommon($reasons, $failed_part['reasons']);
+        }
+
+        return $reasons;
     }
 
     /**

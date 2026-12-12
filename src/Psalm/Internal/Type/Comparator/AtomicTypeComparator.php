@@ -411,11 +411,12 @@ final class AtomicTypeComparator
 
         if ($container_type_part instanceof TClosure) {
             if ($input_type_part instanceof TCallable) {
+                // a callable is no closure, whatever its signature
                 if (CallableTypeComparator::isContainedBy(
                     $codebase,
                     $input_type_part,
                     $container_type_part,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 ) === false
                 ) {
                     return false;
@@ -864,65 +865,15 @@ final class AtomicTypeComparator
             if ($input_type_part instanceof TArray
                 || $input_type_part instanceof TKeyedArray
             ) {
-                if ($input_type_part instanceof TKeyedArray) {
-                    $input_type_part = $input_type_part->getGenericArrayType();
-                }
-
-                $all_types_contain = true;
-                $all_failures_coercible = true;
-                $some_failure_from_mixed = false;
-
-                foreach ($input_type_part->type_params as $i => $input_param) {
-                    $container_param_offset = $i - (2 - count($container_type_part->type_params));
-
-                    $container_param = $container_type_part->type_params[$container_param_offset];
-
-                    if ($i === 0
-                        && $input_param->hasMixed()
-                        && $container_param->hasString()
-                        && $container_param->hasInt()
-                    ) {
-                        continue;
-                    }
-
-                    if (!$input_param->isNever()) {
-                        $array_comparison_result = new TypeComparisonResult();
-
-                        if (!UnionTypeComparator::isContainedBy(
-                            $codebase,
-                            $input_param,
-                            $container_param,
-                            $input_param->ignore_nullable_issues,
-                            $input_param->ignore_falsable_issues,
-                            $array_comparison_result,
-                            $allow_interface_equality,
-                        )
-                            && !$array_comparison_result->type_coerced_from_scalar
-                        ) {
-                            $all_failures_coercible = $all_failures_coercible
-                                && $array_comparison_result->type_coerced === true;
-                            $some_failure_from_mixed = $some_failure_from_mixed
-                                || $array_comparison_result->type_coerced_from_mixed === true;
-                            $all_types_contain = false;
-                        } else {
-                            if ($atomic_comparison_result) {
-                                $atomic_comparison_result->to_string_cast
-                                    = $atomic_comparison_result->to_string_cast === true
-                                        || $array_comparison_result->to_string_cast === true;
-                            }
-                        }
-                    }
-                }
-                if ($atomic_comparison_result && !$all_types_contain) {
-                    // A mixed parameter must not hide a hard mismatch in another parameter.
-                    $mixed_coercion = $all_failures_coercible && $some_failure_from_mixed;
-                    $atomic_comparison_result->type_coerced = $mixed_coercion;
-                    // Keep the mixed-parameter detail even when another parameter rules out coercion.
-                    $atomic_comparison_result->type_coerced_from_mixed = $some_failure_from_mixed;
-                    // the array may be meant for this iterable, whose failing params are not named
-                    $atomic_comparison_result->mismatch_reasons = null;
-                }
-                return $all_types_contain;
+                return self::isArrayContainedByIterable(
+                    $codebase,
+                    $input_type_part instanceof TKeyedArray
+                        ? $input_type_part->getGenericArrayType()
+                        : $input_type_part,
+                    $container_type_part,
+                    $allow_interface_equality,
+                    $atomic_comparison_result,
+                );
             }
 
             if ($input_type_part->hasTraversableInterface($codebase)) {
@@ -1708,6 +1659,95 @@ final class AtomicTypeComparator
                 $shape->from_docblock,
             ),
         ]);
+    }
+
+    /**
+     * Whether the keys and the values of an array fit those of an iterable
+     */
+    private static function isArrayContainedByIterable(
+        Codebase $codebase,
+        TArray $input_type_part,
+        TIterable $container_type_part,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        $all_types_contain = true;
+        $all_failures_coercible = true;
+        $some_failure_from_mixed = false;
+
+        foreach ($input_type_part->type_params as $i => $input_param) {
+            $container_param_offset = $i - (2 - count($container_type_part->type_params));
+
+            $container_param = $container_type_part->type_params[$container_param_offset];
+
+            if ($i === 0
+                && $input_param->hasMixed()
+                && $container_param->hasString()
+                && $container_param->hasInt()
+            ) {
+                continue;
+            }
+
+            if (!$input_param->isNever()) {
+                $array_comparison_result = new TypeComparisonResult();
+                if ($atomic_comparison_result?->mismatch_reasons !== null
+                    && !$atomic_comparison_result->recordsKeysOnly()
+                ) {
+                    $array_comparison_result->mismatch_reasons = [];
+                }
+
+                if (!UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $input_param,
+                    $container_param,
+                    $input_param->ignore_nullable_issues,
+                    $input_param->ignore_falsable_issues,
+                    $array_comparison_result,
+                    $allow_interface_equality,
+                )
+                    && !$array_comparison_result->type_coerced_from_scalar
+                ) {
+                    $all_failures_coercible = $all_failures_coercible
+                        && $array_comparison_result->type_coerced === true;
+                    $some_failure_from_mixed = $some_failure_from_mixed
+                        || $array_comparison_result->type_coerced_from_mixed === true;
+                    $all_types_contain = false;
+
+                    if ($atomic_comparison_result?->mismatch_reasons !== null
+                        && !$atomic_comparison_result->recordsKeysOnly()
+                    ) {
+                        $atomic_comparison_result->mismatch_reasons[] = MismatchReason::ofKeysOrValues(
+                            $i,
+                            $container_type_part,
+                            $container_param,
+                            $input_param,
+                            $array_comparison_result->mismatch_reasons,
+                        );
+                    }
+                } else {
+                    if ($atomic_comparison_result) {
+                        $atomic_comparison_result->to_string_cast
+                            = $atomic_comparison_result->to_string_cast === true
+                                || $array_comparison_result->to_string_cast === true;
+                    }
+                }
+            }
+        }
+        if ($atomic_comparison_result && !$all_types_contain) {
+            // A mixed parameter must not hide a hard mismatch in another parameter.
+            $mixed_coercion = $all_failures_coercible && $some_failure_from_mixed;
+            $atomic_comparison_result->type_coerced = $mixed_coercion;
+            // Keep the mixed-parameter detail even when another parameter rules out coercion.
+            $atomic_comparison_result->type_coerced_from_mixed = $some_failure_from_mixed;
+
+            // the array may be meant for this iterable, whose keys and values are no keys of shapes
+            if ($atomic_comparison_result->mismatch_reasons !== null
+                && $atomic_comparison_result->recordsKeysOnly()
+            ) {
+                $atomic_comparison_result->mismatch_reasons = null;
+            }
+        }
+        return $all_types_contain;
     }
 
     /**
