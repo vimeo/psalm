@@ -45,6 +45,7 @@ use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_diff;
@@ -982,9 +983,25 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $closure_analyzer->getMutationNodeId(),
         );
 
-        if (!$statements_analyzer->node_data->getType($stmt)) {
-            $statements_analyzer->node_data->setType($stmt, Type::getClosure());
+        $closure_type = $statements_analyzer->node_data->getType($stmt) ?? Type::getClosure();
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph !== null) {
+            // the closure holds what calling it gives, for the calls that don't know which closure they call, e.g.
+            // of one a function-like returns (see FunctionCallAnalyzer::taintCallOfUnknownCallable()). That isn't
+            // what is called: the code of the closure isn't user input.
+            $closure_return_node = DataFlowNode::getForMethodReturn(
+                $closure_analyzer->getClosureId(),
+                $closure_analyzer->storage,
+            );
+            $closure_node = DataFlowNode::getForAssignment('closure', new CodeLocation($statements_analyzer, $stmt));
+            $graph->addNode($closure_return_node);
+            $graph->addNode($closure_node);
+            $graph->addPath($closure_return_node, $closure_node, 'closure', 0, TaintKind::INPUT_CALLABLE);
+            $closure_type = $closure_type->addParentNodes([$closure_node->id => $closure_node]);
         }
+
+        $statements_analyzer->node_data->setType($stmt, $closure_type);
 
         return true;
     }
