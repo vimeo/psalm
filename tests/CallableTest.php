@@ -196,6 +196,94 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'isCallableKeepsALiteralNamingAUserFunction' => [
+                'code' => '<?php
+                    function handle(int $x): int { return $x; }
+
+                    $cb = "handle";
+                    $result = is_callable($cb) ? $cb(1) : null;
+
+                    /**
+                     * @param "handle"|"strlen"|"nope" $name
+                     * @return "handle"|"strlen"
+                     */
+                    function callableNames(string $name): string {
+                        if (is_callable($name)) {
+                            return $name;
+                        }
+
+                        return "strlen";
+                    }
+
+                    /**
+                     * @param "handle"|"strlen"|"nope" $name
+                     * @return "nope"
+                     */
+                    function otherNames(string $name): string {
+                        if (!is_callable($name)) {
+                            return $name;
+                        }
+
+                        return "nope";
+                    }
+
+                    /**
+                     * @param "handle"|"strlen"|"nope" $name
+                     * @return "handle"|"strlen"
+                     */
+                    function callableNamesInElse(string $name): string {
+                        if (!is_callable($name)) {
+                            return "strlen";
+                        } else {
+                            return $name;
+                        }
+                    }
+
+                    /**
+                     * @template T of "handle"|"nope"
+                     * @param T $name
+                     * @return "handle"
+                     */
+                    function callableNameOfATemplate(string $name): string {
+                        if (is_callable($name)) {
+                            return $name;
+                        }
+
+                        return "handle";
+                    }',
+                'assertions' => [
+                    '$result===' => 'int|null',
+                ],
+            ],
+            'callableArrayOfAMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method int magic()
+                     */
+                    interface Foo {}
+
+                    function call(callable $_c): void {}
+
+                    function f(Foo $f): void {
+                        call([$f, "magic"]);
+                    }
+
+                    function g(Foo $f): array {
+                        return array_map([$f, "magic"], [1]);
+                    }',
+            ],
+            'callableArrayOfAMethodAssertedByMethodExists' => [
+                'code' => '<?php
+                    interface Foo {}
+
+                    function call(callable $_c): void {}
+
+                    function f(Foo $f): void {
+                        if (method_exists($f, "magic")) {
+                            call([$f, "magic"]);
+                        }
+                    }',
+            ],
             'invokableObjectGivenForAnIntersectionWithACallableSignature' => [
                 'code' => '<?php
                     final class CountedInt implements Countable {
@@ -1512,6 +1600,93 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'invokeFirstClassCallableOfArgCountConditionalReturn' => [
+                'code' => '<?php
+                    final class Holder {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return (func_num_args() is 1 ? list<T> : array<string, T>)
+                         */
+                        public function hold(mixed $value, string $key = ""): array {
+                            return func_num_args() === 1 ? [$value] : [$key => $value];
+                        }
+                    }
+                    /** @var array<string, int> $array */;
+                    /** @var non-empty-array<string, int> $non_empty */;
+                    /** @var list{0: non-empty-array<string, int>, 1?: int} $args */;
+                    $keys = array_keys(...);
+                    $all = $keys($array);
+                    $all_non_empty = $keys($non_empty);
+                    $named = $keys(array: $non_empty);
+                    $filtered = $keys($non_empty, 1);
+                    $unpacked = $keys(...$args);
+                    $env = getenv(...);
+                    $vars = $env();
+                    $var = $env("PATH");
+                    /** @return (func_num_args() is 1 ? int : string) */
+                    function count_args(int $a = 0, int $b = 0, int ...$rest): int|string {
+                        return func_num_args() === 1 ? $a : "";
+                    }
+                    $count_args = count_args(...);
+                    $first = $count_args(a: 1);
+                    $skipped = $count_args(b: 1);
+                    $collected = $count_args(1, c: 1);
+                    $hold = (new Holder())->hold(...);
+                    $list = $hold(5);
+                    $map = $hold(5, "a");',
+                'assertions' => [
+                    '$all===' => 'list<string>',
+                    '$all_non_empty===' => 'non-empty-list<string>',
+                    '$named===' => 'non-empty-list<string>',
+                    '$filtered===' => 'list<string>',
+                    '$unpacked===' => 'list<string>',
+                    '$vars===' => 'array<string, string>',
+                    '$var===' => 'false|string',
+                    '$first===' => 'int',
+                    '$skipped===' => 'string',
+                    '$collected===' => 'int',
+                    '$list===' => 'list<5>',
+                    '$map===' => 'array<string, 5>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableOfPhpVersionConditionalReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (PHP_VERSION_ID is int<80000, max> ? list<T> : null)
+                     */
+                    function wrap(mixed $value): ?array { return PHP_VERSION_ID >= 80000 ? [$value] : null; }
+                    /** @var non-empty-string $text */;
+                    $cut = substr(...);
+                    $start = $cut($text, 0);
+                    $end = $cut($text, 2);
+                    $combine = array_combine(...);
+                    $combined = $combine(["a"], [1]);
+                    $wrap = wrap(...);
+                    $wrapped = $wrap(5);',
+                'assertions' => [
+                    '$start===' => 'non-empty-string',
+                    '$end===' => 'string',
+                    '$combined===' => "non-empty-array<'a', 1>",
+                    '$wrapped===' => 'list<5>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeClosureFromCallableOfPhpVersionConditionalReturnBeforePhp8' => [
+                'code' => '<?php
+                    $combine = Closure::fromCallable("array_combine");
+                    $combined = $combine(["a"], [1]);',
+                'assertions' => [
+                    '$combined===' => "false|non-empty-array<'a', 1>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'invokeFirstClassCallableOfGenericFunctionWithPurityTemplate' => [
                 'code' => '<?php
                     /**
@@ -1653,6 +1828,52 @@ final class CallableTest extends TestCase
                     $unbound = $with_unbound(1);',
                 'assertions' => [
                     '$unbound===' => 'list{1, mixed}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableInItsOwnFunctionKeepsTheTemplatesInScope' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (func_num_args() is 1 ? list<T> : array<string, T>)
+                     */
+                    function wrap(mixed $value, string $key = ""): array {
+                        $wrap = wrap(...);
+                        $wrapped = $wrap([$value]);
+                        /** @psalm-check-type-exact $wrapped = list<list{T}> */
+                        $keyed = $wrap([$value], "a");
+                        /** @psalm-check-type-exact $keyed = array<string, list{T}> */
+                        return func_num_args() === 1 ? [$value] : [$key => $value];
+                    }
+
+                    final class Wrapper {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return list<T>
+                         */
+                        public function wrap(mixed $value): array {
+                            $wrap = $this->wrap(...);
+                            $wrapped = $wrap([$value]);
+                            /** @psalm-check-type-exact $wrapped = list<list{T}> */
+                            return [$value];
+                        }
+                    }
+
+                    /**
+                     * @template A
+                     * @template B of A
+                     * @template C of B
+                     * @param A $value
+                     * @return array{A, B, C}
+                     */
+                    function chained(mixed $value): array { throw new LogicException(); }
+                    $chained = chained(...);
+                    $chain = $chained(1);',
+                'assertions' => [
+                    '$chain===' => 'list{1, 1, 1}',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -6295,6 +6516,30 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'isCallableOnALiteralNamingNoFunctionIsNeverTrue' => [
+                'code' => '<?php
+                    function handle(): void {}
+
+                    $cb = "handel";
+                    if (is_callable($cb)) {
+                        $cb();
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'callableArrayOfAMethodNeitherDeclaredNorTagged' => [
+                'code' => '<?php
+                    /**
+                     * @method int magic()
+                     */
+                    interface Foo {}
+
+                    function call(callable $_c): void {}
+
+                    function f(Foo $f): void {
+                        call([$f, "nope"]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'invokableObjectOfAnotherSignatureGivenForAnIntersectionWithACallable' => [
                 'code' => '<?php
                     final class CountedString implements Countable {

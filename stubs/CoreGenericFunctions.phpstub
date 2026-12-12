@@ -1651,7 +1651,7 @@ function bcdiv(string $num1, string $num2, ?int $scale = null): ?string {}
 function strval ($value): string {}
 
 /**
- * @return ($string is non-empty-string ? non-empty-list<string> : non-empty-list<string>|array{null})
+ * @return ($string is ''|"\n"|"\r"|"\r\n" ? array{null} : non-empty-list<string>)
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
