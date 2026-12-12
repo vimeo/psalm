@@ -292,7 +292,7 @@ final class CacheTest extends TestCase
                     $cached_issue_files[] = str_replace(
                         [$config->base_dir . DIRECTORY_SEPARATOR, DIRECTORY_SEPARATOR],
                         ['', '/'],
-                        $file_path,
+                        (string) $file_path,
                     );
                 }
                 sort($cached_issue_files);
@@ -1178,6 +1178,8 @@ final class CacheTest extends TestCase
      *         files: array<string, string|null>,
      *         issues?: array<string, list<string>>,
      *         type_coverage?: array{int, int},
+     *         cached_issue_files?: list<string>,
+     *         is_diff?: bool,
      *     }>,
      *     1?: bool,
      * }>
