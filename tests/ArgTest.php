@@ -390,6 +390,21 @@ final class ArgTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayOfTheScalarsOfAnIterableIsAccepted' => [
+                'code' => '<?php
+                    /** @param iterable<int, positive-int> $ids */
+                    function loadByIds(iterable $ids): void {
+                        foreach ($ids as $id) {
+                            echo $id;
+                        }
+                    }
+
+                    /** @param array<int, positive-int> $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                        loadByIds([1, 2]);
+                    }',
+            ],
             'namedArgumentsOfAVariadicParamOfAUserFunctionOrMethodAreCollected' => [
                 'code' => '<?php
                     function collect(int ...$named): int {
@@ -1499,6 +1514,90 @@ final class ArgTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'arrayOfAWiderScalarForAnIterableIsACoercion' => [
+                'code' => '<?php
+                    /** @param iterable<int, positive-int> $ids */
+                    function loadByIds(iterable $ids): void {
+                        foreach ($ids as $id) {
+                            echo $id;
+                        }
+                    }
+
+                    /** @param array<int, int> $ints */
+                    function test(array $ints): void {
+                        loadByIds($ints);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arrayOfAWiderStringKeyedLiteralForAnIterableIsACoercion' => [
+                'code' => '<?php
+                    /** @param iterable<string, "asc"|"desc"> $order_by */
+                    function sortBy(iterable $order_by): void {
+                        foreach ($order_by as $column => $direction) {
+                            echo $column . $direction;
+                        }
+                    }
+
+                    /** @param array<string, string> $strings */
+                    function test(array $strings): void {
+                        sortBy($strings);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arrayOfAWiderStringForAnIterableIsACoercion' => [
+                'code' => '<?php
+                    /** @param iterable<int, non-empty-string> $names */
+                    function takesNames(iterable $names): void {
+                        foreach ($names as $name) {
+                            echo $name;
+                        }
+                    }
+
+                    /** @param array<int, string> $strings */
+                    function test(array $strings): void {
+                        takesNames($strings);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arrayOfAWiderScalarReturnedAsAnIterableIsACoercion' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, int> $ints
+                     * @return iterable<int, positive-int>
+                     */
+                    function ids(array $ints): iterable {
+                        return $ints;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'arrayOfAWiderScalarAssignedToAnIterablePropertyIsACoercion' => [
+                'code' => '<?php
+                    final class Ids {
+                        /** @var iterable<int, positive-int> */
+                        public iterable $ids = [];
+
+                        /** @param array<int, int> $ints */
+                        public function set(array $ints): void {
+                            $this->ids = $ints;
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+            ],
+            'arrayOfAnotherTypeForAnIterableIsInvalid' => [
+                'code' => '<?php
+                    /** @param iterable<int, string> $strings */
+                    function takesStrings(iterable $strings): void {
+                        foreach ($strings as $string) {
+                            echo $string;
+                        }
+                    }
+
+                    /** @param array<int, stdClass> $objects */
+                    function test(array $objects): void {
+                        takesStrings($objects);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'unpackClassStringMapOrInt' => [
                 'code' => '<?php

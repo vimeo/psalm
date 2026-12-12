@@ -233,6 +233,18 @@ final class ExpressionIdentifier
         return preg_match('/^[\w\x80-\xff.-]+$/D', $name) === 1;
     }
 
+    /**
+     * The key that is in scope where isset() or property_exists() found the undeclared property $property_var_id:
+     * unlike the property itself, which a read or a write puts in scope too. Its type is the stamp of the check
+     * (see Context::hasFoundProperty()).
+     *
+     * @psalm-pure
+     */
+    public static function getFoundPropertyId(string $property_var_id): string
+    {
+        return '#found ' . $property_var_id;
+    }
+
     public static function getExtendedVarId(
         PhpParser\Node\Expr $stmt,
         ?string $this_class_name,
@@ -304,8 +316,12 @@ final class ExpressionIdentifier
                     } elseif ($stmt_dim_type->isSingleIntLiteral()) {
                         $offset = $stmt_dim_type->getSingleIntLiteral()->value;
                     } else {
-                        $offset = self::getArithmeticOffsetKey($stmt->dim);
+                        $offset = $stmt->dim instanceof PhpParser\Node\Expr\ArrayDimFetch
+                            ? self::getIdOfItemOffset($stmt, $stmt->dim, $this_class_name, $source)
+                            : self::getArithmeticOffsetKey($stmt->dim);
                     }
+                } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                    $offset = self::getIdOfItemOffset($stmt, $stmt->dim, $this_class_name, $source);
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\BinaryOp
                     || $stmt->dim instanceof PhpParser\Node\Expr\UnaryMinus
                     || $stmt->dim instanceof PhpParser\Node\Expr\UnaryPlus
@@ -409,6 +425,39 @@ final class ExpressionIdentifier
         }
 
         return self::getVarId($stmt, $this_class_name, $source);
+    }
+
+    /**
+     * The id of the array item $offset that $stmt has as its offset (`$a[$b['k']]`). Null when it is read from an
+     * object, as an ArrayAccess may give another value each time, or from the array it is an offset of, as a write
+     * to `$a[$a['k']]` may change the offset itself.
+     */
+    public static function getIdOfItemOffset(
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        PhpParser\Node\Expr\ArrayDimFetch $offset,
+        ?string $this_class_name,
+        ?FileSource $source,
+    ): ?string {
+        if ($source instanceof StatementsAnalyzer) {
+            for ($item = $offset; $item instanceof PhpParser\Node\Expr\ArrayDimFetch; $item = $item->var) {
+                if ($source->node_data->getType($item->var)?->hasObjectType()) {
+                    return null;
+                }
+            }
+        }
+
+        $root = $stmt->var;
+
+        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $root = $root->var;
+        }
+
+        $root_id = self::getExtendedVarId($root, $this_class_name, $source);
+        $offset_id = self::getExtendedVarId($offset, $this_class_name, $source);
+
+        return $root_id !== null && $offset_id !== null && self::dependsOnVar($offset_id, $root_id)
+            ? null
+            : $offset_id;
     }
 
     /**
