@@ -553,7 +553,10 @@ final class TaintFlowGraph extends DataFlowGraph
             if ($type_params !== null) {
                 $added = $this->addPathsFromParentNodes($node, $type_params[0], 'arraykey-assignment', $location)
                     || $added;
-                $added = $this->addPathsFromParentNodes($node, $type_params[1], 'arrayvalue-assignment', $location)
+                $value_path_type = $type_params[0]->isInt()
+                    ? 'arrayvalue-assignment-' . self::INTEGER_KEY
+                    : 'arrayvalue-assignment';
+                $added = $this->addPathsFromParentNodes($node, $type_params[1], $value_path_type, $location)
                     || $added;
             }
         }
@@ -575,7 +578,17 @@ final class TaintFlowGraph extends DataFlowGraph
     ): bool {
         if ($type->parent_nodes) {
             foreach ($type->parent_nodes as $parent_node) {
-                $this->addPath($parent_node, $node, $path_type);
+                $existing = $this->forward_edges[$parent_node->id][$node->id] ?? null;
+
+                if ($existing !== null && $existing->type !== $path_type) {
+                    // two nodes have one edge, so keep distinct keys on their own path variant
+                    $variant_node = DataFlowNode::getForPathVariant($parent_node->id, $parent_node, $path_type);
+                    $this->addNode($variant_node);
+                    $this->addPath($parent_node, $variant_node, $path_type);
+                    $this->addPath($variant_node, $node, '=');
+                } else {
+                    $this->addPath($parent_node, $node, $path_type);
+                }
             }
 
             return true;
@@ -2498,7 +2511,13 @@ final class TaintFlowGraph extends DataFlowGraph
             $assigned = array_pop($keys) ?? '';
             $fetched = substr($path_type, strlen('arrayvalue-fetch'));
 
-            return $assigned !== '' && $fetched !== '' && $fetched[0] === '-' && $assigned !== $fetched ? null : $keys;
+            return $assigned !== ''
+                && $assigned[0] === '-'
+                && $fetched !== ''
+                && $fetched[0] === '-'
+                && !self::keysMayBeEqual(substr($assigned, 1), substr($fetched, 1))
+                ? null
+                : $keys;
         }
 
         return str_starts_with($path_type, 'arraykey-') || str_starts_with($path_type, 'property-') ? null : $keys;

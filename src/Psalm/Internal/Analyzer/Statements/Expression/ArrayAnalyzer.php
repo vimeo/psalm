@@ -196,6 +196,9 @@ final class ArrayAnalyzer
                 $array_creation_info->item_key_atomic_types,
                 $codebase,
             );
+            if ($array_creation_info->item_key_parent_nodes) {
+                $item_key_type = $item_key_type->setParentNodes($array_creation_info->item_key_parent_nodes);
+            }
         } else {
             $item_key_type = null;
         }
@@ -205,6 +208,9 @@ final class ArrayAnalyzer
                 $array_creation_info->item_value_atomic_types,
                 $codebase,
             );
+            if ($array_creation_info->item_value_parent_nodes) {
+                $item_value_type = $item_value_type->setParentNodes($array_creation_info->item_value_parent_nodes);
+            }
         } else {
             $item_value_type = null;
         }
@@ -277,6 +283,9 @@ final class ArrayAnalyzer
             // the keys PHP makes of the invalid ones
             if ($has_bad_types && $good_types) {
                 $item_key_type = TypeCombiner::combine($good_types, $codebase);
+                if ($array_creation_info->item_key_parent_nodes) {
+                    $item_key_type = $item_key_type->setParentNodes($array_creation_info->item_key_parent_nodes);
+                }
             }
         }
 
@@ -290,6 +299,10 @@ final class ArrayAnalyzer
                     [$item_key_type ?? Type::getArrayKey(), $item_value_type ?? Type::getMixed()],
                 $array_creation_info->all_list,
             );
+
+            if (!$array_creation_info->can_be_empty && $atomic_type instanceof TKeyedArray) {
+                $atomic_type = $atomic_type->setNonEmpty();
+            }
 
             return $atomic_type;
         }
@@ -1155,33 +1168,13 @@ final class ArrayAnalyzer
     ): void {
         $all_non_empty = true;
 
-        $has_possibly_undefined = false;
         foreach ($unpacked_array_type->getAtomicTypes() as $unpacked_atomic_type) {
+            $unpacked_shape_properties = null;
             if ($unpacked_atomic_type instanceof TKeyedArray) {
+                [$shape_int_offsets_unknown, $combined_int_value] =
+                    self::getUnpackedShapeIntKeyInfo($unpacked_atomic_type, $codebase);
+
                 foreach ($unpacked_atomic_type->properties as $key => $property_value) {
-                    if ($property_value->possibly_undefined) {
-                        // a string key keeps its place: it is either what the unpacked array holds under it, or
-                        // what the array had before (a list renumbers its keys, so their places are unknown);
-                        // not in array_keys, as a later item setting the key is no duplicate of a maybe missing one
-                        if (is_string($key) && $codebase->analysis_php_version_id > 8_00_00) {
-                            $previous_value = $array_creation_info->property_types[$key] ?? null;
-
-                            $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($key);
-                            $array_creation_info->all_list = false;
-                            $array_creation_info->property_types[$key] = $previous_value === null
-                                ? $property_value
-                                : Type::combineUnionTypes(
-                                    $previous_value,
-                                    $property_value->setPossiblyUndefined(false),
-                                    $codebase,
-                                )->setPossiblyUndefined($previous_value->possibly_undefined);
-
-                            continue;
-                        }
-
-                        $has_possibly_undefined = true;
-                        continue;
-                    }
                     if (is_string($key)) {
                         if ($codebase->analysis_php_version_id <= 8_00_00) {
                             IssueBuffer::maybeAdd(
@@ -1194,9 +1187,27 @@ final class ArrayAnalyzer
 
                             continue 2;
                         }
-                        $new_offset = $key;
-                        $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($new_offset);
+
                         $array_creation_info->all_list = false;
+
+                        if ($property_value->possibly_undefined) {
+                            // a string key keeps its place: it is either what the unpacked array holds under it, or
+                            // what the array had before (a list renumbers its keys, so their places are unknown);
+                            // not in array_keys, as a later item setting the key is no duplicate of a maybe missing one
+                            $previous_value = $array_creation_info->property_types[$key] ?? null;
+
+                            $array_creation_info->property_types[$key] = $previous_value === null
+                                ? $property_value
+                                : Type::combineUnionTypes(
+                                    $previous_value,
+                                    $property_value->setPossiblyUndefined(false),
+                                    $codebase,
+                                )->setPossiblyUndefined($previous_value->possibly_undefined);
+
+                            continue;
+                        }
+
+                        $new_offset = $key;
                     } else {
                         if ($array_creation_info->int_offset === PHP_INT_MAX) {
                             IssueBuffer::maybeAdd(
@@ -1208,16 +1219,26 @@ final class ArrayAnalyzer
                             );
                             continue 2;
                         }
-                        if (!$array_creation_info->int_offset_known) {
-                            // renumbered after an unpacked array of unknown length, so at an unknown index
+                        if (!$array_creation_info->int_offset_known
+                            || $shape_int_offsets_unknown
+                            || $property_value->possibly_undefined
+                        ) {
+                            // renumbered after an unpacked array of unknown length, from a non-list shape whose
+                            // int keys have an unknown order and count, or from an optional int key, so at an
+                            // unknown index
+                            $array_creation_info->can_create_objectlike = false;
+                            $array_creation_info->int_offset_known = false;
+                            $array_creation_info->int_key_seen = true;
                             $array_creation_info->item_key_atomic_types[] =
                                 $array_creation_info->getAppendedIntKeyType();
-                            $array_creation_info->addItemValueTypes($property_value);
+                            $array_creation_info->addItemValueTypes(
+                                $property_value->setPossiblyUndefined(false),
+                            );
                             continue;
                         }
                         $array_creation_info->int_key_seen = true;
                         $new_offset = ++$array_creation_info->int_offset;
-                        $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
+                        $property_value = $combined_int_value ?? $property_value;
                     }
 
                     $array_creation_info->array_keys[$new_offset] = true;
@@ -1228,11 +1249,12 @@ final class ArrayAnalyzer
                     $all_non_empty = false;
                 }
 
-                if ($has_possibly_undefined) {
-                    $unpacked_atomic_type = $unpacked_atomic_type->getGenericArrayType();
-                } elseif (!$unpacked_atomic_type->fallback_params) {
+                if (!$unpacked_atomic_type->fallback_params) {
                     continue;
                 }
+
+                $unpacked_shape_properties = $unpacked_atomic_type->properties;
+                $unpacked_atomic_type = new TArray($unpacked_atomic_type->fallback_params);
             } elseif (!$unpacked_atomic_type instanceof TNonEmptyArray) {
                 $all_non_empty = false;
             }
@@ -1301,7 +1323,7 @@ final class ArrayAnalyzer
             // Unpacked array might overwrite known properties, so values are merged when the keys intersect.
             // Only string keys can be overwritten: unpacked integer keys are renumbered past the known ones.
             foreach ($array_creation_info->property_types as $prop_key_val => $prop_val) {
-                if (is_int($prop_key_val)) {
+                if (is_int($prop_key_val) || isset($unpacked_shape_properties[$prop_key_val])) {
                     continue;
                 }
                 if (self::mayBeKey($codebase, $array_creation_info, $prop_key_val, $iterable_type->type_params[0])) {
@@ -1317,5 +1339,91 @@ final class ArrayAnalyzer
         if ($all_non_empty) {
             $array_creation_info->can_be_empty = false;
         }
+    }
+
+    /**
+     * Describes how the int keys of an unpacked shape map to offsets:
+     * - `[true, null]` when the shape is not a list and has an int-capable rest or an optional int key, so neither
+     *   order nor count is known
+     * - `[false, $combined]` when the shape is not a list and has several required int keys with no int-capable rest,
+     *   so their count is known while their order is not
+     * - `[false, null]` otherwise (a list, or at most one required int key with no int-capable rest)
+     *
+     * @return array{bool, ?Union}
+     * @psalm-external-mutation-free
+     */
+    public static function getUnpackedShapeIntKeyInfo(TKeyedArray $shape, ?Codebase $codebase = null): array
+    {
+        if ($shape->is_list) {
+            return [false, null];
+        }
+
+        $has_int_fallback = $shape->fallback_params !== null
+            && !$shape->fallback_params[0]->isNever()
+            && self::canHoldAnInt($shape->fallback_params[0]);
+        $has_optional_int_key = false;
+
+        foreach ($shape->properties as $key => $property_value) {
+            if (is_int($key) && $property_value->possibly_undefined) {
+                $has_optional_int_key = true;
+                break;
+            }
+        }
+
+        if ($has_int_fallback || $has_optional_int_key) {
+            return [true, null];
+        }
+
+        if (!self::hasSeveralIntKeys($shape)) {
+            return [false, null];
+        }
+
+        $combined_int_value = null;
+        foreach ($shape->properties as $key => $property_value) {
+            if (is_int($key)) {
+                $combined_int_value = $combined_int_value === null
+                    ? $property_value
+                    : Type::combineUnionTypes($combined_int_value, $property_value, $codebase);
+            }
+        }
+
+        return [false, $combined_int_value];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function hasSeveralIntKeys(TKeyedArray $shape): bool
+    {
+        $has_int_key = false;
+        foreach ($shape->properties as $key => $_) {
+            if (is_string($key)) {
+                continue;
+            }
+
+            if ($has_int_key) {
+                return true;
+            }
+
+            $has_int_key = true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a key type can hold an int, which makes the int keys of an unpacked or merged array shift later offsets
+     *
+     * @psalm-pure
+     */
+    public static function canHoldAnInt(Union $key_type): bool
+    {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TString) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

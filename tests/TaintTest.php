@@ -11608,6 +11608,33 @@ final class TaintTest extends TestCase
                     echo (string) $b[0];
                     echo (string) $b[2];',
             ],
+            'taintThroughSpreadOfNonListShapeKeepsSafeNamedKey' => [
+                'code' => '<?php
+                    function f(string $safe): void {
+                        $r = [...["named" => $safe, 5 => (string) $_GET["b"], 3 => "x"]];
+                        echo $r["named"];
+                    }',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfUnsealedNonListShapeKeepsSafeNamedKey' => [
+                'code' => '<?php
+                    /** @param array<int, string> $more */
+                    function f(array $more, string $safe): void {
+                        $a = ["named" => $safe, 5 => (string) $_GET["b"], ...$more];
+                        $r = [...$a];
+                        echo $r["named"];
+                    }',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadAfterUnknownListKeepsSafeNamedKey' => [
+                'code' => '<?php
+                    /** @param list<string> $unknown */
+                    function f(array $unknown, string $safe): void {
+                        $r = [...$unknown, ...["named" => $safe, 5 => (string) $_GET["b"]]];
+                        echo $r["named"];
+                    }',
+                'php_version' => '8.1',
+            ],
             'writingToTheTerminalIsNotAnHtmlSink' => [
                 'code' => '<?php
                     fwrite(STDOUT, (string) $_GET["a"]);',
@@ -33738,6 +33765,36 @@ final class TaintTest extends TestCase
                     $b = ["safe", ...explode(",", (string) $_GET["a"])];
                     echo $b[1];',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughSpreadOfNonListShapeWithNamedAndIntKeys' => [
+                'code' => '<?php
+                    function f(string $safe): void {
+                        $r = [...["named" => $safe, 5 => (string) $_GET["b"], 3 => "x"]];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfUnsealedNonListShapeWithNamedAndIntKeys' => [
+                'code' => '<?php
+                    /** @param array<int, string> $more */
+                    function f(array $more, string $safe): void {
+                        $a = ["named" => $safe, 5 => (string) $_GET["b"], ...$more];
+                        $r = [...$a];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadAfterUnknownListWithNamedAndIntKeys' => [
+                'code' => '<?php
+                    /** @param list<string> $unknown */
+                    function f(array $unknown, string $safe): void {
+                        $r = [...$unknown, ...["named" => $safe, 5 => (string) $_GET["b"]]];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintThroughForeachOverSpread' => [
                 'code' => '<?php

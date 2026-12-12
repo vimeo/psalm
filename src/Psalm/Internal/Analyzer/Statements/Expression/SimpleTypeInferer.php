@@ -848,6 +848,9 @@ final class SimpleTypeInferer
                     $all_non_empty = false;
                 }
 
+                [$shape_int_offsets_unknown, $combined_int_value] =
+                    ArrayAnalyzer::getUnpackedShapeIntKeyInfo($unpacked_atomic_type);
+
                 foreach ($unpacked_atomic_type->properties as $key => $property_value) {
                     if (is_string($key)) {
                         $new_offset = $key;
@@ -859,8 +862,9 @@ final class SimpleTypeInferer
                         }
                         $array_creation_info->int_key_seen = true;
 
-                        // an optional item may be missing, so the length is unknown
-                        if ($property_value->possibly_undefined) {
+                        // an optional item may be missing, or a non-list shape's int keys may have unknown order and
+                        // count, so the length is unknown
+                        if ($property_value->possibly_undefined || $shape_int_offsets_unknown) {
                             $array_creation_info->int_offset_known = false;
                             $array_creation_info->can_create_objectlike = false;
                         }
@@ -874,6 +878,7 @@ final class SimpleTypeInferer
 
                         $new_offset = ++$array_creation_info->int_offset;
                         $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
+                        $property_value = $combined_int_value ?? $property_value;
                     }
 
                     $array_creation_info->addItemValueTypes($property_value);
@@ -881,7 +886,9 @@ final class SimpleTypeInferer
                     $array_creation_info->array_keys[$new_offset] = true;
                     $array_creation_info->property_types[$new_offset] = $property_value;
                 }
-                if ($unpacked_atomic_type->fallback_params !== null) {
+                if ($unpacked_atomic_type->fallback_params !== null
+                    && !$unpacked_atomic_type->fallback_params[0]->isNever()
+                ) {
                     $array_creation_info->can_create_objectlike = false;
 
                     if ($unpacked_atomic_type->fallback_params[0]->hasString()) {
@@ -889,7 +896,7 @@ final class SimpleTypeInferer
                         $array_creation_info->all_list = false;
                     }
 
-                    if ($unpacked_atomic_type->fallback_params[0]->hasInt()) {
+                    if (ArrayAnalyzer::canHoldAnInt($unpacked_atomic_type->fallback_params[0])) {
                         $array_creation_info->item_key_atomic_types[] = new TInt();
                         $array_creation_info->int_offset_known = false;
                         $array_creation_info->int_key_seen = true;
