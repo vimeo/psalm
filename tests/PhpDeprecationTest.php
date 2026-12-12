@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function getcwd;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -17,6 +20,37 @@ final class PhpDeprecationTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testNamespacedConstantShadowsADeprecatedGlobalOneOfAnotherFile(): void
+    {
+        // the constants of other files are known without including them
+        $this->project_analyzer->getCodebase()->all_constants_global = true;
+
+        $global = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'global.php';
+        $declaring = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'declaring.php';
+        $using = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'using.php';
+
+        $this->addFile(
+            $global,
+            '<?php
+                /** @deprecated */
+                const OLD_LIMIT = 5;',
+        );
+        $this->addFile(
+            $declaring,
+            '<?php
+                namespace App;
+                const OLD_LIMIT = 10;',
+        );
+        $this->addFile(
+            $using,
+            '<?php
+                namespace App;
+                echo OLD_LIMIT;',
+        );
+
+        $this->analyzeFile($using, new Context());
+    }
 
     /**
      * @psalm-pure
