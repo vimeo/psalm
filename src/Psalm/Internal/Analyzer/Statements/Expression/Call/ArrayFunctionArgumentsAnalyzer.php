@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnal
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
@@ -69,6 +70,7 @@ use function explode;
 use function in_array;
 use function is_int;
 use function is_numeric;
+use function is_string;
 use function str_contains;
 use function strtolower;
 use function substr;
@@ -414,6 +416,50 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
+     * Reports the variable holding the array given to array_push() when it may be undefined: unlike `$a[] = 1`,
+     * array_push() does not create the array, it throws
+     *
+     * @return  false|null
+     */
+    private static function readUndefinedRootVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $array_arg,
+        Context $context,
+    ): ?bool {
+        while ($array_arg instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $array_arg = $array_arg->var;
+        }
+
+        if (!$array_arg instanceof PhpParser\Node\Expr\Variable || !is_string($array_arg->name)) {
+            return null;
+        }
+
+        $var_id = '$' . $array_arg->name;
+
+        // a superglobal is always defined, and the variables that aren't checked may come from elsewhere (extract())
+        if (!$context->check_variables || VariableFetchAnalyzer::isSuperGlobal($var_id)) {
+            return null;
+        }
+
+        $type = $context->vars_in_scope[$var_id] ?? null;
+
+        if ($type && !$type->possibly_undefined && !$type->possibly_undefined_from_try) {
+            return null;
+        }
+
+        if (ExpressionAnalyzer::analyze($statements_analyzer, $array_arg, $context) === false) {
+            return false;
+        }
+
+        if ($type) {
+            // the call only returns where the variable is defined
+            $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(false, false);
+        }
+
+        return null;
+    }
+
+    /**
      * @param   list<PhpParser\Node\Arg>          $args
      * @return  false|null
      */
@@ -434,6 +480,11 @@ final class ArrayFunctionArgumentsAnalyzer
         if ($method_id === 'array_push' && !$unpacked_args) {
             $node_data = $statements_analyzer->node_data;
             $node_data->markWrittenByReference($array_arg);
+
+            if (self::readUndefinedRootVariable($statements_analyzer, $array_arg, $context) === false) {
+                return false;
+            }
+
             // the keys of an item pushed to are evaluated with its first value only
             $evaluated_operands = [];
 
@@ -1358,7 +1409,7 @@ final class ArrayFunctionArgumentsAnalyzer
             if ($method_id === 'array_map'
                 && $i === 0
                 && $closure_type->return_type
-                && $closure_param_type->hasTemplate()
+                && $closure_param_type->getTemplateTypes()
             ) {
                 $template_result = new TemplateResult(
                     [],
