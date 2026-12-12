@@ -27,6 +27,24 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'filterVarSanitizingAFloatMayGiveANonNumericString' => [
+                'code' => '<?php
+                    /** @param numeric $n */
+                    function f(float $f, int $i, $n): void {
+                        $float = filter_var($f, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                        /** @psalm-check-type-exact $float = non-empty-string */;
+                        $default = filter_var($f);
+                        /** @psalm-check-type-exact $default = non-empty-string */;
+                        $encoded = filter_var($f, FILTER_SANITIZE_ENCODED);
+                        /** @psalm-check-type-exact $encoded = non-empty-string */;
+                        $numeric = filter_var($n, FILTER_SANITIZE_ADD_SLASHES);
+                        /** @psalm-check-type-exact $numeric = non-empty-string */;
+                        $int = filter_var($i, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                        /** @psalm-check-type-exact $int = numeric-string */;
+                        $literal = filter_var(1.5, FILTER_SANITIZE_SPECIAL_CHARS);
+                        /** @psalm-check-type-exact $literal = numeric-string */;
+                    }',
+            ],
             'filterVarRegexpAppliesTheArrayFlags' => [
                 'code' => '<?php
                     /** @return array<string> */

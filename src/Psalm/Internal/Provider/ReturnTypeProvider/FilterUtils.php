@@ -50,6 +50,7 @@ use function filter_var;
 use function get_class;
 use function implode;
 use function in_array;
+use function is_finite;
 use function preg_match;
 use function strtolower;
 
@@ -1544,10 +1545,16 @@ final class FilterUtils
                         continue;
                     }
 
-                    if ($atomic_type instanceof TFloat
-                        || $atomic_type instanceof TInt
-                        || $atomic_type instanceof TNumeric) {
+                    // INF, -INF and NAN are not numeric strings
+                    if ($atomic_type instanceof TInt
+                        || ($atomic_type instanceof TLiteralFloat && is_finite($atomic_type->value))
+                    ) {
                         $filter_types[] = new TNumericString();
+                        continue;
+                    }
+
+                    if ($atomic_type instanceof TFloat || $atomic_type instanceof TNumeric) {
+                        $filter_types[] = new TNonEmptyString();
                         continue;
                     }
 
