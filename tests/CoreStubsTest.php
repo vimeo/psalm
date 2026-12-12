@@ -545,8 +545,17 @@ final class CoreStubsTest extends TestCase
                  * @param non-empty-string $unknown
                  * @param non-falsy-string $needle
                  */
-                function f(string $a, string $b, string $c, string $d, string $e, string $unknown, string $needle): void
-                {
+                function f(
+                    string $a,
+                    string $b,
+                    string $c,
+                    string $d,
+                    string $e,
+                    string $f,
+                    string $g,
+                    string $unknown,
+                    string $needle,
+                ): void {
                     if (str_starts_with($a, $needle)) {
                         /** @psalm-check-type-exact $a = non-falsy-string */;
                     }
@@ -567,6 +576,14 @@ final class CoreStubsTest extends TestCase
                     // the needle may be "0"
                     if (str_starts_with($e, $unknown)) {
                         /** @psalm-check-type-exact $e = non-empty-string */;
+                    }
+
+                    if (str_ends_with($f, "0")) {
+                        /** @psalm-check-type-exact $f = non-empty-string */;
+                    }
+
+                    if (str_contains($g, "0")) {
+                        /** @psalm-check-type-exact $g = non-empty-string */;
                     }
                 }',
             'assertions' => [],
