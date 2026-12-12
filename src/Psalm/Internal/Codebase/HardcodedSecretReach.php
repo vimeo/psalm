@@ -240,7 +240,6 @@ final class HardcodedSecretReach
 
     /**
      * @param self::FREE|self::DESCENDING|string $mode
-     *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function process(string $id, int|string $mode): void
@@ -395,7 +394,6 @@ final class HardcodedSecretReach
 
     /**
      * @param self::FREE|self::DESCENDING|string $mode
-     *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function set(string $id, int|string $mode): void
@@ -461,7 +459,6 @@ final class HardcodedSecretReach
      * The unspecialized id and the specialization key of node $id, if it is specialized
      *
      * @return ?array{string, string}
-     *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function split(string $id): ?array
@@ -473,7 +470,6 @@ final class HardcodedSecretReach
 
     /**
      * @return ?array{string, string}
-     *
      * @psalm-capabilities read-props
      */
     private function splitUncached(string $id): ?array
