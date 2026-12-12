@@ -155,6 +155,70 @@ final class TypeAlgebraTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertyNarrowedBeforeASwitchATernaryOrATryIsKeptWhenNoBranchReassignsItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    function f(O $o, int $x): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        switch ($x) {
+                            case 1:
+                                echo 1;
+                                break;
+                        }
+
+                        $_ = rand(0, 1) ? $o->p : null;
+
+                        try {
+                            echo $o->p->imm();
+                        } catch (Exception $e) {
+                            return $o->p->imm();
+                        }
+
+                        return $o->p->imm();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyNarrowedBeforeATernaryOrASwitchIsKeptWhenOnlyTheObjectIsNarrowed' => [
+                'code' => '<?php
+                    class B { public ?string $p = null; }
+                    class C extends B { public ?string $p = null; }
+                    function takesString(string $s): void {}
+
+                    function ternary(B $b): void {
+                        if ($b->p !== null) {
+                            $_ = $b instanceof C ? 1 : 0;
+                            takesString($b->p);
+                        }
+                    }
+
+                    function matching(B $b): void {
+                        if ($b->p !== null) {
+                            switch (true) {
+                                case $b instanceof C:
+                                    echo 1;
+                                    break;
+                            }
+                            takesString($b->p);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceofNarrowingATemplateOfTheClassGivesItsPropertyAMorePreciseType' => [
                 'code' => '<?php
                     interface I {
@@ -6748,6 +6812,148 @@ final class TypeAlgebraTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'propertyNarrowedBeforeATryIsForgottenInFinallyWhenTheTryReassignsItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    function f(O $o): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        try {
+                            $o = new O();
+                        } finally {
+                            echo $o->p->imm();
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyNarrowedBeforeATryIsForgottenAfterAContinuingCatchReassigningItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    function maybeThrow(): void {}
+
+                    function f(O $o): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        try {
+                            maybeThrow();
+                        } catch (Exception $e) {
+                            $o = new O();
+                        }
+
+                        return $o->p->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyNarrowedBeforeATryIsForgottenAfterItsCatchWhenTheTryReassignsItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    function f(O $o): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        try {
+                            $o = new O();
+                            throw new Exception();
+                        } catch (Exception $e) {
+                        }
+
+                        return $o->p->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyNarrowedBeforeATernaryIsForgottenAfterABranchReassigningItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    function f(O $o): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        $_ = rand(0, 1) ? ($o = new O()) : null;
+
+                        return $o->p->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetAssignedBeforeATryIsForgottenInItsCatchWhenTheTryCallsAMethodWritingIt' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, string|null> */
+                        public array $a = [];
+
+                        public function f(): void {
+                            $this->a["k"] = "a";
+
+                            try {
+                                $this->reset();
+                            } catch (Exception $e) {
+                                echo strlen($this->a["k"]);
+                            }
+                        }
+
+                        public function reset(): void {
+                            $this->a["k"] = null;
+
+                            if (rand(0, 1)) {
+                                throw new Exception();
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'assignedAlwaysTrueCallKeepsItsClauses' => [
                 'code' => <<<'PHP'
                     <?php

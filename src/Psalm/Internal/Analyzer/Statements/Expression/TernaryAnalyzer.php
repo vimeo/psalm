@@ -207,6 +207,19 @@ final class TernaryAnalyzer
             $context->removeClausesOfVarsChangedIn($t_else_context);
         }
 
+        // what a branch forgot by assigning its object or array isn't known after the ternary
+        if (!$if_exits) {
+            foreach ($context->getItemsForgottenIn($if_context, $pre_cond_remove_vars) as $forgotten_var_id) {
+                $context->remove($forgotten_var_id, false);
+            }
+        }
+
+        if (!$else_exits) {
+            foreach ($context->getItemsForgottenIn($t_else_context, $pre_cond_remove_vars) as $forgotten_var_id) {
+                $context->remove($forgotten_var_id, false);
+            }
+        }
+
         if ($if_exits !== $else_exits) {
             $completing_context = $if_exits ? $t_else_context : $if_context;
 
