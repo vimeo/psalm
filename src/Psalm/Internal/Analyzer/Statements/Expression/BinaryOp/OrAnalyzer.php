@@ -140,7 +140,7 @@ final class OrAnalyzer
 
             $context->removeClausesOfVarsChangedIn($left_context);
 
-            IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left, $left_context);
+            IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left);
 
             self::applyVarsOfLeftOperand($context, $left_context, $codebase);
 

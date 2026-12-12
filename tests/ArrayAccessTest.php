@@ -7011,6 +7011,19 @@ final class ArrayAccessTest extends TestCase
                     }',
                 'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Operand of type int|null contains type int',
             ],
+            'arrayAccessOffsetOfFalsyValueTypeInAReferenceToAVariable' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, int> $a */
+                    function f(ArrayAccess $a): bool {
+                        $x = $a["x"];
+                        $r = &$x;
+                        if ($r) {
+                            return true;
+                        }
+                        return false;
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29 - Operand of type int|null contains type int',
+            ],
             'issetArrayAccessOffsetOfFalsyValueTypeOfParentTemplate' => [
                 'code' => '<?php
                     /**
