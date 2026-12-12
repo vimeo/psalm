@@ -1269,14 +1269,6 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
-     * Log Warning message to the client
-     */
-    public function logWarning(string $message, array $context = []): void
-    {
-        $this->log(MessageType::WARNING, $message, $context);
-    }
-
-    /**
      * Log Info message to the client
      */
     public function logInfo(string $message, array $context = []): void
