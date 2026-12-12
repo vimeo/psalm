@@ -435,6 +435,72 @@ final class ForeachTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'clauseOnAVariableTheBodyIteratesInANestedForeachIsKept' => [
+                'code' => '<?php
+                    final class Block {
+                        public string $name = "";
+
+                        /**
+                         * @param list<string> $selectors
+                         * @param array<string, string> $names
+                         */
+                        public function replace(array $selectors, array $names): void {
+                            if ("core/button" === $this->name) {
+                                $attrs = [];
+                                foreach ($names as $n => $v) {
+                                    $attrs[$n] = $v;
+                                }
+                            }
+
+                            foreach ($selectors as $_) {
+                                if ("core/button" === $this->name) {
+                                    foreach ($attrs as $k => $v) {
+                                        echo $k, $v;
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'clauseOnAVariablePassedToAnUnknownCallableInTheBodyIsKept' => [
+                'code' => '<?php
+                    interface Stoppable {
+                        public function isStopped(): bool;
+                    }
+
+                    /** @param iterable<callable> $listeners */
+                    function dispatch(iterable $listeners, object $event): void {
+                        $stoppable = $event instanceof Stoppable;
+
+                        foreach ($listeners as $listener) {
+                            if ($stoppable && $event->isStopped()) {
+                                break;
+                            }
+                            $listener($event);
+                        }
+                    }',
+            ],
+            'clauseOnAVariableACallInTheBodyWritesByReferenceIsDropped' => [
+                'code' => '<?php
+                    /** @param-out int $p */
+                    function set(?int &$p): void {
+                        $p = 1;
+                    }
+
+                    /** @param list<string> $xs */
+                    function f(array $xs): void {
+                        $n = null;
+                        $unset = $n === null;
+
+                        foreach ($xs as $_) {
+                            if ($unset && $n !== null) {
+                                echo "set before";
+                            }
+                            set($n);
+                        }
+                    }',
+            ],
             'arrayAnItemIsWrittenToInAForeachOverANonEmptyArrayIsDefinedAfterIt' => [
                 'code' => '<?php
                     foreach ([1, 2, 3, 4] as $_b) {

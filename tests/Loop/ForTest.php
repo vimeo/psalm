@@ -767,6 +767,67 @@ final class ForTest extends TestCase
                     '$z===' => '1|2',
                 ],
             ],
+            'countClauseOnAPropertyAMethodCalledInANestedLoopAppendsTo' => [
+                'code' => '<?php
+                    final class C {
+                        public $props = [];
+
+                        private function add(int $j): void {
+                            $this->props[] = $j;
+                        }
+
+                        public function run(int $n, int $m): void {
+                            for ($i = 0; $i < $n; ++$i) {
+                                if (count($this->props) >= 32) {
+                                    break;
+                                }
+                                for ($j = 0; $j < $m; ++$j) {
+                                    if (count($this->props) >= 32) {
+                                        break;
+                                    }
+                                    $this->add($j);
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPropertyType', 'MixedArgument', 'MixedArrayAssignment'],
+            ],
+            'propertyNarrowedInALoopWithoutACallWritingItKeepsWhatWasKnownOfIt' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var list<int>|null */
+                        public ?array $items = null;
+
+                        public ?string $s = null;
+
+                        public function nestedForeach(): void {
+                            if ($this->items === null || $this->s === null) {
+                                return;
+                            }
+                            for ($i = 0; $i < 3; $i++) {
+                                if ($this->s === "") {
+                                    continue;
+                                }
+                                foreach ($this->items as $it) {
+                                    echo $it;
+                                }
+                                echo strlen($this->s);
+                                echo count($this->items);
+                            }
+                        }
+
+                        public function passedToACallable(callable $c): void {
+                            if ($this->s === null) {
+                                return;
+                            }
+                            while (rand(0, 1)) {
+                                $c($this->s);
+                                echo strlen($this->s);
+                            }
+                        }
+                    }',
+            ],
             'forAlwaysEnteredVarDefinedBeforeIsAssignedBeforeContinue' => [
                 'code' => '<?php
                     $v = "s";
@@ -904,6 +965,33 @@ final class ForTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'countClauseOnAPropertyAMethodCalledInANestedLoopOnlyReadsIsStillParadoxical' => [
+                'code' => '<?php
+                    final class C {
+                        public $props = [];
+
+                        /** @psalm-capabilities read-props */
+                        private function size(): int {
+                            return count($this->props);
+                        }
+
+                        public function run(int $n, int $m): void {
+                            for ($i = 0; $i < $n; ++$i) {
+                                if (count($this->props) >= 32) {
+                                    break;
+                                }
+                                for ($j = 0; $j < $m; ++$j) {
+                                    if (count($this->props) >= 32) {
+                                        break;
+                                    }
+                                    echo $this->size();
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition',
+                'error_levels' => ['MissingPropertyType', 'MixedArgument'],
+            ],
             'forToAnEndItsStartMayExceedMayNotBeEntered' => [
                 'code' => '<?php
                     /**

@@ -486,16 +486,29 @@ final class LoopAnalyzer
                     }
                 }
 
+                $clause_count = count($pre_loop_context->clauses);
+
                 // a clause on what the loop writes holds where it starts, not where the next iteration does, even when
                 // the write leaves the type as it was (`mixed`)
                 foreach ($assignment_mapper->getWrittenVarIds() as $var_id => $_) {
-                    $clause_count = count($pre_loop_context->clauses);
-
                     $pre_loop_context->removeVarFromConflictingClauses($var_id);
+                }
 
-                    if (count($pre_loop_context->clauses) !== $clause_count) {
-                        $has_changes = true;
+                // and so does one on a property a call in the body wrote (`$this->p`). Stamps on variables are left
+                // out: they also come from narrowing one (iterating it in a nested foreach) or passing it to a
+                // callable that may take it by reference
+                $changed_var_stamps = [];
+
+                foreach ($continue_context->parent_remove_vars as $var_id => $stamp) {
+                    if (str_contains($var_id, '->') || str_contains($var_id, '::')) {
+                        $changed_var_stamps[$var_id] = $stamp;
                     }
+                }
+
+                $pre_loop_context->removeClausesOfVarsChangedWith($changed_var_stamps);
+
+                if (count($pre_loop_context->clauses) !== $clause_count) {
+                    $has_changes = true;
                 }
 
                 // a variable the body unset is gone where the next iteration starts only if the body ran:
