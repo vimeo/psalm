@@ -199,6 +199,19 @@ final class ReadonlyPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.6',
             ],
+            'readonlyTagOnAStaticPropertyWithTheIssueSuppressedOnTheProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /**
+                         * @psalm-suppress InvalidDocblock
+                         * @psalm-readonly
+                         */
+                        public static array $map = [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'readonlyPropertySetInConstructor' => [
                 'code' => '<?php
                     class A {

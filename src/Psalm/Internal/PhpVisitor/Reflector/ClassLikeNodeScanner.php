@@ -2450,10 +2450,18 @@ final class ClassLikeNodeScanner
 
             // a static property has no constructor to initialize it, so nothing could write it once
             if ($stmt->isStatic() && $property_storage->readonly && !$property_storage->native_readonly) {
-                $storage->docblock_issues[] = new InvalidDocblock(
+                $static_readonly_issue = new InvalidDocblock(
                     'A static property cannot be readonly',
                     new CodeLocation($this->file_scanner, $stmt, null, true),
                 );
+
+                if (!IssueBuffer::isSuppressedInList(
+                    $static_readonly_issue,
+                    $property_storage->suppressed_issues + $storage->suppressed_issues,
+                )) {
+                    $storage->docblock_issues[] = $static_readonly_issue;
+                }
+
                 $property_storage->readonly = false;
             }
 
