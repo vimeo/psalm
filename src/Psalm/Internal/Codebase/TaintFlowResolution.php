@@ -2861,97 +2861,64 @@ final class TaintFlowResolution
 
         $destinations = $this->walk_edges[$from_id];
 
-        if (is_string($destinations)) {
-            $this->walkEdge(
-                $state,
+        foreach (is_string($destinations)
+            ? [$destinations => $this->single_edge_paths[$from_id]]
+            : $destinations as $to_id => $path
+        ) {
+            $removed_taints = $path->removed_taints;
+            $path_added = $path->added_taints;
+
+            // A path adds the input taints (a decoder giving back what escapes removed) to a flow of input only: a
+            // flow of secrets doesn't become user input. A source of input a plugin adds is a source of its own.
+            if ((($kept | $added) & $input_taints) === 0) {
+                $path_added &= ~($input_taints | TaintShadows::of($input_taints) | TaintKind::ENCODED_INPUT);
+            }
+
+            $next_kept = $kept;
+
+            // the flow gets back the taints it has the shadows of (see TaintShadows): in the walk of an entry, what the
+            // calls pass it is a taint with its shadow, or neither (see getPassedTaints())
+            if ($path->restored_taints !== 0) {
+                $next_kept |= TaintShadows::restore($kept & $path->restored_taints);
+                $path_added |= TaintShadows::restore($added & $path->restored_taints);
+            }
+
+            $next_added = ($added | $path_added) & ~$removed_taints;
+
+            $path_type = $this->path_type_ids[$path->type] ?? $this->getPathTypeId($path->type);
+
+            // What a builtin decodes from a string (see DataFlowGraph::DECODED_TAINTS) has the taints the escapes of
+            // the string removed again, but those the call itself removes. It can be an array or an object again,
+            // whatever the string's type took away. In the walk of an entry, the taints the calls keep aren't known:
+            // any of them may be user input.
+            if (isset($this->decoded_taints[$path_type])) {
+                // the digits bin2hex() encodes user input as
+                $encoded_taint = $this->path_types[$path_type] === DataFlowGraph::HEX_DECODING_PATH_TYPE
+                    ? TaintKind::ENCODED_INPUT
+                    : 0;
+
+                if ((($next_kept | $next_added)
+                    & ~$removed_taints
+                    & (($input_taints & ~TaintKind::NUMERIC_ONLY) | $encoded_taint)) !== 0
+                ) {
+                    $decoded_taints = $this->decoded_taints[$path_type] & $input_taints;
+                    $next_added |= ($decoded_taints | TaintShadows::of($decoded_taints) | $encoded_taint)
+                        & (~$removed_taints | TaintKind::ARRAY_ONLY);
+                }
+            }
+
+            $this->takeEdge(
                 $context,
                 $open_assignments,
-                $kept,
-                $added,
-                $input_taints,
+                $next_kept & ~$removed_taints,
+                $next_added,
+                $state,
+                0,
                 $from_id,
-                $destinations,
-                $this->single_edge_paths[$from_id],
+                $to_id,
+                $path_type,
             );
-
-            return;
         }
-
-        foreach ($destinations as $to_id => $path) {
-            $this->walkEdge($state, $context, $open_assignments, $kept, $added, $input_taints, $from_id, $to_id, $path);
-        }
-    }
-
-    /**
-     * Follows the edge from node $from_id to node $to_id from a state in context $context with open assignments
-     * $open_assignments, keeping $kept and adding $added taints.
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private function walkEdge(
-        int $state,
-        int $context,
-        int $open_assignments,
-        int $kept,
-        int $added,
-        int $input_taints,
-        string $from_id,
-        string $to_id,
-        Path $path,
-    ): void {
-        $removed_taints = $path->removed_taints;
-        $path_added = $path->added_taints;
-
-        // A path adds the input taints (a decoder giving back what escapes removed) to a flow of input only: a
-        // flow of secrets doesn't become user input. A source of input a plugin adds is a source of its own.
-        if ((($kept | $added) & $input_taints) === 0) {
-            $path_added &= ~($input_taints | TaintShadows::of($input_taints) | TaintKind::ENCODED_INPUT);
-        }
-
-        $next_kept = $kept;
-
-        // the flow gets back the taints it has the shadows of (see TaintShadows): in the walk of an entry, what the
-        // calls pass it is a taint with its shadow, or neither (see getPassedTaints())
-        if ($path->restored_taints !== 0) {
-            $next_kept |= TaintShadows::restore($kept & $path->restored_taints);
-            $path_added |= TaintShadows::restore($added & $path->restored_taints);
-        }
-
-        $next_added = ($added | $path_added) & ~$removed_taints;
-
-        $path_type = $this->path_type_ids[$path->type] ?? $this->getPathTypeId($path->type);
-
-        // What a builtin decodes from a string (see DataFlowGraph::DECODED_TAINTS) has the taints the escapes of
-        // the string removed again, but those the call itself removes. It can be an array or an object again,
-        // whatever the string's type took away. In the walk of an entry, the taints the calls keep aren't known:
-        // any of them may be user input.
-        if (isset($this->decoded_taints[$path_type])) {
-            // the digits bin2hex() encodes user input as
-            $encoded_taint = $this->path_types[$path_type] === DataFlowGraph::HEX_DECODING_PATH_TYPE
-                ? TaintKind::ENCODED_INPUT
-                : 0;
-
-            if ((($next_kept | $next_added)
-                & ~$removed_taints
-                & (($input_taints & ~TaintKind::NUMERIC_ONLY) | $encoded_taint)) !== 0
-            ) {
-                $decoded_taints = $this->decoded_taints[$path_type] & $input_taints;
-                $next_added |= ($decoded_taints | TaintShadows::of($decoded_taints) | $encoded_taint)
-                    & (~$removed_taints | TaintKind::ARRAY_ONLY);
-            }
-        }
-
-        $this->takeEdge(
-            $context,
-            $open_assignments,
-            $next_kept & ~$removed_taints,
-            $next_added,
-            $state,
-            0,
-            $from_id,
-            $to_id,
-            $path_type,
-        );
     }
 
     /**
