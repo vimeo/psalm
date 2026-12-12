@@ -1790,8 +1790,13 @@ final class AtomicPropertyFetchAnalyzer
         );
     }
 
-    private static function findShapeWithProperty(TNamedObject $lhs_type_part, string $prop_name): ?TObjectWithProperties
-    {
+    /**
+     * @psalm-pure
+     */
+    private static function findShapeWithProperty(
+        TNamedObject $lhs_type_part,
+        string $prop_name,
+    ): ?TObjectWithProperties {
         foreach ($lhs_type_part->getIntersectionTypes() as $type_part) {
             if ($type_part instanceof TObjectWithProperties && isset($type_part->properties[$prop_name])) {
                 return $type_part;
