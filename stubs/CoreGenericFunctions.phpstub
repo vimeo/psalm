@@ -447,7 +447,7 @@ function array_merge(array ...$arrays)
  * @param array<TKey> $keys
  * @param TValue $value
  *
- * @return array<TKey, TValue>
+ * @return ($keys is non-empty-array ? non-empty-array<TKey, TValue> : array<TKey, TValue>)
  * @psalm-flow ($keys) -(arrayvalue-fetch+arraykey-assignment)-> return
  * @psalm-flow ($value) -(arrayvalue-assignment)-> return
  */
