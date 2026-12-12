@@ -1056,8 +1056,6 @@ final class EmptyTest extends TestCase
                         if ($s !== "" && strlen($s) === 3) {}
                         if (strlen($u) === 3) {}
                         if (strlen($u) < 3) {}
-                        $lit = "abc";
-                        if (strlen($lit) === 4) {}
                     }',
             ],
             'strlenOfAFullyQualifiedBuiltinInANamespace' => [

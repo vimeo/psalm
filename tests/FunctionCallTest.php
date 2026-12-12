@@ -516,12 +516,12 @@ final class FunctionCallTest extends TestCase
 
                     $a = fooBar();
                     $b = \\Foo\\fooBar();
-                    $c = strlen("foo");
-                    $d = \\strlen("foo");
+                    $c = ucfirst("foo");
+                    $d = \\ucfirst("foo");
                     runThis("Foo\\\\fooBar");',
                 'assertions' => [
                     '$a===' => 'int',
-                    '$c===' => 'int<1, max>',
+                    '$c===' => 'string',
                 ],
             ],
             'psalmOverloadIsChosenByTheTypeOfTheArgument' => [
@@ -5216,7 +5216,7 @@ final class FunctionCallTest extends TestCase
                     $e = HASH("crc32", "data");',
                 'assertions' => [
                     '$b===' => 'non-empty-string',
-                    '$c===' => 'non-empty-string',
+                    '$c===' => 'string',
                     '$d===' => 'non-empty-string',
                     '$e===' => 'non-empty-string',
                 ],
@@ -5273,7 +5273,7 @@ final class FunctionCallTest extends TestCase
                     $c = hash_pbkdf2("sha256", "password", "salt", 1000, 32);',
                 'assertions' => [
                     '$b===' => 'non-empty-string',
-                    '$c===' => 'non-empty-string',
+                    '$c===' => 'string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '7.4',

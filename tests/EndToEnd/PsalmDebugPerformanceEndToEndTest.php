@@ -291,12 +291,12 @@ final class PsalmDebugPerformanceEndToEndTest extends PsalmEndToEndTestCase
             . "use Psalm\\Plugin\\EventHandler\\FunctionReturnTypeProviderInterface as P;\n\n"
             . "final class TimedPlugin implements A, P\n{\n"
             . "    public static function afterAnalyzeFile(E \$e): void\n    {\n    }\n\n"
-            . "    public static function getFunctionIds(): array\n    {\n        return ['strlen'];\n    }\n\n"
+            . "    public static function getFunctionIds(): array\n    {\n        return ['ucfirst'];\n    }\n\n"
             . "    public static function getFunctionReturnType(F \$e): ?\\Psalm\\Type\\Union\n    {\n        return null;\n    }\n}\n",
         );
         file_put_contents(
             self::$tmpDir . '/src/Calls.php',
-            "<?php\nnamespace Acme\\Extra;\n\nfunction calls(): int\n{\n    return strlen('a') + strlen('b');\n}\n",
+            "<?php\nnamespace Acme\\Extra;\n\nfunction calls(): string\n{\n    return ucfirst('a') . ucfirst('b');\n}\n",
         );
         $psalm_xml = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
         file_put_contents(
@@ -327,7 +327,7 @@ final class PsalmDebugPerformanceEndToEndTest extends PsalmEndToEndTestCase
             ksort($calls);
             $this->assertSame(['AfterFileAnalysis', 'FunctionReturnType'], array_keys($calls), $threads);
             $this->assertSame(['Acme\\Plug\\TimedPlugin'], array_column($dump['plugins'], 'class'), $threads);
-            // once for each file analysed, and once for each call of strlen() that the project analyses
+            // once for each file analysed, and once for each call of ucfirst() that the project analyses
             $this->assertCount($calls['AfterFileAnalysis'], self::recordsOf($dump, 'analysis'), $threads);
             $this->assertSame(2, $calls['FunctionReturnType'], $threads);
             $this->assertContains('psalm', array_column($dump['hooks'], 'origin'));
