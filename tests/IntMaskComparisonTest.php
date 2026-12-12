@@ -320,6 +320,23 @@ final class IntMaskComparisonTest extends TestCase
                     '$several_negative===' => 'int<-6, 1023>',
                 ],
             ],
+            'intMaskWithAllBitsConstantAndAWideValueStayListed' => [
+                'code' => '<?php
+                    final class F {
+                        public const A = 1;
+                        public const B = 2;
+                        public const ALL = -1;
+                    }
+
+                    /** @var int-mask-of<F::*> $flags */
+                    $flags = 0;
+                    /** @var int-mask<1023> $wide */
+                    $wide = 0;',
+                'assertions' => [
+                    '$flags===' => '-1|0|1|2|3',
+                    '$wide===' => '0|1023',
+                ],
+            ],
             'intMaskOfValuesSharingBitsListsTheirSets' => [
                 'code' => '<?php
                     /** @var int-mask<1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31> $m */
@@ -371,6 +388,20 @@ final class IntMaskComparisonTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'matchOnAMaskWithAnAllBitsConstant' => [
+                'code' => '<?php
+                    final class F {
+                        public const A = 1;
+                        public const B = 2;
+                        public const ALL = -1;
+                    }
+
+                    /** @param int-mask-of<F::*> $f */
+                    function f(int $f): bool {
+                        return $f === 5;
+                    }',
+                'error_message' => 'IntMaskComparison',
+            ],
             'identical' => [
                 'code' => '<?php' . self::FLAG . '
                     /** @param int-mask-of<Flag::*> $m */

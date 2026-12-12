@@ -817,11 +817,15 @@ final class TypeParser
 
     /**
      * @param non-empty-list<int>  $potential_ints
-     * @return non-empty-list<TLiteralInt>
+     * @param positive-int|null $max_sets the most sets to build: null is returned when there are more
+     * @return ($max_sets is null ? non-empty-list<TLiteralInt> : non-empty-list<TLiteralInt>|null)
      * @psalm-pure
      */
-    public static function getComputedIntsFromMask(array $potential_ints, bool $from_docblock = false): array
-    {
+    public static function getComputedIntsFromMask(
+        array $potential_ints,
+        bool $from_docblock = false,
+        ?int $max_sets = null,
+    ): ?array {
         /** @var list<int> */
         $potential_values = [];
 
@@ -838,10 +842,18 @@ final class TypeParser
 
             // as it goes, else values sharing bits make 2^n of them
             $potential_values = array_values(array_unique([...$new_values, ...$potential_values]));
+
+            if ($max_sets !== null && count($potential_values) > $max_sets) {
+                return null;
+            }
         }
 
         array_unshift($potential_values, 0);
         $potential_values = array_unique($potential_values);
+
+        if ($max_sets !== null && count($potential_values) > $max_sets) {
+            return null;
+        }
 
         return array_map(
             static fn($int): TLiteralInt => new TLiteralInt($int, $from_docblock),

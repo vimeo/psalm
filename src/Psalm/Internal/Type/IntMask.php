@@ -39,7 +39,7 @@ final class IntMask
     private const MAX_LITERAL_PAIRS = 256;
 
     /**
-     * Above this many bits, the sets of a mask's bits are not listed one by one: enough for the
+     * Above 2^this many sets, the ints of a mask are not listed one by one: enough for the
      * 9 bits of capability sets.
      */
     private const MAX_LITERAL_BITS = 9;
@@ -199,8 +199,8 @@ final class IntMask
     }
 
     /**
-     * The ints made of any of the given values: listed when they have few enough bits, else their range (there would
-     * be up to 2^bits literals, which the combiner widens anyway)
+     * The ints made of any of the given values: listed when there are few enough of them, else their range (there
+     * would be up to 2^values literals, which the combiner widens anyway)
      *
      * @param non-empty-list<int> $values
      * @return non-empty-list<TInt>
@@ -208,20 +208,10 @@ final class IntMask
      */
     public static function getSets(array $values, bool $from_docblock = false): array
     {
-        $bits = 0;
-        foreach ($values as $value) {
-            $bits |= $value;
-        }
+        $sets = TypeParser::getComputedIntsFromMask($values, $from_docblock, 1 << self::MAX_LITERAL_BITS);
 
-        $bit_count = 0;
-        for ($i = 0; $i < PHP_INT_SIZE * 8; $i++) {
-            if (($bits & (1 << $i)) !== 0) {
-                $bit_count++;
-            }
-        }
-
-        if ($bit_count <= self::MAX_LITERAL_BITS) {
-            return TypeParser::getComputedIntsFromMask($values, $from_docblock);
+        if ($sets !== null) {
+            return $sets;
         }
 
         Perf\Collector::cap('int_mask.literal_bits');
