@@ -70,6 +70,7 @@ final class ClassTemplateTest extends TestCase
                     /**
                      * @template TValue
                      * @method void label(string $label = TValue::NONE)
+                     * @psalm-suppress ReservedWord
                      */
                     interface Box {}
 
@@ -90,6 +91,31 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'argumentOfATemplateTypeKeepsItWhenGivenToAParameterOfItsGenericBound' => [
+                'code' => '<?php
+                    /** @template TItem */
+                    final class Box {
+                        /** @var list<TItem> */
+                        public array $items = [];
+                    }
+
+                    /** @param Box<int> $box */
+                    function countItems(Box $box): int {
+                        return count($box->items);
+                    }
+
+                    /** @template T of Box<int> */
+                    final class Applier {
+                        /**
+                         * @param T $box
+                         * @return T
+                         */
+                        public function apply(Box $box): Box {
+                            countItems($box);
+                            return $box;
+                        }
+                    }',
+            ],
             'classStringOfTheTemplateGivenToAnotherInstanceOfTheSameTypeArgument' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -439,6 +465,27 @@ final class ClassTemplateTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'instanceofStaticKeepsTheTypeArgumentsOfAGenericObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @param Box<int> $b */
+                        public function fromStatic(Box $b): void {
+                            if ($b instanceof static) {
+                                /** @psalm-check-type-exact $b = Box<int>&static */;
+                            } else {
+                                /** @psalm-check-type-exact $b = Box<int> */;
+                            }
+                        }
+
+                        /** @param Box<mixed> $b */
+                        public function ofMixed(Box $b): void {
+                            if ($b instanceof static) {
+                                /** @psalm-check-type-exact $b = Box<mixed>&static */;
+                            }
+                        }
+                    }',
             ],
             'staticWithTheTypeArgumentsOfATemplateReceiverIsTheTemplate' => [
                 'code' => '<?php
@@ -4953,6 +5000,8 @@ final class ClassTemplateTest extends TestCase
                         $p->keep(new TValue());
                     }
                 ',
+                'assertions' => [],
+                'ignored_issues' => ['ReservedWord'],
             ],
             'importAliasNamedLikeClassTemplateInDocblockMethodReturn' => [
                 'code' => '<?php
@@ -4975,6 +5024,31 @@ final class ClassTemplateTest extends TestCase
                         }
                     }
                 ',
+                'assertions' => [],
+                'ignored_issues' => ['ReservedWord'],
+            ],
+            'templateOfAnInterfaceAndATraitNamedLikeAClassCanBeSuppressed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    final class Row {}
+
+                    /**
+                     * @template Row
+                     * @psalm-suppress ReservedWord
+                     */
+                    interface Rows {}
+
+                    /**
+                     * @template Row
+                     * @psalm-suppress ReservedWord
+                     */
+                    trait HasRows {}
+
+                    final class Table {
+                        /** @use HasRows<int> */
+                        use HasRows;
+                    }',
             ],
             'explicitImportNamedLikeClassTemplateInTheSameNamespaceInDocblockMethodReturn' => [
                 'code' => '<?php
@@ -4997,6 +5071,8 @@ final class ClassTemplateTest extends TestCase
                         }
                     }
                 ',
+                'assertions' => [],
+                'ignored_issues' => ['ReservedWord'],
             ],
             'importAliasInAPseudoMethodIsNotTheClassTemplateItResolvesTo' => [
                 'code' => '<?php
@@ -5052,6 +5128,8 @@ final class ClassTemplateTest extends TestCase
                         }
                     }
                 ',
+                'assertions' => [],
+                'ignored_issues' => ['ReservedWord'],
             ],
             'templateOnDocblockMethodOnInterface' => [
                 'code' => '<?php
@@ -8174,6 +8252,30 @@ final class ClassTemplateTest extends TestCase
                      */
                     class Bar {}',
                 'error_message' => 'ReservedWord',
+            ],
+            'templateOfAnInterfaceNamedLikeAClass' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    final class Row {}
+
+                    /**
+                     * @template Row
+                     */
+                    interface Rows {}',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21 - Cannot use Row as template name',
+            ],
+            'templateOfATraitNamedLikeAClass' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    final class Row {}
+
+                    /**
+                     * @template Row
+                     */
+                    trait Rows {}',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21 - Cannot use Row as template name',
             ],
             'duplicateTemplateFunction' => [
                 'code' => '<?php

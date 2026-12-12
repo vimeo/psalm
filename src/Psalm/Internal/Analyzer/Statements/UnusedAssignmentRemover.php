@@ -206,16 +206,14 @@ final class UnusedAssignmentRemover
         }
 
         // Add offset for assignment operator
-        if (is_string($token_list[$iter])) {
-            $offset_count += 1;
-        } else {
-            $offset_count += strlen($token_list[$iter][1]);
-        }
+        $offset_count += is_array($operator) ? strlen($operator[1]) : 1;
         $iter++;
 
         // Remove any whitespace following assignment operator token (e.g "=", "+=")
-        if (is_array($token_list[$iter]) && trim($token_list[$iter][1]) === '') {
-            $offset_count += strlen($token_list[$iter][1]);
+        $whitespace = $token_list[$iter] ?? null;
+
+        if (is_array($whitespace) && trim($whitespace[1]) === '') {
+            $offset_count += strlen($whitespace[1]);
             $iter++;
         }
 
@@ -224,8 +222,10 @@ final class UnusedAssignmentRemover
             $offset_count += 1;
             $iter++;
             // Handle any whitespace after "&"
-            if (is_array($token_list[$iter]) && trim($token_list[$iter][1]) === '') {
-                $offset_count += strlen($token_list[$iter][1]);
+            $whitespace = $token_list[$iter] ?? null;
+
+            if (is_array($whitespace) && trim($whitespace[1]) === '') {
+                $offset_count += strlen($whitespace[1]);
             }
         }
 
