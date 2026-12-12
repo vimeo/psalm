@@ -333,6 +333,131 @@ final class IntersectionTypeTest extends TestCase
                         return $param::custom();
                     }',
             ],
+            'templateInferredAsAUnionInAnIntersectionGivesAUnionOfIntersections' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface Bar {}
+                    interface A {}
+                    interface B {}
+                    interface C {}
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return Foo&T
+                     */
+                    function f(object $t): object {
+                        if ($t instanceof Foo) {
+                            return $t;
+                        }
+
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @template U of object
+                     * @param T $t
+                     * @param U $u
+                     * @return Foo&T&U
+                     */
+                    function g(object $t, object $u): object {
+                        throw new Exception();
+                    }
+
+                    /** @param A|B $x */
+                    function test($x): void {
+                        $r = f($x);
+
+                        if ($r instanceof B) {}
+                    }
+
+                    /** @return A|B */
+                    function ab(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return C|Bar */
+                    function cbar(): object {
+                        throw new Exception();
+                    }
+
+                    $r = f(ab());
+                    $s = g(ab(), cbar());',
+                'assertions' => [
+                    '$r===' => 'Foo&A|Foo&B',
+                    '$s===' => 'Foo&A&Bar|Foo&A&C|Foo&B&Bar|Foo&B&C',
+                ],
+            ],
+            'templateInferredAsAUnionOfObjectsInAnIntersectionKeepsEachOfThem' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return Foo&T
+                     */
+                    function f(object $t): object {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return object{id: int}&T
+                     */
+                    function withId(object $t): object {
+                        throw new Exception();
+                    }
+
+                    /** @template V */
+                    abstract class Base {
+                        /** @return V */
+                        public function get() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @extends Base<Foo&T>
+                     */
+                    final class Mid extends Base {}
+
+                    /** @return A|B|object{id: int} */
+                    function abShape(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return A|object{id: int} */
+                    function aShape(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return A|B */
+                    function ab(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return Mid<A|B> */
+                    function mid(): Mid {
+                        throw new Exception();
+                    }
+
+                    $withShapes = f(abShape());
+                    $withAShape = f(aShape());
+                    $shapeWithEach = withId(ab());
+                    $inherited = mid()->get();',
+                'assertions' => [
+                    '$withShapes===' => 'Foo&A|Foo&B|Foo&object{id:int}',
+                    '$withAShape===' => 'Foo&A|Foo&object{id:int}',
+                    '$shapeWithEach===' => 'object{id:int}&A&B',
+                    '$inherited===' => 'Foo&A|Foo&B',
+                ],
+            ],
             'methodOfAnIntersectionBoundOfATemplateIntersectedWithAnotherType' => [
                 'code' => '<?php
                     interface HasName {}
@@ -1095,6 +1220,30 @@ final class IntersectionTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classStringOfATemplateInferredAsAUnionInAnIntersectionIsNotOfEveryMember' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return class-string<Foo&T>
+                     */
+                    function f(object $t): string {
+                        throw new Exception();
+                    }
+
+                    /** @param class-string<Foo&A&B> $c */
+                    function takesBoth(string $c): void {}
+
+                    /** @param A|B $x */
+                    function test($x): void {
+                        takesBoth(f($x));
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:35 - Argument 1 of takesBoth expects class-string<Foo&A&B>, but class-string<Foo&A>|class-string<Foo&B> provided',
+            ],
             'objectShapesOfAnIntersectionGivingAPropertyIncompatibleTypes' => [
                 'code' => '<?php
                     /** @param object{id: int}&object{id: string} $o */

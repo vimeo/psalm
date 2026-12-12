@@ -19,6 +19,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
@@ -59,8 +60,10 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_filter;
+use function array_map;
 use function array_merge;
 use function array_shift;
+use function array_unique;
 use function array_values;
 use function count;
 use function is_int;
@@ -86,7 +89,11 @@ final class TemplateInferredTypeReplacer
             return $union;
         }
 
-        $union = self::replaceTypes($union, $template_result, $codebase);
+        $union = self::replaceTypes(
+            self::distributeIntersectedTemplates($union, $template_result, $codebase),
+            $template_result,
+            $codebase,
+        );
 
         if (!$codebase
             || !array_any($union->getAtomicTypes(), static fn(Atomic $type): bool => $type instanceof TIntersection)
@@ -112,6 +119,107 @@ final class TemplateInferredTypeReplacer
         return $union->getBuilder()
             ->setTypes(TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes())
             ->freeze();
+    }
+
+    /**
+     * Splits a type intersected with a template inferred as a union into one type per member of the union: `Foo&T`
+     * with `T` inferred as `A|B` is `(Foo&A)|(Foo&B)`, not `Foo&A&B`
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function distributeIntersectedTemplates(
+        Union $union,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): Union {
+        $types = [];
+        $distributed = false;
+
+        foreach ($union->getAtomicTypes() as $type) {
+            // the key of an iterable or an object shape leaves out what it is intersected with, so a union can't hold
+            // two of them
+            if (($type instanceof TNamedObject
+                    || $type instanceof TTemplateParam
+                    || $type instanceof TCallableObject)
+                && $type->extra_types
+            ) {
+                $parts = self::getIntersectionsOfInferredTemplates($type, $template_result, $codebase);
+            } elseif ($type instanceof TClassString && $type->as_type && $type->as_type->extra_types) {
+                $parts = array_map(
+                    static fn(TNamedObject $as_type): TClassString => $type->setAs($type->as, $as_type),
+                    self::getIntersectionsOfInferredTemplates($type->as_type, $template_result, $codebase),
+                );
+            } else {
+                $parts = [$type];
+            }
+
+            $distributed = $distributed || count($parts) > 1;
+            $types = [...$types, ...$parts];
+        }
+
+        return $distributed ? $union->getBuilder()->setTypes($types)->freeze() : $union;
+    }
+
+    /**
+     * The intersections $type stands for, or $type alone where they can't be told apart in a union
+     *
+     * @template TType of TNamedObject|TTemplateParam|TCallableObject
+     * @param TType $type
+     * @return non-empty-list<TType>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function getIntersectionsOfInferredTemplates(
+        Atomic $type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): array {
+        $parts = [$type];
+
+        foreach ($type->extra_types as $key => $extra_type) {
+            $lower_bounds = $extra_type instanceof TTemplateParam
+                ? $template_result->lower_bounds[$extra_type->param_name][$extra_type->defining_class] ?? null
+                : null;
+
+            if ($lower_bounds === null) {
+                continue;
+            }
+
+            // an intersection with anything else than an object is empty
+            $members = array_filter(
+                TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($lower_bounds, $codebase)->getAtomicTypes(),
+                static fn(Atomic $member): bool => $member instanceof TNamedObject
+                    || $member instanceof TTemplateParam
+                    || $member instanceof TIterable
+                    || $member instanceof TObjectWithProperties
+                    || $member instanceof TCallableObject,
+            );
+
+            if (count($members) < 2) {
+                continue;
+            }
+
+            $next_parts = [];
+
+            foreach ($parts as $part) {
+                foreach ($members as $member) {
+                    $extra_types = $part->extra_types;
+                    unset($extra_types[$key]);
+
+                    if (isset($extra_types[$member->getKey()])) {
+                        return [$type];
+                    }
+
+                    $extra_types[$member->getKey()] = $member;
+                    $next_parts[] = $part->setIntersectionTypes($extra_types);
+                }
+            }
+
+            $parts = $next_parts;
+        }
+
+        $keys = array_map(static fn(Atomic $part): string => $part->getKey(), $parts);
+
+        return count(array_unique($keys)) === count($parts) ? $parts : [$type];
     }
 
     /**
