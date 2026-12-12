@@ -5,11 +5,18 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralInt;
+
+use function array_map;
+use function sort;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -25,6 +32,68 @@ final class IntRangeTest extends TestCase
 
         $this->assertEquals(5, $range->min_bound);
         $this->assertEquals(10, $range->max_bound);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function redundantComparisonsOfAnAndProvider(): iterable
+    {
+        yield 'parenthesised operands' => [
+            'if (($num <= 20) && ($num >= 0)) {',
+            ['4:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20', '4:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0'],
+        ];
+        yield 'parenthesised left operand' => [
+            'if (($num <= 20) && $num >= 0) {',
+            ['4:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20', '4:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0'],
+        ];
+        yield 'parenthesised right operand' => [
+            'if ($num <= 20 && ($num >= 0)) {',
+            ['4:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20', '4:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0'],
+        ];
+        yield 'operands without parentheses' => [
+            'if ($num <= 20 && $num >= 0) {',
+            ['4:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20', '4:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always >= 0'],
+        ];
+        yield 'only the left operand is redundant' => [
+            'if (($num <= 20) && ($num >= 5)) {',
+            ['4:25 RedundantConditionGivenDocblockType Docblock-defined type int<0, 10> for $num is always <= 20'],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('redundantComparisonsOfAnAndProvider')]
+    public function testRedundantComparisonsOfAnAndAreReportedOnce(string $condition, array $expected): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param int<0, 10> $num */
+                function f(int $num): bool {
+                    ' . $condition . '
+                        return true;
+                    }
+                    return false;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ':' . $issue->column_from . ' '
+                . $issue->type . ' ' . $issue->message,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+        sort($issues);
+
+        self::assertSame($expected, $issues);
     }
 
     /**
