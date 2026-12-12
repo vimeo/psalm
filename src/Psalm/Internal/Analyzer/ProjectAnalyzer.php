@@ -511,7 +511,8 @@ final class ProjectAnalyzer
             || $this->codebase->collect_locations;
 
         Perf\Collector::step('reference_cache.load');
-        $reference_cache = $this->file_reference_provider->loadReferenceCache(true);
+        // without a diff, every file is analysed again, which replaces what the cache holds about the previous run
+        $reference_cache = $is_diff && $this->file_reference_provider->loadReferenceCache(true);
 
         $this->codebase->diff_methods = $is_diff;
 

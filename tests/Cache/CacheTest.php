@@ -227,8 +227,10 @@ final class CacheTest extends TestCase
      *     files: array<string, string|null>,
      *     issues?: array<string, list<string>>,
      *     type_coverage?: array{int, int},
+     *     cached_issue_files?: list<string>,
+     *     is_diff?: bool,
      * }> $interactions
-     * @param bool $is_diff the diff mode, which the command line does not use
+     * @param bool $is_diff the diff mode, which the command line does not use, unless the interaction says otherwise
      */
     #[DataProvider('provideCacheInteractions')]
     public function testCacheInteractions(
@@ -249,12 +251,13 @@ final class CacheTest extends TestCase
         $config->setIncludeCollector(new IncludeCollector());
 
         $file_provider = new FakeFileProvider();
+        $reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory);
         $providers = new Providers(
             $file_provider,
             new ParserCacheProvider($config, '', CacheMode::Memory),
             new FileStorageCacheProvider($config, '', CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
-            new FileReferenceCacheProvider($config, '', CacheMode::Memory),
+            $reference_cache,
             new ProjectCacheProvider(),
         );
 
@@ -272,7 +275,7 @@ final class CacheTest extends TestCase
 
             $start_time = microtime(true);
             $project_analyzer = new ProjectAnalyzer($config, $providers);
-            $project_analyzer->check($config->base_dir, $is_diff);
+            $project_analyzer->check($config->base_dir, $interaction['is_diff'] ?? $is_diff);
             $project_analyzer->finish($start_time, PSALM_VERSION);
 
             $issues = self::normalizeIssueData(IssueBuffer::getIssuesData());
@@ -281,6 +284,19 @@ final class CacheTest extends TestCase
             if (isset($interaction['type_coverage'])) {
                 $codebase = $project_analyzer->getCodebase();
                 self::assertSame($interaction['type_coverage'], $codebase->analyzer->getTotalTypeCoverage($codebase));
+            }
+
+            if (isset($interaction['cached_issue_files'])) {
+                $cached_issue_files = [];
+                foreach ($reference_cache->getCachedIssues() ?? [] as $file_path => $_) {
+                    $cached_issue_files[] = str_replace(
+                        [$config->base_dir . DIRECTORY_SEPARATOR, DIRECTORY_SEPARATOR],
+                        ['', '/'],
+                        $file_path,
+                    );
+                }
+                sort($cached_issue_files);
+                self::assertSame($interaction['cached_issue_files'], $cached_issue_files);
             }
         }
     }
@@ -1445,6 +1461,40 @@ final class CacheTest extends TestCase
         yield 'deletedFileIsNotCountedInTheTypeCoverage' => [$deleted_file_interactions, false];
 
         yield 'deletedFileIsNotCountedInTheTypeCoverageOfADiffRun' => [$deleted_file_interactions];
+
+        yield 'deletedFileIssuesAreNotCachedAgainWithoutDiff' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => str_replace('function untyped', 'function alsoUntyped', $untyped),
+                        'src/Untyped.php' => $untyped,
+                    ],
+                    'issues' => ['src/A.php' => $mixed_argument, 'src/Untyped.php' => $mixed_argument],
+                    'cached_issue_files' => ['src/A.php', 'src/Untyped.php'],
+                ],
+                [
+                    'files' => ['src/Untyped.php' => null],
+                    'issues' => ['src/A.php' => $mixed_argument],
+                    'cached_issue_files' => ['src/A.php'],
+                ],
+            ],
+            false,
+        ];
+
+        yield 'diffRunReusesTheIssuesOfARunWithoutDiff' => [
+            [
+                [
+                    'files' => ['src/A.php' => $typed, 'src/Untyped.php' => $untyped],
+                    'issues' => ['src/Untyped.php' => $mixed_argument],
+                    'is_diff' => false,
+                ],
+                [
+                    'files' => [],
+                    'issues' => ['src/Untyped.php' => $mixed_argument],
+                    'type_coverage' => [1, 2],
+                ],
+            ],
+        ];
 
         yield 'renamedFileIsCountedOnceInTheTypeCoverage' => [
             [
