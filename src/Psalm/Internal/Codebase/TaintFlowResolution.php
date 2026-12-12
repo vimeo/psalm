@@ -32,6 +32,7 @@ use function implode;
 use function in_array;
 use function intdiv;
 use function is_array;
+use function is_string;
 use function ksort;
 use function max;
 use function min;
@@ -413,6 +414,27 @@ final class TaintFlowResolution
      * @var list<int>
      */
     private array $open_assignment_slots = [];
+
+    /**
+     * The made open assignments of an expression type of $open_assignments, by their ids joined with commas
+     *
+     * @var array<string, list<int>>
+     */
+    private array $open_assignment_lists = [];
+
+    /**
+     * The made open assignments of $open_assignments, by the keys of their lists in $open_assignment_lists
+     *
+     * @var array<string, array{list<int>, list<int>}>
+     */
+    private array $open_assignment_made_pairs = [];
+
+    /**
+     * The closed counts of $open_assignments, by their values
+     *
+     * @var array<string, array{int, int}>
+     */
+    private array $open_assignment_closed_pairs = [];
 
     /**
      * Slot id => [the marker of the foreach loop, the open assignment of the element the value fetch of the
@@ -1080,6 +1102,20 @@ final class TaintFlowResolution
     private array $pass_through_next = [];
 
     /**
+     * The edges the walk takes (see walkEdges()): node => the node its edge leads to if it has one edge, whose path is
+     * in $single_edge_paths, or else node => node an edge leads to => path. Most nodes have a single edge: an array for
+     * each would take a large part of the memory of the walk.
+     *
+     * @var array<string, string|array<string, Path>>
+     */
+    private array $walk_edges = [];
+
+    /**
+     * @var array<string, Path>
+     */
+    private array $single_edge_paths = [];
+
+    /**
      * Pass-through node => the path type id of its edge
      *
      * @var array<string, int>
@@ -1160,6 +1196,18 @@ final class TaintFlowResolution
 
         $this->contractPassThroughNodes();
 
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            if (count($destinations) === 1) {
+                $to_id = array_key_first($destinations);
+                $this->walk_edges[$from_id] = $to_id;
+                $this->single_edge_paths[$from_id] = $destinations[$to_id];
+            } else {
+                $this->walk_edges[$from_id] = $destinations;
+            }
+        }
+
+        $this->forward_edges = [];
+
         // Each round walks the states reached, or given more taints, in the previous one. The states are
         // finitely many: there is an entry per unspecialized node entered and per convergence, a filter per
         // open assignment and fetched key or class (see getFilter() and dependOnClass()), and finitely many
@@ -1183,7 +1231,8 @@ final class TaintFlowResolution
 
         // the walks back to the origins of the flows (see buildTrace()) only need the states, how they were reached,
         // and the calls entering the entries first or with new taints: the rest goes before they make theirs
-        $this->forward_edges = [];
+        $this->walk_edges = [];
+        $this->single_edge_paths = [];
         $this->observable_depths = [];
         $this->taint_adding_reachable = [];
         $this->state_ids = [];
@@ -1206,6 +1255,9 @@ final class TaintFlowResolution
         $this->entry_caller_contexts = [];
         $this->link_ids = [];
         $this->open_assignments = [];
+        $this->open_assignment_lists = [];
+        $this->open_assignment_made_pairs = [];
+        $this->open_assignment_closed_pairs = [];
         $this->convergence_open_assignments = [];
         $this->call_entries_reaching = [];
         $this->reported_pointers = [];
@@ -1890,9 +1942,21 @@ final class TaintFlowResolution
 
         $id = count($this->open_assignments);
         $this->open_assignment_ids[$key] = $id;
+
+        // equal lists and pairs share one array
+        $array_made = $made[self::ARRAY_FAMILY] ?? [];
+        $property_made = $made[self::PROPERTY_FAMILY] ?? [];
+        $array_key = implode(',', $array_made);
+        $property_key = implode(',', $property_made);
+        $array_closed = $closed[self::ARRAY_FAMILY] ?? self::NO_CALL;
+        $property_closed = $closed[self::PROPERTY_FAMILY] ?? self::NO_CALL;
         $this->open_assignments[] = [
-            [$made[self::ARRAY_FAMILY] ?? [], $made[self::PROPERTY_FAMILY] ?? []],
-            [$closed[self::ARRAY_FAMILY] ?? self::NO_CALL, $closed[self::PROPERTY_FAMILY] ?? self::NO_CALL],
+            $this->open_assignment_made_pairs[$array_key . '|' . $property_key] ??= [
+                $this->open_assignment_lists[$array_key] ??= $array_made,
+                $this->open_assignment_lists[$property_key] ??= $property_made,
+            ],
+            $this->open_assignment_closed_pairs[$array_closed . '|' . $property_closed]
+                ??= [$array_closed, $property_closed],
         ];
         $this->open_assignment_slots[] = $slot;
 
@@ -2667,7 +2731,7 @@ final class TaintFlowResolution
         $id = $this->state_nodes[$state];
         $context = (($this->state_keys[$state] >> 32) - 1);
 
-        if (isset($this->forward_edges[$id]) && !$this->isOutsideOfCalls($context)) {
+        if (isset($this->walk_edges[$id]) && !$this->isOutsideOfCalls($context)) {
             if (isset($this->shared_state[$id])) {
                 // What a specialized call leaves in shared state (see TaintFlowGraph::addSharedState()), any other
                 // call may read: the flow leaves the calls there (see leaveCalls()), rather than staying in the call
@@ -2690,7 +2754,7 @@ final class TaintFlowResolution
             }
         }
 
-        if (isset($this->forward_edges[$id])) {
+        if (isset($this->walk_edges[$id])) {
             if (count($this->state_ids[$id]) >= self::CONVERGING_STATES
                 && !$this->isRoot($state)
                 && ($this->isOutsideOfCalls(($this->state_keys[$state] >> 32) - 1)
@@ -2722,7 +2786,7 @@ final class TaintFlowResolution
             /** @var string $unspecialized_id */
             $unspecialized_id = $this->table->getUnspecializedId($id, $row);
 
-            if (!isset($this->forward_edges[$unspecialized_id])) {
+            if (!isset($this->walk_edges[$unspecialized_id])) {
                 return;
             }
 
@@ -2831,7 +2895,12 @@ final class TaintFlowResolution
 
         $input_taints = $this->codebase->getInputTaints();
 
-        foreach ($this->forward_edges[$from_id] as $to_id => $path) {
+        $destinations = $this->walk_edges[$from_id];
+
+        foreach (is_string($destinations)
+            ? [$destinations => $this->single_edge_paths[$from_id]]
+            : $destinations as $to_id => $path
+        ) {
             $removed_taints = $path->removed_taints;
             $path_added = $path->added_taints;
 
