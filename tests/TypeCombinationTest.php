@@ -17,6 +17,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
+use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
@@ -38,6 +39,7 @@ use function array_keys;
 use function array_map;
 use function array_reverse;
 use function array_slice;
+use function implode;
 use function ini_get;
 use function ini_set;
 use function range;
@@ -84,6 +86,24 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame('non-empty-string', TypeCombiner::combine([...$words, new TLiteralString('0')])->getId());
         $this->assertSame('string', TypeCombiner::combine([new TLiteralString(''), ...$words])->getId());
         $this->assertSame('string', TypeCombiner::combine([...$words, new TLiteralString('')])->getId());
+    }
+
+    public function testLiteralsBesideACallableStringAreNotLostWhenTheyReachTheLimit(): void
+    {
+        foreach ([['a', '', 'b', 'c'], ['a', 'b', '', 'c'], ['a', 'b', 'c', ''], ['', 'a', 'b', 'c']] as $order) {
+            $literals = array_map(static fn(string $value): TLiteralString => new TLiteralString($value), $order);
+
+            $this->assertSame(
+                'string',
+                TypeCombiner::combine([new TCallableString(), ...$literals], literal_limit: 3)->getId(),
+                'callable-string first, literals ' . implode(',', $order),
+            );
+            $this->assertSame(
+                'string',
+                TypeCombiner::combine([...$literals, new TCallableString()], literal_limit: 3)->getId(),
+                'callable-string last, literals ' . implode(',', $order),
+            );
+        }
     }
 
     public function testCombiningCountsTheLiteralLimitOnceForEachKindItWidens(): void

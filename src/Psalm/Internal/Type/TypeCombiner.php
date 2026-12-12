@@ -2220,10 +2220,13 @@ final class TypeCombiner
                         $combination->strings[$type_key] = $type;
                     } elseif ($combination->value_types['string']::class !== TNonFalsyString::class) {
                         // a literal isn't known to be one of the strings of a narrower type
-                        $combination->value_types['string'] = self::combineRefinedStrings(
-                            $combination->value_types['string'],
-                            $type,
-                        );
+                        $string_type = $combination->value_types['string'];
+
+                        foreach ([...$literals, $type] as $literal) {
+                            $string_type = self::combineRefinedStrings($string_type, $literal);
+                        }
+
+                        $combination->value_types['string'] = $string_type;
                     }
                 } elseif (isset($combination->value_types['string'])
                     && $combination->value_types['string'] instanceof TNonFalsyString
