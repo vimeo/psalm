@@ -145,6 +145,28 @@ final class AssignmentInConditionalTest extends TestCase
                         }
                     }',
             ],
+            'referenceToAnOffsetOfAPropertyInAnAndOperandKeepsThePropertyUnassigned' => [
+                'code' => '<?php
+                    function bind(int $i, ?int &$r): void {
+                        $r = $i;
+                    }
+
+                    final class Holder {
+                        /** @var array{x?: int|null} */
+                        public array $items = [];
+                    }
+
+                    $holder = new Holder();
+
+                    if (isset($holder->items["x"]) && ($closure = bind(1, $holder->items["x"], ...)) !== null) {
+                        $items = $holder->items;
+                    }',
+                'assertions' => [
+                    '$items===' => 'array{x: int|null}',
+                ],
+                'ignored_issues' => ['RedundantCondition', 'PossiblyUndefinedVariable'],
+                'php_version' => '8.6',
+            ],
             'offsetAssignedInAnOperandReplacesWhatEarlierOperandsSaidOfItsArray' => [
                 'code' => '<?php
                     function nextId(): int {
