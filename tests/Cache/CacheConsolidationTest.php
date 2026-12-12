@@ -36,12 +36,14 @@ use function rename;
 use function restore_error_handler;
 use function set_error_handler;
 use function sort;
+use function str_repeat;
 use function strlen;
 use function substr;
 use function substr_replace;
 use function sys_get_temp_dir;
 use function uniqid;
 use function unlink;
+use function unpack;
 
 use const DIRECTORY_SEPARATOR;
 use const GLOB_ONLYDIR;
@@ -177,6 +179,30 @@ final class CacheConsolidationTest extends TestCase
             $this->assertNull($reader->getItem('missing', null));
             $this->assertNull($reader->getHash('missing'));
         }
+    }
+
+    /** The parser cache uses the contents of a file as the hash: the index, read by every process, keeps a digest */
+    public function testConsolidatedIndexDoesNotHoldLongHashes(): void
+    {
+        $contents = str_repeat('<?php echo 1;', 10_000);
+        $cache = $this->newCache();
+        $cache->saveItem('a', ['item a'], $contents);
+        $cache->consolidate();
+        $names = $this->fileNames();
+
+        $reader = $this->newCache();
+        $index = (new ReflectionProperty(Cache::class, 'consolidated'))->getValue($reader);
+        $this->assertIsArray($index);
+        $this->assertIsArray($index['a']);
+        $this->assertLessThanOrEqual(32, strlen((string) $index['a'][0]));
+
+        $this->assertSame($contents, $reader->getHash('a'));
+        $this->assertSame(['item a'], $reader->getItem('a', $contents));
+        $this->assertNull($reader->getItem('a', $contents . ' '));
+
+        $writer = $this->newCache();
+        $writer->saveItem('a', ['item a'], $contents);
+        $this->assertSame($names, $this->fileNames(), 'an entry the consolidated file has is not written again');
     }
 
     public function testOpeningAConsolidatedCacheDoesNotLoadItsEntries(): void
@@ -496,10 +522,12 @@ final class CacheConsolidationTest extends TestCase
     private function payloadOf(string $key): string
     {
         [$data_file, $entries] = $this->readIndex();
-        [$hash, $offset, $length] = $entries[$key];
-        $header_length = 28 + strlen($hash) + strlen($key);
+        [, $offset, $length] = $entries[$key];
         $data = file_get_contents($this->directory() . $data_file);
         $this->assertNotFalse($data);
+        /** @var array{1: int, 2: int} $lengths */
+        $lengths = unpack('V2', substr($data, $offset, 8));
+        $header_length = 28 + $lengths[1] + $lengths[2];
 
         return substr($data, $offset + $header_length, $length - $header_length);
     }

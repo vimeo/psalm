@@ -109,7 +109,8 @@ final class Cache
     private array $packed_hashes = [];
 
     /**
-     * Records of the consolidated data file in file order: key => [hash, offset, length]. A numeric key is an int.
+     * Records of the consolidated data file in file order: key => [indexedHash(hash), offset, length]. A numeric key
+     * is an int.
      *
      * @var array<array-key, array{string, int, int}>
      */
@@ -280,7 +281,7 @@ final class Cache
                 [$header, $payload] = $zstd !== null && $consolidated_zstd !== null
                     ? self::recompress($record, $zstd, $consolidated_zstd)
                     : [$record[0] . $record[1] . $record[2], $record[3]];
-                $append($record[2], $record[1], $header, $payload);
+                $append($record[2], self::indexedHash($record[1]), $header, $payload);
             }
             unlink($path);
         }
@@ -428,31 +429,66 @@ final class Cache
             return null;
         }
 
-        $path = $this->dir . hash('xxh128', $key);
-        $f = self::quietly(static fn(): mixed => fopen($path, 'rb'));
-        if ($f !== false) {
-            $stat = fstat($f);
-            assert($stat !== false);
-            $prefix = fread($f, self::RECORD_PREFIX_LENGTH);
-            if ($prefix !== false && strlen($prefix) === self::RECORD_PREFIX_LENGTH) {
-                /** @var array{1: int, 2: int} $lengths */
-                $lengths = unpack('V2', $prefix);
-                $length = $lengths[1] + $lengths[2];
-                // Reading allocates what it is asked for (before PHP 8.5 whatever the file holds), so a header
-                // that declares more than the file has is not read at all
-                $header = self::RECORD_PREFIX_LENGTH + $length <= $stat['size']
-                    ? stream_get_contents($f, $length)
-                    : false;
-                if ($header !== false && substr($header, $lengths[1]) === $key) {
-                    fclose($f);
-
-                    return substr($header, 0, $lengths[1]);
-                }
-            }
-            fclose($f);
+        $hash = self::readStoredHash($this->dir . hash('xxh128', $key), 0, null, $key);
+        if ($hash === null && isset($this->consolidated[$key])) {
+            assert($this->consolidated_path !== null);
+            [, $offset, $length] = $this->consolidated[$key];
+            $hash = self::readStoredHash($this->consolidated_path, $offset, $length, $key);
         }
 
-        return $this->consolidated[$key][0] ?? null;
+        return $hash;
+    }
+
+    /**
+     * Reads only the hash of the record of $length bytes at $offset, or of the whole file if $length is null
+     *
+     * @return string|null null if the record is not one of that key
+     */
+    private static function readStoredHash(string $path, int $offset, ?int $length, string $key): ?string
+    {
+        return self::quietly(static function () use ($path, $offset, $length, $key): ?string {
+            $f = fopen($path, 'rb');
+            if ($f === false) {
+                return null;
+            }
+
+            try {
+                $stat = fstat($f);
+                assert($stat !== false);
+                fseek($f, $offset);
+                $prefix = fread($f, self::RECORD_PREFIX_LENGTH);
+                if ($prefix === false || strlen($prefix) !== self::RECORD_PREFIX_LENGTH) {
+                    return null;
+                }
+
+                /** @var array{1: int, 2: int} $lengths */
+                $lengths = unpack('V2', $prefix);
+                $header_length = $lengths[1] + $lengths[2];
+                // Reading allocates what it is asked for (before PHP 8.5 whatever the file holds), so a header
+                // that declares more than the record has is not read at all
+                if (self::RECORD_PREFIX_LENGTH + $header_length > ($length ?? $stat['size'] - $offset)) {
+                    return null;
+                }
+
+                $header = stream_get_contents($f, $header_length);
+
+                return $header !== false && substr($header, $lengths[1]) === $key
+                    ? substr($header, 0, $lengths[1])
+                    : null;
+            } finally {
+                fclose($f);
+            }
+        });
+    }
+
+    /**
+     * What the consolidated index keeps of the hash of a record, which can be as long as the contents of a file
+     *
+     * @psalm-pure
+     */
+    private static function indexedHash(string $hash): string
+    {
+        return hash('xxh128', $hash, true);
     }
 
     /**
@@ -499,7 +535,10 @@ final class Cache
         $from_consolidated = false;
         // A loose record is newer than the consolidated one, so unless the caller knows what it wants,
         // the consolidated one is the fallback.
-        if ($hash !== null && isset($this->consolidated[$key]) && $this->consolidated[$key][0] === $hash) {
+        if ($hash !== null
+            && isset($this->consolidated[$key])
+            && $this->consolidated[$key][0] === self::indexedHash($hash)
+        ) {
             $entry = $this->readConsolidated($key, $hash);
             $from_consolidated = $entry !== null;
         }
@@ -607,7 +646,7 @@ final class Cache
             $hash = '';
         } elseif ((isset($this->cache[$key]) && $this->cache[$key][0] === $hash)
             || (isset($this->packed_hashes[$key]) && $this->packed_hashes[$key] === $hash)
-            || (isset($this->consolidated[$key]) && $this->consolidated[$key][0] === $hash)
+            || (isset($this->consolidated[$key]) && $this->consolidated[$key][0] === self::indexedHash($hash))
         ) {
             return;
         }
