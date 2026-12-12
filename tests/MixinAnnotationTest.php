@@ -31,6 +31,68 @@ final class MixinAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertiesAMethodOfTheMixinOfAnInterfaceWritesAreForgotten' => [
+                'code' => '<?php
+                    /** @template T of int|string */
+                    final class Bag {
+                        /** @var T|null */
+                        public mixed $value = null;
+
+                        public function reset(): int {
+                            $this->value = null;
+                            return 0;
+                        }
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @method int typed()
+                     * @method untyped()
+                     */
+                    final class MagicBag {
+                        /** @var T|null */
+                        public mixed $value = null;
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            $this->value = null;
+                            return 0;
+                        }
+                    }
+
+                    /** @mixin Bag<string> */
+                    interface Host {
+                        public int $value { get; }
+                    }
+
+                    /** @mixin MagicBag<string> */
+                    interface MagicHost {
+                        public int $value { get; }
+                    }
+
+                    function hasSeven(Host $host): bool {
+                        $host->reset();
+                        return $host->value === 7;
+                    }
+
+                    function afterMethod(Host $host): int {
+                        $host->reset();
+                        return $host->value;
+                    }
+
+                    function afterTypedPseudoMethod(MagicHost $host): int {
+                        $host->typed();
+                        return $host->value;
+                    }
+
+                    function afterUntypedPseudoMethod(MagicHost $host): int {
+                        $host->untyped();
+                        return $host->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'staticCallOnAUnionOfClassStringsHasTheTypesOfEachMixin' => [
                 'code' => '<?php
                     final class IntMixin {
