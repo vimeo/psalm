@@ -1560,6 +1560,7 @@ final class PreloaderList {
         \Psalm\Issue\TaintedShell::class,
         \Psalm\Issue\TaintedSleep::class,
         \Psalm\Issue\TaintedSql::class,
+        \Psalm\Issue\TaintedStackTrace::class,
         \Psalm\Issue\TaintedSystemSecret::class,
         \Psalm\Issue\TaintedTextWithQuotes::class,
         \Psalm\Issue\TaintedTimingComparison::class,

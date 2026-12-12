@@ -85,6 +85,7 @@ use Psalm\Node\Stmt\VirtualWhile;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualNode;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionLikeAnalysisEvent;
+use Psalm\Storage\AttributeStorage;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
@@ -2384,6 +2385,48 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
     }
 
+    /**
+     * Stack traces print the arguments of a parameter unless its declaration is marked `#[\SensitiveParameter]`
+     * (PHP 8.2 and later), so a secret mustn't reach one. They don't print default values: the sink only takes the
+     * arguments.
+     *
+     * @param non-empty-list<DataFlowNode> $arguments the nodes of what the calls give the parameter
+     */
+    private static function addStackTraceSink(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeParameter $param,
+        string $function_id,
+        int $offset,
+        array $arguments,
+    ): void {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null
+            || $param->location === null
+            || $statements_analyzer->getCodebase()->analysis_php_version_id < 8_02_00
+            || array_any(
+                $param->attributes,
+                static fn(AttributeStorage $attribute): bool
+                    => strtolower($attribute->fq_class_name) === 'sensitiveparameter',
+            )
+        ) {
+            return;
+        }
+
+        $sink = DataFlowNode::getForStackTrace(
+            $function_id,
+            $offset,
+            $param->location,
+            TaintFlowGraph::STACK_TRACE_SECRETS,
+        );
+        $graph->addSink($sink);
+
+        // only secrets go there, so that other flows don't go through it
+        foreach ($arguments as $argument) {
+            $graph->addPath($argument, $sink, 'arg', 0, ~TaintFlowGraph::STACK_TRACE_SECRETS);
+        }
+    }
+
     private static function typeAllowsNull(
         PhpParser\Node\ComplexType|PhpParser\Node\Identifier|PhpParser\Node\Name $type,
     ): bool {
@@ -2519,9 +2562,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $removed_taints,
                     );
 
+                    $arguments = [$type_source];
+
                     // the arguments after the first, see ArgumentAnalyzer::addVariadicArgumentPath()
                     if ($function_param->is_variadic) {
                         $variadic_source = DataFlowNode::getForVariadicArguments($type_source);
+                        $arguments[] = $variadic_source;
 
                         $statements_analyzer->data_flow_graph->addPath(
                             $variadic_source,
@@ -2531,6 +2577,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $removed_taints,
                         );
                     }
+
+                    self::addStackTraceSink(
+                        $statements_analyzer,
+                        $function_param,
+                        $param_method_id,
+                        $offset,
+                        $arguments,
+                    );
                 }
 
                 if ($storage->variadic) {
