@@ -55,6 +55,70 @@ final class DoTest extends TestCase
                     '$a===' => '2|3',
                 ],
             ],
+            'doWhileLeftByABreakOrItsConditionLeavesTheNegatedConditionOnTheConditionExit' => [
+                'code' => '<?php
+                    function f(int $a): int {
+                        do {
+                            if (rand(0, 1)) {
+                                $a = 0;
+                                break;
+                            }
+                            $a++;
+                        } while ($a < 10);
+
+                        if ($a >= 10) {
+                            return 1;
+                        }
+
+                        return $a;
+                    }
+
+                    function g(int $a): bool {
+                        do {
+                            if (rand(0, 1)) {
+                                $a = 0;
+                                break;
+                            }
+                            $a++;
+                        } while ($a < 10);
+
+                        if ($a === 0) {
+                            return true;
+                        }
+
+                        return $a >= 10;
+                    }',
+            ],
+            'doWhileLeftByABreakOrItsConditionExitsWithTheNegatedCondition' => [
+                'code' => '<?php
+                    /** @var int $a */
+                    $a = 5;
+                    do {
+                        if (rand(0, 1)) {
+                            $a = 0;
+                            break;
+                        }
+                        $a++;
+                    } while ($a < 10);',
+                'assertions' => [
+                    '$a===' => '0|int<10, max>',
+                ],
+            ],
+            'doWhileLeftByABreakOrItsConditionOfANullableExitsWithTheNegatedCondition' => [
+                'code' => '<?php
+                    /** @var int|null $n */
+                    $n = null;
+                    do {
+                        if ($n === null) {
+                            $n = 0;
+                            break;
+                        }
+                        $n = $n + 1;
+                    } while ($n < 10);',
+                'assertions' => [
+                    '$n===' => '0|int<10, max>',
+                ],
+            ],
             'doWhileLeftByABreakBeforeAnAssignmentKeepsTheTypeBeforeTheLoop' => [
                 'code' => '<?php
                     $a = 1;
