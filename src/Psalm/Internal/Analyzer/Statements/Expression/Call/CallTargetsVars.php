@@ -136,15 +136,22 @@ final class CallTargetsVars
             $context->vars_in_scope = $this->intersection
                 ? self::intersect($this->targets_vars, $codebase)
                 : self::combine($this->targets_vars, $codebase);
-        } elseif (($this->arguments_target_vars ?? $this->first_target_vars) !== null && !$this->intersection) {
-            $context->vars_in_scope = $this->arguments_target_vars ?? $this->first_target_vars;
+        } elseif (!$this->intersection) {
+            $vars = $this->arguments_target_vars ?? $this->first_target_vars;
+
+            if ($vars !== null) {
+                $context->vars_in_scope = $vars;
+            }
         }
 
         if ($this->targets_byref_constraints) {
             $context->byref_constraints = self::combineByRefConstraints($this->targets_byref_constraints, $codebase);
-        } elseif (($this->arguments_target_byref_constraints ?? $this->first_target_byref_constraints) !== null) {
-            $context->byref_constraints = $this->arguments_target_byref_constraints
-                ?? $this->first_target_byref_constraints;
+        } else {
+            $byref_constraints = $this->arguments_target_byref_constraints ?? $this->first_target_byref_constraints;
+
+            if ($byref_constraints !== null) {
+                $context->byref_constraints = $byref_constraints;
+            }
         }
     }
 
