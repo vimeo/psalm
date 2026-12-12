@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\InvalidPropertyFetch;
@@ -345,9 +346,10 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
         }
 
-        // a member of the union (or a name) that has no such property gives null to isset(), whatever the others give
-        if ($missing_in_isset
-            && (!$stmt_var_type->isSingleAtomic() || count($prop_names) > 1)
+        // a member of the union (or a name) that has no such property gives null to isset(), whatever the others give,
+        // and so does an object that may not be set
+        if ((($missing_in_isset && (!$stmt_var_type->isSingleAtomic() || count($prop_names) > 1))
+                || ($context->inside_isset && $stmt_var_type->possibly_undefined))
             && $stmt_type
             && !$stmt_type->isNullable()
             && !$stmt_type->hasMixed()
@@ -716,6 +718,48 @@ final class InstancePropertyFetchAnalyzer
                         $class_storage,
                         $in_assignment,
                     );
+
+                    // a property read through __get() holds what the call returns, whatever narrowed its type
+                    if (!$in_assignment
+                        && $statements_analyzer->data_flow_graph
+                        && !isset($class_storage->pseudo_property_get_types['$' . $stmt->name->name])
+                        && ($codebase->properties->propertyExists($codebase, $property_id, true)
+                            ? PropertyAccessAnalyzer::isInaccessibleFromOutside(
+                                $statements_analyzer,
+                                $stmt,
+                                $context,
+                                $property_id,
+                                $lhs_type_part->value,
+                                $stmt_var_id,
+                                false,
+                            )
+                            : !PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
+                                $statements_analyzer,
+                                $stmt,
+                                $context,
+                                $lhs_type_part->value,
+                                $stmt->name->name,
+                                false,
+                            ))
+                        && PropertyAccessAnalyzer::magicMethodExists(
+                            $statements_analyzer,
+                            $stmt,
+                            $context,
+                            new MethodIdentifier($lhs_type_part->value, '__get'),
+                        )
+                    ) {
+                        $getter_type = AtomicPropertyFetchAnalyzer::analyzeMagicGetterCall(
+                            $statements_analyzer,
+                            $stmt,
+                            $context,
+                            $lhs_type_part,
+                            $stmt->name->name,
+                        );
+
+                        if ($getter_type) {
+                            $stmt_type = $stmt_type->addParentNodes($getter_type->parent_nodes);
+                        }
+                    }
 
                     $context->vars_in_scope[$var_id] = $stmt_type;
                     $statements_analyzer->node_data->setType($stmt, $stmt_type);

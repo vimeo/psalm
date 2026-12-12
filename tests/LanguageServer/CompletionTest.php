@@ -19,6 +19,9 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 use Psalm\Type;
 
+use function array_keys;
+use function in_array;
+
 final class CompletionTest extends TestCase
 {
     protected Codebase $codebase;
@@ -31,6 +34,13 @@ final class CompletionTest extends TestCase
         $this->file_provider = new FakeFileProvider();
 
         $config = new TestConfig();
+        // the language server loads the stubs of all extensions: keep those with a class named like the Exception that
+        // is to be completed first
+        foreach (array_keys($config->php_extensions) as $extension) {
+            if (!in_array($extension, ['ffi', 'mongodb', 'rdkafka'], true)) {
+                $config->disableExtension($extension);
+            }
+        }
         // the completions of functions use the ones of PHPUnit
         $config->setProjectPackages(['phpunit/phpunit' => true]);
         $config->collectPredefinedFunctions();

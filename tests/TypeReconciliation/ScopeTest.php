@@ -50,6 +50,47 @@ final class ScopeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableAssignedInEveryBranchOfAnElseifChainMatchingEveryValueIsDefined' => [
+                'code' => '<?php
+                    foreach ([\'key1\' => \'v1\', \'key2\' => \'v2\'] as $k => $_) {
+                        if ($k === \'key1\') {
+                            $result = \'a\';
+                        } else if ($k === \'key2\') {
+                            $result = \'b\';
+                        }
+                        echo $result;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'variableAfterAnElseifChainMatchingEveryValueHasOnlyTheTypesOfItsBranches' => [
+                'code' => '<?php
+                    $i = rand(-5, 5);
+                    $x = 0;
+                    if ($i > 0) {
+                        $x = 1;
+                    } elseif ($i <= 0) {
+                        $x = 2;
+                    }',
+                'assertions' => [
+                    '$x===' => '1|2',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'variableAssignedInTheBranchesOfAnElseifChainMatchingEveryValueThatDoNotLeaveIsDefined' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        if ($b === true) {
+                            $v = 1;
+                        } elseif ($b === false) {
+                            return 0;
+                        }
+
+                        return $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
             'variableUnsetInABranchThatDoesNotReachTheCodeAfterIsDefined' => [
                 'code' => '<?php
                     function reassigned(bool $c): int {
@@ -467,6 +508,23 @@ final class ScopeTest extends TestCase
                 ?>
                 <h1><?php $this->write(new Psalm\Internal\LanguageServer\Message(new AdvancedJsonRpc\Notification("a"))); ?></h1>',
             ],
+            'varOfAnAssignedClosureIsTheOnlyReferenceToTheClass' => [
+                'code' => '<?php
+                    /** @var Psalm\Tests\LanguageServer\MockProtocolStream|Closure $f */
+                    $f = function (): void {};
+
+                    function h(): void {
+                        /** @var Psalm\Tests\LanguageServer\MockProtocolStream|Closure $g */
+                        $g = static fn(): int => 1;
+                    }',
+            ],
+            'psalmScopeThisOfAnAssignedClosureIsTheOnlyReferenceToTheClass' => [
+                'code' => '<?php
+                    /** @psalm-scope-this Psalm\Tests\LanguageServer\MockProtocolStream */
+                    $f = function (): string {
+                        return get_class($this);
+                    };',
+            ],
             'psalmScopeThisInTemplateFQCN' => [
                 'code' => '<?php
                     $e = new Exception(); // necessary to trick Psalm’s scanner for test
@@ -603,6 +661,40 @@ final class ScopeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'variableAssignedInEveryBranchOfAnElseifChainMatchingEveryValueOfADocblockTypeIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param \'a\'|\'b\' $s */
+                    function f(string $s): int {
+                        if ($s === \'a\') {
+                            $y = 1;
+                        } elseif ($s === \'b\') {
+                            $y = 2;
+                        }
+
+                        return $y;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
+            ],
+            'variableAssignedInEveryBranchOfAnElseifChainNotMatchingEveryValueIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        if ($i > 0) {
+                            $y = 1;
+                        } elseif ($i < 0) {
+                            $y = 2;
+                        }
+
+                        return $y;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varOfAnAssignedClosureNamesAClassThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @var No\Such\Thing|Closure $f */
+                    $f = function (): void {};',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
             'unknownAnnotationOnAStatementIsReported' => [
                 'code' => '<?php
                     /** @psalm-not-an-annotation */
@@ -719,7 +811,7 @@ final class ScopeTest extends TestCase
                     }
 
                     echo $array;',
-                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Possibly undefined global '
+                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Possibly undefined global '
                     . 'variable $array, first seen on line 3',
             ],
             'invalidGlobal' => [

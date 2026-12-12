@@ -76,6 +76,16 @@ final class FileStorageCacheProvider
     }
 
     /**
+     * Makes the storage that the cache holds in memory for the file, if any, the one another process scanned
+     *
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function replace(FileStorage $storage): void
+    {
+        $this->cache->replaceItem(strtolower($storage->file_path), $storage);
+    }
+
+    /**
      * Drops the storage that the cache holds in memory, which may have been populated in place since it was
      * saved. The copy on disk is from before that.
      *
