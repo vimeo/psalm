@@ -250,7 +250,15 @@ final class ArgumentsAnalyzer
 
         // the callee may call a closure it is given, which may write properties of what the closure captured, and what
         // it captured by reference
+        $in_call_map = $method_id !== null
+            && !str_contains($method_id, '::')
+            && InternalCallMapHandler::inCallMap($method_id);
+
         foreach ($args as $arg) {
+            if (!$in_call_map) {
+                CallAnalyzer::forgetVarsBoundByReferenceInto($statements_analyzer, $context, $arg->value);
+            }
+
             CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $arg->value);
 
             $written_var_ids = ClosureAnalyzer::analyzeVarIdsWrittenByCall(
