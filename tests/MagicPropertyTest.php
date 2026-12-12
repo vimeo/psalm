@@ -2491,6 +2491,830 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'magicPropertyIsForgottenAfterCallWritingBackingProperty' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /** @property ?C $p */
+                    final class M {
+                        public ?C $declared = null;
+
+                        /** @var array<string, ?C> */
+                        private array $data = [];
+
+                        public function __get(string $name): ?C {
+                            return $this->data[$name] ?? null;
+                        }
+
+                        public function __set(string $name, ?C $value): void {
+                            $this->data[$name] = $value;
+                        }
+
+                        public function size(): int {
+                            return count($this->data);
+                        }
+
+                        public function reset(): void {
+                            $this->data = [];
+                        }
+                    }
+
+                    /** @property ?C $p */
+                    #[AllowDynamicProperties]
+                    final class WithoutGetter {
+                        public int $n = 0;
+
+                        public function bump(): void {
+                            $this->n++;
+                        }
+                    }
+
+                    function t(M $m, WithoutGetter $w): void {
+                        if (!$m->p instanceof C || !$m->declared instanceof C || !$w->p instanceof C) {
+                            return;
+                        }
+
+                        echo $m->size();
+                        $p = $m->p;
+                        /** @psalm-check-type-exact $p = C */
+
+                        $m->reset();
+                        $w->bump();
+                        $declared = $m->declared;
+                        /** @psalm-check-type-exact $declared = C */
+                        $w_p = $w->p;
+                        /** @psalm-check-type-exact $w_p = C */
+
+                        if ($m->p instanceof C) {
+                            echo "still set";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'magicPropertyOfThisIsForgottenAfterCallWritingBackingProperty' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /** @property ?C $p */
+                    final class M {
+                        /** @var array<string, ?C> */
+                        private array $data = [];
+
+                        public function __get(string $name): ?C {
+                            return $this->data[$name] ?? null;
+                        }
+
+                        public function reset(): void {
+                            $this->data = [];
+                        }
+
+                        public function t(): void {
+                            if (!$this->p instanceof C) {
+                                return;
+                            }
+
+                            $this->reset();
+
+                            if ($this->p instanceof C) {
+                                echo "still set";
+                            }
+                        }
+                    }',
+            ],
+            'readOnlyMagicPropertyIsForgottenAfterCallWritingBackingProperty' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /** @property-read ?C $p */
+                    class M {
+                        /** @var array<string, ?C> */
+                        private array $data = [];
+
+                        public function __get(string $name): ?C {
+                            return $this->data[$name] ?? null;
+                        }
+
+                        public function reset(): void {
+                            $this->data = [];
+                        }
+                    }
+
+                    final class Child extends M {}
+
+                    function t(M $m): void {
+                        if (!$m->p instanceof C) {
+                            return;
+                        }
+
+                        $m->reset();
+
+                        if ($m->p instanceof C) {
+                            echo "still set";
+                        }
+                    }
+
+                    function inherited(Child $m): void {
+                        if (!$m->p instanceof C) {
+                            return;
+                        }
+
+                        $m->reset();
+
+                        if ($m->p instanceof C) {
+                            echo "still set";
+                        }
+                    }',
+            ],
+            'undeclaredMagicPropertyIsForgottenAfterCallWritingBackingProperty' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /** @psalm-no-seal-properties */
+                    final class M {
+                        public ?C $cache = null;
+
+                        /** @var array<string, ?C> */
+                        private array $data = [];
+
+                        public function __get(string $name): ?C {
+                            if (!array_key_exists($name, $this->data)) {
+                                $this->data[$name] = rand(0, 1) ? new C() : null;
+                            }
+
+                            return $this->data[$name];
+                        }
+
+                        public function __set(string $name, ?C $value): void {
+                            $this->data[$name] = $value;
+                        }
+
+                        public function reset(): void {
+                            $this->data = [];
+                        }
+                    }
+
+                    function t(M $m): void {
+                        if (!$m->p instanceof C || !$m->{"cache-key"} instanceof C) {
+                            return;
+                        }
+
+                        $q = $m->q;
+                        $m->r = $q;
+                        $p = $m->p;
+                        /** @psalm-check-type-exact $p = C */
+
+                        $m->reset();
+
+                        if ($m->p instanceof C) {
+                            echo "still set";
+                        }
+
+                        if ($m->{"cache-key"} instanceof C) {
+                            echo "still set";
+                        }
+                    }',
+            ],
+            'magicPropertyIsForgottenAfterCallWritingItemOfBackingProperty' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /** @property ?C $p */
+                    final class M {
+                        /** @var array<string, ?C> */
+                        private array $data = [];
+
+                        public function __get(string $name): ?C {
+                            return $this->data[$name] ?? null;
+                        }
+
+                        public function clearP(): void {
+                            $this->data["p"] = null;
+                        }
+                    }
+
+                    function t(M $m): void {
+                        if (!$m->p instanceof C) {
+                            return;
+                        }
+
+                        $m->clearP();
+
+                        if ($m->p instanceof C) {
+                            echo "still set";
+                        }
+                    }',
+            ],
+            'magicPropertyIsForgottenAfterCallOfReceiverOfSeveralTypes' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /** @property int|C|null $p */
+                    final class Annotated {
+                        /** @var array<string, int|C|null> */
+                        private array $data = [];
+
+                        /** @return int|C|null */
+                        public function __get(string $name) {
+                            return $this->data[$name] ?? null;
+                        }
+
+                        public function reset(): void {
+                            $this->data = [];
+                        }
+                    }
+
+                    /** @psalm-no-seal-properties */
+                    final class Unannotated {
+                        /** @var array<string, int|C|null> */
+                        private array $data = [];
+
+                        /** @return int|C|null */
+                        public function __get(string $name) {
+                            return $this->data[$name] ?? null;
+                        }
+
+                        public function reset(): void {
+                            $this->data = [];
+                        }
+                    }
+
+                    final class Declared {
+                        public ?C $p = null;
+
+                        public function reset(): void {
+                            $this->p = null;
+                        }
+                    }
+
+                    final class Other {
+                        /** @var C|string|null */
+                        public $p = null;
+
+                        public int $q = 0;
+
+                        public function reset(): void {
+                            $this->q = 1;
+                        }
+                    }
+
+                    /** @param Annotated|Declared $x */
+                    function annotatedFirst($x): ?int {
+                        if (!$x->p instanceof C) {
+                            return null;
+                        }
+
+                        $x->reset();
+
+                        return is_int($x->p) ? $x->p : null;
+                    }
+
+                    /** @param Declared|Annotated $x */
+                    function annotatedLast($x): ?int {
+                        if (!$x->p instanceof C) {
+                            return null;
+                        }
+
+                        $x->reset();
+
+                        return is_int($x->p) ? $x->p : null;
+                    }
+
+                    /** @param Unannotated|Declared $x */
+                    function unannotatedFirst($x): ?int {
+                        if (!$x->p instanceof C) {
+                            return null;
+                        }
+
+                        $x->reset();
+
+                        return is_int($x->p) ? $x->p : null;
+                    }
+
+                    /** @param Declared|Unannotated $x */
+                    function unannotatedLast($x): ?int {
+                        if (!$x->p instanceof C) {
+                            return null;
+                        }
+
+                        $x->reset();
+
+                        return is_int($x->p) ? $x->p : null;
+                    }
+
+                    /**
+                     * @param Annotated|Other $x
+                     * @return int|C|null
+                     */
+                    function keepsWhatTheOtherTypeHeld($x) {
+                        if (!$x->p instanceof C) {
+                            return null;
+                        }
+
+                        $x->reset();
+
+                        return $x->p;
+                    }
+
+                    /** @param Annotated|Other $x */
+                    function inSwitchCase($x, int $i): void {
+                        if (!$x->p instanceof C) {
+                            return;
+                        }
+
+                        switch ($i) {
+                            case 1:
+                                $x->reset();
+                                break;
+
+                            default:
+                                break;
+                        }
+
+                        if ($x->p instanceof C) {
+                            echo "still set";
+                        }
+                    }',
+            ],
+            'magicPropertyIsForgottenAfterCallInTheSameCondition' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /** @property ?C $p */
+                    final class M {
+                        /** @var array<string, ?C> */
+                        private array $data = [];
+
+                        public function __get(string $name): ?C {
+                            return $this->data[$name] ?? null;
+                        }
+
+                        public function reset(): bool {
+                            $this->data = [];
+
+                            return true;
+                        }
+                    }
+
+                    function t(M $m): void {
+                        if ($m->p instanceof C && $m->reset() && $m->p instanceof C) {
+                            echo "still set";
+                        }
+                    }',
+            ],
+            'magicPropertyIsForgottenAfterCallInSwitchCaseOrEarlierIteration' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /** @property ?C $p */
+                    final class M {
+                        /** @var array<string, ?C> */
+                        private array $data = [];
+
+                        public function __get(string $name): ?C {
+                            return $this->data[$name] ?? null;
+                        }
+
+                        public function reset(): void {
+                            $this->data = [];
+                        }
+                    }
+
+                    function inSwitchCase(M $m, int $i): void {
+                        if (!$m->p instanceof C) {
+                            return;
+                        }
+
+                        switch ($i) {
+                            case 1:
+                                $m->reset();
+                                break;
+
+                            default:
+                                break;
+                        }
+
+                        if ($m->p instanceof C) {
+                            echo "still set";
+                        }
+                    }
+
+                    function inEarlierIteration(M $m): void {
+                        if (!$m->p instanceof C) {
+                            return;
+                        }
+
+                        foreach ([1, 2] as $_) {
+                            if ($m->p instanceof C) {
+                                echo "still set";
+                            }
+
+                            $m->reset();
+                        }
+                    }',
+            ],
+            'magicPropertyOfGenericClassIsForgottenAfterCallWritingBackingProperty' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /**
+                     * @template T
+                     * @property T $p
+                     */
+                    final class M {
+                        /** @var T */
+                        private $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+
+                        /** @return T */
+                        public function __get(string $name) {
+                            return $this->value;
+                        }
+
+                        /** @param T $value */
+                        public function replace($value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @param M<?C> $m */
+                    function t(M $m): void {
+                        if (!$m->p instanceof C) {
+                            return;
+                        }
+
+                        $m->replace(null);
+                        $p = $m->p;
+                        /** @psalm-check-type-exact $p = ?C */
+                    }',
+            ],
+            'magicPropertyIsForgottenAfterABuiltinMethodWritingPropertiesOfASubclass' => [
+                'code' => '<?php
+                    /** @property ?SimpleXMLElement $p */
+                    final class Document extends SimpleXMLElement {
+                        public int $n = 0;
+                    }
+
+                    function t(Document $d): void {
+                        if ($d->p === null) {
+                            return;
+                        }
+
+                        $d->addChild("a");
+                        $p = $d->p;
+                        /** @psalm-check-type-exact $p = ?SimpleXMLElement */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'issetMagicPropertyOfSealedClassIsStillReadAfterCallWritingBackingProperty' => [
+                'code' => '<?php
+                    final class C {}
+
+                    final class M {
+                        /** @var array<string, ?C> */
+                        private array $data = [];
+
+                        public function __get(string $name): ?C {
+                            return $this->data[$name] ?? null;
+                        }
+
+                        public function __isset(string $name): bool {
+                            return isset($this->data[$name]);
+                        }
+
+                        public function reset(): void {
+                            $this->data = [];
+                        }
+                    }
+
+                    function t(M $m): void {
+                        if (!isset($m->p)) {
+                            return;
+                        }
+
+                        $m->reset();
+                        $p = $m->p;
+                        /** @psalm-check-type-exact $p = C|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'pseudoPropertyKeepsItsTypeAfterCallAssigningIt' => [
+                'code' => '<?php
+                    final class D {}
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public ?D $declared = null;
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function fulfill(): void {
+                            $this->at = new D();
+                            $this->declared = new D();
+                        }
+                        public function run(): ?D {
+                            $this->fulfill();
+                            return $this->at;
+                        }
+                    }
+
+                    $o = new Order();
+                    $o->fulfill();
+                    $at = $o->at;
+                    $declared = $o->declared;',
+                'assertions' => [
+                    '$at===' => 'D|null',
+                    '$declared===' => 'D|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templatedPseudoPropertyKeepsItsTypeAfterCallAssigningIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property T $at
+                     */
+                    final class Box {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        /** @param T $value */
+                        public function put(mixed $value): void {
+                            $this->at = $value;
+                        }
+                    }
+
+                    /** @var Box<int> $box */
+                    $box = new Box();
+                    $box->put(1);
+                    $at = $box->at;',
+                'assertions' => [
+                    '$at===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyKeepsItsTypeAfterCallAssigningIt' => [
+                'code' => '<?php
+                    final class D {}
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function fulfill(): void {
+                            $this->at = new D();
+                        }
+                    }
+
+                    $o = new Order();
+                    if ($o->at === null) {
+                        return;
+                    }
+
+                    $o->fulfill();
+                    $x = $o->at;',
+                'assertions' => [
+                    '$x===' => 'D|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedTemplatedPseudoPropertyKeepsItsTypeAfterCallAssigningIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property T|null $at
+                     */
+                    final class Box {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        /** @param T $value */
+                        public function put(mixed $value): void {
+                            $this->at = $value;
+                        }
+                    }
+
+                    /** @var Box<int> $box */
+                    $box = new Box();
+                    if ($box->at === null) {
+                        return;
+                    }
+
+                    $box->put(1);
+                    $at = $box->at;',
+                'assertions' => [
+                    '$at===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedMagicGetPropertyKeepsItsTypeAfterCallAssigningIt' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class W {
+                        public function __get(string $name): ?int { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function fill(): void {
+                            $this->p = 1;
+                        }
+                    }
+
+                    $w = new W();
+                    if ($w->p === null) {
+                        return;
+                    }
+
+                    $w->fill();
+                    $after = $w->p;',
+                'assertions' => [
+                    '$after===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedWriteOnlyPropertyIsUnchangedByCallAssigningIt' => [
+                'code' => '<?php
+                    /**
+                     * @property-write int $p
+                     * @psalm-no-seal-properties
+                     */
+                    final class W {
+                        public function __get(string $name): string { return ""; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function fill(): void {
+                            $this->p = 1;
+                        }
+                    }
+
+                    $w = new W();
+                    $before = $w->p;
+                    $w->fill();
+                    $after = $w->p;',
+                'assertions' => [
+                    '$before===' => 'string',
+                    '$after===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedConditionalMagicGetPropertyIsFetchedAfterCallAssigningIt' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class W {
+                        /** @return ($name is "p" ? int : string) */
+                        public function __get(string $name): int|string { return 0; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function fill(): void {
+                            $this->p = 1;
+                        }
+                    }
+
+                    $w = new W();
+                    $before = $w->p;
+                    if ($w->p === 0) {
+                        return;
+                    }
+
+                    $w->fill();
+                    $after = $w->p;',
+                'assertions' => [
+                    '$before===' => 'int',
+                    '$after===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalMagicGetOfThisIsFetchedAfterCallAssigningIt' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class W {
+                        /** @return ($name is "p" ? int : string) */
+                        public function __get(string $name): int|string { return 0; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function fill(): void {
+                            $this->p = 1;
+                        }
+                        public function run(): int {
+                            $_ = $this->p;
+                            $this->fill();
+                            return $this->p;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedMethodAssignmentKeepsTemplatedPseudoPropertyType' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    class Base {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function fill(): void {
+                            $this->p = 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @property T $p
+                     */
+                    final class Box extends Base {
+                        /** @return T */
+                        public function run() {
+                            $_ = $this->p;
+                            $this->fill();
+                            return $this->p;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyRestoredOnEveryPathAfterElseifConditionCall' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): bool {
+                            $this->at = null;
+
+                            return true;
+                        }
+                    }
+
+                    function all(Order $o, bool $flag): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        if ($flag) {
+                            $o->at = new D();
+                        } elseif ($o->clear()) {
+                            $o->at = new D();
+                        } else {
+                            $o->at = new D();
+                        }
+
+                        echo $o->at->imm();
+                    }
+
+                    function leaves(Order $o, bool $flag): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        if ($flag) {
+                            $o->at = new D();
+                        } elseif ($o->clear()) {
+                            return;
+                        } else {
+                            $o->at = new D();
+                        }
+
+                        echo $o->at->imm();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnTypeIsUsedAfterCallAssigningUndeclaredProperty' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class W {
+                        public function __get(string $name): int { return 0; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function fill(): void {
+                            $this->p = "x";
+                        }
+                        public function run(): int {
+                            $_ = $this->p;
+                            $this->fill();
+                            return $this->p;
+                        }
+                    }
+
+                    $w = new W();
+                    $w->fill();
+                    $p = $w->p;',
+                'assertions' => [
+                    '$p===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -3216,6 +4040,457 @@ final class MagicPropertyTest extends TestCase
                     $a = new A();
                     $a->foo = 5;',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterConditionalCall' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): void {
+                            $this->at = null;
+                        }
+                    }
+
+                    function f(Order $o, bool $flag): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        if ($flag) {
+                            $o->clear();
+                        }
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterCallInLoopWithBreak' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): void {
+                            $this->at = null;
+                        }
+                    }
+
+                    function f(Order $o): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        while (true) {
+                            $o->clear();
+                            break;
+                        }
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedMagicGetPropertyOfThisIsPossiblyNullAfterConditionalCall' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class W {
+                        public function __get(string $name): ?int { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): void {
+                            $this->p = null;
+                        }
+                        public function run(bool $flag): int {
+                            if ($this->p === null) {
+                                return 0;
+                            }
+
+                            if ($flag) {
+                                $this->clear();
+                            }
+
+                            return $this->p + 1;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedMagicGetPropertyIsPossiblyNullAfterConditionalCall' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class W {
+                        public function __get(string $name): ?int { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): void {
+                            $this->p = null;
+                        }
+                    }
+
+                    function f(W $w, bool $flag): int {
+                        if ($w->p === null) {
+                            return 0;
+                        }
+
+                        if ($flag) {
+                            $w->clear();
+                        }
+
+                        return $w->p + 1;
+                    }',
+                'error_message' => 'PossiblyNullOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterConditionalCallWithElse' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): void {
+                            $this->at = null;
+                        }
+                    }
+
+                    function f(Order $o, bool $flag): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        if ($flag) {
+                            $o->clear();
+                        } else {
+                            echo "x";
+                        }
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterCallInForeach' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): void {
+                            $this->at = null;
+                        }
+                    }
+
+                    function f(Order $o): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        foreach ([1, 2] as $_) {
+                            $o->clear();
+                        }
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterCallInLoopWithContinue' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): void {
+                            $this->at = null;
+                        }
+                    }
+
+                    function f(Order $o, bool $flag): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        while ($flag) {
+                            if (rand(0, 1)) {
+                                $o->clear();
+                                continue;
+                            }
+
+                            echo "x";
+                        }
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterCallInSwitchCase' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): void {
+                            $this->at = null;
+                        }
+                    }
+
+                    function f(Order $o, int $i): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        switch ($i) {
+                            case 1:
+                                $o->clear();
+                                break;
+                            default:
+                                echo "x";
+                        }
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterCallInCatch' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): void {
+                            $this->at = null;
+                        }
+                    }
+
+                    function f(Order $o): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        try {
+                            echo "x";
+                        } catch (\\Exception $e) {
+                            $o->clear();
+                        }
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterCallInFinally' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): void {
+                            $this->at = null;
+                        }
+                    }
+
+                    function f(Order $o, bool $flag): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($flag) {
+                                $o->clear();
+                            }
+                        }
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterCallInTernary' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): void {
+                            $this->at = null;
+                        }
+                    }
+
+                    function f(Order $o, bool $flag): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        $flag ? $o->clear() : null;
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterCallInMatchArm' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): void {
+                            $this->at = null;
+                        }
+                    }
+
+                    function f(Order $o, int $i): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        $_ = match ($i) {
+                            1 => $o->clear(),
+                            default => null,
+                        };
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterElseifConditionCall' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): bool {
+                            $this->at = null;
+
+                            return true;
+                        }
+                    }
+
+                    function f(Order $o, bool $flag): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        if ($flag) {
+                            echo "x";
+                        } elseif ($o->clear()) {
+                            echo "y";
+                        }
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterElseifConditionCallWhenBodyLeaves' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(bool $b): bool {
+                            $this->at = null;
+
+                            return $b;
+                        }
+                    }
+
+                    function f(Order $o, bool $flag, bool $b): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        if ($flag) {
+                            echo "x";
+                        } elseif ($o->clear($b)) {
+                            return;
+                        }
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedPseudoPropertyIsPossiblyNullAfterBreakThatCalledClearInSwitch' => [
+                'code' => '<?php
+                    final class D { public function imm(): string { return ""; } }
+
+                    /** @property D|null $at */
+                    final class Order {
+                        public function __get(string $name): mixed { return null; }
+                        public function __set(string $name, mixed $value): void {}
+                        public function clear(): bool {
+                            $this->at = null;
+
+                            return true;
+                        }
+                    }
+
+                    function f(Order $o, int $n, bool $flag): void {
+                        if ($o->at === null) {
+                            return;
+                        }
+
+                        switch ($n) {
+                            case 1:
+                                if ($flag) {
+                                    $o->clear();
+                                    break;
+                                }
+
+                                unset($o->at);
+                                return;
+                            default:
+                                break;
+                        }
+
+                        echo $o->at->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
         ];
     }
