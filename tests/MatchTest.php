@@ -506,6 +506,95 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'matchArmWithSeveralEnumCasesComparesTheSubjectAgain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Mode { case Record; case Replay; case Missing; }
+
+                    function f(Mode $mode): string {
+                        return match ($mode) {
+                            Mode::Record => 'record',
+                            Mode::Replay, Mode::Missing => $mode === Mode::Missing ? 'missing' : 'replay',
+                        };
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'matchArmWithSeveralStringsComparesTheSubjectAgain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function level(string $name): int {
+                        return match ($name) {
+                            'low', 'medium', 'high' => $name === 'high' ? 2 : 1,
+                            default => 0,
+                        };
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchArmWithSeveralValuesOfAPropertyComparesItAgain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Request {
+                        public function __construct(public readonly string $method) {}
+                    }
+
+                    function f(Request $request): int {
+                        return match ($request->method) {
+                            'GET', 'HEAD' => $request->method === 'HEAD' ? 0 : 1,
+                            default => 2,
+                        };
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'matchArmWithSeveralClassesComparesTheObjectAgain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Shape {}
+                    final class Circle implements Shape {}
+                    final class Square implements Shape {}
+
+                    function viaGetClass(Shape $shape): int {
+                        return match (get_class($shape)) {
+                            Circle::class, Square::class => $shape instanceof Circle ? 0 : 4,
+                            default => -1,
+                        };
+                    }
+
+                    function viaClassConstant(Shape $shape): int {
+                        return match ($shape::class) {
+                            Circle::class, Square::class => $shape instanceof Circle ? 0 : 4,
+                            default => -1,
+                        };
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchArmWithSeveralValuesNarrowsTheSubjectToAllOfThem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $name */
+                    $name = $_GET['name'];
+                    $a = match ($name) {
+                        'a', 'b', 'c', 'd', 'e', 'f' => [$name],
+                        default => null,
+                    };
+                    PHP,
+                'assertions' => [
+                    '$a===' => "list{'a'|'b'|'c'|'d'|'e'|'f'}|null",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'firstClassCallableInMatchSubject' => [
                 'code' => <<<'PHP'
                     <?php
@@ -848,6 +937,31 @@ final class MatchTest extends TestCase
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'matchArmWithSeveralValuesComparesTheSubjectWithAnother' => [
+                'code' => '<?php
+                    function f(string $name): int {
+                        return match ($name) {
+                            "low", "medium" => $name === "high" ? 2 : 1,
+                            default => 0,
+                        };
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:48',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchArmWithSeveralEnumCasesMissingOne' => [
+                'code' => '<?php
+                    enum Mode { case Record; case Replay; case Missing; }
+
+                    function f(Mode $mode): int {
+                        return match ($mode) {
+                            Mode::Record, Mode::Replay => 1,
+                        };
+                    }',
+                'error_message' => 'This match expression is not exhaustive - consider values enum(Mode::Missing',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'noCrashWithEmptyMatch' => [
                 'code' => '<?php

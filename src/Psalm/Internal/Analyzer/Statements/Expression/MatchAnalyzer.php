@@ -154,34 +154,17 @@ final class MatchAnalyzer
             }
         }
 
-        $arms = $stmt->arms;
-        $flattened_arms = [];
+        $arms = [];
         $last_arm = null;
 
-        foreach ($arms as $arm) {
+        foreach ($stmt->arms as $arm) {
             if ($arm->conds === null) {
                 $last_arm = $arm;
-                continue;
-            }
-
-            // analysed once per condition, the body would see only that condition's narrowing
-            if ($is_match_on_a_bool) {
-                $flattened_arms[] = $arm;
-                continue;
-            }
-
-            foreach ($arm->conds as $cond) {
-                // conditions that share their attributes would share the clause key of an expression
-                // that is not a variable
-                $flattened_arms[] = new PhpParser\Node\MatchArm(
-                    [$cond],
-                    $arm->body,
-                    $cond->getAttributes(),
-                );
+            } else {
+                $arms[] = $arm;
             }
         }
 
-        $arms = $flattened_arms;
         $arms = array_reverse($arms);
         $last_arm ??= array_shift($arms);
 
@@ -201,12 +184,7 @@ final class MatchAnalyzer
             $ternary = $last_arm->body;
         } else {
             $ternary = new VirtualTernary(
-                self::convertCondsToConditional(
-                    $last_arm->conds,
-                    $match_condition,
-                    $last_arm->getAttributes(),
-                    $is_match_on_a_bool,
-                ),
+                self::getArmCondition($last_arm->conds, $match_condition, $last_arm->getAttributes()),
                 $last_arm->body,
                 new VirtualThrow(
                     new VirtualNew(
@@ -228,12 +206,7 @@ final class MatchAnalyzer
             }
 
             $ternary = new VirtualTernary(
-                self::convertCondsToConditional(
-                    $arm->conds,
-                    $match_condition,
-                    $arm->getAttributes(),
-                    $is_match_on_a_bool,
-                ),
+                self::getArmCondition($arm->conds, $match_condition, $arm->getAttributes()),
                 $arm->body,
                 $ternary,
                 $arm->getAttributes(),
@@ -315,7 +288,6 @@ final class MatchAnalyzer
                     $all_conds,
                     $match_condition,
                     $match_condition->getAttributes(),
-                    false,
                 );
             }
 
@@ -455,6 +427,31 @@ final class MatchAnalyzer
     }
 
     /**
+     * An `||` chain, where each condition keeps its own location and clause key, and narrows what it tests even when
+     * the subject is a constant (`match (true)`)
+     *
+     * @param non-empty-list<PhpParser\Node\Expr> $conds
+     * @param array<string, mixed> $attributes
+     */
+    private static function getArmCondition(
+        array $conds,
+        PhpParser\Node\Expr $match_condition,
+        array $attributes,
+    ): PhpParser\Node\Expr {
+        $conditional = null;
+
+        foreach ($conds as $cond) {
+            $cond_identical = new VirtualIdentical($match_condition, $cond, $cond->getAttributes());
+
+            $conditional = $conditional
+                ? new VirtualBooleanOr($conditional, $cond_identical, $attributes)
+                : $cond_identical;
+        }
+
+        return $conditional;
+    }
+
+    /**
      * @param non-empty-list<PhpParser\Node\Expr> $conds
      * @param array<string, mixed> $attributes
      */
@@ -462,24 +459,7 @@ final class MatchAnalyzer
         array $conds,
         PhpParser\Node\Expr $match_condition,
         array $attributes,
-        bool $is_match_on_a_bool,
     ): PhpParser\Node\Expr {
-        // in_array() narrows only its needle, and the needle of `match (true)` or `match (false)` is a constant: its
-        // conditions narrow only in an `||` chain, where each keeps its own location and clause key
-        if ($is_match_on_a_bool) {
-            $conditional = null;
-
-            foreach ($conds as $cond) {
-                $cond_identical = new VirtualIdentical($match_condition, $cond, $cond->getAttributes());
-
-                $conditional = $conditional
-                    ? new VirtualBooleanOr($conditional, $cond_identical, $attributes)
-                    : $cond_identical;
-            }
-
-            return $conditional;
-        }
-
         if (count($conds) === 1) {
             return new VirtualIdentical(
                 $match_condition,
