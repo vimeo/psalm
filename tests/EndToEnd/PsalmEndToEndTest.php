@@ -542,6 +542,84 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     }
 
     /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function provideComposerPlatformChecks(): iterable
+    {
+        yield 'Composer 2.8 and later throw' => [false];
+        yield 'Composer before 2.8 triggers an error' => [true];
+    }
+
+    #[DataProvider('provideComposerPlatformChecks')]
+    public function testThePlatformCheckOfTheProjectDoesNotStopPsalm(bool $check_triggers_an_error): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndPlatformCheck_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir . '/src', 0777, true);
+        mkdir($project_dir . '/lib');
+        mkdir($project_dir . '/inc');
+
+        try {
+            file_put_contents(
+                $project_dir . '/composer.json',
+                '{"require":{"php":">=99.0"},"autoload":{"psr-4":{"App\\\\":"src/","Lib\\\\":"lib/"},'
+                    . '"files":["lib/functions.php"]},"include-path":["inc/"]}',
+            );
+            file_put_contents($project_dir . '/inc/helpers.php', "<?php\nfunction inc_three(): int { return 3; }\n");
+            file_put_contents(
+                $project_dir . '/lib/Helper.php',
+                "<?php\nnamespace Lib;\n\nfinal class Helper\n{\n    public static function one(): int\n    {\n"
+                    . "        return 1;\n    }\n}\n",
+            );
+            file_put_contents(
+                $project_dir . '/lib/functions.php',
+                "<?php\nrequire_once 'helpers.php';\n\nfunction lib_two(): int { return 2; }\n",
+            );
+            file_put_contents(
+                $project_dir . '/src/A.php',
+                "<?php\nnamespace App;\n\nfinal class A\n{\n    public function f(): int\n    {\n"
+                    . "        return \\Lib\\Helper::one() + \\lib_two() + \\inc_three();\n    }\n}\n",
+            );
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1" findUnusedCode="false"><projectFiles>'
+                    . '<directory name="src"/></projectFiles></psalm>',
+            );
+
+            self::newProcess(['composer', 'dump-autoload', '--no-interaction', '--no-plugins'], $project_dir)
+                ->mustRun();
+
+            $platform_check = $project_dir . '/vendor/composer/platform_check.php';
+            $this->assertStringContainsString('PHP_VERSION_ID >= 990000', (string) file_get_contents($platform_check));
+            if ($check_triggers_an_error) {
+                file_put_contents(
+                    $platform_check,
+                    (string) preg_replace(
+                        '/throw new \\\\RuntimeException\((.*?)\);/s',
+                        'trigger_error($1, E_USER_ERROR);',
+                        (string) file_get_contents($platform_check),
+                    ),
+                );
+                $this->assertStringContainsString('E_USER_ERROR', (string) file_get_contents($platform_check));
+            }
+
+            $analysis = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress'],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertStringContainsString('No errors found!', $analysis->getOutput(), $analysis->getErrorOutput());
+        $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
+    }
+
+    /**
      * @param list<string> $args
      */
     #[DataProvider('provideReviewInvocations')]
