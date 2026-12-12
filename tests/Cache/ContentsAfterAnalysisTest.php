@@ -19,6 +19,7 @@ use function basename;
 use function file_put_contents;
 use function microtime;
 use function mkdir;
+use function realpath;
 use function rmdir;
 use function sys_get_temp_dir;
 use function uniqid;
@@ -108,8 +109,10 @@ final class ContentsAfterAnalysisTest extends TestCase
     private function analyze(bool $language_server, bool $find_unused_code): array
     {
         $base_dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-contents-' . uniqid('', true);
+        mkdir($base_dir . DIRECTORY_SEPARATOR . 'src', 0777, true);
+        // the paths Psalm reads files by, not a short 8.3 temp path of Windows
+        $base_dir = (string) realpath($base_dir);
         $src_dir = $base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
-        mkdir($src_dir, 0777, true);
         foreach (self::FILES as $name => $contents) {
             file_put_contents($src_dir . $name, $contents);
         }
