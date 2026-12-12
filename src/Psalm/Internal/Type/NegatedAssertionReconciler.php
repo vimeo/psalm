@@ -191,7 +191,11 @@ final class NegatedAssertionReconciler extends Reconciler
             return $existing_var_type->freeze();
         }
 
+        // `is_subclass_of()` is false for the class itself: only its subclasses are ruled out
+        $strict_subclass = $assertion instanceof IsNotAClass && $assertion->strict_subclass;
+
         if (!$is_equality
+            && !$strict_subclass
             && $assertion_type instanceof TNamedObject
             && ($assertion_type->value === 'DateTime' || $assertion_type->value === 'DateTimeImmutable')
             && isset($existing_var_atomic_types['DateTimeInterface'])
@@ -207,7 +211,7 @@ final class NegatedAssertionReconciler extends Reconciler
             return $existing_var_type->freeze();
         }
 
-        if (!$is_equality && $assertion_type instanceof TNamedObject) {
+        if (!$is_equality && !$strict_subclass && $assertion_type instanceof TNamedObject) {
             foreach ($existing_var_type->getAtomicTypes() as $atomic_key => $type) {
                 if ($type instanceof TEnumCase && $type->value === $assertion_type->value) {
                     $existing_var_type->removeType($atomic_key);
@@ -292,7 +296,10 @@ final class NegatedAssertionReconciler extends Reconciler
             // `static` is the class called, maybe a child: only an object of that same late static class is one
             $late_static_assertion = $assertion_type instanceof TNamedObject && $assertion_type->is_static;
 
+            $subclass_of = $strict_subclass && $assertion_type instanceof TNamedObject ? $assertion_type : null;
+
             $is_direct_hit = $assertion_type
+                && $subclass_of === null
                 && (!$same_key_type
                     // the key of an array or an iterable leaves out its type params
                     || ($same_key_type::class === $assertion_type::class
@@ -318,6 +325,12 @@ final class NegatedAssertionReconciler extends Reconciler
                             $remaining_as_types = array_filter(
                                 $existing_var_type_part->as->getAtomicTypes(),
                                 static fn(Atomic $as_part): bool => !($as_part instanceof TNamedObject
+                                    && ($subclass_of === null
+                                        || !AssertionReconciler::mayBeOfTheClassItself(
+                                            $codebase,
+                                            $as_part,
+                                            $subclass_of,
+                                        ))
                                     && AtomicTypeComparator::isContainedBy(
                                         $codebase,
                                         $as_part,
@@ -352,6 +365,12 @@ final class NegatedAssertionReconciler extends Reconciler
                         // the end of the function-like), so it cannot
                         // definitively eliminate a type here
                         if (!$existing_var_type_part instanceof TTemplateParam
+                            && ($subclass_of === null
+                                || !AssertionReconciler::mayBeOfTheClassItself(
+                                    $codebase,
+                                    $existing_var_type_part,
+                                    $subclass_of,
+                                ))
                             && AtomicTypeComparator::isContainedBy(
                                 $codebase,
                                 $existing_var_type_part,
