@@ -1999,6 +1999,17 @@ final class AssignmentAnalyzer
                 || VariableFetchAnalyzer::isReadAsSetSuperGlobal($rhs_var_id)
                 ? $rhs_type
                 : $rhs_type->getBuilder()->addType(new TNull())->freeze();
+        } elseif ($stmt->expr instanceof ArrayDimFetch
+            && !$rhs_was_set
+            && !$rhs_type->isNullable()
+            && !$rhs_type->hasMixed()
+            && !self::isOffsetSet($statements_analyzer, $stmt->expr)
+            && $statements_analyzer->node_data->getType($stmt->expr->var)?->isArray() === true
+        ) {
+            // an offset of unknown key outside a condition is taken as set, as a read of it is, but the binding
+            // creates it as null when it is not: a check against null is no contradiction
+            $context->vars_in_scope[$rhs_var_id] = $rhs_type->getBuilder()->addType(new TNull())->freeze()
+                ->setProperties(['ignore_nullable_issues' => true]);
         }
 
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->getCodebase(), $context, $lhs_var_id);

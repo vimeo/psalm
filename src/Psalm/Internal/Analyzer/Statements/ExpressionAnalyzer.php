@@ -285,6 +285,12 @@ final class ExpressionAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
     ): void {
+        if ($type->ignore_nullable_issues && $type->isNullable() && !$type->isNull()) {
+            $type = $type->getBuilder();
+            $type->removeType('null');
+            $type = $type->freeze();
+        }
+
         // mixed already contains the other types: like mixed alone, it says nothing of what is compared
         $atomic_types = $type->getAtomicTypes();
         if (count($atomic_types) > 1
