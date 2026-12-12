@@ -136,6 +136,65 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'filterVarRegexpAppliesTheArrayFlags' => [
+                'code' => '<?php
+                    /** @return array<string> */
+                    function getArray(): array { return ["ab", "b"]; }
+                    /** @return array{x: string, y: int} */
+                    function getShape(): array { return ["x" => "ab", "y" => 1]; }
+                    function getString(): string { return "ab"; }
+                    /** @return array<string, array<string>> */
+                    function getNested(): array { return ["k" => ["ab", "b"]]; }
+
+                    $required_array = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_array_from_shape = filter_var(
+                        getShape(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_array_from_string = filter_var(
+                        getString(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $forced_array = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_FORCE_ARRAY],
+                    );
+                    $forced_array_from_string = filter_var(
+                        getString(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_FORCE_ARRAY],
+                    );
+                    $nested = filter_var(
+                        getNested(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $non_literal_regexp = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => getString()], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $without_flags = filter_var(getArray(), FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => "/^a/"]]);',
+                'assertions' => [
+                    '$required_array===' => 'array<array-key, false|string>|false',
+                    '$required_array_from_shape===' => 'array{x: false|string, y: false|string}|false',
+                    '$required_array_from_string===' => 'false',
+                    '$forced_array===' => 'array<array-key, false|string>',
+                    '$forced_array_from_string===' => 'list{false|string}',
+                    '$nested===' => 'array<string, array<array-key, false|string>|false>|false',
+                    '$non_literal_regexp===' => 'array<array-key, false|string>|false',
+                    '$without_flags===' => 'false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'hashOptionsTakeASeedOrASecret' => [
                 'code' => '<?php
                     $secret = str_repeat("a", 136);
@@ -1230,6 +1289,57 @@ final class FunctionCallTest extends TestCase
                     PHP,
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedConstant'],
+                'php_version' => '8.0',
+            ],
+            'filterVarSanitizeNumberKeepsOnlyAnIntANumber' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param numeric-string $numeric */
+                    function f(string $s, int $i, float $f, string $numeric, mixed $m): void {
+                        $string = filter_var($s, FILTER_SANITIZE_NUMBER_INT);
+                        $int = filter_var($i, FILTER_SANITIZE_NUMBER_INT);
+                        $float = filter_var($f, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_FRACTION);
+                        $numeric_int = filter_var($numeric, FILTER_SANITIZE_NUMBER_INT);
+                        $mixed = filter_var($m, FILTER_SANITIZE_NUMBER_INT);
+                        $all_of_a_numeric = filter_var($numeric, FILTER_SANITIZE_NUMBER_FLOAT, FILTER_FLAG_ALLOW_SCIENTIFIC);
+                        $all_of_a_float = filter_var(
+                            $f,
+                            FILTER_SANITIZE_NUMBER_FLOAT,
+                            FILTER_FLAG_ALLOW_FRACTION | FILTER_FLAG_ALLOW_SCIENTIFIC,
+                        );
+
+                        /** @psalm-check-type-exact $string = string */
+                        /** @psalm-check-type-exact $int = numeric-string */
+                        /** @psalm-check-type-exact $float = string */
+                        /** @psalm-check-type-exact $numeric_int = non-empty-string */
+                        /** @psalm-check-type-exact $mixed = false|string */
+                        /** @psalm-check-type-exact $all_of_a_numeric = numeric-string */
+                        /** @psalm-check-type-exact $all_of_a_float = string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filterVarSanitizeFullSpecialCharsMayEmptyAString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param non-empty-string $s
+                     * @param numeric-string $numeric
+                     */
+                    function f(string $s, string $numeric): void {
+                        $full = filter_var($s, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                        $full_numeric = filter_var($numeric, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                        $special = filter_var($s, FILTER_SANITIZE_SPECIAL_CHARS);
+
+                        /** @psalm-check-type-exact $full = string */
+                        /** @psalm-check-type-exact $full_numeric = numeric-string */
+                        /** @psalm-check-type-exact $special = non-empty-string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'classExistsComparedWithTrueGuardsTheRightOperandOfAnd' => [
@@ -6288,6 +6398,19 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'filterVarSanitizeNumberOfAStringIsNotANumericString' => [
+                'code' => '<?php
+                    /** @param numeric-string $n */
+                    function takesNumeric(string $n): void {}
+
+                    function pass(string $s): void {
+                        $clean = filter_var($s, FILTER_SANITIZE_NUMBER_INT);
+                        if ($clean !== "") {
+                            takesNumeric($clean);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
             'falseArgumentMessageNamesTheFalseValue' => [
                 'code' => '<?php
                     function takesString(string $s): void {}
@@ -6367,6 +6490,36 @@ final class FunctionCallTest extends TestCase
                         if (array_is_list($items)) {}
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayIsListOfADocblockListWithAClassConstantContradictsTheDocblock' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = 1;
+
+                        /** @param list{int, self::FOO} $items */
+                        public function guardList(array $items): void {
+                            if (!array_is_list($items)) {
+                                throw new InvalidArgumentException("Expected a list.");
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34 - Docblock-defined type list{int, 1} for $items is always list',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayIsListOfADocblockListWithStaticContradictsTheDocblock' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param list{int, static} $items */
+                        public function guardList(array $items): void {
+                            if (!array_is_list($items)) {
+                                throw new InvalidArgumentException("Expected a list.");
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34 - Docblock-defined type list{int, A} for $items is always list',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

@@ -2152,6 +2152,32 @@ final class ReturnTypeTest extends TestCase
                         return $a;
                     }',
             ],
+            'arrayOfLiteralKeysWithNeverValuesIsAnEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<"from", never> $a
+                     * @return array{from?: bool}
+                     */
+                    function toShape(array $a) : array {
+                        return $a;
+                    }
+
+                    /**
+                     * @param array<0, never> $a
+                     * @return list<bool>
+                     */
+                    function toList(array $a) : array {
+                        return $a;
+                    }
+
+                    /**
+                     * @param array<0, never> $a
+                     * @return array<string, bool>
+                     */
+                    function toArrayOfOtherKeys(array $a) : array {
+                        return $a;
+                    }',
+            ],
             'returnStaticThis' => [
                 'code' => '<?php
                     namespace Foo;
@@ -3233,6 +3259,33 @@ final class ReturnTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'mixedDocblockOfAVoidFunctionDoesNotHideAReturnedValue' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function m(int $a): void {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => ['MismatchingDocblockReturnType', 'InvalidReturnType'],
+            ],
+            'mixedDocblockOfAVoidMethodIsMismatching' => [
+                'code' => '<?php
+                    final class A {
+                        /** @return non-empty-mixed */
+                        public function m(): void {}
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
+            ],
+            'mixedDocblockOfANeverFunctionIsMismatching' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function fail(): never {
+                        throw new Exception();
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'selfDocblockForStaticSignatureOfAFinalMethodOfAnExtensibleClass' => [
                 'code' => '<?php
                     class Impl {
@@ -3620,6 +3673,17 @@ final class ReturnTypeTest extends TestCase
                     /**
                      * @param array{a: Base} $a
                      * @return array{a: Child, b: int}
+                     */
+                    function f(array $a): array {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'arrayOfLiteralKeysWithNeverValuesIsNoNonEmptyShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array<"from", never> $a
+                     * @return array{from: bool}
                      */
                     function f(array $a): array {
                         return $a;
