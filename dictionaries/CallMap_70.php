@@ -16732,19 +16732,19 @@ return array (
   ),
   'decbin' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'decimal_number' => 'int',
     -2 => 'none',
   ),
   'dechex' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'decimal_number' => 'int',
     -2 => 'none',
   ),
   'decoct' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'decimal_number' => 'int',
     -2 => 'none',
   ),
@@ -58760,7 +58760,7 @@ return array (
   ),
   'number_format' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'number' => 'float',
     'num_decimal_places=' => 'int',
     'dec_separator=' => 'mixed',
@@ -78359,7 +78359,7 @@ return array (
   ),
   'serialize' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'var' => 'mixed',
     -2 => 'none',
   ),
@@ -78839,7 +78839,7 @@ return array (
   ),
   'sha1' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'str' => 'string',
     'raw_output=' => 'bool',
     -2 => 'none',
@@ -84239,7 +84239,7 @@ return array (
   ),
   'spl_object_hash' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'obj' => 'object',
     -2 => 'none',
   ),

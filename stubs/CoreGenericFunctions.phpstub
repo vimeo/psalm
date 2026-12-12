@@ -1905,6 +1905,7 @@ function md5(string $string, bool $binary = false): string {}
  * @psalm-pure
  * @psalm-flow ($string) -> return
  * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ * @return non-falsy-string
  */
 function sha1(string $string, bool $binary = false): string {}
 
