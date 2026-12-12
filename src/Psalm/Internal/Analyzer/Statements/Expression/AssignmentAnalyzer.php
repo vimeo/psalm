@@ -22,7 +22,6 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
@@ -2977,19 +2976,21 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The type of an item destructured from an ArrayAccess object: what it gives when traversed, else the values of
-     * its ArrayAccess parameters.
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * The type of an item destructured from an ArrayAccess object: what its offsetGet returns.
      */
-    private static function getArrayAccessItemType(Atomic $atomic_type, Codebase $codebase): Union
+    private static function getArrayAccessItemType(Atomic $atomic_type, StatementsAnalyzer $statements_analyzer): Union
     {
-        $key_type = null;
-        $value_type = null;
+        if ($atomic_type instanceof TNamedObject) {
+            foreach ([$atomic_type, ...$atomic_type->extra_types] as $part) {
+                if ($part instanceof TNamedObject
+                    && ($item_type = ArrayFetchAnalyzer::getOffsetGetReturnType($statements_analyzer, $part)) !== null
+                ) {
+                    return $item_type;
+                }
+            }
+        }
 
-        ForeachAnalyzer::getKeyValueParamsForTraversableObject($atomic_type, $codebase, $key_type, $value_type);
-
-        return $value_type ?? ForeachAnalyzer::getArrayAccessValueType($atomic_type, $codebase) ?? Type::getMixed();
+        return Type::getMixed();
     }
 
     /**
@@ -3502,7 +3503,7 @@ final class AssignmentAnalyzer
                 $can_be_empty,
             );
         } elseif ($assign_value_atomic_type->hasArrayAccessInterface($codebase)) {
-            $item_type = self::getArrayAccessItemType($assign_value_atomic_type, $codebase);
+            $item_type = self::getArrayAccessItemType($assign_value_atomic_type, $statements_analyzer);
         }
 
         if (!$item_type) {
@@ -3521,10 +3522,12 @@ final class AssignmentAnalyzer
 
     /**
      * The type of the item a nested destructuring takes from one of the types of the destructured value
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getNestedDestructuredItemType(Atomic $atomic_type, Codebase $codebase): Union
+    private static function getNestedDestructuredItemType(
+        Atomic $atomic_type,
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+    ): Union
     {
         if ($atomic_type instanceof TKeyedArray) {
             $atomic_type = $atomic_type->getGenericArrayType();
@@ -3533,7 +3536,7 @@ final class AssignmentAnalyzer
         if ($atomic_type instanceof TArray) {
             $item_type = $atomic_type->type_params[1];
         } elseif ($atomic_type->hasArrayAccessInterface($codebase)) {
-            $item_type = self::getArrayAccessItemType($atomic_type, $codebase);
+            $item_type = self::getArrayAccessItemType($atomic_type, $statements_analyzer);
         } elseif ($atomic_type instanceof TNull || $atomic_type instanceof Scalar) {
             // PHP gives null for any item of a value that is not an array
             return Type::getNull();
@@ -3793,7 +3796,7 @@ final class AssignmentAnalyzer
                             $array_id,
                             $assign_value_type,
                             $offset_value,
-                            self::getNestedDestructuredItemType($assign_value_atomic_type, $codebase),
+                            self::getNestedDestructuredItemType($assign_value_atomic_type, $statements_analyzer, $codebase),
                         ),
                         $item_value_type,
                         allow_mixed_union: false,
