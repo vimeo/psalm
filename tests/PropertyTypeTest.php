@@ -8376,6 +8376,41 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Property A::$foo does not have a ' .
                     'declared type - consider int|null',
             ],
+            'missingPropertyTypeOfADefaultThatIsAConstantOfAnotherClass' => [
+                'code' => '<?php
+                    final class Other {
+                        const FOO = 5;
+                    }
+
+                    final class A {
+                        public $foo = Other::FOO;
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Property A::$foo does not have a ' .
+                    'declared type - consider int',
+            ],
+            'missingPropertyTypeOfAnEnumCaseDefaultKeepsTheDefault' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    final class Hand {
+                        public $suit = Suit::Hearts;
+
+                        public function change(): void {
+                            $this->suit = Suit::Spades;
+                        }
+
+                        public function clear(): void {
+                            $this->suit = null;
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - Property Hand::$suit does not have a ' .
+                    'declared type - consider enum(Suit::Hearts)|enum(Suit::Spades)|null',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'badAssignment' => [
                 'code' => '<?php
                     class A {
