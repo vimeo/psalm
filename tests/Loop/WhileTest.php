@@ -285,6 +285,25 @@ final class WhileTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'breakOfAnInfiniteLoopBeforeANestedLoopLeavesIt' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function collect(int $limit): array {
+                        $all = [];
+                        while (true) {
+                            if (count($all) >= $limit) {
+                                break;
+                            }
+                            foreach ([1, 2] as $i) {
+                                $all[] = $i;
+                            }
+                        }
+                        return $all;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'variableAssignedBeforeEveryBreakOfAnEnteredWhileInsideALoopIsDefinedAfterIt' => [
                 'code' => '<?php
                     function pick(): void {
@@ -1950,9 +1969,9 @@ final class WhileTest extends TestCase
                         $c += -3;
                     }',
                 'assertions' => [
-                    '$a===' => 'int<0, max>',
-                    '$b===' => 'int<min, 1>',
-                    '$c===' => 'int<min, 1>',
+                    '$a===' => 'int<0, 1>|int<3, max>',
+                    '$b===' => 'int<0, 1>|int<min, -2>',
+                    '$c===' => 'int<0, 1>|int<min, -2>',
                 ],
             ],
             'variableAssignedInTheBodyOfALoopWhoseConditionHoldsForTheInitialLiteral' => [
@@ -2916,6 +2935,38 @@ final class WhileTest extends TestCase
 
                         return $z;
                     }',
+            ],
+            'whileAlwaysEnteredVarDefinedBeforeIsAssignedBeforeContinue' => [
+                'code' => '<?php
+                    $v = "s";
+                    $i = 0;
+                    while ($i < 3) {
+                        $v = $i;
+                        $i++;
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        echo $v;
+                    }',
+                'assertions' => [
+                    '$v===' => 'int<0, 2>',
+                ],
+            ],
+            'whilePossiblyNotEnteredVarDefinedBeforeIsAssignedBeforeContinue' => [
+                'code' => '<?php
+                    $v = "s";
+                    $i = rand(0, 3);
+                    while ($i < 3) {
+                        $v = 1;
+                        $i++;
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        echo $v;
+                    }',
+                'assertions' => [
+                    '$v===' => "'s'|1",
+                ],
             ],
             'whileWhoseConditionHoldsOnEntryRunsAtLeastOnce' => [
                 'code' => '<?php

@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\BaselineMatcher;
+use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\ExecutionEnvironment\BuildInfoCollector;
 use Psalm\Internal\ExecutionEnvironment\GitInfoCollector;
 use Psalm\Internal\Perf;
@@ -129,6 +130,14 @@ final class IssueBuffer
      * @var ?WeakMap<CodeIssue, true>
      */
     private static ?WeakMap $recorded_fixable_issues = null;
+
+    /**
+     * The headline of each issue whose message explains a type mismatch, and its outline: kept out of CodeIssue, whose
+     * subclasses are the plugins'
+     *
+     * @var ?WeakMap<CodeIssue, array{string, ?string}>
+     */
+    private static ?WeakMap $headlines = null;
 
     /**
      * The issues raised while collecting them, before the config or a suppression filters them, keyed by
@@ -268,6 +277,12 @@ final class IssueBuffer
         // Taint issues are only computed when running taint analysis, so outside
         // of it their suppressions can never be observed as used - don't report them.
         if (!$taint_analysis && str_starts_with($issue_type, 'Tainted')) {
+            return;
+        }
+
+        // Suppressing TaintedInput stops taint tracking in the code it covers, so no issue is raised there for it to
+        // be observed as used. Unless it can't stop it, because some taint issue is unsuppressible.
+        if ($issue_type === 'TaintedInput' && Config::getInstance()->isSuppressible($issue_type)) {
             return;
         }
 
@@ -488,12 +503,25 @@ final class IssueBuffer
     }
 
     /**
+     * Sets the message of the issue without the lines that follow it to explain a type mismatch, and that headline
+     * with the entries of the value's array shape left out, when those lines name each one that fails
+     *
+     * @internal
+     */
+    public static function setHeadline(CodeIssue $issue, string $headline, ?string $headline_outline): void
+    {
+        self::$headlines ??= new WeakMap();
+        self::$headlines[$issue] = [$headline, $headline_outline];
+    }
+
+    /**
      * @param IssueData::SEVERITY_* $severity
      */
     private static function toIssueData(CodeIssue $e, string $severity, bool $is_fixable): IssueData
     {
         $issue_data = $e->toIssueData($severity);
         $issue_data->is_fixable = $is_fixable;
+        [$issue_data->headline, $issue_data->headline_outline] = self::$headlines[$e] ?? [null, null];
 
         return $issue_data;
     }
@@ -746,11 +774,17 @@ final class IssueBuffer
 
     /**
      * @param array<string, array<int, int>> $unused_suppressions
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function addUnusedSuppressions(array $unused_suppressions): void
     {
-        self::$unused_suppressions += $unused_suppressions;
+        foreach ($unused_suppressions as $file => $offsets) {
+            if (!isset(self::$unused_suppressions[$file])) {
+                self::$unused_suppressions[$file] = $offsets;
+            } else {
+                self::$unused_suppressions[$file] += $offsets;
+            }
+        }
     }
 
     /**
@@ -995,9 +1029,12 @@ final class IssueBuffer
             foreach (self::$issues_data as $file_path => $file_issues) {
                 usort(
                     $file_issues,
-                    static fn(IssueData $d1, IssueData $d2): int => [$d1->file_path, $d1->line_from, $d1->column_from]
+                    // the message too, so that a baseline entry for one of several issues at a location
+                    // covers the same one whatever order the workers sent them in
+                    static fn(IssueData $d1, IssueData $d2): int =>
+                        [$d1->file_path, $d1->line_from, $d1->column_from, $d1->type, $d1->message]
                         <=>
-                        [$d2->file_path, $d2->line_from, $d2->column_from],
+                        [$d2->file_path, $d2->line_from, $d2->column_from, $d2->type, $d2->message],
                 );
                 self::$issues_data[$file_path] = $file_issues;
             }
@@ -1030,6 +1067,15 @@ final class IssueBuffer
             }
 
             if ($codebase->config->find_unused_baseline_entry) {
+                // a run of some files can't tell whether these issues are gone
+                if (!$codebase->analyzer->analyzed_data_consolidated) {
+                    foreach ($issue_baseline as $file_path => $_) {
+                        foreach (ClassLikes::CONSOLIDATED_DATA_ISSUES as $issue_class) {
+                            unset($issue_baseline[$file_path][$issue_class::getIssueType()]);
+                        }
+                    }
+                }
+
                 foreach (self::getUnusedBaselineEntries($issue_baseline) as $file_path => $file_issues) {
                     foreach ($file_issues as $issue_data) {
                         $issues_data[$file_path][] = $issue_data;
@@ -1449,19 +1495,19 @@ final class IssueBuffer
         $messageWithPadding = str_repeat(' ', $leftPadding) . $message
             . str_repeat(' ', $blockSize - strlen($message) - $leftPadding);
 
-        // top and bottom sides of the color block
-        $paddingTop = $paddingBottom = str_repeat(' ', $blockSize);
-
-        // background color, 42 = green
-        $background = "42";
-
-        // foreground/text color, 30 = black
-        $foreground = "30";
-
-        // text style, 1 = bold
-        $style = "2";
-
         if ($use_color) {
+            // top and bottom sides of the color block
+            $paddingTop = $paddingBottom = str_repeat(' ', $blockSize);
+
+            // background color, 42 = green
+            $background = "42";
+
+            // foreground/text color, 30 = black
+            $foreground = "30";
+
+            // text style, 1 = bold
+            $style = "2";
+
             echo "\e[{$background};{$style}m{$paddingTop}\e[0m" . "\n";
             echo "\e[{$background};{$foreground};{$style}m{$messageWithPadding}\e[0m" . "\n";
             echo "\e[{$background};{$style}m{$paddingBottom}\e[0m" . "\n";

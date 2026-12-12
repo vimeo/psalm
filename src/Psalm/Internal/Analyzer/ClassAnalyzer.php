@@ -410,25 +410,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
 
-        if ($storage->template_types) {
-            foreach ($storage->template_types as $param_name => $_) {
-                $fq_classlike_name = Type::getFQCLNFromString(
-                    $param_name,
-                    $this->getAliases(),
-                );
-
-                if ($codebase->classOrInterfaceExists($fq_classlike_name)) {
-                    IssueBuffer::maybeAdd(
-                        new ReservedWord(
-                            'Cannot use ' . $param_name . ' as template name since the class already exists',
-                            new CodeLocation($this, $this->class),
-                            'resource',
-                        ),
-                        $this->getSuppressedIssues(),
-                    );
-                }
-            }
-        }
+        self::checkTemplateNames($this, $storage, new CodeLocation($this, $this->class), $this->getSuppressedIssues());
 
         self::checkMixins(
             $this,
@@ -602,24 +584,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         );
                     }
 
-                    $const_id = strtolower($this->fq_class_name) . '::' . $const->name;
-
-                    foreach ($codebase->class_constants_to_rename as $original_const_id => $new_const_name) {
-                        if ($const_id === $original_const_id) {
-                            $file_manipulations = [
-                                new FileManipulation(
-                                    (int) $const->name->getAttribute('startFilePos'),
-                                    (int) $const->name->getAttribute('endFilePos') + 1,
-                                    $new_const_name,
-                                ),
-                            ];
-
-                            FileManipulationBuffer::add(
-                                $this->getFilePath(),
-                                $file_manipulations,
-                            );
-                        }
-                    }
+                    $this->renameClassConstant($codebase, $const);
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\EnumCase) {
                 $case_storage = $storage->enum_cases[$stmt->name->name] ?? null;
@@ -647,9 +612,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         ClassConstAnalyzer::analyze($storage, $this->getCodebase());
 
-        $config = Config::getInstance();
-
         if ($class instanceof PhpParser\Node\Stmt\Class_) {
+            $config = Config::getInstance();
+
             $this->checkPropertyInitialization(
                 $codebase,
                 $config,
@@ -1652,14 +1617,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 ];
 
                 $fake_call_attributes = $fake_constructor_attributes
-                    + [
-                        self::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE => true,
-                        'comments' => [new PhpParser\Comment\Doc(
-                            '/** @psalm-suppress InaccessibleMethod */',
-                            $class->extends->getLine(),
-                            (int) $class->extends->getAttribute('startFilePos'),
-                        )],
-                    ];
+                    + [self::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE => true];
 
                 // The declaring class can be a trait, which isn't an ancestor of this class.
                 $fake_constructor_stmts = [
@@ -2503,7 +2461,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $actual_method_id = $method_analyzer->getMethodId();
 
-        $project_analyzer = $source->getProjectAnalyzer();
         $codebase = $source->getCodebase();
 
         $analyzed_method_id = $actual_method_id;
@@ -2522,6 +2479,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 if (!$declaring_method_storage instanceof MethodStorage) {
                     throw new LogicException('This should never happen');
+                }
+
+                // the method is not analysed here, so what its docblock got wrong is reported now, unless another
+                // trait supplies the method (`insteadof`) and this one is not used
+                if ($declaring_method_id
+                    && strtolower($declaring_method_id->fq_class_name) === strtolower($class_context->self)
+                ) {
+                    foreach ($declaring_method_storage->docblock_issues as $docblock_issue) {
+                        IssueBuffer::maybeAdd($docblock_issue);
+                    }
                 }
 
                 if ($declaring_method_id && $declaring_method_storage->abstract) {
@@ -2575,6 +2542,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             && $method_already_analyzed
             && !$class_context->collect_initializations
         ) {
+            $project_analyzer = $source->getProjectAnalyzer();
+
             $project_analyzer->progress->debug(
                 'Skipping analysis of pre-analyzed method ' . $analyzed_method_id . "\n",
             );
@@ -3287,8 +3256,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         Codebase $codebase,
         ?Context $class_context,
     ): void {
-        $classlike_storage_provider = $codebase->classlike_storage_provider;
-
         if (!$parent_fq_class_name) {
             throw new UnexpectedValueException('Parent class should be filled in for ' . $fq_class_name);
         }
@@ -3317,7 +3284,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         try {
-            $parent_class_storage = $classlike_storage_provider->get($parent_fq_class_name);
+            $parent_class_storage = $codebase->classlike_storage_provider->get($parent_fq_class_name);
 
             $code_location = new CodeLocation(
                 $this,
