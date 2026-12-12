@@ -39,3 +39,12 @@ Run one job locally (needs `yq`, `jq`, `gtimeout` on macOS; both checkouts need 
 ```bash
 bin/perf/run-shard.sh --job small --base ../psalm-base --head "$PWD" --base-sha "$(git -C ../psalm-base rev-parse HEAD)" --head-sha "$(git rev-parse HEAD)" --out /tmp/perf-out --work /tmp/perf-work
 ```
+
+Turn a profile into an OpenTelemetry trace (OTLP/JSON) to look at it in Jaeger, Grafana Tempo or another OTLP backend:
+
+```bash
+php bin/perf/perf.php otlp --profile psalm-perf.json --out trace.json --min-file-us 1000
+curl -H 'Content-Type: application/json' --data-binary @trace.json http://localhost:4318/v1/traces
+```
+
+The run is the root span. Below it are the stages with their steps, the worker pools with their workers, and a span for each file record that took at least `--min-file-us` microseconds (default 0), in the worker, step or stage it ran in. The totals, counts, taint, parser and caps figures are attributes of the root span; hot statements, hooks and plugins stay in the profile. If `TRACEPARENT` held a W3C trace context when Psalm ran, the trace joins it. The profile needs `env.start_unix_ns`, which older Psalm versions don't write.
