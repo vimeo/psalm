@@ -51,8 +51,8 @@ final class NonComparisonOpAnalyzer
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
             )
-            && $stmt_left_type->hasString()
-            && $stmt_right_type->hasString()
+            && $stmt_left_type->isString()
+            && $stmt_right_type->isString()
         ) {
             $stmt_type = Type::getString();
 
