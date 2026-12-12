@@ -80,7 +80,7 @@ final class IssueData
      * The issues of a file share its path and name, and those of a type the type and link
      *
      * @param array<string, mixed> $properties
-     * @psalm-capabilities read-props|write-this-props|read-globals|write-globals
+     * @psalm-external-mutation-free
      */
     public function __unserialize(array $properties): void
     {

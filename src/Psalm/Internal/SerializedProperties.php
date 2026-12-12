@@ -53,12 +53,13 @@ final class SerializedProperties
      * @param array<string, mixed> $properties
      * @param list<string> $keys
      * @return array<string, mixed>
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-external-mutation-free
      */
     public static function shareStrings(array $properties, array $keys): array
     {
         foreach ($keys as $key) {
             if (isset($properties[$key]) && is_string($properties[$key])) {
+                /** @psalm-suppress ImpureStaticProperty Used for caching */
                 $properties[$key] = self::$shared_strings[$properties[$key]] ??= $properties[$key];
             }
         }

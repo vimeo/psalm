@@ -268,7 +268,7 @@ class CodeLocation
      * The locations of a file share its path and name
      *
      * @param array<string, mixed> $properties
-     * @psalm-capabilities read-props|write-this-props|read-globals|write-globals
+     * @psalm-external-mutation-free
      */
     public function __unserialize(array $properties): void
     {
