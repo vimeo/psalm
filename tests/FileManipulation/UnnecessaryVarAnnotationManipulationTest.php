@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 /**
  * @psalm-immutable
@@ -41,6 +42,38 @@ final class UnnecessaryVarAnnotationManipulationTest extends FileManipulationTes
                 'php_version' => '5.6',
                 'issues_to_fix' => ['UnnecessaryVarAnnotation'],
                 'safe_types' => true,
+            ],
+            'dontRemoveUnnecessaryVarAnnotationSuppressedByTheConfig' => [
+                'input' => '<?php
+                    function foo() : string {
+                        return "hello";
+                    }
+
+                    /** @var string */
+                    $a = foo();
+
+                    /** @var "a"|"b" */
+                    $b = foo();',
+                'output' => '<?php
+                    function foo() : string {
+                        return "hello";
+                    }
+
+                    /** @var string */
+                    $a = foo();
+
+                    /** @var "a"|"b" */
+                    $b = foo();',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['UnnecessaryVarAnnotation'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('UnnecessaryVarAnnotation', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'removeSingleLineVarAnnotationFlipped' => [
                 'input' => '<?php

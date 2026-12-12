@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Codebase;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
+use function abs;
 use function count;
 
 /**
@@ -53,6 +56,21 @@ final class ArrayPadReturnTypeProvider implements FunctionReturnTypeProviderInte
                 || $size_arg_type->getSingleIntLiteral()->value === 0
             );
 
+            $array_atomic = $array_arg_type->getArray();
+
+            if ($array_atomic instanceof TKeyedArray
+                && $array_atomic->is_list
+                && $size_arg_type->isSingleIntLiteral()
+                && ($padded_list = self::getPaddedList(
+                    $codebase,
+                    $array_atomic,
+                    $size_arg_type->getSingleIntLiteral()->value,
+                    $value_arg_type,
+                ))
+            ) {
+                return new Union([$padded_list]);
+            }
+
             return new Union([
                 $array_type->is_list
                     ? (
@@ -69,5 +87,74 @@ final class ArrayPadReturnTypeProvider implements FunctionReturnTypeProviderInte
         }
 
         return Type::getArray();
+    }
+
+    /**
+     * The list padded to abs($size) items: padded at the end for a positive $size and at the start for a negative
+     * one, unchanged when it already has that many
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getPaddedList(
+        Codebase $codebase,
+        TKeyedArray $list,
+        int $size,
+        Union $pad,
+    ): TKeyedArray|TArray|null {
+        $length = abs($size);
+        $min_count = $list->getMinCount();
+
+        if ($min_count >= $length) {
+            return $list;
+        }
+
+        if ($length > $codebase->config->max_shaped_array_size) {
+            return null;
+        }
+
+        $item = $list->getGenericValueType();
+        $max_count = $list->getMaxCount();
+        $properties = [];
+
+        for ($offset = 0; $offset < $length; $offset++) {
+            if ($size > 0 && $offset < $min_count) {
+                $properties[$offset] = $list->properties[$offset] ?? $item;
+            } elseif ($size > 0 && isset($list->properties[$offset])) {
+                $properties[$offset] = Type::combineUnionTypes(
+                    $list->properties[$offset]->setPossiblyUndefined(false),
+                    $pad,
+                    $codebase,
+                );
+            } elseif ($size > 0 && $list->fallback_params === null) {
+                $properties[$offset] = $pad;
+            } elseif ($size > 0) {
+                $properties[$offset] = Type::combineUnionTypes($item, $pad, $codebase);
+            } else {
+                // padded at the start, a list of $count items has its item $i at $i + $length - $count
+                $possible_types = [];
+                $count = $min_count;
+
+                do {
+                    $index = $offset - $length + $count;
+                    $possible_types[] = $index < 0 ? $pad : ($list->properties[$index] ?? $item);
+                    $count++;
+                } while ($count < $length && ($max_count === null || $count <= $max_count));
+
+                // a list of $length items or more is returned as it is
+                if ($max_count === null || $max_count >= $length) {
+                    $possible_types[] = $list->properties[$offset] ?? $item;
+                }
+
+                $properties[$offset] = Type::combineUnionTypeArray($possible_types, $codebase)
+                    ->setPossiblyUndefined(false);
+            }
+        }
+
+        return TKeyedArray::make(
+            $properties,
+            null,
+            $max_count !== null && $max_count <= $length ? null : [Type::getListKey(), $item],
+            true,
+        );
     }
 }

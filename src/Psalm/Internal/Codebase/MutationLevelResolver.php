@@ -215,8 +215,6 @@ final class MutationLevelResolver
 
         $levels = $graph->getMutationLevels();
 
-        $fix = $codebase->alter_code && isset($project_analyzer->getIssuesToFix()['MissingPureAnnotation']);
-
         foreach ($infos as $node_id => $info) {
             $level = $levels[$node_id];
 
@@ -262,7 +260,11 @@ final class MutationLevelResolver
                 $info['suppressed_issues'],
             );
 
-            if ($fix) {
+            if ($codebase->shouldFixIssueType(
+                'MissingPureAnnotation',
+                $info['location']->file_path,
+                $info['suppressed_issues'],
+            )) {
                 $file_path = $info['location']->file_path;
 
                 $stmt = self::findFunctionLike($codebase, $file_path, $info['start']);

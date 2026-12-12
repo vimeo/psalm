@@ -82,6 +82,46 @@ final class TryCatchTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'issetInFinallyOfAVariableTheTryUnsets' => [
+                'code' => '<?php
+                    final class C {
+                        public function consume(): array {
+                            $retries = 1;
+
+                            while (true) {
+                                try {
+                                    $fp = fopen("/path/to/file", "rb");
+
+                                    unset($fp);
+
+                                    return [];
+                                } catch (Throwable $e) {
+                                    if ($retries++ >= 10) {
+                                        throw $e;
+                                    }
+
+                                    sleep(1);
+                                } finally {
+                                    if (isset($fp) && is_resource($fp)) {
+                                        fclose($fp);
+                                        unset($fp);
+                                    }
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'issetInCatchOfAVariableTheTryUnsets' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $fp = 1;
+                            unset($fp);
+                        } catch (Throwable $e) {
+                            if (isset($fp)) {}
+                        }
+                    }',
+            ],
             'flagKeepsItsNarrowingAfterAnAssignmentRightBeforeAReturnInATry' => [
                 'code' => '<?php
                     final class Bag {
@@ -1411,6 +1451,62 @@ final class TryCatchTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'readInFinallyOfAVariableTheTryUnsetsIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $fp = 1;
+                            unset($fp);
+                        } finally {
+                            echo $fp;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'issetAfterATryOfAVariableItUnsetsIsUndefinedWhenTheCatchLeaves' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $fp = 1;
+                            unset($fp);
+                        } catch (Exception $e) {
+                            return;
+                        } finally {
+                            if (isset($fp)) {}
+                        }
+
+                        if (isset($fp)) {}
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:35',
+            ],
+            'issetAfterATryOfAVariableACatchThatLeavesAssignsIsUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            echo "a";
+                        } catch (Exception $e) {
+                            $x = 1;
+                            return;
+                        } finally {
+                            if (isset($x)) {}
+                        }
+
+                        if (isset($x)) {}
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:35',
+            ],
+            'issetInFinallyOfAVariableTheTryNeverAssignsIsUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $other = 1;
+                            unset($other);
+                        } finally {
+                            if (isset($fp)) {}
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39',
+            ],
             'flagLosesItsNarrowingAfterAnAssignmentBeforeAThrowInATry' => [
                 'code' => '<?php
                     final class Bag {

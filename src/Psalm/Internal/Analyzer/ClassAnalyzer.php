@@ -41,6 +41,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedClass;
@@ -410,25 +411,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
 
-        if ($storage->template_types) {
-            foreach ($storage->template_types as $param_name => $_) {
-                $fq_classlike_name = Type::getFQCLNFromString(
-                    $param_name,
-                    $this->getAliases(),
-                );
-
-                if ($codebase->classOrInterfaceExists($fq_classlike_name)) {
-                    IssueBuffer::maybeAdd(
-                        new ReservedWord(
-                            'Cannot use ' . $param_name . ' as template name since the class already exists',
-                            new CodeLocation($this, $this->class),
-                            'resource',
-                        ),
-                        $this->getSuppressedIssues(),
-                    );
-                }
-            }
-        }
+        self::checkTemplateNames($this, $storage, new CodeLocation($this, $this->class), $this->getSuppressedIssues());
 
         self::checkMixins(
             $this,
@@ -767,10 +750,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         );
 
         // a statement declaring several properties would give the attribute to all of them
-        if ($codebase->alter_code
-            && $property_storage->stmt_location !== null
+        if ($property_storage->stmt_location !== null
             && substr_count($property_storage->stmt_location->getSnippet(), '$') === 1
-            && isset(ProjectAnalyzer::getInstance()->getIssuesToFix()['MissingOverrideAttribute'])
+            && $codebase->shouldFixIssueType(
+                'MissingOverrideAttribute',
+                $property_storage->stmt_location->file_path,
+                $property_storage->suppressed_issues ?: $storage->suppressed_issues,
+            )
         ) {
             $idx = $property_storage->stmt_location->getSelectionBounds()[0];
             FileManipulationBuffer::add($property_storage->stmt_location->file_path, [
@@ -2264,19 +2250,20 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         if ($suggested_type && !$suggested_type->isNull()) {
+            $printed_type = $suggested_type;
+            (new LiteralValueGeneralizer($codebase))->traverse($printed_type);
+
             $message .= ' - consider ' . str_replace(
                 ['<array-key, mixed>', '<never, never>'],
                 '',
-                $suggested_type->getId(false),
+                $printed_type->getId(false),
             );
         }
 
         $project_analyzer = ProjectAnalyzer::getInstance();
 
-        if ($codebase->alter_code
-            && $source === $this
-            && isset($project_analyzer->getIssuesToFix()['MissingPropertyType'])
-            && !$codebase->config->suppressesIssueType($this->getSuppressedIssues(), 'MissingPropertyType')
+        if ($source === $this
+            && $codebase->shouldFixIssueType('MissingPropertyType', $this->getFilePath(), $this->getSuppressedIssues())
             && $suggested_type
             // a type can't be added to a single property of `public $a, $b;`
             && count($stmt->props) === 1
@@ -2497,6 +2484,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 if (!$declaring_method_storage instanceof MethodStorage) {
                     throw new LogicException('This should never happen');
+                }
+
+                // the method is not analysed here, so what its docblock got wrong is reported now, unless another
+                // trait supplies the method (`insteadof`) and this one is not used
+                if ($declaring_method_id
+                    && strtolower($declaring_method_id->fq_class_name) === strtolower($class_context->self)
+                ) {
+                    foreach ($declaring_method_storage->docblock_issues as $docblock_issue) {
+                        IssueBuffer::maybeAdd($docblock_issue);
+                    }
                 }
 
                 if ($declaring_method_id && $declaring_method_storage->abstract) {
