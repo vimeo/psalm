@@ -877,6 +877,21 @@ final class MethodSignatureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'widenedParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Handler implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(string|int $id): bool { return true; }
+                        public function gc(int|float $max_lifetime): int|false { return 0; }
+                        public function open(mixed $path, ?string $name): bool { return true; }
+                        public function read(Stringable|string $id): string|false { return ""; }
+                        public function write(string $id, array|string $data): bool { return true; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'paramTypeAddedWhereTheOverriddenMethodIsNotCompared' => [ // #11689
                 'code' => '<?php
                     class A {
@@ -2796,6 +2811,78 @@ final class MethodSignatureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'coercibleIterablePartOfAParamDoesNotHideAPartTheImplementerLacks' => [
+                'code' => '<?php
+                    interface I {
+                        /** @param string|iterable<int> $values */
+                        public function combine($values): void;
+                    }
+
+                    final class C implements I {
+                        /** @param list<int>|Traversable<int>|bool $values */
+                        public function combine($values): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch',
+            ],
+            'floatParamForAnIntParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Handler implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(string $id): bool { return true; }
+                        public function gc(float $max_lifetime): int|false { return 0; }
+                        public function open(string $path, string $name): bool { return true; }
+                        public function read(string $id): string|false { return ""; }
+                        public function write(string $id, string $data): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Other implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(int $id): bool { return true; }
+                        public function gc(int $max_lifetime): int|false { return 0; }
+                        public function open(string $path, string $name): bool { return true; }
+                        public function read(string $id): string|false { return ""; }
+                        public function write(string $id, string $data): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:53'
+                    . ' - Argument 1 of Other::destroy has wrong type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedSecondParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Handler implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(string $id): bool { return true; }
+                        public function gc(int $max_lifetime): int|false { return 0; }
+                        public function open(string $path, string $name): bool { return true; }
+                        public function read(string $id): string|false { return ""; }
+                        public function write(string $id, array $data): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:65'
+                    . ' - Argument 2 of Handler::write has wrong type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'widenedParamOfAMethodOfABuiltinClassBeforePhp74' => [
+                'code' => '<?php
+                    final class IterableReflectionClass extends ReflectionClass
+                    {
+                        /** @return object */
+                        public function newInstanceArgs(iterable $args = []) { return new stdClass(); }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:66'
+                    . ' - Argument 1 of IterableReflectionClass::newInstanceArgs has wrong type',
+                'error_levels' => ['MissingTemplateParam'],
+                'php_version' => '7.3',
+            ],
             'mismatchOfNativeParamTypesIsReportedWithTheTypesAsDeclared' => [
                 'code' => '<?php
                     abstract class X {
