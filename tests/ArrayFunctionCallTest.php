@@ -3488,6 +3488,23 @@ final class ArrayFunctionCallTest extends TestCase
                     '$b===' => '\'1:2:3\'',
                 ],
             ],
+            'implodeOfASingleArrayArgument' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-string $ne
+                     * @param string $s
+                     */
+                    function f(string $ne, string $s): void {
+                        $a = implode([$ne, $s]);
+                        /** @psalm-check-type-exact $a = non-empty-string */;
+                        $b = join([$ne]);
+                        /** @psalm-check-type-exact $b = non-empty-string */;
+                        $c = implode([$s]);
+                        /** @psalm-check-type-exact $c = string */;
+                        $d = implode(["a", "b"]);
+                        /** @psalm-check-type-exact $d = \'ab\' */;
+                    }',
+            ],
             'implodeArrayOfNonEmptyStringAndEmptyString' => [
                 'code' => '<?php
                     class Foo {
