@@ -5738,6 +5738,29 @@ final class ArrayFunctionCallTest extends TestCase
                         return count($arr) + count($tried);
                     }',
             ],
+            'arrayPushOnASuperglobalAssignedOnSomePathsKeepsItsDefaultType' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $_SESSION = ["a" => 1];
+                        }
+                        array_push($_SESSION, 5);
+                        /** @psalm-check-type-exact $_SESSION = non-empty-array<int<0, max>|non-empty-string, mixed> */
+                    }',
+            ],
+            'arrayPushOnAVariableExtractMayDefineKeepsItMixed' => [
+                'code' => '<?php
+                    function f(array $values, bool $b): void {
+                        extract($values);
+                        if ($b) {
+                            $arr = [2];
+                        }
+                        array_push($arr, 1);
+                        /** @psalm-check-type-exact $arr = mixed|non-empty-list<1> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedArgument'],
+            ],
             'arrayPushOnDefinedVariablesIsNotReported' => [
                 'code' => '<?php
                     function f(bool $b): void {

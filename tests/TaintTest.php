@@ -18881,6 +18881,17 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'superGlobalAssignedOnSomePathsIsTaintedAfterArrayPush' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $_GET = ["a" => "b"];
+                        }
+                        array_push($_GET, "x");
+                        echo (string) $_GET["zz"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintOfAnObjectAssignedInABlockNestedInABranchReachesTheCallAfterTheIf' => [
                 'code' => '<?php // --taint-analysis
                     final class Foo {

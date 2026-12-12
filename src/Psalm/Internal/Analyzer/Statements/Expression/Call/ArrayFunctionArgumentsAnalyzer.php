@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnal
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
@@ -434,6 +435,12 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         $var_id = '$' . $array_arg->name;
+
+        // a superglobal is always defined, and the variables that aren't checked may come from elsewhere (extract())
+        if (!$context->check_variables || VariableFetchAnalyzer::isSuperGlobal($var_id)) {
+            return null;
+        }
+
         $type = $context->vars_in_scope[$var_id] ?? null;
 
         if ($type && !$type->possibly_undefined && !$type->possibly_undefined_from_try) {
