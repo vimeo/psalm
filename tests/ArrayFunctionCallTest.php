@@ -5777,6 +5777,20 @@ final class ArrayFunctionCallTest extends TestCase
                     }
                     array_push($_SESSION, 1);',
             ],
+            'arrayPushOnItemOfAnArrayChecksTheItemFirst' => [
+                'code' => '<?php
+                    /** @param array{k?: list<int>} $a */
+                    function f(array $a, ?array $b): void {
+                        if (isset($a["k"])) {
+                            array_push($a["k"], 1);
+                        }
+                        if ($b !== null) {
+                            array_push($b, 1);
+                        }
+                        $c = $a["k"] ?? [];
+                        array_push($c, 2);
+                    }',
+            ],
             'arrayUnshiftOfMixedOnAListKeepsAList' => [
                 'code' => '<?php
                     function unshift(callable $get): void {
@@ -7948,6 +7962,39 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Cannot find'
                     . ' referenced variable $arr',
+            ],
+            'arrayPushOnNull' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = null;
+                        array_push($a, 1);
+                    }',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Argument 1 of'
+                    . ' array_push cannot be null',
+            ],
+            'arrayPushOnPossiblyNullArray' => [
+                'code' => '<?php
+                    function f(?array $a): void {
+                        array_push($a, 1);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Argument 1 of'
+                    . ' array_push cannot be null',
+            ],
+            'arrayPushOnItemOfAnEmptyArray' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = [];
+                        array_push($a["k"], 1);
+                    }',
+                'error_message' => 'EmptyArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
+            ],
+            'arrayPushOnMaybeMissingItem' => [
+                'code' => '<?php
+                    /** @param array{k?: list<int>} $a */
+                    function f(array $a): void {
+                        array_push($a["k"], 1);
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
             ],
             'arrayFilterTKeyedArray' => [
                 'code' => '<?php
