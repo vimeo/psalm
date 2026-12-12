@@ -2045,7 +2045,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         $type_1_properties = $keyed_array->properties;
-        foreach ($type_1_properties as &$type_1_param) {
+        foreach ($type_1_properties as $key => $type_1_param) {
             $filtered_param = self::filterTypeWithAnother(
                 $codebase,
                 $type_1_param,
@@ -2054,14 +2054,16 @@ final class AssertionReconciler extends Reconciler
             );
 
             if ($filtered_param === null) {
-                return null;
-            }
+                if (!$type_1_param->possibly_undefined) {
+                    return null;
+                }
 
-            if ($type_1_param->getId() !== $filtered_param->getId()) {
-                $type_1_param = $filtered_param->setPossiblyUndefined($type_1_param->possibly_undefined);
+                // an item no value fits is not there
+                unset($type_1_properties[$key]);
+            } elseif ($type_1_param->getId() !== $filtered_param->getId()) {
+                $type_1_properties[$key] = $filtered_param->setPossiblyUndefined($type_1_param->possibly_undefined);
             }
         }
-        unset($type_1_param);
 
         if ($keyed_array->fallback_params === null) {
             $fallback_types = null;
@@ -2075,6 +2077,23 @@ final class AssertionReconciler extends Reconciler
             );
             // no value fits both types, so there can't be any extra entry
             $fallback_types = $filtered_fallback === null ? null : [$fallback_key, $filtered_fallback];
+        }
+
+        if ($type_1_properties === []) {
+            // none of its optional items fits: the shape is its rest, or the empty array
+            if ($fallback_types !== null) {
+                if ($keyed_array->is_list) {
+                    return $iterable instanceof TNonEmptyArray
+                        ? Type::getNonEmptyListAtomic($fallback_types[1], $keyed_array->from_docblock)
+                        : Type::getListAtomic($fallback_types[1], $keyed_array->from_docblock);
+                }
+
+                return $iterable instanceof TNonEmptyArray
+                    ? new TNonEmptyArray($fallback_types, from_docblock: $keyed_array->from_docblock)
+                    : new TArray($fallback_types, $keyed_array->from_docblock);
+            }
+
+            return $iterable instanceof TNonEmptyArray ? null : Type::getEmptyArrayAtomic();
         }
 
         $filtered_atomic_type = TKeyedArray::make(

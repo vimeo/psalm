@@ -4102,6 +4102,114 @@ final class ConditionalTest extends TestCase
                         if ($a === $b) {}
                     }',
             ],
+            'shapeCanBeIdenticalToAGenericArrayThatAllowsItsRequiredItems' => [
+                'code' => '<?php
+                    /** @param array<string, string> $expected */
+                    function sameRow(string $name, ?int $age, array $expected): bool {
+                        $row = ["name" => $name];
+                        if ($age !== null) {
+                            $row["age"] = $age;
+                        }
+
+                        return $row === $expected;
+                    }
+
+                    /** @param array<int, int> $expected */
+                    function sameIds(int|string $id, array $expected): bool {
+                        return [$id] === $expected;
+                    }
+
+                    /** @param array<string, string> $expected */
+                    function sameName(?string $name, array $expected): bool {
+                        return ["name" => $name] === $expected;
+                    }
+
+                    /**
+                     * @param array{name: string, age?: int} $row
+                     * @param array<string, string> $expected
+                     */
+                    function narrowed(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = array{name: string} */;
+                            /** @psalm-check-type-exact $expected = array{name: string} */;
+                        }
+                    }
+
+                    /**
+                     * @param array{age?: int} $row
+                     * @param array<string, string> $expected
+                     */
+                    function narrowedToTheEmptyArray(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = array<never, never> */;
+                        }
+                    }
+
+                    /**
+                     * @param array{age?: int, ...<string, string|bool>} $row
+                     * @param array<string, string> $expected
+                     */
+                    function narrowedToItsRest(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = array<string, string> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'listShapeNarrowedToItsRestStaysAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: int, ...<string>} $row
+                     * @param array<int, string> $expected
+                     */
+                    function narrowedToItsRest(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = list<string> */;
+                        }
+                    }
+
+                    /**
+                     * @param list{0?: int, ...<string>} $row
+                     * @param non-empty-array<int, string> $expected
+                     */
+                    function narrowedToItsNonEmptyRest(array $row, array $expected): void {
+                        if ($row === $expected) {
+                            /** @psalm-check-type-exact $row = non-empty-list<string> */;
+                        }
+                    }',
+            ],
+            'genericListCanBeIdenticalToAGenericArrayOfIntKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int|string> $ids
+                     * @param array<int, int> $expected
+                     */
+                    function sameIds(array $ids, array $expected): void {
+                        if ($ids === $expected) {
+                            /** @psalm-check-type-exact $ids = non-empty-list<int> */;
+                        }
+                    }
+
+                    /**
+                     * @param list<int> $ids
+                     * @param array<string, int> $expected
+                     */
+                    function bothEmpty(array $ids, array $expected): bool {
+                        return $ids === $expected;
+                    }',
+            ],
+            'nonEmptyGenericArraysCanBeIdenticalWhenTheirKeysAndValuesOverlap' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<string, string|null> $before
+                     * @param non-empty-array<string, string|int> $after
+                     */
+                    function unchanged(array $before, array $after): bool {
+                        return $before === $after;
+                    }',
+            ],
             'literalUnionsCanBeIdenticalWhenTheyShareALiteral' => [
                 'code' => '<?php
                     /**
@@ -9332,6 +9440,39 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'shapeCannotBeIdenticalToAGenericArrayWithoutARequiredItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array{name: int, age?: int} $row
+                     * @param array<string, string> $expected
+                     */
+                    function sameRow(array $row, array $expected): bool {
+                        return $row === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'genericListCannotBeIdenticalToANonEmptyArrayOfStringKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $ids
+                     * @param non-empty-array<string, int> $expected
+                     */
+                    function sameIds(array $ids, array $expected): bool {
+                        return $ids === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'nonEmptyGenericArraysCannotBeIdenticalWithoutACommonKey' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<string, int> $a
+                     * @param non-empty-array<int, int> $b
+                     */
+                    function same(array $a, array $b): bool {
+                        return $a === $b;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
             'isArrayOfATemplateBoundedByAClosureIsImpossible' => [
                 'code' => '<?php
                     /**
