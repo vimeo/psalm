@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -14,6 +16,7 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function assert;
@@ -165,6 +168,14 @@ final class ArrayTypeComparator
         }
 
         if ($input_type_part instanceof TClassStringMap) {
+            if ($container_type_part instanceof TClassStringMap) {
+                $input_type_part = self::renameMapTemplate(
+                    $codebase,
+                    $input_type_part,
+                    $container_type_part->param_name,
+                );
+            }
+
             $input_type_part = new TArray([
                 $input_type_part->getStandinKeyParam(),
                 $input_type_part->value_param,
@@ -253,6 +264,35 @@ final class ArrayTypeComparator
         }
 
         return $all_types_contain;
+    }
+
+    /**
+     * The same class-string-map with its template under another name
+     */
+    private static function renameMapTemplate(
+        Codebase $codebase,
+        TClassStringMap $map,
+        string $param_name,
+    ): TClassStringMap {
+        if ($map->param_name === $param_name) {
+            return $map;
+        }
+
+        $template = new TTemplateParam(
+            $param_name,
+            $map->as_type ? new Union([$map->as_type]) : Type::getObject(),
+            'class-string-map',
+        );
+
+        return new TClassStringMap(
+            $param_name,
+            $map->as_type,
+            TemplateInferredTypeReplacer::replace(
+                $map->value_param,
+                new TemplateResult([], [$map->param_name => ['class-string-map' => new Union([$template])]]),
+                $codebase,
+            ),
+        );
     }
 
     /**
