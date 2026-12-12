@@ -48,16 +48,19 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_flip;
@@ -258,6 +261,21 @@ final class AtomicPropertyFetchAnalyzer
             } elseif ($prop_name === 'name') {
                 $has_valid_fetch_type = true;
                 self::handleEnumName($statements_analyzer, $stmt, $stmt_var_type, $class_storage, $lhs_type_part);
+            } elseif (($shape = self::findShapeWithProperty($lhs_type_part, $prop_name)) !== null) {
+                self::analyze(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $in_assignment,
+                    $var_id,
+                    $stmt_var_id,
+                    $stmt_var_type,
+                    $shape,
+                    $prop_name,
+                    $has_valid_fetch_type,
+                    $invalid_fetch_types,
+                    $is_static_access,
+                );
             } else {
                 self::handleNonExistentProperty(
                     $statements_analyzer,
@@ -415,7 +433,7 @@ final class AtomicPropertyFetchAnalyzer
                         $var_id,
                         $stmt_var_id,
                         $stmt_var_type,
-                        $intersection_type,
+                        self::withSiblingParts($codebase, $lhs_type_part, $intersection_types, $intersection_type),
                         $prop_name,
                         $has_valid_fetch_type,
                         $invalid_fetch_types,
@@ -1772,6 +1790,42 @@ final class AtomicPropertyFetchAnalyzer
         );
     }
 
+    private static function findShapeWithProperty(TNamedObject $lhs_type_part, string $prop_name): ?TObjectWithProperties
+    {
+        foreach ($lhs_type_part->getIntersectionTypes() as $type_part) {
+            if ($type_part instanceof TObjectWithProperties && isset($type_part->properties[$prop_name])) {
+                return $type_part;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * An interface of enums is read together with the other parts of the intersection it is in, as one of them
+     * may have the property
+     *
+     * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $parts
+     */
+    private static function withSiblingParts(
+        Codebase $codebase,
+        TNamedObject $primary,
+        array $parts,
+        Atomic $part,
+    ): Atomic {
+        if (!$part instanceof TNamedObject
+            || !$codebase->interfaceExists($part->value)
+            || !in_array('UnitEnum', $codebase->getParentInterfaces($part->value), true)
+        ) {
+            return $part;
+        }
+
+        unset($parts[$part->getKey()]);
+        $parts[$primary->getKey()] = $primary->setIntersectionTypes([]);
+
+        return $part->setIntersectionTypes([...$part->getIntersectionTypes(), ...$parts]);
+    }
+
     private static function anotherIntersectionPartMayHaveProperty(
         Codebase $codebase,
         TNamedObject $lhs_type_part,
@@ -1783,6 +1837,11 @@ final class AtomicPropertyFetchAnalyzer
                     return true;
                 }
 
+                continue;
+            }
+
+            // a callable or an iterable object is no more than its signature
+            if ($type_part instanceof TCallableObject || $type_part instanceof TIterable) {
                 continue;
             }
 
