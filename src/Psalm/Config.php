@@ -33,7 +33,6 @@ use Psalm\Config\ProjectFileFilter;
 use Psalm\Config\TaintAnalysisFileFilter;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\ConfigNotFoundException;
-use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CliUtils;
@@ -125,6 +124,7 @@ use function is_file;
 use function is_readable;
 use function is_resource;
 use function is_string;
+use function is_subclass_of;
 use function is_writable;
 use function json_decode;
 use function libxml_clear_errors;
@@ -2504,25 +2504,13 @@ final class Config
         }
 
         foreach ($this->filetype_scanner_paths as $extension => $path) {
-            $fq_class_name = $this->getPluginClassForPath(
-                $codebase,
-                $path,
-                FileScanner::class,
-            );
-
-            self::requirePath($path);
+            $fq_class_name = self::loadClassInFile($path, FileScanner::class);
 
             $this->filetype_scanners[$extension] = $fq_class_name;
         }
 
         foreach ($this->filetype_analyzer_paths as $extension => $path) {
-            $fq_class_name = $this->getPluginClassForPath(
-                $codebase,
-                $path,
-                FileAnalyzer::class,
-            );
-
-            self::requirePath($path);
+            $fq_class_name = self::loadClassInFile($path, FileAnalyzer::class);
 
             $this->filetype_analyzers[$extension] = $fq_class_name;
         }
@@ -2530,15 +2518,14 @@ final class Config
         foreach ($this->plugin_paths as $path) {
             try {
                 $perf_start = Perf\Collector::$enabled ? Perf\Collector::nowNs() : 0;
-                $plugin = new FileBasedPluginAdapter($path, $this, $codebase);
+                $plugin = new FileBasedPluginAdapter($path);
                 $plugin($socket);
 
                 if ($perf_start !== 0) {
-                    $declared = array_values(ClassLikeAnalyzer::getClassesForFile(
-                        $codebase,
-                        str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $path),
-                    ));
-                    Perf\Collector::pluginInit($declared[0] ?? $path, $perf_start);
+                    Perf\Collector::pluginInit(
+                        FileBasedPluginAdapter::getClassInFile($path) ?? $path,
+                        $perf_start,
+                    );
                 }
             } catch (Throwable $e) {
                 throw new ConfigException('Failed to load plugin ' . $path, 0, $e);
@@ -2602,39 +2589,22 @@ final class Config
      * @param  T::class $must_extend
      * @return class-string<T>
      */
-    private function getPluginClassForPath(Codebase $codebase, string $path, string $must_extend): string
+    private static function loadClassInFile(string $path, string $must_extend): string
     {
-        $file_storage = $codebase->createFileStorageForPath($path);
-        $file_to_scan = new FileScanner($path, $this->shortenFileName($path), true);
-        $file_to_scan->scan(
-            $codebase,
-            $file_storage,
-        );
+        $fq_class_name = FileBasedPluginAdapter::getClassInFile($path);
 
-        $declared_classes = ClassLikeAnalyzer::getClassesForFile($codebase, $path);
-
-        if (!count($declared_classes)) {
-            throw new InvalidArgumentException(
-                'Plugins must have at least one class in the file - ' . $path . ' has ' .
-                    count($declared_classes),
-            );
+        if ($fq_class_name === null) {
+            throw new InvalidArgumentException('Plugins must have at least one class in the file - ' . $path);
         }
 
-        $fq_class_name = reset($declared_classes);
+        self::requirePath($path);
 
-        if (!$codebase->classlikes->classExtends(
-            $fq_class_name,
-            $must_extend,
-        )
-        ) {
+        if (!is_subclass_of($fq_class_name, $must_extend)) {
             throw new InvalidArgumentException(
                 'This plugin must extend ' . $must_extend . ' - ' . $path . ' does not',
             );
         }
 
-        /**
-         * @var class-string<T>
-         */
         return $fq_class_name;
     }
 

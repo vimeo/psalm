@@ -7,11 +7,14 @@ namespace Psalm\Tests\Config;
 use InvalidArgumentException;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Example\Plugin\StringChecker;
 use Psalm\Exception\CodeException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\UnsupportedIssueToFixException;
+use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\IncludeCollector;
@@ -1995,6 +1998,90 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
 
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+    }
+
+    public function testTheClassesNamedInTheFileOfAPluginAreNotScanned(): void
+    {
+        $codebase = $this->initializePluginFiles(
+            '<plugins><plugin filename="examples/plugins/StringChecker.php" /></plugins>',
+        );
+
+        $this->assertContains(StringChecker::class, $codebase->config->eventDispatcher->after_expression_checks);
+
+        $codebase->scanFiles();
+
+        $this->assertFalse($codebase->classlike_storage_provider->has(AfterExpressionAnalysisEvent::class));
+    }
+
+    public function testTheClassesNamedInTheScannerAndCheckerOfAnExtensionAreNotScanned(): void
+    {
+        $codebase = $this->initializePluginFiles(
+            '<fileExtensions>
+                <extension
+                    name=".phtml"
+                    scanner="examples/TemplateScanner.php"
+                    checker="examples/TemplateChecker.php"
+                />
+            </fileExtensions>',
+        );
+
+        $this->assertSame(
+            ['phtml' => 'Psalm\Examples\Template\TemplateScanner'],
+            $codebase->config->getFiletypeScanners(),
+        );
+        $this->assertSame(
+            ['phtml' => 'Psalm\Examples\Template\TemplateAnalyzer'],
+            $codebase->config->getFiletypeAnalyzers(),
+        );
+
+        $codebase->scanFiles();
+
+        $this->assertFalse($codebase->classlike_storage_provider->has(FileAnalyzer::class));
+    }
+
+    public function testTheScannerOfAnExtensionMustExtendFileScanner(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('This plugin must extend Psalm\Internal\Scanner\FileScanner');
+
+        $this->initializePluginFiles(
+            '<fileExtensions>
+                <extension name=".phtml" scanner="examples/plugins/StringChecker.php" />
+            </fileExtensions>',
+        );
+    }
+
+    public function testAPluginFileMustDeclareAClass(): void
+    {
+        try {
+            $this->initializePluginFiles(
+                '<plugins><plugin filename="tests/fixtures/stubs/custom_taint_source.php" /></plugins>',
+            );
+            $this->fail('Expected a ConfigException');
+        } catch (ConfigException $e) {
+            $this->assertStringEndsWith('must declare a class', (string) $e->getPrevious()?->getMessage());
+        }
+    }
+
+    private function initializePluginFiles(string $config): Codebase
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    ' . $config . '
+                </psalm>',
+            ),
+        );
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        return $codebase;
     }
 
     public function testPluginInvalidAbsoluteFilenameThrowsException(): void

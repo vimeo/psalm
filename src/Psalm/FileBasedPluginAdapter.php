@@ -5,71 +5,64 @@ declare(strict_types=1);
 namespace Psalm;
 
 use Override;
-use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Scanner\FileScanner;
+use PhpParser\Node;
+use PhpParser\Node\Stmt\ClassLike;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\ParserFactory;
 use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\RegistrationInterface;
 use SimpleXMLElement;
 use UnexpectedValueException;
 
-use function assert;
 use function class_exists;
-use function count;
-use function reset;
-use function str_replace;
-
-use const DIRECTORY_SEPARATOR;
+use function file_get_contents;
 
 /** @internal */
 final class FileBasedPluginAdapter implements PluginEntryPointInterface
 {
-    private readonly string $path;
-
     /**
      * @psalm-mutation-free
      */
     public function __construct(
-        string $path,
-        private readonly Config $config,
-        private readonly Codebase $codebase,
+        private readonly string $path,
     ) {
         if (!$path) {
             throw new UnexpectedValueException('$path cannot be empty');
         }
-
-        $this->path = $path;
     }
 
     #[Override]
     public function __invoke(RegistrationInterface $registration, ?SimpleXMLElement $config = null): void
     {
-        $fq_class_name = $this->getPluginClassForPath($this->path);
+        $fq_class_name = self::getClassInFile($this->path);
 
         /** @psalm-suppress UnresolvableInclude */
         require_once($this->path);
 
-        assert(class_exists($fq_class_name));
+        if ($fq_class_name === null || !class_exists($fq_class_name)) {
+            throw new UnexpectedValueException('The plugin ' . $this->path . ' must declare a class');
+        }
 
         $registration->registerHooksFromClass($fq_class_name);
     }
 
-    private function getPluginClassForPath(string $path): string
+    /**
+     * The first class-like the file declares. The file is only parsed: scanning it would also scan every class its
+     * code names, such as those of Psalm and PHP-Parser, and the ones these name
+     */
+    public static function getClassInFile(string $path): ?string
     {
-        $codebase = $this->codebase;
-
-        $path = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $path);
-
-        $file_storage = $codebase->createFileStorageForPath($path);
-        $file_to_scan = new FileScanner($path, $this->config->shortenFileName($path), true);
-        $file_to_scan->scan(
-            $codebase,
-            $file_storage,
+        $stmts = (new NodeTraverser(new NameResolver()))->traverse(
+            (new ParserFactory())->createForHostVersion()->parse((string) file_get_contents($path)) ?? [],
         );
 
-        $declared_classes = ClassLikeAnalyzer::getClassesForFile($codebase, $path);
+        $classlike = (new NodeFinder())->findFirst(
+            $stmts,
+            static fn(Node $node): bool => $node instanceof ClassLike && $node->namespacedName !== null,
+        );
 
-        assert(count($declared_classes) > 0, 'FileBasedPlugin contains a class');
-
-        return reset($declared_classes);
+        return $classlike instanceof ClassLike ? $classlike->namespacedName?->toString() : null;
     }
 }
