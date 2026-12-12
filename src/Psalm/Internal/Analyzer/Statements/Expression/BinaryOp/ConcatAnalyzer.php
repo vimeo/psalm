@@ -42,10 +42,12 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TLowercaseNumericString;
 use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
@@ -63,6 +65,7 @@ use function count;
 use function in_array;
 use function preg_match;
 use function reset;
+use function str_replace;
 use function strlen;
 use function strpbrk;
 use function strtolower;
@@ -93,11 +96,17 @@ final class ConcatAnalyzer
      * After a prefix fixing the scheme of a URL to one that doesn't run code (see StringContext::fixesUrlScheme()), a
      * path, a query or `https:`, what follows can't make it a `javascript:` URL either (`url_scheme` taint).
      *
+     * Browsers drop the tabs and line breaks in a URL, so the prefix is read without them: `/\n/` is `//`, the start of
+     * a host. A file path keeps them: only a prefix with none fixes a network scheme for it.
+     *
      * @psalm-pure
      */
     public static function getTaintsRemovedAfterUrlOrigin(string $prefix): int
     {
         $scheme_removed_taints = StringContext::fixesUrlScheme($prefix) ? TaintKind::INPUT_URL_SCHEME : 0;
+        $url_prefix = str_replace(["\t", "\n", "\r"], '', $prefix);
+        $file_removed_taints = $url_prefix === $prefix ? TaintKind::INPUT_FILE : 0;
+        $prefix = $url_prefix;
 
         if (preg_match('~^/[^/\\\\]~', $prefix) === 1) {
             $removed_taints = strpbrk(substr($prefix, 1), '/?#') === false
@@ -108,7 +117,7 @@ final class ConcatAnalyzer
             $removed_taints = TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
 
             if (($matches[1] ?? '') !== '') {
-                $removed_taints |= TaintKind::INPUT_FILE;
+                $removed_taints |= $file_removed_taints;
             }
 
             // from the `/`, `?` or `#` ending the host
@@ -400,53 +409,25 @@ final class ConcatAnalyzer
         Context $context,
         ?Union &$result_type = null,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
-
         $left_type = $statements_analyzer->node_data->getType($left);
         $right_type = $statements_analyzer->node_data->getType($right);
-        $config = Config::getInstance();
 
         if ($left_type && $right_type) {
+            $codebase = $statements_analyzer->getCodebase();
+
             $left_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type);
             $right_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type);
             $result_type = Type::getString();
 
             if ($left_type->hasMixed() || $right_type->hasMixed()) {
-                $statements_analyzer->countMixed($context, true);
-
-                [$side, $operand, $operand_type] = $left_type->hasMixed()
-                    ? ['Left', $left, $left_type]
-                    : ['Right', $right, $right_type];
-
-                $arg_location = new CodeLocation($statements_analyzer->getSource(), $operand);
-                $origin_locations = [];
-
-                if ($statements_analyzer->variable_use_graph) {
-                    foreach ($operand_type->parent_nodes as $parent_node) {
-                        $origin_locations = [
-                            ...$origin_locations,
-                            ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
-                        ];
-                    }
-                }
-
-                $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
-
-                if ($origin_location && $origin_location->getHash() === $arg_location->getHash()) {
-                    $origin_location = null;
-                }
-
-                IssueBuffer::maybeAdd(
-                    new MixedOperand(
-                        $side . ' operand cannot be mixed',
-                        $arg_location,
-                        $origin_location,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-
-                $result_type = self::getResultTypeFromKnownOperand($left_type->hasMixed() ? $right_type : $left_type)
-                    ?? $result_type;
+                $result_type = self::analyzeOperandsWithAMixedOne(
+                    $statements_analyzer,
+                    $left,
+                    $right,
+                    $left_type,
+                    $right_type,
+                    $context,
+                ) ?? $result_type;
 
                 return;
             }
@@ -473,6 +454,7 @@ final class ConcatAnalyzer
                 if ($combinations < self::MAX_LITERALS) {
                     $literal_concat = true;
                     $result_type_parts = [];
+                    $config = Config::getInstance();
 
                     foreach ($left_type_parts as $left_type_part) {
                         foreach ($right_type_parts as $right_type_part) {
@@ -513,14 +495,6 @@ final class ConcatAnalyzer
                     $numeric_type,
                 );
 
-                $right_is_numeric = UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $right_type,
-                    $numeric_type,
-                );
-
-                $has_numeric_type = $left_is_numeric || $right_is_numeric;
-
                 if ($left_is_numeric) {
                     $right_uint = Type::getListKey();
                     $right_is_uint = UnionTypeComparator::isContainedBy(
@@ -535,7 +509,13 @@ final class ConcatAnalyzer
                     }
                 }
 
-                $lowercase_type = $numeric_type->getBuilder()->addType(new TLowercaseString())->freeze();
+                // a numeric string or a float may be printed with an `E` (`1E5`, `1.0E+25`) or be `INF` or `NAN`
+                $lowercase_type = new Union([
+                    new TInt(),
+                    new TLowercaseNumericString(),
+                    new TNonFalsyLowercaseNumericString(),
+                    new TLowercaseString(),
+                ]);
 
                 $all_lowercase = UnionTypeComparator::isContainedBy(
                     $codebase,
@@ -562,31 +542,31 @@ final class ConcatAnalyzer
                 );
 
                 $has_non_empty = $left_non_empty || $right_non_empty;
-                $all_non_empty = $left_non_empty && $right_non_empty;
-
-                $has_numeric_and_non_empty = $has_numeric_type && $has_non_empty;
-
-                $non_falsy_string = $numeric_type->getBuilder()->addType(new TNonFalsyString())->freeze();
-                $left_non_falsy = UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $left_type,
-                    $non_falsy_string,
-                );
-
-                $right_non_falsy = UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $right_type,
-                    $non_falsy_string,
-                );
 
                 $all_literals = $left_type->allLiterals() && $right_type->allLiterals();
 
                 if ($has_non_empty) {
+                    $all_non_empty = $left_non_empty && $right_non_empty;
+
+                    // 0, 0.0 and '0' become the falsy '0'
+                    $non_falsy_string = $numeric_type->getBuilder()->addType(new TNonFalsyString())->freeze();
+                    $left_non_falsy = $left_type->isAlwaysTruthy() && UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $left_type,
+                        $non_falsy_string,
+                    );
+
+                    $right_non_falsy = $right_type->isAlwaysTruthy() && UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $right_type,
+                        $non_falsy_string,
+                    );
+
                     if ($all_literals) {
                         $result_type = new Union([new TNonEmptyNonspecificLiteralString]);
                     } elseif ($all_lowercase) {
                         $result_type = Type::getNonEmptyLowercaseString();
-                    } elseif ($all_non_empty || $has_numeric_and_non_empty || $left_non_falsy || $right_non_falsy) {
+                    } elseif ($all_non_empty || $left_non_falsy || $right_non_falsy) {
                         $result_type = Type::getNonFalsyString();
                     } else {
                         $result_type = Type::getNonEmptyString();
@@ -638,6 +618,23 @@ final class ConcatAnalyzer
     }
 
     /**
+     * Whether a value of the type may be a template whose bound, read through the templates it names, isn't a string
+     * or a type that converts to one: neither a concatenation nor an interpolation can tell what it gives
+     *
+     * @psalm-pure
+     */
+    public static function hasNonStringTemplateParam(Union $type): bool
+    {
+        foreach (self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes())) as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam && !$atomic_type->as->isString()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The types of an operand, where a template that a class bounds is read as its bound and the classes it is
      * intersected with (`T of Stringable`, `T&Stringable`): such a value concatenates through __toString()
      *
@@ -667,6 +664,84 @@ final class ConcatAnalyzer
         }
 
         return $result;
+    }
+
+    /**
+     * Report a mixed value converted to a string by a concatenation or an interpolation, pointing to where it came from
+     */
+    public static function reportMixedOperand(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $operand,
+        Union $operand_type,
+        string $message,
+    ): void {
+        $statements_analyzer->countMixed($context, true);
+
+        $arg_location = new CodeLocation($statements_analyzer->getSource(), $operand);
+        $origin_locations = [];
+
+        if ($statements_analyzer->variable_use_graph) {
+            foreach ($operand_type->parent_nodes as $parent_node) {
+                $origin_locations = [
+                    ...$origin_locations,
+                    ...$statements_analyzer->variable_use_graph->getOriginLocations($parent_node),
+                ];
+            }
+        }
+
+        $origin_location = count($origin_locations) === 1 ? reset($origin_locations) : null;
+
+        if ($origin_location && $origin_location->getHash() === $arg_location->getHash()) {
+            $origin_location = null;
+        }
+
+        IssueBuffer::maybeAdd(
+            new MixedOperand($message, $arg_location, $origin_location),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * Report the mixed operand of a concatenation and check the other one, returning the type of the result if the
+     * other one tells it
+     */
+    private static function analyzeOperandsWithAMixedOne(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        Union $left_type,
+        Union $right_type,
+        Context $context,
+    ): ?Union {
+        [$side, $operand, $operand_type] = $left_type->hasMixed()
+            ? ['Left', $left, $left_type]
+            : ['Right', $right, $right_type];
+
+        self::reportMixedOperand(
+            $statements_analyzer,
+            $context,
+            $operand,
+            $operand_type,
+            $side . ' operand cannot be mixed',
+        );
+
+        // what the other operand can be concatenated with doesn't depend on the mixed one
+        [$other_side, $other_operand, $other_operand_type] = $left_type->hasMixed()
+            ? ['Right', $right, $right_type]
+            : ['Left', $left, $left_type];
+
+        if (!$other_operand_type->hasMixed()) {
+            self::analyzeOperand(
+                $statements_analyzer,
+                $other_operand,
+                $other_operand_type,
+                $other_side,
+                $context,
+            );
+        }
+
+        return self::getResultTypeFromKnownOperand($other_operand_type);
     }
 
     private static function analyzeOperand(

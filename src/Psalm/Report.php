@@ -9,12 +9,15 @@ use Psalm\Report\ReportOptions;
 
 use function array_filter;
 use function assert;
+use function explode;
 use function htmlspecialchars;
 use function implode;
+use function ltrim;
 use function mb_ord;
 use function ord;
 use function preg_replace_callback;
 use function sprintf;
+use function str_replace;
 use function strlen;
 use function strtoupper;
 
@@ -166,6 +169,36 @@ abstract class Report
     }
 
     /**
+     * The message of an issue with its CWE weaknesses on one line, for formats read line by line: each line after
+     * the first, indented by two spaces (such as a reason of a type mismatch), follows a `; `
+     *
+     * @psalm-capabilities read-props
+     */
+    protected static function getOneLineMessageWithCwe(IssueData $issue_data): string
+    {
+        return str_replace("\n  ", '; ', self::getMessageWithCwe($issue_data));
+    }
+
+    /**
+     * The message of an issue with its CWE weaknesses on a single line, for formats that allow no other: each line
+     * break, with the spaces and tabs after it, becomes a `; `
+     *
+     * @psalm-capabilities read-props
+     */
+    protected static function getSingleLineMessageWithCwe(IssueData $issue_data): string
+    {
+        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", self::getMessageWithCwe($issue_data)));
+
+        foreach ($lines as $i => $line) {
+            if ($i > 0) {
+                $lines[$i] = ltrim($line, " \t");
+            }
+        }
+
+        return implode('; ', $lines);
+    }
+
+    /**
      * Characters XML 1.0 forbids, even as character references, and invalid UTF-8 become U+FFFD.
      *
      * @psalm-pure
@@ -176,6 +209,16 @@ abstract class Report
     }
 
     abstract public function create(): string;
+
+    /**
+     * The report in parts that make up create() when put together, for a report too long to build as one string
+     *
+     * @return iterable<string>
+     */
+    public function createParts(): iterable
+    {
+        yield $this->create();
+    }
 
     /**
      * @return array<string, self::TYPE_*>

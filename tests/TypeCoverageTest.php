@@ -48,6 +48,34 @@ final class TypeCoverageTest extends TestCase
     public static function providerSameCounts(): array
     {
         return [
+            'interpolationOfSeveralPartsAsOfOne' => [
+                '<?php
+                    function f(string $a, int $b, string $c): string {
+                        return "x $a y $b z $c";
+                    }',
+                '<?php
+                    function f(string $a, int $b, string $c): string {
+                        return "x $a";
+                    }',
+            ],
+            'interpolationWithAMixedPartAsOfTheMixedPartOnly' => [
+                '<?php
+                    /**
+                     * @param mixed $m
+                     * @psalm-suppress MixedOperand
+                     */
+                    function f($m, string $a, int $b): string {
+                        return "x $a y $m z $b";
+                    }',
+                '<?php
+                    /**
+                     * @param mixed $m
+                     * @psalm-suppress MixedOperand
+                     */
+                    function f($m, string $a, int $b): string {
+                        return "x $m";
+                    }',
+            ],
             'foreachOverIteratorAsOverList' => [
                 '<?php
                     /**
@@ -68,6 +96,57 @@ final class TypeCoverageTest extends TestCase
                         /** @psalm-suppress MixedAssignment */
                         $_x = $m;
                         foreach ($a as $_v) {}
+                    }',
+            ],
+            'invokedObjectAsItsInvokeMethod' => [
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+                    final class Formatter { public function __invoke(int $cents): string { return (string) $cents; } }
+
+                    function show(Formatter $format, Price $price): string {
+                        return $format($price->cents());
+                    }',
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+                    final class Formatter { public function __invoke(int $cents): string { return (string) $cents; } }
+
+                    function show(Formatter $format, Price $price): string {
+                        return $format->__invoke($price->cents());
+                    }',
+            ],
+            'callableObjectWithoutASignatureAsAClosure' => [
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+
+                    /** @param callable-object $f */
+                    function show(object $f, Price $price): void {
+                        $f($price->cents());
+                    }',
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+
+                    function show(Closure $f, Price $price): void {
+                        $f($price->cents());
+                    }',
+            ],
+            'unionOfInvokedObjectsAsTheirInvokeMethod' => [
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+                    final class A { public function __invoke(int $cents): string { return (string) $cents; } }
+                    final class B { public function __invoke(int $cents): string { return (string) $cents; } }
+
+                    /** @param A|B $format */
+                    function show($format, Price $price): string {
+                        return $format($price->cents());
+                    }',
+                '<?php
+                    final class Price { public function cents(): int { return 100; } }
+                    final class A { public function __invoke(int $cents): string { return (string) $cents; } }
+                    final class B { public function __invoke(int $cents): string { return (string) $cents; } }
+
+                    /** @param A|B $format */
+                    function show($format, Price $price): string {
+                        return $format->__invoke($price->cents());
                     }',
             ],
         ];
