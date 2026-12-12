@@ -35,10 +35,24 @@ final class FunctionCallTest extends TestCase
                         "page",
                         FILTER_VALIDATE_INT,
                         ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY | FILTER_REQUIRE_SCALAR],
+                    );
+                    $cookie = filter_input(
+                        INPUT_COOKIE,
+                        "page",
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $cookie_or_null = filter_input(
+                        INPUT_COOKIE,
+                        "page",
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY | FILTER_NULL_ON_FAILURE],
                     );',
                 'assertions' => [
                     '$page===' => 'false|int',
                     '$both_shapes===' => '1|false',
+                    '$cookie===' => '1|false',
+                    '$cookie_or_null===' => '1|null',
                 ],
                 'ignored_issues' => ['RedundantFlag'],
                 'php_version' => '8.0',
