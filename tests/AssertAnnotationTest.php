@@ -971,6 +971,40 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertIfTrueOfANullsafeMethodCallHoldsWhereItIsIdenticalToTrue' => [
+                'code' => '<?php
+                    final class M {
+                        /** @psalm-assert-if-true non-falsy-string $a */
+                        public function isText(string $a): bool {
+                            return $a !== "" && $a !== "0";
+                        }
+                    }
+
+                    /** @param non-falsy-string $s */
+                    function useText(string $s): void {}
+
+                    function inTheIf(string $s, ?M $m): void {
+                        if ($m?->isText($s) === true) {
+                            useText($s);
+                        }
+                    }
+
+                    function withTheLiteralFirst(string $s, ?M $m): void {
+                        if (true === $m?->isText($s)) {
+                            useText($s);
+                        }
+                    }
+
+                    function afterAnEarlyReturn(string $s, ?M $m): void {
+                        if ($m?->isText($s) !== true) {
+                            return;
+                        }
+                        useText($s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callWithTwoAssertIfTrueTagsKeepsItsOwnAssertionWhenComparedToFalse' => [
                 'code' => '<?php
                     final class Box {
@@ -7643,6 +7677,61 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertIfTrueOfANullsafeMethodCallDoesNotHoldWhereItIsNotIdenticalToTrue' => [
+                'code' => '<?php
+                    final class M {
+                        /** @psalm-assert-if-true non-falsy-string $a */
+                        public function isText(string $a): bool {
+                            return $a !== "" && $a !== "0";
+                        }
+                    }
+
+                    /** @param non-falsy-string $s */
+                    function useText(string $s): void {}
+
+                    function f(string $s, ?M $m): void {
+                        if ($m?->isText($s) !== true) {
+                            useText($s);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeMethodCallIdenticalToABoolItCannotReturn' => [
+                'code' => '<?php
+                    final class Repo {
+                        public function find(int $id): ?stdClass {
+                            return $id > 0 ? new stdClass() : null;
+                        }
+                    }
+
+                    function f(?Repo $r): void {
+                        if ($r?->find(1) === false) {
+                            echo "not found";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeMethodCallNotIdenticalToABoolItCannotReturn' => [
+                'code' => '<?php
+                    final class Counter {
+                        public function count(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Counter $c): void {
+                        if ($c?->count() !== true) {
+                            echo "not true";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
