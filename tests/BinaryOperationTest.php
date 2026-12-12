@@ -2593,6 +2593,21 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => ['ImplicitFloatToIntCast'],
             ],
+            'divisionAndModuloByANonZeroDivisorAreUnchanged' => [
+                'code' => '<?php
+                    function f(int $n, float $x, bool $b): void {
+                        $a = $n / 2;
+                        $c = $n % 3;
+                        $d = $x / 0.5;
+                        $e = $n % ($b ? 0 : 3);
+                        $g = $n / ($b ? 0 : 2);
+                        /** @psalm-check-type-exact $a = float|int */;
+                        /** @psalm-check-type-exact $c = int<-2, 2> */;
+                        /** @psalm-check-type-exact $d = float|int */;
+                        /** @psalm-check-type-exact $e = int<-2, 2> */;
+                        /** @psalm-check-type-exact $g = float|int */;
+                    }',
+            ],
             'bitwiseNot' => [
                 'code' => '<?php
                     $a = ~4;
@@ -4388,6 +4403,42 @@ final class BinaryOperationTest extends TestCase
                     $a = 1 >> -2;
                     echo $a;',
                 'error_message' => 'NoValue',
+            ],
+            'moduloOfANonLiteralByZeroIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n % 0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'divisionOfANonLiteralByZeroIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n / 0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'divisionOfAFloatByAFloatZeroIsNever' => [
+                'code' => '<?php
+                    function f(float $x): void {
+                        $a = $x / 0.0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'compoundModuloByZeroIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $n %= 0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'moduloByAFractionThatIsZeroAsAnIntIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n % 0.5;
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['ImplicitFloatToIntCast'],
             ],
             'moduloOfABigFloatLiteralByZeroIsNever' => [
                 'code' => '<?php
