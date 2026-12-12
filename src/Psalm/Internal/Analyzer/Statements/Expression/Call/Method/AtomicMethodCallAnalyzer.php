@@ -171,6 +171,16 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
+        // the other parts of `callable-object&Foo` have its other methods
+        if ($lhs_type_part instanceof TCallableObject && $lhs_type_part->extra_types) {
+            $extra_types = $lhs_type_part->extra_types;
+            $first_part = array_shift($extra_types);
+
+            $lhs_type_part = $extra_types
+                ? $first_part->setIntersectionTypes([...$first_part->getIntersectionTypes(), ...$extra_types])
+                : $first_part;
+        }
+
         // a named member resolves the method: `object{a: int}&Foo` is called as `Foo&object{a: int}` is
         if ($lhs_type_part instanceof TObjectWithProperties && $lhs_type_part->extra_types) {
             $extra_types = $lhs_type_part->extra_types;

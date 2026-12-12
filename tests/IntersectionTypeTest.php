@@ -772,6 +772,18 @@ final class IntersectionTypeTest extends TestCase
                         }
                     }',
             ],
+            'methodOfAClassIntersectedWithACallableObject' => [
+                'code' => '<?php
+                    interface Tag {
+                        public function tag(): string;
+                    }
+
+                    /** @param callable-object&Tag $c */
+                    function f(object $c): string {
+                        $c->__invoke();
+                        return $c->tag();
+                    }',
+            ],
             'methodOfAnInterfaceIntersectedWithACallable' => [
                 'code' => '<?php
                     interface Tag {
