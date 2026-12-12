@@ -140,10 +140,21 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                         $code_location,
                     );
                     if (!$row_shape) {
-                        continue;
+                        // a named column is only read from a row that is an array or an object
+                        if ($value_column_name !== null
+                            && !$property->hasArray()
+                            && !$property->hasObjectType()
+                            && !$property->hasIterable()
+                            && !$property->hasMixed()
+                            && !$property->hasTemplate()
+                        ) {
+                            continue;
+                        }
+                        $ok = false;
+                        break;
                     }
                     if (!$row_shape instanceof TKeyedArray) {
-                        if ($row_shape instanceof TArray && $row_shape->isEmptyArray()) {
+                        if ($value_column_name !== null && $row_shape instanceof TArray && $row_shape->isEmptyArray()) {
                             continue;
                         }
                         $ok = false;

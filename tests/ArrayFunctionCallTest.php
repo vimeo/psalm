@@ -4239,6 +4239,34 @@ final class ArrayFunctionCallTest extends TestCase
                     '$l===' => "list{'a', 'b'}",
                 ],
             ],
+            'arrayColumnOfAnArrayLiteralKeepsTheRowsOfAnUnknownShape' => [
+                'code' => '<?php
+                    /** @var array{id: int, name: string}|null $nullable */
+                    $nullable = null;
+                    $a = array_column([$nullable, $nullable], "name");
+
+                    /** @var mixed $mixed */
+                    $mixed = null;
+                    $b = array_column([$mixed], "id");
+
+                    /** @var array{id: int}|int $union */
+                    $union = 1;
+                    $c = array_column([["id" => 1], $union], "id");
+
+                    $d = array_column([[], 5, ["a" => 1]], null);
+
+                    $e = array_column([["id" => 1], 123, ["id" => 2]], "id");
+
+                    $f = array_column([null, false], "id");',
+                'assertions' => [
+                    '$a===' => 'list<mixed>',
+                    '$b===' => 'list<mixed>',
+                    '$c===' => 'list<mixed>',
+                    '$d===' => 'list<5|array{a?: 1}>',
+                    '$e===' => 'list{1, 2}',
+                    '$f===' => 'array<never, never>',
+                ],
+            ],
             'arrayColumnOfShapeRowsWithAnOptionalIndexColumn' => [
                 'code' => '<?php
                     /** @var list<array{k?: string, v: string}> $rows */
