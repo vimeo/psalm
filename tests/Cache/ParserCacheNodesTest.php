@@ -25,8 +25,8 @@ use function uniqid;
 use const DIRECTORY_SEPARATOR;
 
 /**
- * The statements the parser cache gives back take no more memory than the ones that were parsed: unserialized as
- * objects, each node would also keep a table of its properties.
+ * The statements the parser cache reads back from the disk take no more memory than the ones that were parsed:
+ * unserialized as objects, each node would also keep a table of its properties.
  */
 final class ParserCacheNodesTest extends TestCase
 {
@@ -129,8 +129,7 @@ final class ParserCacheNodesTest extends TestCase
         return $mode === CacheMode::Memory ? $writer : $this->newProvider($mode);
     }
 
-    #[DataProvider('provideModes')]
-    public function testStatementsReadBackTakeNoMoreMemoryThanParsedOnes(CacheMode $mode, bool $unpack): void
+    public function testStatementsReadFromTheDiskTakeNoMoreMemoryThanParsedOnes(): void
     {
         $code = self::CODE;
         StatementsProvider::parseStatements($code, 80_400);
@@ -140,18 +139,14 @@ final class ParserCacheNodesTest extends TestCase
         $parsed = StatementsProvider::parseStatements($code, 80_400);
         $parsed_size = memory_get_usage() - $before;
 
-        $writer = $this->newProvider($mode);
-        $writer->saveStatementsToCache(self::FILE, $code, $parsed, []);
+        $this->newProvider(CacheMode::Persistent)->saveStatementsToCache(self::FILE, $code, $parsed, []);
         unset($parsed);
-        $reader = $this->readBack($writer, $mode, false);
+        $reader = $this->newProvider(CacheMode::Persistent);
         // the first read also sets up how each class is built
         $reader->loadStatementsFromCache(self::FILE, $code);
 
         gc_collect_cycles();
         $before = memory_get_usage();
-        if ($unpack) {
-            $writer->unpackStatements(self::FILE);
-        }
         $read = $reader->loadStatementsFromCache(self::FILE, $code);
         $read_size = memory_get_usage() - $before;
 

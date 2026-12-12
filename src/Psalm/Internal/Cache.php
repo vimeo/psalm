@@ -134,8 +134,9 @@ final class Cache
     private readonly bool $read_only;
 
     /**
-     * @param bool $objects_as_arrays whether the items are serialized with their objects as arrays (see
-     *     ParserCacheNodes), so that the items read back take no more memory than the ones that were saved
+     * @param bool $objects_as_arrays whether the records on disk hold the objects of the items as arrays (see
+     *     ParserCacheNodes), so that the items read back take no more memory than the ones that were saved. Packed
+     *     items are unpacked once and soon evicted: they keep their objects
      */
     public function __construct(
         Config $config,
@@ -533,7 +534,7 @@ final class Cache
             $packed_hash = $this->packed_hashes[$key];
             if ($hash === null || $packed_hash === $hash) {
                 /** @var T */
-                return $this->unserializeItem($this->serializer, $this->packed[$key]);
+                return $this->serializer->unserialize($this->packed[$key]);
             }
         }
 
@@ -563,7 +564,7 @@ final class Cache
             return null;
         }
 
-        $content = $this->unserializeItem(
+        $content = $this->unserializeRecord(
             $from_consolidated ? $this->consolidated_serializer : $this->serializer,
             $entry[3],
         );
@@ -629,7 +630,7 @@ final class Cache
         // what the item holds reaches the readers through $this->cache: its serialized copy would lose the keys it
         // holds it under and taint every key the readers fetch
         /** @psalm-taint-escape input */
-        $payload = $this->serializeItem($item);
+        $payload = $this->serializer->serialize($item);
         $this->packed[$key] = $payload;
         $this->packed_hashes[$key] = $hash;
     }
@@ -643,7 +644,8 @@ final class Cache
             return;
         }
 
-        $item = $this->unserializeItem($this->serializer, $this->packed[$key]);
+        /** @var T $item */
+        $item = $this->serializer->unserialize($this->packed[$key]);
         $this->cache[$key] = [$this->packed_hashes[$key], $item];
         unset($this->packed[$key], $this->packed_hashes[$key]);
     }
@@ -663,7 +665,7 @@ final class Cache
         }
         unset($this->packed[$key], $this->packed_hashes[$key]);
         if ($this->persistent && !$this->read_only) {
-            $payload = $this->serializeItem($item);
+            $payload = $this->serializeRecord($item);
             self::writeEntry(
                 $this->dir . hash('xxh128', $key),
                 self::buildHeader($hash, $key, $payload),
@@ -693,13 +695,13 @@ final class Cache
     }
 
     /** @param T $item */
-    private function serializeItem(array|object|string $item): string
+    private function serializeRecord(array|object|string $item): string
     {
         return $this->serializer->serialize($this->objects_as_arrays ? ParserCacheNodes::toArrays($item) : $item);
     }
 
     /** @return T */
-    private function unserializeItem(Serializer $serializer, string $payload): array|object|string
+    private function unserializeRecord(Serializer $serializer, string $payload): array|object|string
     {
         /** @var T */
         return $this->objects_as_arrays
