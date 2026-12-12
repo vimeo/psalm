@@ -115,7 +115,7 @@ final class FunctionLikeDocblockScanner
     /**
      * @param array<string, non-empty-array<string, Union>> $template_types the templates in scope
      */
-    public static function scanThrows(
+    private static function scanThrows(
         Codebase $codebase,
         FileScanner $file_scanner,
         FileStorage $file_storage,
@@ -234,6 +234,33 @@ final class FunctionLikeDocblockScanner
         return $classes ?: ['Throwable'];
     }
 
+    private static function applyInternalAndNamedArgumentTags(
+        FunctionDocblockComment $docblock_info,
+        FunctionLikeStorage $storage,
+        Aliases $aliases,
+        ?ClassLikeStorage $classlike_storage,
+        Config $config,
+    ): void {
+        if (count($docblock_info->psalm_internal) !== 0) {
+            $storage->internal = $docblock_info->psalm_internal;
+        } elseif ($docblock_info->internal && $aliases->namespace) {
+            $storage->internal = [NamespaceAnalyzer::getNameSpaceRoot($aliases->namespace)];
+        }
+
+        // a tag on the method replaces the one on its class
+        if ($docblock_info->named_arguments !== null) {
+            $storage->named_arguments = $docblock_info->named_arguments;
+        }
+
+        // the tags that make parameter names part of the API apply to internal code too
+        if (($storage->internal || ($classlike_storage && $classlike_storage->internal))
+            && !$config->allow_internal_named_arg_calls
+            && $storage->named_arguments === null
+        ) {
+            $storage->named_arguments = NamedArguments::NOT_ALLOWED;
+        }
+    }
+
     /**
      * @param array<string, non-empty-array<string, Union>> $existing_function_template_types
      * @param array<string, TypeAlias> $type_aliases
@@ -264,24 +291,7 @@ final class FunctionLikeDocblockScanner
             $storage->deprecated = true;
         }
 
-        if (count($docblock_info->psalm_internal) !== 0) {
-            $storage->internal = $docblock_info->psalm_internal;
-        } elseif ($docblock_info->internal && $aliases->namespace) {
-            $storage->internal = [NamespaceAnalyzer::getNameSpaceRoot($aliases->namespace)];
-        }
-
-        // a tag on the method replaces the one on its class
-        if ($docblock_info->named_arguments !== null) {
-            $storage->named_arguments = $docblock_info->named_arguments;
-        }
-
-        // the tags that make parameter names part of the API apply to internal code too
-        if (($storage->internal || ($classlike_storage && $classlike_storage->internal))
-            && !$config->allow_internal_named_arg_calls
-            && $storage->named_arguments === null
-        ) {
-            $storage->named_arguments = NamedArguments::NOT_ALLOWED;
-        }
+        self::applyInternalAndNamedArgumentTags($docblock_info, $storage, $aliases, $classlike_storage, $config);
 
         if ($docblock_info->variadic) {
             $storage->variadic = true;
@@ -312,6 +322,16 @@ final class FunctionLikeDocblockScanner
                 $stmt,
                 $docblock_info,
                 $cased_function_id,
+            );
+
+            self::scanThrows(
+                $codebase,
+                $file_scanner,
+                $file_storage,
+                $aliases,
+                $storage,
+                $docblock_info,
+                $existing_function_template_types + ($classlike_storage->template_types ?? []),
             );
 
             return;
@@ -358,6 +378,17 @@ final class FunctionLikeDocblockScanner
                 }
             }
         }
+
+        // after the templates, as a thrown exception may be a template of the function-like
+        self::scanThrows(
+            $codebase,
+            $file_scanner,
+            $file_storage,
+            $aliases,
+            $storage,
+            $docblock_info,
+            ($storage->template_types ?? []) + $existing_function_template_types + $class_template_types,
+        );
 
         self::handleAssertions(
             $docblock_info,
