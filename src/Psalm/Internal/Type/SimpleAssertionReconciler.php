@@ -109,6 +109,7 @@ use function is_numeric;
 use function ksort;
 use function max;
 use function min;
+use function str_contains;
 use function strlen;
 use function strpos;
 use function strtolower;
@@ -2735,7 +2736,7 @@ final class SimpleAssertionReconciler extends Reconciler
      *
      * @psalm-pure
      */
-    public static function isLoopPlaceholder(Union $type): bool
+    private static function isLoopPlaceholder(Union $type): bool
     {
         return $type->isSingleAtomic()
             && ($mixed = $type->getSingleAtomic()) instanceof TMixed
@@ -2757,7 +2758,12 @@ final class SimpleAssertionReconciler extends Reconciler
         int &$failed_reconciliation,
         bool $inside_loop,
     ): Union {
-        if ($inside_loop && self::isLoopPlaceholder($existing_var_type)) {
+        // a write under a literal key leaves a variable the placeholder: only an item gets its type in the next pass
+        if ($inside_loop
+            && $key !== null
+            && str_contains($key, '[')
+            && self::isLoopPlaceholder($existing_var_type)
+        ) {
             return $existing_var_type;
         }
 

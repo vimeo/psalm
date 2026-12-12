@@ -677,7 +677,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $captured_var_ids = ['$this'];
 
         foreach ($uses as $use) {
-            $captured_var_ids[] = '$' . $use->var->name;
+            if (is_string($use->var->name)) {
+                $captured_var_ids[] = '$' . $use->var->name;
+            }
         }
 
         return array_diff($matches[0] ?? [], $captured_var_ids) !== [];

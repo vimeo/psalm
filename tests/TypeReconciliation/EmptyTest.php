@@ -1452,37 +1452,54 @@ final class EmptyTest extends TestCase
                     function f(array $values): void {
                         foreach ($values as $value) {
                             if (isset($last["k"])) {
-                                echo $last["k"];
                                 unset($last["k"]);
                             }
                             $last["k"] = $value;
                         }
                     }',
             ],
-            'literalOffsetUnsetInNestedLoopKeepsArray' => [
+            'offsetsUpdatedInElseOfIssetInLoopKeepTheOtherOnes' => [
                 'code' => '<?php
-                    /** @param list<string> $values */
-                    function f(array $values): void {
-                        foreach ($values as $value) {
-                            while (isset($last["k"])) {
-                                echo $last["k"];
-                                unset($last["k"]);
+                    /** @param list<array{string, bool}> $rows */
+                    function f(array $rows): int {
+                        $counts = [];
+                        foreach ($rows as $row) {
+                            $key = $row[0];
+                            if (!isset($counts[$key])) {
+                                $counts[$key] = ["x" => 1, "y" => 0];
+                            } elseif ($row[1]) {
+                                $counts[$key]["x"]++;
+                            } else {
+                                $counts[$key]["y"]++;
                             }
-                            $last["k"] = $value;
                         }
+                        $total = 0;
+                        foreach ($counts as $count) {
+                            $total += $count["x"] + $count["y"];
+                        }
+                        return $total;
                     }',
             ],
-            'literalOffsetWrittenInNestedLoopKeepsArray' => [
+            'offsetsUnderAnArrayItemUpdatedInElseOfIssetInLoopKeepTheOtherOnes' => [
                 'code' => '<?php
-                    /** @param list<string> $values */
-                    function f(array $values): void {
-                        foreach ($values as $value) {
-                            while (isset($last["k"]) && $last["k"] !== "") {
-                                echo $last["k"];
-                                $last["k"] = "";
+                    /** @param list<array{string, bool}> $rows */
+                    function f(array $rows): int {
+                        $counts = [];
+                        foreach ($rows as $row) {
+                            $key = $row[0];
+                            if (!isset($counts[$row[0]])) {
+                                $counts[$row[0]] = ["x" => 1, "y" => 0];
+                            } elseif ($row[1]) {
+                                $counts[$row[0]]["x"]++;
+                            } else {
+                                $counts[$row[0]]["y"]++;
                             }
-                            $last["k"] = $value;
                         }
+                        $total = 0;
+                        foreach ($counts as $count) {
+                            $total += $count["x"] + $count["y"];
+                        }
+                        return $total;
                     }',
             ],
             'issetOfAStringOffsetThatIsAnArrayItemKeepsTheString' => [

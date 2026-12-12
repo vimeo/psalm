@@ -31,7 +31,6 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\ArrayTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Internal\Type\SimpleAssertionReconciler;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
@@ -1347,8 +1346,7 @@ final class ArrayAssignmentAnalyzer
                 ]),
                 $codebase,
                 true,
-                // the array written replaces what only stands for it in a loop
-                SimpleAssertionReconciler::isLoopPlaceholder($child_stmt_type),
+                false,
             );
         }
 
@@ -2545,8 +2543,21 @@ final class ArrayAssignmentAnalyzer
         }
 
         if ($root_var_id !== null) {
-            foreach ([$root_var_id, ...$context->getVarsBoundTo($root_var_id)] as $written_root_id) {
-                self::removeAliasedOffsets($codebase, $context, $written_root_id, $written_offsets);
+            self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets);
+            $written_array_id = $root_var_id;
+
+            // a reference may be bound to any of the arrays the item is in
+            foreach ($var_id_additions as $depth => $var_id_addition) {
+                foreach ($context->getVarsBoundTo($written_array_id) as $bound_var_id) {
+                    self::removeAliasedOffsets(
+                        $codebase,
+                        $context,
+                        $bound_var_id,
+                        array_slice($written_offsets, $depth),
+                    );
+                }
+
+                $written_array_id .= $var_id_addition;
             }
         }
 

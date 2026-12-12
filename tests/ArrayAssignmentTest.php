@@ -6142,6 +6142,20 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
+            'writeToAnArrayForgetsTheItemUnderAKeyTakenFromAReferenceToItsItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, array{path?: string}> $a
+                     * @param array{l: array{k: string}} $d
+                     */
+                    function f(array $a, array $d): string {
+                        $r = &$d["l"];
+                        $a[$r["k"]] = ["path" => "x"];
+                        $d["l"]["k"] = "y";
+                        return $a[$r["k"]]["path"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
             'arrayAssignmentForgetsTheItemUnderAKeyTakenFromIt' => [
                 'code' => <<<'PHP'
                     <?php
