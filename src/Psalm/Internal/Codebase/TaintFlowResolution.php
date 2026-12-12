@@ -2885,6 +2885,8 @@ final class TaintFlowResolution
     /**
      * Follows the edge from node $from_id to node $to_id from a state in context $context with open assignments
      * $open_assignments, keeping $kept and adding $added taints.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function walkEdge(
         int $state,
