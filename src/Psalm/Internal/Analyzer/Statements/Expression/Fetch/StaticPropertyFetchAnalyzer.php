@@ -66,9 +66,9 @@ final class StaticPropertyFetchAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         if (count($stmt->class->getParts()) === 1
-            && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+            && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
         ) {
-            if ($stmt->class->getFirst() === 'parent') {
+            if ($stmt->class->toString() === 'parent') {
                 $fq_class_name = $statements_analyzer->getParentFQCLN();
 
                 if ($fq_class_name === null) {
@@ -484,7 +484,7 @@ final class StaticPropertyFetchAnalyzer
         string $prop_name,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
-        $first_part_lc = strtolower($class_name->getFirst());
+        $first_part_lc = strtolower($class_name->toString());
 
         if ($first_part_lc !== 'parent'
             && $first_part_lc !== 'static'

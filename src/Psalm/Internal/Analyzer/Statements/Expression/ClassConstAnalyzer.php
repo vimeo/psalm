@@ -212,7 +212,7 @@ final class ClassConstAnalyzer
         }
 
         if ($stmt->class instanceof PhpParser\Node\Name) {
-            $first_part_lc = strtolower($stmt->class->getFirst());
+            $first_part_lc = strtolower($stmt->class->toString());
 
             if ($first_part_lc === 'self' || $first_part_lc === 'static') {
                 if (!$context->self) {
@@ -272,7 +272,7 @@ final class ClassConstAnalyzer
             $moved_class = false;
 
             if ($codebase->alter_code
-                && !in_array($stmt->class->getFirst(), ['parent', 'static'])
+                && !in_array($stmt->class->toString(), ['parent', 'static'])
             ) {
                 $moved_class = $codebase->classlikes->handleClassLikeReferenceInMigration(
                     $codebase,
@@ -281,7 +281,7 @@ final class ClassConstAnalyzer
                     $fq_class_name,
                     $context,
                     false,
-                    $stmt->class->getFirst() === 'self',
+                    $stmt->class->toString() === 'self',
                 );
             }
 
@@ -888,7 +888,7 @@ final class ClassConstAnalyzer
         }
 
         $class_keyword = $stmt->class instanceof PhpParser\Node\Name
-            ? strtolower($stmt->class->getFirst())
+            ? strtolower($stmt->class->toString())
             : null;
 
         $is_declared = $class_constant_type->from_docblock || self::hasDeclaredType($const_storage);

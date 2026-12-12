@@ -146,7 +146,7 @@ final class ExistingAtomicStaticCallAnalyzer
 
         // a static call naming a class does not forward the late static binding: `static` is that class
         $static_is_called_class = $stmt->class instanceof PhpParser\Node\Name
-            && !in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+            && !in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
             && self::getMethodStorage($codebase, $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)
                 ?->is_static;
 
@@ -291,7 +291,7 @@ final class ExistingAtomicStaticCallAnalyzer
 
             // parent::, self:: and static:: forward the late static binding of the caller
             $forwards_static = $stmt->class instanceof PhpParser\Node\Name
-                && in_array(strtolower($stmt->class->getFirst()), ['parent', 'self', 'static'], true);
+                && in_array(strtolower($stmt->class->toString()), ['parent', 'self', 'static'], true);
 
             $context->resetMutatedStaticProperties(
                 $static_property_mutations,
@@ -512,7 +512,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $assertion_static_class = $static_is_called_class
                 ? $fq_class_name
                 : ($stmt->class instanceof PhpParser\Node\Name
-                    && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+                    && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
                     ? 'static'
                     : null);
 
@@ -608,7 +608,7 @@ final class ExistingAtomicStaticCallAnalyzer
                             $new_fq_class_name,
                             $context,
                             strtolower($old_declaring_fq_class_name) !== strtolower($new_fq_class_name),
-                            $stmt->class->getFirst() === 'self',
+                            $stmt->class->toString() === 'self',
                         )) {
                             $moved_call = true;
                         }
@@ -818,7 +818,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $static_type = self::getTemplateParamOfClass($lhs_type_part);
         } elseif ($stmt->class instanceof PhpParser\Node\Name
             && count($stmt->class->getParts()) === 1
-            && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+            && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
             && $lhs_type_part instanceof TNamedObject
             && $context->self
         ) {

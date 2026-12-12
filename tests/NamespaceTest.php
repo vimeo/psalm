@@ -82,6 +82,93 @@ final class NamespaceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'qualifiedNameStartingWithAClassKeywordIsNotTheKeyword' => [
+                'code' => '<?php
+                    namespace App\\Static {
+                        final class Page
+                        {
+                            public const NAME = "page";
+
+                            public static int $count = 0;
+
+                            public function render(): string
+                            {
+                                return "rendered";
+                            }
+
+                            public static function make(): self
+                            {
+                                return new self();
+                            }
+                        }
+                    }
+
+                    namespace App\\Parent {
+                        final class Guardian
+                        {
+                            public function name(): string
+                            {
+                                return "guardian";
+                            }
+                        }
+                    }
+
+                    namespace App\\Self {
+                        final class Portrait
+                        {
+                            public static function title(): string
+                            {
+                                return "me";
+                            }
+                        }
+                    }
+
+                    namespace App {
+                        class Base {}
+
+                        final class Controller extends Base
+                        {
+                            public function handle(object $x): string
+                            {
+                                if ($x instanceof Static\\Page) {
+                                    return $x->render();
+                                }
+
+                                if ($x instanceof Parent\\Guardian) {
+                                    return $x->name();
+                                }
+
+                                Static\\Page::$count++;
+
+                                return Static\\Page::NAME
+                                    . (new Static\\Page())->render()
+                                    . Static\\Page::make()->render()
+                                    . Self\\Portrait::title()
+                                    . Static\\Page::class
+                                    . Static\\Page::$count;
+                            }
+
+                            public function typed(Static\\Page $page, Parent\\Guardian $guardian): Self\\Portrait
+                            {
+                                echo $page->render(), $guardian->name();
+
+                                return new Self\\Portrait();
+                            }
+
+                            public function keywords(object $x): static
+                            {
+                                if ($x instanceof self || $x instanceof static) {
+                                    return new static();
+                                }
+
+                                return $this;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'emptyNamespace' => [
                 'code' => '<?php
                     namespace A {

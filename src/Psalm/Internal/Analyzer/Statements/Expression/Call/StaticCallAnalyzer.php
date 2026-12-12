@@ -122,9 +122,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         if ($stmt->class instanceof PhpParser\Node\Name) {
             if (count($stmt->class->getParts()) === 1
-                && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+                && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
             ) {
-                if ($stmt->class->getFirst() === 'parent') {
+                if ($stmt->class->toString() === 'parent') {
                     $child_fq_class_name = $context->self;
 
                     $class_storage = $child_fq_class_name
@@ -149,7 +149,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
                     $fq_class_name = $class_storage->name;
                 } elseif ($context->self) {
-                    if ($stmt->class->getFirst() === 'static' && isset($context->vars_in_scope['$this'])) {
+                    if ($stmt->class->toString() === 'static' && isset($context->vars_in_scope['$this'])) {
                         $lhs_type = $context->vars_in_scope['$this'];
                         $this_atomic = $lhs_type->isSingleAtomic() ? $lhs_type->getSingleAtomic() : null;
                         $fq_class_name = $this_atomic instanceof TNamedObject ? $this_atomic->value : $context->self;

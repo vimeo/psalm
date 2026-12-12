@@ -44,7 +44,7 @@ final class InstanceofAnalyzer
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->class, $context) === false) {
                 return false;
             }
-        } elseif (!in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)) {
+        } elseif (!in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)) {
             if ($context->check_classes) {
                 $codebase = $statements_analyzer->getCodebase();
 
