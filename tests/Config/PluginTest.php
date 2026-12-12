@@ -76,6 +76,8 @@ use const DIRECTORY_SEPARATOR;
 
 final class PluginTest extends DeferredAnalyzerTestCase
 {
+    use InitializesFilePluginsTrait;
+
     #[Override]
     public static function setUpBeforeClass(): void
     {
@@ -153,7 +155,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -187,7 +189,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -231,7 +233,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -276,7 +278,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
         $this->project_analyzer->getCodebase()->config->throw_exception = false;
 
         $file_path = (string) getcwd() . '/src/somefile.php';
@@ -384,7 +386,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -422,7 +424,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -459,7 +461,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -675,7 +677,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -713,7 +715,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -746,7 +748,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -3497,7 +3499,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -3555,7 +3557,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $db = '<?php // --taint-analysis
@@ -3608,7 +3610,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $models = '<?php // --taint-analysis
@@ -3684,7 +3686,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $models = '<?php // --taint-analysis
@@ -3762,7 +3764,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $models = '<?php // --taint-analysis
@@ -3818,7 +3820,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $models = '<?php // --taint-analysis
@@ -3903,7 +3905,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $components = '<?php // --taint-analysis
@@ -3975,7 +3977,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 

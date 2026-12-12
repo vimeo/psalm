@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Report\ReportOptions;
+use Psalm\Tests\Config\InitializesFilePluginsTrait;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
@@ -30,6 +31,8 @@ use const DIRECTORY_SEPARATOR;
  */
 final class TaintedCallTest extends DeferredAnalyzerTestCase
 {
+    use InitializesFilePluginsTrait;
+
     private const DECLARATIONS = '<?php // --taint-analysis
         /** @param mixed ...$args */
         function call_through(string $function, ...$args): string {
@@ -332,7 +335,7 @@ final class TaintedCallTest extends DeferredAnalyzerTestCase
         );
         $this->project_analyzer->initExtraFiles();
         $this->project_analyzer->initProjectFiles();
-        $config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
         $config->eventDispatcher->registerClass(CallTaintsRecorder::class);
         $this->project_analyzer->trackTaintedInputs();
 
