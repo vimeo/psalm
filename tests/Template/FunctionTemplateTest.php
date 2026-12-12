@@ -2025,6 +2025,75 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function templatedBar(I2 $b) : void {}',
             ],
+            'inferTemplateFromObjectPassedToIntersectionParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T&Countable $x
+                     * @return T&Countable
+                     */
+                    function keep(mixed $x): mixed {
+                        return $x;
+                    }
+
+                    final class C implements Countable {
+                        public function count(): int {
+                            return 0;
+                        }
+                    }
+
+                    $c = keep(new C());',
+                'assertions' => [
+                    '$c' => 'C&Countable',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullDoesNotBindATemplateIntersectedWithAnInterface' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param (T&Countable)|null $x
+                     * @param T $fallback
+                     * @return T
+                     */
+                    function pick($x, $fallback) {
+                        return $fallback;
+                    }
+
+                    $r = pick(null, "ok");',
+                'assertions' => [
+                    '$r===' => "'ok'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'intDoesNotBindATemplateIntersectedWithCountable' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T&Countable $x
+                     * @return T&Countable
+                     */
+                    function keep(mixed $x): mixed {
+                        return $x;
+                    }
+
+                    /**
+                     * @param ArrayObject<int, int>|int $a
+                     * @return ArrayObject<int, int>|int
+                     */
+                    function value($a) {
+                        return $a;
+                    }
+
+                    $r = keep(value(1));',
+                'assertions' => [
+                    '$r===' => 'ArrayObject<int, int>&Countable',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArgument'],
+                'php_version' => '8.0',
+            ],
             'argumentOfTemplateIntersectedWithAnInterfaceOrIterable' => [
                 'code' => '<?php
                     /**
@@ -2048,7 +2117,7 @@ final class FunctionTemplateTest extends TestCase
                     $countable = countable(new ArrayObject([]));
                     $_iterable = iterable([1, 2]);',
                 'assertions' => [
-                    '$countable' => 'Countable',
+                    '$countable' => 'ArrayObject[pure]<never, never>&Countable',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
@@ -6574,6 +6643,34 @@ final class FunctionTemplateTest extends TestCase
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => ['UnusedParam', 'UnusedClosureParam'],
                 'php_version' => '8.2',
+            ],
+            'closureParamRejectsAnObjectBoundToAnIntersectedTemplate' => [
+                'code' => '<?php
+                    final class C implements Countable {
+                        public function count(): int {
+                            return 0;
+                        }
+                    }
+
+                    final class D implements Countable {
+                        public function count(): int {
+                            return 0;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T&Countable $x
+                     * @param callable(T&Countable):void $f
+                     */
+                    function apply($x, callable $f): void {
+                        $f($x);
+                    }
+
+                    apply(new C(), function (D $d): void {});',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['UnusedClosureParam'],
+                'php_version' => '8.0',
             ],
             'callableOfAListOfATemplateOfTheCallerStillChecksItsArgument' => [
                 'code' => '<?php
