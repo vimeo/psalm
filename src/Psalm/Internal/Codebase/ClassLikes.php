@@ -3260,7 +3260,8 @@ final class ClassLikes
                 ? ($constant_storage->type?->from_docblock
                     ? $constant_storage->type
                     : $constant_storage->signature_type ?? $constant_storage->type)
-                : ($constant_storage->inferred_type ?? null);
+                // a value no inferrer understands still defines the constant
+                : ($constant_storage->inferred_type ?? $constant_storage->type);
 
             if ($constant_type === null) {
                 continue;
