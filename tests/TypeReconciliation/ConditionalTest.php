@@ -460,6 +460,16 @@ final class ConditionalTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classOfAnObjectOfAClassThatIsNotFinalMayBeAnotherOne' => [
+                'code' => '<?php
+                    class A {}
+
+                    function f(A $a): void {
+                        if (get_class($a) !== A::class) {
+                            echo "a child";
+                        }
+                    }',
+            ],
             'looseEqualityOfArraysOfDifferentValueTypesKeepsBoth' => [
                 'code' => '<?php
                     /**
@@ -5958,6 +5968,41 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'orderComparisonWithNullNarrowsLikeALooseComparison' => [
+                'code' => '<?php
+                    function greater(?string $s): void {
+                        if ($s > null) {
+                            /** @psalm-check-type-exact $s = non-empty-string */
+                        } else {
+                            /** @psalm-check-type-exact $s = ""|null */
+                        }
+                    }
+
+                    function lessOrEqual(int|string|null $v): void {
+                        if ($v <= null) {
+                            /** @psalm-check-type-exact $v = ""|0|null */
+                        } else {
+                            /** @psalm-check-type-exact $v = int|non-empty-string */
+                        }
+                    }
+
+                    function reversed(?stdClass $o): void {
+                        if (null < $o) {
+                            /** @psalm-check-type-exact $o = stdClass */
+                        } else {
+                            /** @psalm-check-type-exact $o = null */
+                        }
+                    }
+
+                    function alwaysHolds(?string $s): void {
+                        if ($s >= null) {
+                            /** @psalm-check-type-exact $s = null|string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'identicalToNullAssertIfTrueIsNotNegated' => [
                 'code' => '<?php
                     final class Token {}
@@ -9332,6 +9377,30 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classOfAFinalClassObjectIsNeverAnotherOne' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(A $a): void {
+                        if (get_class($a) !== A::class) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'staticClassOfAFinalClassObjectIsNeverAnotherOne' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(A $a): void {
+                        if ($a::class !== A::class) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'isArrayOfATemplateBoundedByAClosureIsImpossible' => [
                 'code' => '<?php
                     /**
@@ -9371,6 +9440,20 @@ final class ConditionalTest extends TestCase
                 'error_message' => 'RedundantCondition',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'greaterComparisonOfAnObjectWithNullIsRedundant' => [
+                'code' => '<?php
+                    function f(stdClass $o): void {
+                        if ($o > null) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'lessOrEqualComparisonOfAnObjectWithNullIsImpossible' => [
+                'code' => '<?php
+                    function f(stdClass $o): void {
+                        if ($o <= null) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'looseInequalityOfAFinalClassWithoutToStringWithAStringIsRedundant' => [
                 'code' => '<?php
