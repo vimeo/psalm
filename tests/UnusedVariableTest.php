@@ -3303,6 +3303,13 @@ final class UnusedVariableTest extends TestCase
                         return $r;
                     }',
             ],
+            'getDefinedVarsUsesEveryVariableOfTheScope' => [
+                'code' => '<?php
+                    function context(int $page, string $title): array {
+                        $limit = 10;
+                        return get_defined_vars();
+                    }',
+            ],
             'funcGetArgs' => [
                 'code' => '<?php
                     function validate(bool $b, bool $c) : void {
@@ -4024,6 +4031,15 @@ final class UnusedVariableTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'variableAssignedAfterGetDefinedVarsIsUnused' => [
+                'code' => '<?php
+                    function context(int $page): array {
+                        $vars = get_defined_vars();
+                        $late = 1;
+                        return $vars;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
             'assignmentOverwrittenBeforeAClosureCapturesTheVariableByReferenceIsUnused' => [
                 'code' => '<?php
                     function f(): int {
