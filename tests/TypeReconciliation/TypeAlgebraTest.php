@@ -1816,6 +1816,96 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
             ],
+            'anElseifReassigningAVariableBeforeAnAndIsNoParadox' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(int $w): string {
+                        if ($tag = get("a")) {
+                            return $tag;
+                        } elseif (($tag = get("b")) && $w > 3) {
+                            /** @psalm-check-type-exact $tag = non-falsy-string */
+                            return $tag;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningBothVariablesOfAnAndIsNoParadox' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(): string {
+                        if (($tag = get("a")) && ($content = get($tag))) {
+                            return $content;
+                        } elseif (($tag = get("b")) && ($content = get($tag))) {
+                            /** @psalm-check-type-exact $content = non-falsy-string */
+                            return $content . $tag;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableBeforeAnOrHasItsNewType' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(int $w): string {
+                        if (($tag = get("a")) === null) {
+                            return "";
+                        } elseif (($tag = get("b")) === null || $w > 3) {
+                            /** @psalm-check-type-exact $tag = null|string */
+                            return (string) $tag;
+                        }
+
+                        return $tag;
+                    }',
+            ],
+            'aSecondElseifReassigningAVariableBeforeAnAndIsNoParadox' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(int $w): string {
+                        if ($tag = get("a")) {
+                            return $tag;
+                        } elseif (($tag = get("b")) && $w > 3) {
+                            return $tag;
+                        } elseif (($tag = get("c")) && $w > 2) {
+                            /** @psalm-check-type-exact $tag = non-falsy-string */
+                            return $tag;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifAssigningAConditionBeforeAnAndKeepsTheNarrowingOfItsOperand' => [
+                'code' => '<?php
+                    function f(?int $min, int $w, bool $b): void {
+                        if ($b) {
+                            echo 1;
+                        } elseif (($r = $min !== null) && $w > 3) {
+                            /** @psalm-check-type-exact $min = int */
+                            echo $min;
+                        }
+                    }',
+            ],
             'anIfConditionRepeatingAnAssignedConditionKeepsTheNarrowingOfItsOperands' => [
                 'code' => '<?php
                     function f(?int $min, int $w): void {
@@ -7743,6 +7833,19 @@ final class TypeAlgebraTest extends TestCase
                         return "c";
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:49',
+            ],
+            'deadOperandOfAnElseIfAssigningAnotherVariableIsParadoxical' => [
+                'code' => '<?php
+                    function f(string $o, ?int $i): ?int {
+                        if ($o === "a") {
+                            return 1;
+                        } elseif (($j = $i) !== null && $o === "a") {
+                            return $j;
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:35',
             ],
             'deadOperandOfAnElseIfAfterALongChainOfOrsIsParadoxical' => [
                 'code' => '<?php
