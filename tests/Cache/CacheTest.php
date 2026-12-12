@@ -330,7 +330,10 @@ final class CacheTest extends TestCase
         self::assertSame(['hash', ['item' => 0.1]], $in_memory->getValue($cache)[self::KEY]);
         self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, null));
 
+        // packed again, then the file changes
+        $cache->packItem(self::KEY);
         $cache->saveItem(self::KEY, ['item' => 0.2], 'new hash');
+        self::assertSame([], $packed_items->getValue($cache));
         self::assertSame(['item' => 0.2], $cache->getItem(self::KEY, 'new hash'));
         self::assertNull($cache->getItem(self::KEY, 'hash'));
     }
@@ -358,10 +361,17 @@ final class CacheTest extends TestCase
         self::assertFalse($cache->hasItem(self::KEY));
     }
 
-    /** The statements of a scanned file wait for its analysis serialized, except where the next run diffs them */
+    /**
+     * The statements of a scanned file wait for its analysis serialized, except where the next run diffs them or
+     * a server reads them again
+     */
     #[DataProvider('provideStatementsAfterTheScan')]
-    public function testStatementsAfterTheScan(bool $diff_methods, bool $packed): void
-    {
+    public function testStatementsAfterTheScan(
+        bool $diff_methods,
+        bool $language_server,
+        bool $server_mode,
+        bool $packed,
+    ): void {
         $config = Config::loadFromXML(
             __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir',
             <<<'XML'
@@ -389,6 +399,8 @@ final class CacheTest extends TestCase
             new ProjectCacheProvider(),
         )))->getCodebase();
         $codebase->diff_methods = $diff_methods;
+        $codebase->language_server = $language_server;
+        $codebase->server_mode = $server_mode;
         $codebase->scanner->addFilesToDeepScan([$file_path => $file_path]);
         $codebase->scanFiles();
 
@@ -406,13 +418,15 @@ final class CacheTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{bool, bool}>
+     * @return iterable<string, array{bool, bool, bool, bool}>
      * @psalm-pure
      */
     public static function provideStatementsAfterTheScan(): iterable
     {
-        yield 'packed' => [false, true];
-        yield 'kept for the diff' => [true, false];
+        yield 'packed' => [false, false, false, true];
+        yield 'kept for the diff' => [true, false, false, false];
+        yield 'kept for the language server' => [false, true, false, false];
+        yield 'kept for the server mode' => [false, false, true, false];
     }
 
     /** Callers such as ParserCacheProvider keep the previous file contents as the hash to compare them */
