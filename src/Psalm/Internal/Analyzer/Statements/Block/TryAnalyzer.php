@@ -32,6 +32,7 @@ use function array_filter;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
+use function array_shift;
 use function array_values;
 use function in_array;
 use function is_string;
@@ -831,8 +832,14 @@ final class TryAnalyzer
     {
         $assigned_var_ids = [];
 
-        foreach ($stmts as $stmt) {
+        while (($stmt = array_shift($stmts)) !== null) {
             if ($stmt instanceof PhpParser\Node\Stmt\Nop) {
+                continue;
+            }
+
+            // the statements of a block run in place
+            if ($stmt instanceof PhpParser\Node\Stmt\Block) {
+                $stmts = [...$stmt->stmts, ...$stmts];
                 continue;
             }
 
