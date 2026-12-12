@@ -806,7 +806,9 @@ final class FilterUtils
             $changed = true;
         }
 
-        return $changed ? TypeCombiner::combine($atomic_types, $codebase) : $input_type;
+        return $changed
+            ? $input_type->setTypes(TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes())
+            : $input_type;
     }
 
     /**
@@ -829,7 +831,7 @@ final class FilterUtils
                 continue;
             }
 
-            if (!$codebase->classOrInterfaceExists($type->value)) {
+            if (!$codebase->classOrInterfaceOrEnumExists($type->value)) {
                 $may_be_stringable = true;
                 continue;
             }
