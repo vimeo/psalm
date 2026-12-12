@@ -585,7 +585,7 @@ final class ArrayFunctionCallTest extends TestCase
                         $mapped = array_map(array: $ints, callback: fn($int) => $int . "a");
                         /** @psalm-check-type-exact $combined = array{k: string} */;
                         /** @psalm-check-type-exact $combinedNamed = non-empty-array<string, "x"> */;
-                        /** @psalm-check-type-exact $padded = non-empty-list<string> */;
+                        /** @psalm-check-type-exact $padded = list{"a", string, string} */;
                         /** @psalm-check-type-exact $reversed = list{string, "a"} */;
                         /** @psalm-check-type-exact $imploded = string */;
                         /** @psalm-check-type-exact $mapped = list<non-empty-lowercase-string> */;
@@ -4808,8 +4808,8 @@ final class ArrayFunctionCallTest extends TestCase
                     $d = array_pad($array, 10, "");',
                 'assertions' => [
                     '$a' => 'non-empty-array<int|string, int>',
-                    '$b' => 'non-empty-list<string>',
-                    '$c' => 'non-empty-list<int>',
+                    '$b' => 'list{string, string, string, string, string, string, string, string, string, string}',
+                    '$c' => 'list{int, int, int, int, int, int, int, int, int, int, ...<int>}',
                     '$d' => 'non-empty-array<int|string, string>',
                 ],
             ],
@@ -4848,8 +4848,8 @@ final class ArrayFunctionCallTest extends TestCase
                     $d = array_pad($array, 5, null);',
                 'assertions' => [
                     '$a' => 'non-empty-array<int|string, false|int|string>',
-                    '$b' => 'non-empty-list<float|int|null|string>',
-                    '$c' => 'non-empty-list<bool|int|string>',
+                    '$b' => 'list{string, int, float, null, null}',
+                    '$c' => 'list{bool|int|string, bool|int|string, bool|int|string, bool|int|string, bool|int|string, ...<bool|string>}',
                     '$d' => 'non-empty-array<int|string, null|string>',
                 ],
             ],
@@ -4865,9 +4865,33 @@ final class ArrayFunctionCallTest extends TestCase
                     $d = array_pad($array, 5, null);',
                 'assertions' => [
                     '$a' => 'non-empty-array<int|string, mixed|null>',
-                    '$b' => 'non-empty-list<mixed|null>',
-                    '$c' => 'non-empty-list<mixed|null>',
+                    '$b' => 'list{mixed, mixed, null, null, null}',
+                    '$c' => 'list{mixed|null, mixed|null, mixed|null, mixed|null, mixed|null, ...<mixed>}',
                     '$d' => 'non-empty-array<array-key, mixed|null>',
+                ],
+            ],
+            'arrayPadListToALiteralLength' => [
+                'code' => '<?php
+                    /** @var string $foo */
+                    $foo = "1:2";
+                    [$a, $b] = array_pad(explode(":", $foo), 2, null);
+                    /** @var list<string> $list */
+                    $list = [];
+                    $prepended = array_pad($list, -2, 0);
+                    /** @var list{0: int, 1?: int} $shape */
+                    $shape = [1];
+                    $padded = array_pad($shape, 3, null);
+                    $prependedShape = array_pad($shape, -3, null);
+                    $prependedLiteral = array_pad(["a", "b"], -3, null);
+                    $unchanged = array_pad(["a", "b"], 2, null);',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'null|string',
+                    '$prepended===' => 'list{0|string, 0|string, ...<string>}',
+                    '$padded===' => 'list{int, int|null, null}',
+                    '$prependedShape===' => 'list{null, int|null, int}',
+                    '$prependedLiteral===' => "list{null, 'a', 'b'}",
+                    '$unchanged===' => "list{'a', 'b'}",
                 ],
             ],
             'arrayPadFallback' => [
