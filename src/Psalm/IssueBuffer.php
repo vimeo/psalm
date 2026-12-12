@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\BaselineMatcher;
+use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\ExecutionEnvironment\BuildInfoCollector;
 use Psalm\Internal\ExecutionEnvironment\GitInfoCollector;
 use Psalm\Internal\Perf;
@@ -1066,6 +1067,15 @@ final class IssueBuffer
             }
 
             if ($codebase->config->find_unused_baseline_entry) {
+                // a run of some files can't tell whether these issues are gone
+                if (!$codebase->analyzer->analyzed_data_consolidated) {
+                    foreach ($issue_baseline as $file_path => $_) {
+                        foreach (ClassLikes::CONSOLIDATED_DATA_ISSUES as $issue_class) {
+                            unset($issue_baseline[$file_path][$issue_class::getIssueType()]);
+                        }
+                    }
+                }
+
                 foreach (self::getUnusedBaselineEntries($issue_baseline) as $file_path => $file_issues) {
                     foreach ($file_issues as $issue_data) {
                         $issues_data[$file_path][] = $issue_data;
@@ -1085,14 +1095,14 @@ final class IssueBuffer
         Perf\Collector::step('output');
 
         // The report is written to the terminal, not into a web page, so it goes to STDOUT rather than through echo.
-        fwrite(
-            STDOUT,
-            self::getOutput(
-                $issues_data,
-                $project_analyzer->stdout_report_options,
-                $codebase->analyzer->getTotalTypeCoverage($codebase),
-            ),
+        $report = self::getReport(
+            $issues_data,
+            $project_analyzer->stdout_report_options,
+            $codebase->analyzer->getTotalTypeCoverage($codebase),
         );
+        foreach ($report->createParts() as $part) {
+            fwrite(STDOUT, $part);
+        }
 
         foreach ($issues_data as $file_issues) {
             foreach ($file_issues as $issue_data) {
@@ -1517,6 +1527,18 @@ final class IssueBuffer
         ReportOptions $report_options,
         array $mixed_counts = [0, 0],
     ): string {
+        return self::getReport($issues_data, $report_options, $mixed_counts)->create();
+    }
+
+    /**
+     * @param array<string, array<int, IssueData>> $issues_data
+     * @param array{int, int} $mixed_counts
+     */
+    private static function getReport(
+        array $issues_data,
+        ReportOptions $report_options,
+        array $mixed_counts,
+    ): Report {
         $total_expression_count = $mixed_counts[0] + $mixed_counts[1];
         $mixed_expression_count = $mixed_counts[0];
 
@@ -1524,7 +1546,7 @@ final class IssueBuffer
 
         $format = $report_options->format;
 
-        $output = match ($format) {
+        return match ($format) {
             Report::TYPE_COMPACT => new CompactReport(
                 $normalized_data,
                 self::$fixable_issue_counts,
@@ -1618,8 +1640,6 @@ final class IssueBuffer
                 $report_options,
             ),
         };
-
-        return $output->create();
     }
 
     /**
