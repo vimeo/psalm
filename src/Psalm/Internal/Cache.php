@@ -96,7 +96,7 @@ final class Cache
     private readonly string $dir;
     private readonly Serializer $serializer;
 
-    /** @var array<string, list{string, T}> */
+    /** @var array<array-key, list{string, T}> a numeric key is an int */
     private array $cache = [];
     /**
      * The items packItem() keeps serialized: key => payload. Their hashes are kept apart, so that the taint analysis
