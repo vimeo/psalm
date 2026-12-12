@@ -2441,7 +2441,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         // the name of an existing class passes `class_exists()`, that of an interface only `interface_exists()`; with
-        // a leading backslash it is still no `Foo::class`
+        // a leading backslash it is a `class-string<Foo>`, as no `Foo::class` has one
         if ($type_1_atomic::class === TLiteralString::class
             && $type_2_atomic instanceof TClassString
             && !$type_2_atomic instanceof TTemplateParamClass
@@ -2450,7 +2450,17 @@ final class AssertionReconciler extends Reconciler
             && !$named_storage->is_trait
             && ($type_2_atomic->is_interface || !$named_storage->is_interface)
         ) {
-            return $type_1_atomic->value[0] === '\\' ? $type_1_atomic : new TLiteralClassString($type_1_atomic->value);
+            if ($type_1_atomic->value[0] !== '\\') {
+                return new TLiteralClassString($type_1_atomic->value);
+            }
+
+            $class_name = ltrim($type_1_atomic->value, '\\');
+
+            return new TClassString(
+                $class_name,
+                new TNamedObject($class_name),
+                is_interface: $named_storage->is_interface,
+            );
         }
 
         $atomic_comparison_results = new TypeComparisonResult();

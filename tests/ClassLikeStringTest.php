@@ -1812,7 +1812,7 @@ final class ClassLikeStringTest extends TestCase
                     $name = "\\\\Countable";
                     $result = interface_exists($name) ? $name : null;',
                 'assertions' => [
-                    '$result===' => '\'\\\\Countable\'|null',
+                    '$result===' => 'interface-string<Countable>|null',
                 ],
             ],
             'literalNameOfAnEnumPassesClassExists' => [
@@ -1829,12 +1829,39 @@ final class ClassLikeStringTest extends TestCase
             ],
             'literalNamesOfWhichOneIsAnExistingInterfaceKeepItInInterfaceExists' => [
                 'code' => '<?php
-                    function f(bool $b): ?string {
+                    function f(bool $b): void {
                         $name = $b ? "Countable" : "nope";
-                        return interface_exists($name) ? $name : null;
-                    }
-                    $result = f(true);',
+                        if (interface_exists($name)) {
+                            /** @psalm-check-type-exact $name = Countable::class */;
+                        }
+                    }',
                 'assertions' => [],
+            ],
+            'literalNameWithALeadingBackslashIsAClassStringAfterClassExists' => [
+                'code' => '<?php
+                    namespace NsA;
+
+                    final class Bar {}
+
+                    interface Baz {}
+
+                    function a(): ?\ReflectionClass {
+                        $fqcn = "\\\\NsA\\\\" . "Bar";
+                        return class_exists($fqcn) ? new \ReflectionClass($fqcn) : null;
+                    }
+
+                    function b(): ?\ReflectionClass {
+                        $fqcn = "\\\\NsA\\\\" . "Baz";
+                        return interface_exists($fqcn) ? new \ReflectionClass($fqcn) : null;
+                    }
+
+                    $name = "\\\\NsA\\\\" . "Bar";
+                    if (class_exists($name)) {
+                        $found = $name;
+                    }',
+                'assertions' => [
+                    '$found===' => 'class-string<NsA\Bar>',
+                ],
             ],
             'enumStringStaysWhenEnumExistsNegated' => [
                 'code' => '<?php
