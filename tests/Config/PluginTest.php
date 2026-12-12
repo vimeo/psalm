@@ -4157,6 +4157,22 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeLegacyCalls();
     }
 
+    public function testTheIssueAPluginDeclaresStaysFixable(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin();
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeLegacyCalls();
+
+        $fixable = [];
+        foreach (IssueBuffer::getIssuesDataForFile(self::$src_dir_path . 'somefile.php') as $issue) {
+            $fixable[] = $issue->type . ' ' . ($issue->is_fixable ? 'fixable' : 'not fixable');
+        }
+
+        $this->assertSame(['LegacyCall fixable', 'LegacyCall fixable'], $fixable);
+    }
+
     public function testPluginDoesNotFixTheIssueItDeclaresWithoutAlteringCode(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin();
