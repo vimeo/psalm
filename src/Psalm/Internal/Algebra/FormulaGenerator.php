@@ -291,6 +291,23 @@ final class FormulaGenerator
                 if ($conditional_call_clauses !== null) {
                     return $conditional_call_clauses;
                 }
+
+                // the negation of several `@psalm-assert-if-true` assertions is one clause, as that of `!f()`
+                if ($compared_bool[1]
+                    && $compared_bool[0] instanceof PhpParser\Node\Expr\CallLike
+                    && count(self::getNodeData($source)?->getIfTrueAssertions($compared_bool[0]) ?? []) > 1
+                ) {
+                    return self::getFormula(
+                        $conditional_object_id,
+                        $creating_object_id,
+                        new VirtualBooleanNot($compared_bool[0], $conditional->getAttributes()),
+                        $this_class_name,
+                        $source,
+                        $codebase,
+                        $inside_negation,
+                        $cache,
+                    );
+                }
             }
 
             $bool_comparison_clauses = self::getNullsafeMethodCallBoolComparisonClauses(
@@ -489,6 +506,36 @@ final class FormulaGenerator
 
             if ($conditional_call_clauses !== null) {
                 return $conditional_call_clauses;
+            }
+
+            // where the call a variable is assigned in the condition returns false, the variable is falsy too
+            if ($conditional->expr instanceof PhpParser\Node\Expr\Assign
+                && self::isConditionalCall($conditional->expr->expr, $source)
+                && ($assigned_var_id = ExpressionIdentifier::getExtendedVarId(
+                    $conditional->expr->var,
+                    $this_class_name,
+                    $source,
+                )) !== null
+            ) {
+                $assigned_call_clauses = self::getConditionalCallFormula(
+                    $conditional_object_id,
+                    spl_object_id($conditional->expr),
+                    $conditional->expr->expr,
+                    $this_class_name,
+                    $source,
+                    true,
+                );
+
+                if ($assigned_call_clauses !== null) {
+                    $falsy = new Falsy();
+                    $assigned_call_clauses[] = new Clause(
+                        [$assigned_var_id => [(string) $falsy => $falsy]],
+                        $conditional_object_id,
+                        spl_object_id($conditional->expr),
+                    );
+
+                    return $assigned_call_clauses;
+                }
             }
 
             return Algebra::negateFormula(
@@ -1338,7 +1385,10 @@ final class FormulaGenerator
             );
         }
 
-        if (self::isConditionalCall($conditional, $source)) {
+        if (self::isConditionalCall($conditional, $source)
+            || ($conditional instanceof PhpParser\Node\Expr\Assign
+                && self::isConditionalCall($conditional->expr, $source))
+        ) {
             return true;
         }
 
