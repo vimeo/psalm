@@ -16,6 +16,7 @@ use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
+use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
@@ -364,6 +365,121 @@ final class CacheTest extends TestCase
 
         self::assertNull($cache->getItem(self::KEY, 'hash'));
         self::assertFalse($cache->hasItem(self::KEY));
+    }
+
+    /**
+     * FileReferenceProvider::loadReferenceCache() reads each item once and keeps its own copy: the cache keeps it only
+     * where the disk doesn't, serialized
+     */
+    #[DataProvider('provideReferenceCacheReadsPackTheirItems')]
+    public function testReferenceCacheReadsPackTheirItems(CacheMode $mode, bool $packed): void
+    {
+        self::saveReferenceCache(new FileReferenceCacheProvider($this->newConfig(), ''));
+        $reader = new FileReferenceCacheProvider($this->newConfig(), '', $mode);
+        self::saveReferenceCache($reader);
+
+        $read = static fn(): array => [
+            $reader->getCachedFileReferences(),
+            $reader->getCachedClassLikeFiles(),
+            $reader->getCachedMethodDependencies(),
+            $reader->getCachedMixedMemberNameReferences(),
+            $reader->getCachedMethodParamUses(),
+            $reader->getCachedIssues(),
+            $reader->getCachedCodeUseGraph(),
+            $reader->getAnalyzedMethodCache(),
+            $reader->getFileMapCache(),
+            $reader->getTypeCoverage(),
+        ];
+        $expected = [
+            ['a.php' => ['i' => ['b.php']]],
+            ['a' => 'a.php'],
+            ['a::foo' => ['b::bar' => true]],
+            ['foo' => ['a.php' => true]],
+            ['a::foo' => [0 => ['b::bar' => '$x']]],
+            ['a.php' => []],
+            ['edges' => [], 'node_files' => ['a::foo' => 'a.php'], 'mutation_info' => []],
+            ['a.php' => ['a::foo' => 1]],
+            ['a.php' => [[], [], []]],
+            ['a.php' => [1, 2]],
+        ];
+        self::assertSame($expected, $read());
+
+        $cache = (new ReflectionProperty(FileReferenceCacheProvider::class, 'cache'))->getValue($reader);
+        self::assertInstanceOf(Cache::class, $cache);
+        self::assertSame([], (new ReflectionProperty(Cache::class, 'cache'))->getValue($cache));
+        self::assertCount($packed ? 10 : 0, (array) (new ReflectionProperty(Cache::class, 'packed'))->getValue($cache));
+
+        self::assertSame($expected, $read());
+    }
+
+    /**
+     * @return iterable<string, array{CacheMode, bool}>
+     * @psalm-pure
+     */
+    public static function provideReferenceCacheReadsPackTheirItems(): iterable
+    {
+        yield 'persistent: the disk holds them' => [CacheMode::Persistent, false];
+        yield 'read-only' => [CacheMode::ReadOnly, true];
+        yield 'memory' => [CacheMode::Memory, true];
+    }
+
+    /** The language server, and each check() of a process, loads the reference cache again */
+    #[DataProvider('provideCacheModes')]
+    public function testReferenceCacheLoadsAgainAfterItsItemsArePacked(CacheMode $mode): void
+    {
+        $cache = new FileReferenceCacheProvider($this->newConfig(), '', $mode);
+        self::saveReferenceCache($cache);
+        $file_provider = new FakeFileProvider();
+        $file_provider->registerFile('a.php', '<?php');
+        $provider = new FileReferenceProvider($file_provider, $cache);
+
+        for ($i = 0; $i < 2; $i++) {
+            self::assertTrue($provider->loadReferenceCache());
+            self::assertSame(['a::foo' => ['b::bar' => true]], $provider->getAllMethodDependencies());
+            self::assertSame(['foo' => ['a.php' => true]], $provider->getAllReferencesToMixedMemberNames());
+            self::assertSame(['a::foo' => [0 => ['b::bar' => '$x']]], $provider->getAllMethodParamUses());
+            self::assertSame(['a.php' => [1, 2]], $provider->getTypeCoverage());
+        }
+    }
+
+    /**
+     * @return iterable<string, array{CacheMode}>
+     * @psalm-pure
+     */
+    public static function provideCacheModes(): iterable
+    {
+        yield 'persistent' => [CacheMode::Persistent];
+        yield 'read-only' => [CacheMode::ReadOnly];
+        yield 'memory' => [CacheMode::Memory];
+    }
+
+    /** The items have no hash: the loose record a run writes after --consolidate-cache replaces the consolidated one */
+    public function testReferenceCacheReadsTheItemWrittenAfterConsolidation(): void
+    {
+        $writer = new FileReferenceCacheProvider($this->newConfig(), '');
+        $writer->setCachedMethodDependencies(['a::foo' => ['b::old' => true]]);
+        $writer->consolidate();
+        $writer->setCachedMethodDependencies(['a::foo' => ['b::new' => true]]);
+
+        self::assertSame(['a::foo' => ['b::new' => true]], $writer->getCachedMethodDependencies());
+        self::assertSame(['a::foo' => ['b::new' => true]], $writer->getCachedMethodDependencies());
+
+        $next_run = new FileReferenceCacheProvider($this->newConfig(), '');
+        self::assertSame(['a::foo' => ['b::new' => true]], $next_run->getCachedMethodDependencies());
+    }
+
+    private static function saveReferenceCache(FileReferenceCacheProvider $cache): void
+    {
+        $cache->setCachedFileReferences(['a.php' => ['i' => ['b.php']]]);
+        $cache->setCachedClassLikeFiles(['a' => 'a.php']);
+        $cache->setCachedMethodDependencies(['a::foo' => ['b::bar' => true]]);
+        $cache->setCachedMixedMemberNameReferences(['foo' => ['a.php' => true]]);
+        $cache->setCachedMethodParamUses(['a::foo' => [0 => ['b::bar' => '$x']]]);
+        $cache->setCachedIssues(['a.php' => []]);
+        $cache->setCachedCodeUseGraph(['edges' => [], 'node_files' => ['a::foo' => 'a.php'], 'mutation_info' => []]);
+        $cache->setAnalyzedMethodCache(['a.php' => ['a::foo' => 1]]);
+        $cache->setFileMapCache(['a.php' => [[], [], []]]);
+        $cache->setTypeCoverage(['a.php' => [1, 2]]);
     }
 
     /**
