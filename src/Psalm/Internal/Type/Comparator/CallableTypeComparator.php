@@ -26,21 +26,28 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_slice;
 use function assert;
 use function count;
@@ -1351,6 +1358,21 @@ final class CallableTypeComparator
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function isNeitherAnObjectNorAString(Atomic $atomic): bool
+    {
+        return $atomic instanceof TInt
+            || $atomic instanceof TFloat
+            || $atomic instanceof TBool
+            || $atomic instanceof TNull
+            || $atomic instanceof TArray
+            || $atomic instanceof TKeyedArray
+            || $atomic instanceof TResource
+            || $atomic instanceof TClosedResource;
+    }
+
+    /**
      * @return null|'not-callable'|MethodIdentifier
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -1370,13 +1392,7 @@ final class CallableTypeComparator
         [$lhs, $rhs] = $input_type_part->properties;
 
         // the first item is an object or the name of a class
-        if (!$lhs->hasMixed()
-            && !$lhs->hasObjectType()
-            && !$lhs->hasString()
-            && !$lhs->hasScalar()
-            && !$lhs->hasArrayKey()
-            && !$lhs->hasTemplate()
-        ) {
+        if (array_all($lhs->getAtomicTypes(), self::isNeitherAnObjectNorAString(...))) {
             return 'not-callable';
         }
 

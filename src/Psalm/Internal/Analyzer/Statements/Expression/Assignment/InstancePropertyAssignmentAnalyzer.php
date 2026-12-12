@@ -468,7 +468,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $assigned_property->id,
                 $context->strict_types,
                 true,
-                count($not_callable_here) < count($assignment_type->getAtomicTypes()),
+                can_fit: count($not_callable_here) < count($assignment_type->getAtomicTypes()),
             );
 
             if (!$mismatch_reporter->reportComparison($type_match_found, $union_comparison_results)) {

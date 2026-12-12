@@ -215,6 +215,26 @@ final class CallableTest extends TestCase
                         takesCallable([$string, "foo"]);
                     }',
             ],
+            'pairOfTheClassOfAnObjectAndAStaticMethodIsCallable' => [
+                'code' => '<?php
+                    final class Sorter {
+                        /** @var list<int> */
+                        public array $items = [];
+
+                        public static function sortItems(int $a, int $b): int {
+                            return $a <=> $b;
+                        }
+
+                        public function run(object $object, mixed $mixed): void {
+                            usort($this->items, [get_class($this), "sortItems"]);
+                            usort($this->items, [get_class($object), "sortItems"]);
+                            usort($this->items, [get_debug_type($mixed), "sortItems"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nonStaticMethodNamedByItsClassIsCallableFromAnInstanceMethodOfTheClass' => [
                 'code' => '<?php
                     abstract class Base {
