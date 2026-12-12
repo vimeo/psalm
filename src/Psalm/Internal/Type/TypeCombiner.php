@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use InvalidArgumentException;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -24,6 +25,8 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TDependentGetDebugType;
+use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TEmptyScalar;
 use Psalm\Type\Atomic\TEnumCase;
@@ -99,8 +102,6 @@ use const ARRAY_FILTER_USE_BOTH;
  */
 final class TypeCombiner
 {
-    public const MAX_DISJOINT_SHAPES = 8;
-
     /**
      * Any greater number of int ranges and literals with gaps between them is merged across the smallest gaps
      */
@@ -151,8 +152,7 @@ final class TypeCombiner
      * @param  non-empty-list<Atomic>    $types
      * @param  int    $literal_limit any greater number of literal types than this
      *                               will be merged to a scalar
-     * @param  bool   $overwrite_array_values whether $overwrite_empty_array applies to the values of the arrays too,
-     *                               and not only to the empty arrays among them
+     * @param  bool   $overwrite_array_values whether $overwrite_empty_array applies to the values of the arrays too
      */
     public static function combine(
         array $types,
@@ -351,8 +351,8 @@ final class TypeCombiner
                 $codebase,
                 $combination,
                 $overwrite_empty_array,
+                $overwrite_array_values,
                 $allow_mixed_union,
-                $type,
                 $combination->array_type_params,
                 $from_docblock,
             );
@@ -762,25 +762,6 @@ final class TypeCombiner
     {
         // setTypes() takes from_docblock from the types alone
         return $entry->setTypes($types)->setProperties(['from_docblock' => $entry->from_docblock]);
-    }
-
-    /**
-     * Without $overwrite_array_values, a value written into the array only overwrites an empty array it held
-     *
-     * @psalm-pure
-     */
-    private static function overwritesValues(
-        bool $overwrite_empty_array,
-        bool $overwrite_array_values,
-        ?Union $existing_type,
-    ): bool {
-        if (!$overwrite_empty_array || $overwrite_array_values) {
-            return $overwrite_empty_array;
-        }
-
-        $array = $existing_type?->getAtomicTypes()['array'] ?? null;
-
-        return $array instanceof TArray && $array->isEmptyArray();
     }
 
     /**
@@ -1248,11 +1229,7 @@ final class TypeCombiner
                     $combination->array_type_params[$i] ?? null,
                     $type_param,
                     $codebase,
-                    self::overwritesValues(
-                        $overwrite_empty_array,
-                        $overwrite_array_values,
-                        $combination->array_type_params[$i] ?? null,
-                    ),
+                    $overwrite_empty_array && $overwrite_array_values,
                 );
             }
 
@@ -1301,11 +1278,7 @@ final class TypeCombiner
                     $combination->array_type_params[$i] ?? null,
                     $type_param,
                     $codebase,
-                    self::overwritesValues(
-                        $overwrite_empty_array,
-                        $overwrite_array_values,
-                        $combination->array_type_params[$i] ?? null,
-                    ),
+                    $overwrite_empty_array && $overwrite_array_values,
                 );
             }
 
@@ -1321,11 +1294,7 @@ final class TypeCombiner
                     $combination->class_string_map_value_param,
                     $type->value_param,
                     $codebase,
-                    self::overwritesValues(
-                        $overwrite_empty_array,
-                        $overwrite_array_values,
-                        $combination->class_string_map_value_param,
-                    ),
+                    $overwrite_empty_array && $overwrite_array_values,
                 );
             }
 
@@ -1363,11 +1332,7 @@ final class TypeCombiner
                     $combination->builtin_type_params[$type_key][$i] ?? null,
                     $type_param,
                     $codebase,
-                    self::overwritesValues(
-                        $overwrite_empty_array,
-                        $overwrite_array_values,
-                        $combination->builtin_type_params[$type_key][$i] ?? null,
-                    ),
+                    $overwrite_empty_array && $overwrite_array_values,
                 );
             }
 
@@ -1381,11 +1346,7 @@ final class TypeCombiner
                     $combination->object_type_params[$type_key][$i] ?? null,
                     $type_param,
                     $codebase,
-                    self::overwritesValues(
-                        $overwrite_empty_array,
-                        $overwrite_array_values,
-                        $combination->object_type_params[$type_key][$i] ?? null,
-                    ),
+                    $overwrite_empty_array && $overwrite_array_values,
                 );
             }
 
@@ -1455,11 +1416,7 @@ final class TypeCombiner
                         $value_type,
                         $candidate_property_type,
                         $codebase,
-                        self::overwritesValues(
-                            $overwrite_empty_array,
-                            $overwrite_array_values,
-                            $value_type,
-                        ),
+                        $overwrite_empty_array && $overwrite_array_values,
                     );
                     if ((!$value_type->possibly_undefined || !$candidate_property_type->possibly_undefined)
                         && $overwrite_empty_array
@@ -1482,11 +1439,7 @@ final class TypeCombiner
                         $combination->objectlike_entries[$candidate_property_name],
                         $combination->objectlike_value_type,
                         $codebase,
-                        self::overwritesValues(
-                            $overwrite_empty_array,
-                            $overwrite_array_values,
-                            $combination->objectlike_value_type,
-                        ),
+                        $overwrite_empty_array && $overwrite_array_values,
                     );
                 }
 
@@ -1517,11 +1470,7 @@ final class TypeCombiner
                     $type->fallback_params[1],
                     $combination->objectlike_value_type,
                     $codebase,
-                    self::overwritesValues(
-                        $overwrite_empty_array,
-                        $overwrite_array_values,
-                        $combination->objectlike_value_type,
-                    ),
+                    $overwrite_empty_array && $overwrite_array_values,
                 );
             }
 
@@ -1571,11 +1520,7 @@ final class TypeCombiner
                         $combination->objectlike_entries[$k],
                         $type->fallback_params[1],
                         $codebase,
-                        self::overwritesValues(
-                            $overwrite_empty_array,
-                            $overwrite_array_values,
-                            $combination->objectlike_entries[$k],
-                        ),
+                        $overwrite_empty_array && $overwrite_array_values,
                     );
                 }
             }
@@ -2031,27 +1976,7 @@ final class TypeCombiner
         ?Codebase $codebase,
         int $literal_limit,
     ): void {
-        // beside other strings, the class name `get_class()` gives is a non-falsy string
-        $existing_string = $combination->value_types['string'] ?? null;
-        $is_class_string = $type instanceof TClassString || $type instanceof TLiteralClassString;
-
-        if ($existing_string instanceof TDependentGetClass
-            && !$type instanceof TDependentGetClass
-            && !$is_class_string
-        ) {
-            $combination->value_types['string'] = new TNonFalsyString();
-        }
-
-        if ($type instanceof TDependentGetClass
-            && (($existing_string !== null && !$existing_string instanceof TDependentGetClass)
-                || array_any(
-                    $combination->strings ?? [],
-                    static fn(TLiteralString $string): bool => !$string instanceof TLiteralClassString,
-                ))
-        ) {
-            $type = new TNonFalsyString();
-            $type_key = 'string';
-        }
+        $type = self::untieDependentStrings($type, $combination);
 
         if ($type instanceof TCallableString && isset($combination->value_types['callable[impure]'])) {
             return;
@@ -2364,6 +2289,57 @@ final class TypeCombiner
                 }
             }
         }
+    }
+
+    /**
+     * The result of gettype(), get_debug_type() or get_class() beside another string is no longer tied to its
+     * variable: replaces it by the string it stands for, in the combination and in the returned type
+     */
+    private static function untieDependentStrings(Atomic $type, TypeCombination $combination): Atomic
+    {
+        $existing_string = $combination->value_types['string'] ?? null;
+
+        $is_same_dependent = ($type instanceof TDependentGetType || $type instanceof TDependentGetDebugType)
+            && $existing_string !== null
+            && $existing_string::class === $type::class
+            && ($existing_string instanceof TDependentGetType || $existing_string instanceof TDependentGetDebugType)
+            && $existing_string->typeof === $type->typeof;
+
+        if (!$is_same_dependent) {
+            if (($type instanceof TDependentGetType || $type instanceof TDependentGetDebugType)
+                && $existing_string !== null
+            ) {
+                $type = $type->getReplacement();
+            }
+
+            if (($existing_string instanceof TDependentGetType || $existing_string instanceof TDependentGetDebugType)
+                && !$type instanceof TLiteralString
+            ) {
+                $combination->value_types['string'] = $existing_string->getReplacement();
+            }
+        }
+
+        // beside other strings, the class name `get_class()` gives is a non-falsy string
+        $is_class_string = $type instanceof TClassString || $type instanceof TLiteralClassString;
+
+        if ($existing_string instanceof TDependentGetClass
+            && !$type instanceof TDependentGetClass
+            && !$is_class_string
+        ) {
+            $combination->value_types['string'] = new TNonFalsyString();
+        }
+
+        if ($type instanceof TDependentGetClass
+            && (($existing_string !== null && !$existing_string instanceof TDependentGetClass)
+                || array_any(
+                    $combination->strings ?? [],
+                    static fn(TLiteralString $string): bool => !$string instanceof TLiteralClassString,
+                ))
+        ) {
+            $type = new TNonFalsyString();
+        }
+
+        return $type;
     }
 
     /**
@@ -2851,7 +2827,7 @@ final class TypeCombiner
 
         $shapes[] = $shape;
 
-        if (count($shapes) > self::MAX_DISJOINT_SHAPES) {
+        if (count($shapes) > Config::getInstance()->max_disjoint_shapes) {
             Perf\Collector::cap('shapes.disjoint');
 
             return null;
@@ -3115,11 +3091,39 @@ final class TypeCombiner
             && $combination->array_type_params[0]->allStringLiterals()
             && $combination->array_always_filled
         ) {
-            foreach ($combination->array_type_params[0]->getAtomicTypes() as $atomic_key_type) {
-                if ($atomic_key_type instanceof TLiteralString) {
-                    $combination->objectlike_entries[$atomic_key_type->value]
-                        = $combination->array_type_params[1];
+            $array_value_type = $combination->array_type_params[1];
+
+            $literal_keys = [];
+            foreach ($combination->array_type_params[0]->getLiteralStrings() as $literal_key_type) {
+                $key = $literal_key_type->value;
+                $literal_keys[$key] = true;
+                // a key is a class-string only when each array has it as one
+                $combination->objectlike_class_string_keys[$key]
+                    = ($combination->objectlike_class_string_keys[$key] ?? true)
+                        && $literal_key_type instanceof TLiteralClassString;
+            }
+
+            // the array holds a key of its own for sure only when it has a single one
+            $array_may_lack_each_key = count($literal_keys) > 1;
+
+            // the array holds no key outside its key type: the other keys of the shapes may be missing
+            foreach ($combination->objectlike_entries as $key => $objectlike_entry) {
+                if (!isset($literal_keys[$key])) {
+                    $combination->objectlike_entries[$key] = $objectlike_entry->setPossiblyUndefined(true);
                 }
+            }
+
+            foreach ($literal_keys as $key => $_) {
+                $objectlike_entry = $combination->objectlike_entries[$key] ?? null;
+                // a shape that lists no such key may still hold it in its fallback
+                if ($objectlike_entry === null && $combination->fallbackKeyContains($key)) {
+                    $objectlike_entry = $combination->objectlike_value_type->setPossiblyUndefined(true);
+                }
+
+                $combination->objectlike_entries[$key] = $objectlike_entry !== null
+                    ? Type::combineUnionTypes($objectlike_entry, $array_value_type)
+                        ->setPossiblyUndefined($objectlike_entry->possibly_undefined || $array_may_lack_each_key)
+                    : $array_value_type->setPossiblyUndefined(true);
             }
 
             $combination->array_type_params = [];
@@ -3254,13 +3258,15 @@ final class TypeCombiner
         ?Codebase $codebase,
         TypeCombination $combination,
         bool $overwrite_empty_array,
+        bool $overwrite_array_values,
         bool $allow_mixed_union,
-        Atomic $type,
         array $generic_type_params,
         bool $from_docblock,
     ): Atomic {
         if ($combination->objectlike_entries) {
             $objectlike_generic_type = null;
+            // a write that leaves the values of the other keys as they are keeps an empty array among them
+            $overwrite_values = $overwrite_empty_array && $overwrite_array_values;
 
             $objectlike_keys = [];
             $class_string_keys = array_filter($combination->objectlike_class_string_keys);
@@ -3270,7 +3276,7 @@ final class TypeCombiner
                     $property_type,
                     $objectlike_generic_type,
                     $codebase,
-                    $overwrite_empty_array,
+                    $overwrite_values,
                     true,
                     self::LITERAL_LIMIT,
                     false,
@@ -3290,7 +3296,7 @@ final class TypeCombiner
                     $combination->objectlike_value_type,
                     $objectlike_generic_type,
                     $codebase,
-                    $overwrite_empty_array,
+                    $overwrite_values,
                     true,
                     self::LITERAL_LIMIT,
                     false,

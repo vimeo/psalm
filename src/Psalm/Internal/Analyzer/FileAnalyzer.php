@@ -34,9 +34,8 @@ use Psalm\Type;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_combine;
-use function array_diff_key;
 use function array_keys;
+use function array_map;
 use function count;
 use function str_starts_with;
 use function strtolower;
@@ -48,6 +47,7 @@ use function strtolower;
 class FileAnalyzer extends SourceAnalyzer
 {
     use CanAlias;
+    use HasSuppressedIssues;
 
     private ?string $root_file_path = null;
 
@@ -62,11 +62,6 @@ class FileAnalyzer extends SourceAnalyzer
      * @var array<string, bool>
      */
     private array $parent_file_paths = [];
-
-    /**
-     * @var array<string>
-     */
-    private array $suppressed_issues = [];
 
     /**
      * @var array<string, array<lowercase-string, string>>
@@ -371,20 +366,8 @@ class FileAnalyzer extends SourceAnalyzer
                     $leftover_stmts[] = new VirtualNop($stmt->getAttributes());
                 }
             } else {
-                if ($stmt instanceof PhpParser\Node\Stmt\If_) {
-                    $branches = [$stmt, ...$stmt->elseifs];
-
-                    if ($stmt->else) {
-                        $branches[] = $stmt->else;
-                    }
-
-                    foreach ($branches as $branch) {
-                        foreach ($branch->stmts as $if_stmt) {
-                            if ($if_stmt instanceof PhpParser\Node\Stmt\ClassLike) {
-                                $this->populateClassLikeAnalyzers($if_stmt, true);
-                            }
-                        }
-                    }
+                foreach (self::getClassLikesDeclaredInBlocks($stmt) as $conditional_stmt) {
+                    $this->populateClassLikeAnalyzers($conditional_stmt, true);
                 }
 
                 $leftover_stmts[] = $stmt;
@@ -395,7 +378,67 @@ class FileAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @param bool $conditional whether the class-like is declared in a branch of an `if`
+     * The class-likes declared in the blocks of a statement (the branches of an `if`, a `try`, a loop, a `declare`,
+     * ...), at any depth
+     *
+     * @return list<PhpParser\Node\Stmt\ClassLike>
+     * @psalm-capabilities read-props
+     */
+    public static function getClassLikesDeclaredInBlocks(PhpParser\Node\Stmt $stmt): array
+    {
+        $blocks = [];
+
+        if ($stmt instanceof PhpParser\Node\Stmt\If_) {
+            $blocks = [$stmt->stmts, ...array_map(
+                static fn(PhpParser\Node\Stmt\ElseIf_ $elseif): array => $elseif->stmts,
+                $stmt->elseifs,
+            )];
+
+            if ($stmt->else) {
+                $blocks[] = $stmt->else->stmts;
+            }
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\TryCatch) {
+            $blocks = [$stmt->stmts, ...array_map(
+                static fn(PhpParser\Node\Stmt\Catch_ $catch): array => $catch->stmts,
+                $stmt->catches,
+            )];
+
+            if ($stmt->finally) {
+                $blocks[] = $stmt->finally->stmts;
+            }
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Switch_) {
+            $blocks = array_map(
+                static fn(PhpParser\Node\Stmt\Case_ $case): array => $case->stmts,
+                $stmt->cases,
+            );
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Block
+            || $stmt instanceof PhpParser\Node\Stmt\While_
+            || $stmt instanceof PhpParser\Node\Stmt\Do_
+            || $stmt instanceof PhpParser\Node\Stmt\For_
+            || $stmt instanceof PhpParser\Node\Stmt\Foreach_
+        ) {
+            $blocks = [$stmt->stmts];
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Declare_ && $stmt->stmts !== null) {
+            $blocks = [$stmt->stmts];
+        }
+
+        $class_likes = [];
+
+        foreach ($blocks as $block) {
+            foreach ($block as $block_stmt) {
+                if ($block_stmt instanceof PhpParser\Node\Stmt\ClassLike) {
+                    $class_likes[] = $block_stmt;
+                } else {
+                    $class_likes = [...$class_likes, ...self::getClassLikesDeclaredInBlocks($block_stmt)];
+                }
+            }
+        }
+
+        return $class_likes;
+    }
+
+    /**
+     * @param bool $conditional whether the class-like is declared in a block, e.g. a branch of an `if`
      */
     private function populateClassLikeAnalyzers(PhpParser\Node\Stmt\ClassLike $stmt, bool $conditional = false): void
     {
@@ -720,44 +763,6 @@ class FileAnalyzer extends SourceAnalyzer
     public function getRequireNesting(): int
     {
         return count($this->parent_file_paths);
-    }
-
-    /**
-     * @psalm-mutation-free
-     * @return array<string>
-     */
-    #[Override]
-    public function getSuppressedIssues(): array
-    {
-        return $this->suppressed_issues;
-    }
-
-    /**
-     * @param array<array-key, string> $new_issues
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function addSuppressedIssues(array $new_issues): void
-    {
-        if (isset($new_issues[0])) {
-            $new_issues = array_combine($new_issues, $new_issues);
-        }
-
-        $this->suppressed_issues = $new_issues + $this->suppressed_issues;
-    }
-
-    /**
-     * @param array<array-key, string> $new_issues
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function removeSuppressedIssues(array $new_issues): void
-    {
-        if (isset($new_issues[0])) {
-            $new_issues = array_combine($new_issues, $new_issues);
-        }
-
-        $this->suppressed_issues = array_diff_key($this->suppressed_issues, $new_issues);
     }
 
     /**
