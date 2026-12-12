@@ -27,6 +27,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
@@ -308,6 +309,51 @@ final class Methods
         );
 
         return false;
+    }
+
+    /**
+     * A call takes the param types of the `@method` whose return type it takes (see getMethodReturnType()); the
+     * method itself still runs, so the rest of each param stays its own
+     *
+     * @param list<FunctionLikeParameter> $params
+     * @return list<FunctionLikeParameter>
+     * @psalm-capabilities read-props
+     */
+    public function withPseudoMethodParamTypes(MethodIdentifier $method_id, array $params): array
+    {
+        $class_storage = $this->classlike_storage_provider->get(
+            $this->classlikes->getUnAliasedName($method_id->fq_class_name),
+        );
+
+        $pseudo_method = $class_storage->pseudo_methods[$method_id->method_name] ?? null;
+
+        if (!$pseudo_method || !$this->pseudoMethodWinsOverMethod($method_id, false)) {
+            return $params;
+        }
+
+        $declaring_class = $this->getDeclaringMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name;
+
+        foreach ($params as $offset => $param) {
+            $pseudo_type = $pseudo_method->params[$offset]->type ?? null;
+
+            if ($pseudo_type === null) {
+                continue;
+            }
+
+            // the call binds the templates of the method that runs, not those of the class declaring the tag
+            $template_collector = new TemplateTypeCollector();
+            $template_collector->traverseArray($pseudo_type->getAtomicTypes());
+
+            foreach ($template_collector->getTemplateTypes() as $template) {
+                if (strtolower($template->defining_class) !== strtolower($declaring_class)) {
+                    continue 2;
+                }
+            }
+
+            $params[$offset] = $param->setType($pseudo_type);
+        }
+
+        return $params;
     }
 
     /**
