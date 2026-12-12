@@ -82,6 +82,46 @@ final class TryCatchTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'issetInFinallyOfAVariableTheTryUnsets' => [
+                'code' => '<?php
+                    final class C {
+                        public function consume(): array {
+                            $retries = 1;
+
+                            while (true) {
+                                try {
+                                    $fp = fopen("/path/to/file", "rb");
+
+                                    unset($fp);
+
+                                    return [];
+                                } catch (Throwable $e) {
+                                    if ($retries++ >= 10) {
+                                        throw $e;
+                                    }
+
+                                    sleep(1);
+                                } finally {
+                                    if (isset($fp) && is_resource($fp)) {
+                                        fclose($fp);
+                                        unset($fp);
+                                    }
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'issetInCatchOfAVariableTheTryUnsets' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $fp = 1;
+                            unset($fp);
+                        } catch (Throwable $e) {
+                            if (isset($fp)) {}
+                        }
+                    }',
+            ],
             'flagKeepsItsNarrowingAfterAnAssignmentRightBeforeAReturnInATry' => [
                 'code' => '<?php
                     final class Bag {
@@ -1231,6 +1271,58 @@ final class TryCatchTest extends TestCase
                         /** @psalm-check-type-exact $t = Exception|null */;
                     }',
             ],
+            'staticCallInAConditionOfAFinallyBlockHasTheTypeOfTheStateAfterTheTry' => [
+                'code' => '<?php
+                    final class A {
+                        /** @return ($arg is int ? 1 : 2) */
+                        public static function digit(int|string $arg): int {
+                            return is_int($arg) ? 1 : 2;
+                        }
+                    }
+
+                    final class B {
+                        /** @return 3 */
+                        public static function digit(int|string $_arg): int {
+                            return 3;
+                        }
+                    }
+
+                    function staticCall(bool $fail): void {
+                        $arg = 1;
+                        $result = 0;
+                        try {
+                            if ($fail) {
+                                throw new RuntimeException();
+                            }
+                            $arg = "hi";
+                        } finally {
+                            if (rand(0, 1)) {
+                                $result = A::digit($arg);
+                            }
+                        }
+                        /** @psalm-check-type-exact $result = 0|2 */;
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function staticCallOnSeveralClasses(bool $fail, string $class): void {
+                        $arg = 1;
+                        $result = 0;
+                        try {
+                            if ($fail) {
+                                throw new RuntimeException();
+                            }
+                            $arg = "hi";
+                        } finally {
+                            if (rand(0, 1)) {
+                                $result = $class::digit($arg);
+                            }
+                        }
+                        /** @psalm-check-type-exact $result = 0|2|3 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'variableWrittenByReferenceInACatchOfAFinallyOfAClosureIsNotNull' => [
                 'code' => '<?php
                     interface App {
@@ -1301,6 +1393,62 @@ final class TryCatchTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'readInFinallyOfAVariableTheTryUnsetsIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $fp = 1;
+                            unset($fp);
+                        } finally {
+                            echo $fp;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'issetAfterATryOfAVariableItUnsetsIsUndefinedWhenTheCatchLeaves' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $fp = 1;
+                            unset($fp);
+                        } catch (Exception $e) {
+                            return;
+                        } finally {
+                            if (isset($fp)) {}
+                        }
+
+                        if (isset($fp)) {}
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:35',
+            ],
+            'issetAfterATryOfAVariableACatchThatLeavesAssignsIsUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            echo "a";
+                        } catch (Exception $e) {
+                            $x = 1;
+                            return;
+                        } finally {
+                            if (isset($x)) {}
+                        }
+
+                        if (isset($x)) {}
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:35',
+            ],
+            'issetInFinallyOfAVariableTheTryNeverAssignsIsUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $other = 1;
+                            unset($other);
+                        } finally {
+                            if (isset($fp)) {}
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39',
+            ],
             'flagLosesItsNarrowingAfterAnAssignmentBeforeAThrowInATry' => [
                 'code' => '<?php
                     final class Bag {

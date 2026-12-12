@@ -12,8 +12,6 @@ use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
-use function implode;
-
 /**
  * denotes a template parameter that has been previously specified in a `@template` tag.
  *
@@ -69,7 +67,7 @@ final class TTemplateParam extends Atomic
     public function getKey(bool $include_extra = true): string
     {
         if ($include_extra && $this->extra_types) {
-            return $this->param_name . ':' . $this->defining_class . '&' . implode('&', $this->extra_types);
+            return $this->param_name . ':' . $this->defining_class . '&' . $this->getIntersectionTypesKey();
         }
 
         return $this->param_name . ':' . $this->defining_class;

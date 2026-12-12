@@ -31,6 +31,108 @@ final class MixinAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertiesAMethodOfTheMixinOfAnInterfaceWritesAreForgotten' => [
+                'code' => '<?php
+                    /** @template T of int|string */
+                    final class Bag {
+                        /** @var T|null */
+                        public mixed $value = null;
+
+                        public function reset(): int {
+                            $this->value = null;
+                            return 0;
+                        }
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @method int typed()
+                     * @method untyped()
+                     */
+                    final class MagicBag {
+                        /** @var T|null */
+                        public mixed $value = null;
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            $this->value = null;
+                            return 0;
+                        }
+                    }
+
+                    /** @mixin Bag<string> */
+                    interface Host {
+                        public int $value { get; }
+                    }
+
+                    /** @mixin MagicBag<string> */
+                    interface MagicHost {
+                        public int $value { get; }
+                    }
+
+                    function hasSeven(Host $host): bool {
+                        $host->reset();
+                        return $host->value === 7;
+                    }
+
+                    function afterMethod(Host $host): int {
+                        $host->reset();
+                        return $host->value;
+                    }
+
+                    function afterTypedPseudoMethod(MagicHost $host): int {
+                        $host->typed();
+                        return $host->value;
+                    }
+
+                    function afterUntypedPseudoMethod(MagicHost $host): int {
+                        $host->untyped();
+                        return $host->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'staticCallOnAUnionOfClassStringsHasTheTypesOfEachMixin' => [
+                'code' => '<?php
+                    final class IntMixin {
+                        public function read(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class StringMixin {
+                        public function read(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @mixin IntMixin */
+                    final class A {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return (new IntMixin())->read();
+                        }
+                    }
+
+                    /** @mixin StringMixin */
+                    final class B {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return (new StringMixin())->read();
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function read(string $class): int|string {
+                        return $class::read();
+                    }
+
+                    $r = read(A::class);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'inaccessiblePropertyOfAClassWithGetterIsReadFromItsMixin' => [
                 'code' => '<?php
                     /** @mixin Extras */
@@ -3133,6 +3235,131 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templatedMixinResolvingToItsOwnClassIsFollowedThroughTheTypeArgument' => [
+                'code' => '<?php
+                    final class Reader
+                    {
+                        public int $count = 1;
+
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template-covariant U of object
+                     * @mixin U
+                     */
+                    final class Wrapper {}
+
+                    /**
+                     * @template-covariant U of object
+                     * @mixin U
+                     */
+                    abstract class Base {}
+
+                    /**
+                     * @template-covariant V of object
+                     * @extends Base<V>
+                     */
+                    final class Child extends Base {}
+
+                    /** @mixin Wrapper<Wrapper<Reader>> */
+                    final class Host {}
+
+                    /**
+                     * @param Wrapper<Wrapper<Wrapper<Wrapper<Wrapper<Wrapper<Wrapper<Wrapper<Wrapper<Reader>>>>>>>>> $deep
+                     * @param Child<Child<Reader>> $child
+                     */
+                    function f(Wrapper $deep, Child $child, Host $host): void
+                    {
+                        $b = $deep->read();
+                        /** @psalm-check-type-exact $b = int */
+                        $c = $deep->count;
+                        /** @psalm-check-type-exact $c = int */
+                        $d = $child->read();
+                        /** @psalm-check-type-exact $d = int */
+                        $e = $host->read();
+                        /** @psalm-check-type-exact $e = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'namedGenericMixinIsFollowedAfterATemplatedMixinReachedItsClassWithOtherTypeArguments' => [
+                'code' => '<?php
+                    final class Reader
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template-covariant U of object
+                     * @mixin U
+                     */
+                    final class Box {}
+
+                    /**
+                     * @template-covariant T of object
+                     * @mixin T
+                     * @mixin Box<Reader>
+                     */
+                    final class Wrapper {}
+
+                    /** @param Wrapper<Wrapper<Box<stdClass>>> $w */
+                    function f(Wrapper $w): int
+                    {
+                        return $w->read();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templatedMixinBoundToAnAncestorOfTheReceiverIsSkipped' => [
+                'code' => '<?php
+                    class Ancestor
+                    {
+                        protected function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    final class Delegate
+                    {
+                        public function read(): string
+                        {
+                            return "";
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @mixin T
+                     * @mixin Delegate
+                     */
+                    final class Child extends Ancestor
+                    {
+                        /** @param list<mixed> $a */
+                        public function __call(string $n, array $a): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @param Child<Ancestor> $c */
+                    function f(Child $c): string
+                    {
+                        return $c->read();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallOnAClassStringKeepsTheTemplateParamsOfTheClassForItsGenericMixin' => [
                 'code' => '<?php
                     /** @template M */
@@ -3204,6 +3431,48 @@ final class MixinAnnotationTest extends TestCase
                     '$read===' => 'int',
                     '$make===' => 'float',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticCallOnTheClassOfAnObjectBindsTheTemplatedMixinOfTheClass' => [
+                'code' => '<?php
+                    final class Builder
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @mixin T
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @param Host<Builder> $host */
+                    function viaGetClass(Host $host): int
+                    {
+                        $class = get_class($host);
+                        return $class::read();
+                    }
+
+                    /**
+                     * @template T of Host<Builder>
+                     * @param T $host
+                     */
+                    function viaTemplate(Host $host): int
+                    {
+                        return $host::read();
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -3595,6 +3864,44 @@ final class MixinAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'staticCallOnAUnionOfClassStringsIsNotOnlyTheLastMixin' => [
+                'code' => '<?php
+                    final class IntMixin {
+                        public function read(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class StringMixin {
+                        public function read(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @mixin IntMixin */
+                    final class A {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return (new IntMixin())->read();
+                        }
+                    }
+
+                    /** @mixin StringMixin */
+                    final class B {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return (new StringMixin())->read();
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function read(string $class): string {
+                        return $class::read();
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'inaccessiblePropertyOfAClassWithGetterAndNoMixinIsStillReported' => [
                 'code' => '<?php
                     final class Host {
@@ -3877,6 +4184,28 @@ final class MixinAnnotationTest extends TestCase
 
                     (new A)->foo = "bar";',
                 'error_message' => 'UndefinedDocblockClass',
+                'error_levels' => ['UndefinedMagicPropertyAssignment'],
+            ],
+            'templatedMixinsOfTheSameClassWithGrowingTypeArgumentsEnd' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant U of object
+                     * @mixin U
+                     */
+                    abstract class Base {}
+
+                    /**
+                     * @template T of object
+                     * @extends Base<Grow<Grow<T>>>
+                     */
+                    final class Grow extends Base {}
+
+                    /** @param Grow<stdClass> $g */
+                    function f(Grow $g): void
+                    {
+                        $g->missing();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29',
             ],
             'undefinedMixinClassWithMethodCall' => [
                 'code' => '<?php
@@ -4039,6 +4368,48 @@ final class MixinAnnotationTest extends TestCase
                     function read(string $class): int
                     {
                         return $class::read();
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticCallOnATemplateObjectWithSeveralClassesIsNotTypedByTheFirstOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box
+                    {
+                        /** @return T */
+                        abstract public function read(): mixed;
+                    }
+
+                    /**
+                     * @template X
+                     * @mixin Box<X>
+                     */
+                    final class A
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    final class B
+                    {
+                        public static function read(): string
+                        {
+                            return "b";
+                        }
+                    }
+
+                    /**
+                     * @template T of A<int>|B
+                     * @param T $object
+                     */
+                    function read(object $object): int
+                    {
+                        return $object::read();
                     }',
                 'error_message' => 'MixedReturnStatement',
                 'error_levels' => [],
