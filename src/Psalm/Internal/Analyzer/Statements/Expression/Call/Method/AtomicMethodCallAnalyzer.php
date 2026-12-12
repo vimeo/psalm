@@ -459,7 +459,22 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         $mixin_user_type_params = $lhs_type_part instanceof TGenericObject
                             ? $lhs_type_part->type_params
                             : null;
-                        $return_type_provider_asked = false;
+                        // a provider of the interface types a `@method` of its mixin first, as it does a method the
+                        // mixin declares (see MethodCallReturnTypeFetcher::fetch()); the mixin's provider comes next
+                        $provided_return_type = !$mixin_method_exists
+                            && !$stmt->isFirstClassCallable()
+                            && $codebase->methods->return_type_provider->has($fq_class_name)
+                            ? $codebase->methods->return_type_provider->getReturnType(
+                                $statements_analyzer,
+                                $fq_class_name,
+                                $method_name_lc,
+                                $stmt,
+                                $context,
+                                new CodeLocation($source, $stmt->name),
+                                $mixin_user_type_params,
+                            )
+                            : null;
+                        $return_type_provider_asked = $provided_return_type !== null;
                         ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
                         $fq_class_name = $class_storage->name;
                         $method_id = new MethodIdentifier($fq_class_name, $method_name_lc);

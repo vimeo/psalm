@@ -126,8 +126,29 @@ final class ExpressionIdentifier
             if (count($stmt->class->getParts()) === 1
                 && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
             ) {
-                // `static` may be a subclass redeclaring the property: it is not the property of `self`
-                if (!$this_class_name || strtolower($stmt->class->getFirst()) === 'static') {
+                $first_part_lc = strtolower($stmt->class->getFirst());
+
+                $parent_class = $first_part_lc === 'parent' && $source instanceof StatementsAnalyzer
+                    ? $source->getParentFQCLN()
+                    : null;
+
+                if ($parent_class !== null
+                    && $this_class_name !== null
+                    && $source instanceof StatementsAnalyzer
+                    && Context::getStaticPropertyDeclaringClass(
+                        $source->getCodebase(),
+                        $parent_class,
+                        $stmt->name->name,
+                    ) !== Context::getStaticPropertyDeclaringClass(
+                        $source->getCodebase(),
+                        $this_class_name,
+                        $stmt->name->name,
+                    )
+                ) {
+                    // the class redeclares the property of the class it extends: `parent` names another one
+                    $fq_class_name = $parent_class;
+                } elseif (!$this_class_name || $first_part_lc === 'static') {
+                    // `static` may be a subclass redeclaring the property: it is not the property of `self`
                     $fq_class_name = $stmt->class->getFirst();
                 } else {
                     $fq_class_name = $this_class_name;

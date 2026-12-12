@@ -30,7 +30,6 @@ use Psalm\Tests\Config\Plugin\ReportabilityExpandingHook;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\LanguageServer\MockProtocolStream;
 use Psalm\Tests\Progress\EchoProgress;
-use Psalm\Tests\TestConfig;
 use Psalm\Type\Union;
 
 use function array_map;
