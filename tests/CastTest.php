@@ -69,6 +69,33 @@ final class CastTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'boolCastIsTheDoubleNegation' => [
+            'code' => '<?php
+                /** @return array<string, int> */
+                function getInts(): array {
+                    return [];
+                }
+
+                $truthy = new stdClass();
+                $falsy = [];
+                $either = getInts();
+
+                $a = (bool) $truthy;
+                $b = !!$truthy;
+                $c = (bool) $falsy;
+                $d = !!$falsy;
+                $e = (bool) $either;
+                $f = !!$either;',
+            'assertions' => [
+                '$a===' => 'true',
+                '$b===' => 'true',
+                '$c===' => 'false',
+                '$d===' => 'false',
+                '$e===' => 'bool',
+                '$f===' => 'bool',
+            ],
+        ];
+
         yield 'intCastOfStringNotRepresentableAsInt' => [
             'code' => '<?php
                 $a = (int) "1e999";
