@@ -231,6 +231,8 @@ final class TypeParseTest extends TestCase
         yield 'list' => ['list<int,'];
         yield 'nested generic' => ['array<int, list<string,>'];
         yield 'keyed array' => ['array{a: int,'];
+        yield 'list shape' => ['list{int,'];
+        yield 'object shape' => ['object{a: int,'];
         yield 'keyed array with two fields' => ['array{a: int, b: string,'];
         yield 'callable' => ['callable(int,'];
         yield 'closure' => ['\\Closure(int, string,'];
