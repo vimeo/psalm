@@ -510,7 +510,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      * @param array<string, Union> $types
      * @psalm-pure
      */
-    private static function holdsCreationTypes(array $types, TClosure $closure): bool
+    public static function holdsCreationTypes(array $types, TClosure $closure): bool
     {
         foreach ($closure->byref_use_creation_types as $use_name => $creation_type) {
             if (!isset($types['$' . $use_name]) || $types['$' . $use_name]->getId() !== $creation_type->getId()) {
