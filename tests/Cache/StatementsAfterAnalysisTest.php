@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Cache;
 
+use FilesystemIterator;
 use Override;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
@@ -19,9 +21,16 @@ use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use SplFileInfo;
 
 use function basename;
+use function gc_collect_cycles;
 use function microtime;
+use function sys_get_temp_dir;
+use function uniqid;
+use function unlink;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -101,19 +110,54 @@ final class StatementsAfterAnalysisTest extends TestCase
 
     public function testAnalysisEvictsTheStatementsOfEachFile(): void
     {
-        [$parser_cache, $issues] = $this->analyze(false);
+        [$parser_cache, $issues] = $this->analyze();
 
-        self::assertNull($parser_cache->loadStatementsFromCache($this->src_dir . 'b.php', self::CHILD_CALLING_SET_UP));
-        self::assertNull($parser_cache->loadStatementsFromCache($this->src_dir . 'c.php', self::CHILD_NOT_CALLING_SET_UP));
-        // B::__construct() initializes A::$x through A::setUp(), analysed from the statements of a.php parsed again,
-        // which are kept from then on
-        self::assertNotNull($parser_cache->loadStatementsFromCache($this->src_dir . 'a.php', self::PARENT_CLASS));
+        // B::__construct() initializes A::$x through A::setUp(), analysed from the statements of a.php parsed again
+        // after the analysis of a.php, which are dropped too once the analysis of the files is over
+        foreach (self::FILES as $name => $contents) {
+            self::assertNull($parser_cache->loadStatementsFromCache($this->src_dir . $name, $contents), $name);
+        }
         self::assertSame(self::ISSUES, $issues);
+    }
+
+    public function testStatementsReadAfterTheirAnalysisAreLeftOnDisk(): void
+    {
+        $cache_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-statements-test-' . uniqid('', true);
+        $parser_cache = null;
+        try {
+            [$parser_cache, $issues] = $this->analyze(cache_directory: $cache_directory);
+
+            $records = 0;
+            $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(
+                $cache_directory,
+                FilesystemIterator::SKIP_DOTS,
+            ));
+            /** @var SplFileInfo $file */
+            foreach ($files as $file) {
+                if ($file->getFilename() !== 'lock') {
+                    unlink($file->getPathname());
+                    $records++;
+                }
+            }
+            self::assertGreaterThan(0, $records);
+
+            // without its record, a file can only be read from memory
+            foreach (self::FILES as $name => $contents) {
+                self::assertNull($parser_cache->loadStatementsFromCache($this->src_dir . $name, $contents), $name);
+            }
+            self::assertSame(self::ISSUES, $issues);
+        } finally {
+            // the cache holds a lock on its directory until the project analyzer that holds it is gone
+            unset($parser_cache);
+            $this->setUpProjectAnalyzer();
+            gc_collect_cycles();
+            Config::removeCacheDirectory($cache_directory);
+        }
     }
 
     public function testAnEditorKeepsTheStatements(): void
     {
-        [$parser_cache, $issues] = $this->analyze(true);
+        [$parser_cache, $issues] = $this->analyze(language_server: true);
 
         foreach (self::FILES as $name => $contents) {
             self::assertNotNull($parser_cache->loadStatementsFromCache($this->src_dir . $name, $contents), $name);
@@ -121,16 +165,38 @@ final class StatementsAfterAnalysisTest extends TestCase
         self::assertSame(self::ISSUES, $issues);
     }
 
+    #[TestWith([true, false], 'language server')]
+    #[TestWith([false, true], 'server mode')]
+    public function testStatementsReadAfterTheirAnalysisAreKeptForAnEditor(bool $language_server, bool $server_mode): void
+    {
+        [$parser_cache, $issues] = $this->analyze($language_server, $server_mode);
+
+        $first = $parser_cache->loadStatementsFromCache($this->src_dir . 'a.php', self::PARENT_CLASS);
+        $second = $parser_cache->loadStatementsFromCache($this->src_dir . 'a.php', self::PARENT_CLASS);
+
+        self::assertNotNull($first);
+        self::assertNotNull($second);
+        self::assertSame($first[0][0], $second[0][0]);
+        self::assertSame(self::ISSUES, $issues);
+    }
+
     /**
+     * @param ?string $cache_directory the directory of a persistent parser cache, a memory one without it
      * @return array{ParserCacheProvider, list<string>} the parser cache, and `file:type` of the issues
      */
-    private function analyze(bool $language_server): array
-    {
+    private function analyze(
+        bool $language_server = false,
+        bool $server_mode = false,
+        ?string $cache_directory = null,
+    ): array {
         $config = Config::loadFromXML(
             __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir',
             '<?xml version="1.0"?>'
             . '<psalm><projectFiles><directory name="src" /></projectFiles></psalm>',
         );
+        if ($cache_directory !== null) {
+            $config->cache_directory = $cache_directory;
+        }
         $config->setIncludeCollector(new IncludeCollector());
 
         $file_provider = new FakeFileProvider();
@@ -138,7 +204,11 @@ final class StatementsAfterAnalysisTest extends TestCase
             $file_provider->registerFile($this->src_dir . $name, $contents);
         }
 
-        $parser_cache = new ParserCacheProvider($config, '', CacheMode::Memory);
+        $parser_cache = new ParserCacheProvider(
+            $config,
+            '',
+            $cache_directory !== null ? CacheMode::Persistent : CacheMode::Memory,
+        );
         $providers = new Providers(
             $file_provider,
             $parser_cache,
@@ -152,6 +222,7 @@ final class StatementsAfterAnalysisTest extends TestCase
 
         $project_analyzer = new ProjectAnalyzer($config, $providers);
         $project_analyzer->getCodebase()->language_server = $language_server;
+        $project_analyzer->getCodebase()->server_mode = $server_mode;
         $project_analyzer->check($config->base_dir);
         $project_analyzer->finish(microtime(true), PSALM_VERSION);
 

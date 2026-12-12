@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -276,6 +278,29 @@ final class Php84Test extends TestCase
                     function readIt(Box $b): mixed {
                         return $b->value;
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookIgnoringFalseAndNullInTheReadValue' => [
+                'code' => '<?php
+                    final class Name {
+                        public string|false $first = "" {
+                            /** @psalm-ignore-falsable-return */
+                            get => $this->first;
+                        }
+
+                        public ?string $last = null {
+                            /** @psalm-ignore-nullable-return */
+                            get => $this->last;
+                        }
+
+                        public function length(): int {
+                            return strlen($this->first) + strlen($this->last);
+                        }
+                    }
+
+                    echo strlen((new Name())->first) + strlen((new Name())->last);',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.4',
@@ -857,6 +882,71 @@ final class Php84Test extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'propertyHookIgnoringFalseInTheReadValueKeepsNull' => [
+                'code' => '<?php
+                    final class Name {
+                        public string|false|null $value = "" {
+                            /** @psalm-ignore-falsable-return */
+                            get => $this->value;
+                        }
+                    }
+
+                    echo strlen((new Name())->value);',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookIgnoringFalseInTheReadValueKeepsItInAPropertyOfTheSameType' => [
+                'code' => '<?php
+                    final class Name {
+                        public string|false $value = "" {
+                            /** @psalm-ignore-falsable-return */
+                            get => $this->value;
+                        }
+
+                        public string|false $other = "";
+                    }
+
+                    echo strlen((new Name())->other);',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookIgnoringFalseInTheReadValueKeepsItInTheSetValueOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __construct(
+                            public string|false $value {
+                                /** @psalm-ignore-falsable-return */
+                                get => $this->value;
+                                set {
+                                    echo strlen($value);
+                                    $this->value = $value;
+                                }
+                            },
+                        ) {
+                        }
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookIgnoringFalseInTheReadValueKeepsItInTheSetValue' => [
+                'code' => '<?php
+                    final class Name {
+                        public string|false $value = "" {
+                            /** @psalm-ignore-falsable-return */
+                            get => $this->value;
+                            set {
+                                echo strlen($value);
+                                $this->value = $value;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'propertyHookShortSetAssignsTheProperty' => [
                 'code' => '<?php
                     final class Foo {
@@ -1015,5 +1105,32 @@ final class Php84Test extends TestCase
                 'php_version' => '8.4',
             ],
         ];
+    }
+
+    public function testTheGetHookOfAnInternalStubIgnoresFalseOnlyIfTheConfigSaysSo(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $config = $this->project_analyzer->getCodebase()->config;
+        $config->internal_stubs = ['somefile.php'];
+        $config->ignore_internal_falsable_issues = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Name {
+                    public string|false $value = "" {
+                        /** @psalm-ignore-falsable-return */
+                        get => $this->value;
+                    }
+                }
+
+                echo strlen((new Name())->value);',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyFalseArgument');
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 }
