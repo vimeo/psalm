@@ -3074,6 +3074,26 @@ final class PropertyTypeTest extends TestCase
                                 $this->canary->cancel();
                             }
                         }
+
+                        public function f(bool $skip): void {
+                            if (!isset($this->canary) or $skip) {
+                                return;
+                            }
+
+                            $this->canary->cancel();
+                        }
+
+                        public function g(bool $log): void {
+                            if (!isset($this->canary)) {
+                                return;
+                            } elseif ($log) {
+                                echo "set";
+                            } else {
+                                echo "quiet";
+                            }
+
+                            $this->canary->cancel();
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RedundantPropertyInitializationCheck', 'RedundantCondition', 'TypeDoesNotContainType'],

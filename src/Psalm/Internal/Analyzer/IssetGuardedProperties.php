@@ -8,6 +8,7 @@ use PhpParser\Node;
 use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\Assign;
 use PhpParser\Node\Expr\AssignOp;
+use PhpParser\Node\Expr\BinaryOp;
 use PhpParser\Node\Expr\BinaryOp\BooleanAnd;
 use PhpParser\Node\Expr\BinaryOp\BooleanOr;
 use PhpParser\Node\Expr\BinaryOp\Coalesce;
@@ -198,10 +199,8 @@ final class IssetGuardedProperties
 
             $this->walk($node, $guarded);
 
-            // `if (!isset($this->p)) { return; }`: what follows is the else of the if
+            // `if (!isset($this->p)) { return; }`: what follows only runs where the condition doesn't hold
             if ($node instanceof If_
-                && $node->elseifs === []
-                && $node->else === null
                 && !in_array(
                     ScopeAnalyzer::ACTION_NONE,
                     ScopeAnalyzer::getControlActions($node->stmts, null, []),
@@ -275,9 +274,10 @@ final class IssetGuardedProperties
             return self::getIssetProperties($condition->expr, !$holds);
         }
 
-        if ($holds
-            ? $condition instanceof BooleanAnd || $condition instanceof LogicalAnd
-            : $condition instanceof BooleanOr || $condition instanceof LogicalOr
+        if ($condition instanceof BinaryOp
+            && ($holds
+                ? $condition instanceof BooleanAnd || $condition instanceof LogicalAnd
+                : $condition instanceof BooleanOr || $condition instanceof LogicalOr)
         ) {
             return self::getIssetProperties($condition->left, $holds)
                 + self::getIssetProperties($condition->right, $holds);
