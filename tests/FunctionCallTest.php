@@ -4789,6 +4789,28 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'strSplitOfANonEmptyStringIsANonEmptyList' => [
+                'code' => '<?php
+                    /**
+                     * @var non-empty-string $ne
+                     * @var string $s
+                     * @var non-falsy-string $nf
+                     */
+                    $a = str_split($ne);
+                    $b = str_split($ne, 2);
+                    $c = str_split($s);
+                    $d = str_split("abc");
+                    $e = str_split($nf, 3);',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<non-empty-string>',
+                    '$b===' => 'non-empty-list<non-empty-string>',
+                    '$c===' => 'list<non-empty-string>',
+                    '$d===' => 'non-empty-list<non-empty-string>',
+                    '$e===' => 'non-empty-list<non-empty-string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'number_formatNamedArgument' => [
                 'code' => '<?php
                     echo number_format(10.363, 1, thousands_separator: " ");
