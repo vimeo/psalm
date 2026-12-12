@@ -278,7 +278,15 @@ return array (
   array (
     0 => 'void',
   ),
+  'amqpconnection::disabledefaultca' => 
+  array (
+    0 => 'void',
+  ),
   'amqpconnection::disconnect' => 
+  array (
+    0 => 'void',
+  ),
+  'amqpconnection::enabledefaultca' => 
   array (
     0 => 'void',
   ),
@@ -362,7 +370,15 @@ return array (
   array (
     0 => 'float',
   ),
+  'amqpconnection::io' => 
+  array (
+    0 => 'AMQPConnectionIO',
+  ),
   'amqpconnection::isconnected' => 
+  array (
+    0 => 'bool',
+  ),
+  'amqpconnection::isdefaultcaenabled' => 
   array (
     0 => 'bool',
   ),
@@ -503,6 +519,22 @@ return array (
   'amqpconnectionexception::gettraceasstring' => 
   array (
     0 => 'string',
+  ),
+  'amqpconnectionio::__construct' => 
+  array (
+    0 => 'void',
+  ),
+  'amqpconnectionio::getstream' => 
+  array (
+    0 => 'mixed',
+  ),
+  'amqpconnectionio::hasbufferedinput' => 
+  array (
+    0 => 'bool',
+  ),
+  'amqpconnectionio::sendheartbeat' => 
+  array (
+    0 => 'void',
   ),
   'amqpdecimal::__construct' => 
   array (
@@ -15048,7 +15080,7 @@ return array (
   ),
   'eventhttprequest::gethost' => 
   array (
-    0 => 'null|string',
+    0 => 'string',
   ),
   'eventhttprequest::getinputbuffer' => 
   array (
@@ -15072,7 +15104,7 @@ return array (
   ),
   'eventhttprequest::geturi' => 
   array (
-    0 => 'null|string',
+    0 => 'string',
   ),
   'eventhttprequest::removeheader' => 
   array (
