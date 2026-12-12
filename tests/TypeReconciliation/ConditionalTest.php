@@ -620,6 +620,92 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'isArrayOfATemplateBoundedByACallableIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $c
+                     * @return non-empty-string|null
+                     */
+                    function methodName($c): ?string {
+                        if (is_array($c)) {
+                            return $c[1];
+                        }
+
+                        return null;
+                    }',
+            ],
+            'isStringOfATemplateBoundedByACallableIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $c
+                     * @return callable-string|null
+                     */
+                    function functionName($c): ?string {
+                        if (is_string($c)) {
+                            return $c;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'isObjectOfATemplateBoundedByACallableIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $c
+                     * @return callable-object|null
+                     */
+                    function invokable($c): ?object {
+                        if (is_object($c)) {
+                            return $c;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'isObjectOfATemplateBoundedByACallableOrAnIntIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable|int
+                     * @param T $c
+                     * @return callable-object|null
+                     */
+                    function invokable($c): ?object {
+                        if (is_object($c)) {
+                            return $c;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'isArrayOfANestedTemplateBoundedByACallableIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template U of callable
+                     * @template T of U
+                     * @param T $c
+                     */
+                    function nested($c): void {
+                        if (is_array($c)) {
+                            echo "array";
+                        }
+                    }',
+            ],
+            'isObjectOfANestedTemplateBoundedByACallableIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template U of callable
+                     * @template T of U
+                     * @param T $c
+                     */
+                    function nested($c): void {
+                        if (is_object($c)) {
+                            echo "object";
+                        }
+                    }',
+            ],
             'strictFalseComparisonOfACoalesceWithNullIsReachableAfterATruthyCoalesce' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $context */
@@ -1555,6 +1641,36 @@ final class ConditionalTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'mixedArgumentTakesTheExpandedNativeParamType' => [
+                'code' => '<?php
+                    class A {
+                        public function takesSelf(self $a): void {}
+                    }
+
+                    class B extends A {
+                        public function takesParent(parent $a): void {}
+                    }
+
+                    function takesNullableInt(?int $i): void {}
+
+                    function getMixed(): mixed {
+                        return null;
+                    }
+
+                    $x = getMixed();
+                    (new A())->takesSelf($x);
+                    $y = getMixed();
+                    (new B())->takesParent($y);
+                    $z = getMixed();
+                    takesNullableInt($z);',
+                'assertions' => [
+                    '$x===' => 'A',
+                    '$y===' => 'A',
+                    '$z===' => 'int|null',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'MixedArgument'],
                 'php_version' => '8.0',
             ],
             'ifThatLeavesTheTypeAsItIsKeepsIt' => [
@@ -5842,6 +5958,41 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'orderComparisonWithNullNarrowsLikeALooseComparison' => [
+                'code' => '<?php
+                    function greater(?string $s): void {
+                        if ($s > null) {
+                            /** @psalm-check-type-exact $s = non-empty-string */
+                        } else {
+                            /** @psalm-check-type-exact $s = ""|null */
+                        }
+                    }
+
+                    function lessOrEqual(int|string|null $v): void {
+                        if ($v <= null) {
+                            /** @psalm-check-type-exact $v = ""|0|null */
+                        } else {
+                            /** @psalm-check-type-exact $v = int|non-empty-string */
+                        }
+                    }
+
+                    function reversed(?stdClass $o): void {
+                        if (null < $o) {
+                            /** @psalm-check-type-exact $o = stdClass */
+                        } else {
+                            /** @psalm-check-type-exact $o = null */
+                        }
+                    }
+
+                    function alwaysHolds(?string $s): void {
+                        if ($s >= null) {
+                            /** @psalm-check-type-exact $s = null|string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'identicalToNullAssertIfTrueIsNotNegated' => [
                 'code' => '<?php
                     final class Token {}
@@ -6420,7 +6571,7 @@ final class ConditionalTest extends TestCase
                     }
                     ',
                 'assertions' => [
-                    '$int' => 'int<48, 1000>',
+                    '$int' => 'int<256, 1000>|int<48, 57>',
                 ],
             ],
             'ctypeDigitKeepsTheIntsOfAUnion' => [
@@ -6504,7 +6655,7 @@ final class ConditionalTest extends TestCase
                     ',
                 'assertions' => [
                     '$int===' => '48|57|256',
-                    '$range===' => 'int<48, 300>',
+                    '$range===' => 'int<256, 300>|int<48, 57>',
                 ],
             ],
             'ctypeDigitOfAnIntDoesNotNarrowWhereItFails' => [
@@ -6522,7 +6673,7 @@ final class ConditionalTest extends TestCase
                     ',
                 'assertions' => [
                     '$int' => 'int<-999, 1001>',
-                    '$digit' => 'int<48, 1000>|null',
+                    '$digit' => 'int<256, 1000>|int<48, 57>|int<97, 122>|null',
                 ],
             ],
             'ctypeLowerMakesStringLowercase' => [
@@ -9216,6 +9367,19 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'isArrayOfATemplateBoundedByAClosureIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Closure
+                     * @param T $c
+                     */
+                    function f($c): void {
+                        if (is_array($c)) {
+                            echo "array";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'isScalarOfAClosureIsNeverTrue' => [
                 'code' => '<?php
                     function f(Closure $c): void {
@@ -9242,6 +9406,20 @@ final class ConditionalTest extends TestCase
                 'error_message' => 'RedundantCondition',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'greaterComparisonOfAnObjectWithNullIsRedundant' => [
+                'code' => '<?php
+                    function f(stdClass $o): void {
+                        if ($o > null) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'lessOrEqualComparisonOfAnObjectWithNullIsImpossible' => [
+                'code' => '<?php
+                    function f(stdClass $o): void {
+                        if ($o <= null) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'looseInequalityOfAFinalClassWithoutToStringWithAStringIsRedundant' => [
                 'code' => '<?php

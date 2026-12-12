@@ -92,6 +92,7 @@ final class AtomicPropertyFetchAnalyzer
         array &$invalid_fetch_types,
         bool $is_static_access = false,
         bool &$missing_in_isset = false,
+        bool $intersected_with_class = false,
     ): void {
         if ($lhs_type_part instanceof TNull) {
             return;
@@ -219,6 +220,7 @@ final class AtomicPropertyFetchAnalyzer
                 $fq_class_name,
                 $override_property_visibility,
                 $context->inside_isset,
+                $intersected_with_class,
             );
 
             if (!$class_exists && !$interface_exists) {
@@ -401,7 +403,17 @@ final class AtomicPropertyFetchAnalyzer
                 }
             }
 
-            if (!$matched_mixin && $intersection_types !== [] && !$class_storage->final) {
+            // a `@property` the class reads through its own __get() wins over the types it is intersected with,
+            // except over a hooked property of an interface, which is a real property of the object
+            $class_reads_pseudo_property = isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+                && isset($class_storage->declaring_method_ids['__get'])
+                && self::findInterfaceWithPropertyHook($codebase, $lhs_type_part, $prop_name, false) === null;
+
+            if (!$matched_mixin
+                && !$class_reads_pseudo_property
+                && $intersection_types !== []
+                && !$class_storage->final
+            ) {
                 foreach ($intersection_types as $intersection_type) {
                     self::analyze(
                         $statements_analyzer,
@@ -417,6 +429,7 @@ final class AtomicPropertyFetchAnalyzer
                         $invalid_fetch_types,
                         $is_static_access,
                         $missing_in_isset,
+                        $class_exists,
                     );
 
                     if ($has_valid_fetch_type) {
@@ -635,29 +648,15 @@ final class AtomicPropertyFetchAnalyzer
             }
         }
 
-        if (!self::isFreeToAccess($statements_analyzer, $stmt, $class_storage)) {
-            if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, $class_property_type)) {
-                if (!$unset_charged) {
-                    $statements_analyzer->signalMutation(
-                        $stmt_var_id === '$this'
-                            ? Capabilities::WRITE_THIS_PROPS
-                            : Capabilities::WRITE_PROPS,
-                        $context,
-                        'unsetting a property on a mutable object',
-                        ImpurePropertyAssignment::class,
-                        $stmt,
-                    );
-                }
-            } else {
-                $statements_analyzer->signalMutation(
-                    Capabilities::READ_PROPS,
-                    $context,
-                    'accessing a property on a mutable object',
-                    ImpurePropertyFetch::class,
-                    $stmt,
-                );
-            }
-        }
+        self::signalFetchMutation(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $stmt_var_id,
+            $class_property_type,
+            $class_storage,
+            $unset_charged,
+        );
 
         self::processTaints(
             $statements_analyzer,
@@ -921,8 +920,6 @@ final class AtomicPropertyFetchAnalyzer
             $property_class_storage->template_types ?: [],
         );
 
-        $extended_types = $property_class_storage->template_extended_params;
-
         if ($template_types) {
             if ($property_class_storage->template_types) {
                 foreach ($lhs_type_part->type_params as $param_offset => $lhs_param_type) {
@@ -952,6 +949,8 @@ final class AtomicPropertyFetchAnalyzer
 
                 $param_offset++;
             }
+
+            $extended_types = $property_class_storage->template_extended_params;
 
             // a template of a class in between (`@extends Two<string, W>`) is what the class passes to it
             $extended_template_types = [];
@@ -1044,7 +1043,6 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        $data_flow_graph = $statements_analyzer->data_flow_graph;
         $property_id = InheritedMethodTaints::getPropertyIdInBody(
             $statements_analyzer->getCodebase(),
             $context,
@@ -1141,7 +1139,7 @@ final class AtomicPropertyFetchAnalyzer
 
         if ($var_type && $var_type->parent_nodes) {
             foreach ($var_type->parent_nodes as $parent_node) {
-                $data_flow_graph->addPath(
+                $graph->addPath(
                     $parent_node,
                     $var_node,
                     '=',
@@ -1387,12 +1385,52 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
+     * Signals the capability fetching the property needs: reading it, or writing it when the fetch is unset
+     * (unless the caller already charged that write)
+     */
+    public static function signalFetchMutation(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+        ?string $stmt_var_id,
+        ?Union $fetched_type,
+        ClassLikeStorage $class_storage,
+        bool $unset_charged,
+    ): void {
+        if (self::isFreeToAccess($statements_analyzer, $stmt, $class_storage)) {
+            return;
+        }
+
+        if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, $fetched_type)) {
+            if (!$unset_charged) {
+                $statements_analyzer->signalMutation(
+                    $stmt_var_id === '$this'
+                        ? Capabilities::WRITE_THIS_PROPS
+                        : Capabilities::WRITE_PROPS,
+                    $context,
+                    'unsetting a property on a mutable object',
+                    ImpurePropertyAssignment::class,
+                    $stmt,
+                );
+            }
+        } else {
+            $statements_analyzer->signalMutation(
+                Capabilities::READ_PROPS,
+                $context,
+                'accessing a property on a mutable object',
+                ImpurePropertyFetch::class,
+                $stmt,
+            );
+        }
+    }
+
+    /**
      * Whether accessing a property of the object needs no capability: the object is immutable, or the
      * caller created it, from a class whose contract keeps its changes to itself or with a constructor that
      * can't keep a reference to it (see NewAnalyzer), so nobody else can see or change its properties. This
      * is the same waiver a method call on such an object gets, and writing its properties.
      */
-    public static function isFreeToAccess(
+    private static function isFreeToAccess(
         StatementsAnalyzer $statements_analyzer,
         PropertyFetch $stmt,
         ClassLikeStorage $class_storage,
@@ -1427,14 +1465,17 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        PropertyAccessAnalyzer::reportUndefinedProperty(
-            $statements_analyzer,
-            $stmt,
-            $property_id,
-            false,
-            $stmt_var_id === '$this',
-            $has_magic_getter,
-        );
+        // a property that isset() or property_exists() found is there, declared or not
+        if ($var_id === null || !$context->hasFoundProperty($var_id)) {
+            PropertyAccessAnalyzer::reportUndefinedProperty(
+                $statements_analyzer,
+                $stmt,
+                $property_id,
+                false,
+                $stmt_var_id === '$this',
+                $has_magic_getter,
+            );
+        }
 
         // what the property of an earlier part of the type of the object holds flows on, and so does what a call of
         // __get() returns (see propertyFetchCanBeAnalyzed())
@@ -1464,6 +1505,7 @@ final class AtomicPropertyFetchAnalyzer
         string &$fq_class_name,
         bool &$override_property_visibility,
         bool $inside_isset,
+        bool $intersected_with_class,
     ): void {
         if ($codebase->interfaceExists($lhs_type_part->value)) {
             $interface_exists = true;
@@ -1512,7 +1554,9 @@ final class AtomicPropertyFetchAnalyzer
                         || $codebase->classlike_storage_provider->get($intersection_type->value)->final;
                 } elseif ($intersection_type instanceof TNamedObject
                     && (in_array($intersection_type->value, ['UnitEnum', 'BackedEnum'], true)
-                        || in_array('UnitEnum', $codebase->getParentInterfaces($intersection_type->value)))
+                        || ($codebase->interfaceExists($intersection_type->value)
+                            && in_array('UnitEnum', $codebase->getParentInterfaces($intersection_type->value)))
+                        || $codebase->classlikes->enumExists($intersection_type->value))
                 ) {
                     $intersects_with_enum = true;
                 }
@@ -1542,6 +1586,13 @@ final class AtomicPropertyFetchAnalyzer
                 && !$intersects_with_shape_property
                 && self::findMixinWithProperty($codebase, $lhs_type_part, $prop_name) === null
             ) {
+                // the class the interface is intersected with answers for a property the interface can't have
+                if ($intersected_with_class) {
+                    $interface_exists = false;
+
+                    return;
+                }
+
                 // isset() and ?? only test whether the property is there
                 if (!$inside_isset && IssueBuffer::accepts(
                     new NoInterfaceProperties(
@@ -1834,7 +1885,7 @@ final class AtomicPropertyFetchAnalyzer
                 $codebase,
                 $class_property_type,
                 $declaring_class_storage,
-                $codebase->properties->getAppearingClassForProperty($property_id, true) ?? $fq_class_name,
+                $codebase->properties->getAppearingClassForProperty($property_id) ?? $fq_class_name,
                 $lhs_type_part,
                 $class_storage->final,
             );

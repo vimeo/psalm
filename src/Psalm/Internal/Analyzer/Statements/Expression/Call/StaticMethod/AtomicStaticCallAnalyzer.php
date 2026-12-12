@@ -404,15 +404,7 @@ final class AtomicStaticCallAnalyzer
             && isset($class_storage->declaring_method_ids['__callstatic'])
             && $stmt->getAttribute(ClassAnalyzer::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE) !== true;
 
-        // the class a `class-string<Host<int>>` names, with its template params; a `class-string<T>` holds only the
-        // first class of the bound of `T` (`T of A<int>|B`), and the method of an intersection can be found on another
-        // of its classes
-        $receiver = $lhs_type_part instanceof TClassString
-            && !$lhs_type_part instanceof TTemplateParamClass
-            && $lhs_type_part->as_type !== null
-            && strtolower($lhs_type_part->as_type->value) === strtolower($fq_class_name)
-                ? $lhs_type_part->as_type->setIntersectionTypes([])
-                : $lhs_type_part;
+        $receiver = self::getReceiver($lhs_type_part, $fq_class_name);
         $type_params = $receiver instanceof TGenericObject
             && strtolower($receiver->value) === strtolower($fq_class_name)
                 ? $receiver->type_params
@@ -1021,13 +1013,17 @@ final class AtomicStaticCallAnalyzer
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         );
 
-        if (MethodVisibilityAnalyzer::analyze(
-            $method_id,
-            $context,
-            $statements_analyzer->getSource(),
-            new CodeLocation($statements_analyzer, $stmt),
-            $statements_analyzer->getSuppressedIssues(),
-        ) === false) {
+        // the implicit call of the parent constructor only collects the properties it initialises: whether the class
+        // can be constructed is checked where it is
+        if ($stmt->getAttribute(ClassAnalyzer::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE) !== true
+            && MethodVisibilityAnalyzer::analyze(
+                $method_id,
+                $context,
+                $statements_analyzer->getSource(),
+                new CodeLocation($statements_analyzer, $stmt),
+                $statements_analyzer->getSuppressedIssues(),
+            ) === false
+        ) {
             return false;
         }
 
@@ -1218,7 +1214,7 @@ final class AtomicStaticCallAnalyzer
             return false;
         }
 
-        if (ArgumentsAnalyzer::checkArgumentsMatch(
+        ArgumentsAnalyzer::checkArgumentsMatch(
             $statements_analyzer,
             $args,
             $method_id,
@@ -1228,9 +1224,7 @@ final class AtomicStaticCallAnalyzer
             $template_result,
             new CodeLocation($statements_analyzer, $stmt),
             $context,
-        ) === false) {
-            return false;
-        }
+        );
 
         ClassTemplateParamCollector::markStarBindings(
             $template_result,
@@ -1347,7 +1341,6 @@ final class AtomicStaticCallAnalyzer
         bool $ignore_nullable_issues,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
-        $config = $codebase->config;
 
         if ($lhs_type_part instanceof TMixed
             || $lhs_type_part instanceof TTemplateParam
@@ -1373,7 +1366,7 @@ final class AtomicStaticCallAnalyzer
         }
 
         if ($lhs_type_part instanceof TString) {
-            if ($config->allow_string_standin_for_class
+            if ($codebase->config->allow_string_standin_for_class
                 && !$lhs_type_part instanceof TNumericString
             ) {
                 return;
@@ -1523,6 +1516,34 @@ final class AtomicStaticCallAnalyzer
     }
 
     /**
+     * The class a static call is made on, with its template params: the one a `class-string<Host<int>>` names, or the
+     * class of an object (`get_class($host)`) or of a template (`T of Host<int>`) bound to it. A template, and a
+     * `class-string<T>`, holds only the first class of the bound of `T` (`T of A<int>|B`), and the method of an
+     * intersection can be found on another of its classes.
+     *
+     * @psalm-pure
+     */
+    private static function getReceiver(Atomic $lhs_type_part, string $fq_class_name): Atomic
+    {
+        $bound = match (true) {
+            $lhs_type_part instanceof TTemplateParamClass => [],
+            $lhs_type_part instanceof TClassString => $lhs_type_part->as_type !== null ? [$lhs_type_part->as_type] : [],
+            $lhs_type_part instanceof TDependentGetClass => $lhs_type_part->as_type->getAtomicTypes(),
+            $lhs_type_part instanceof TTemplateParam && $lhs_type_part->as->isSingleAtomic()
+                => $lhs_type_part->as->getAtomicTypes(),
+            default => [],
+        };
+
+        foreach ($bound as $atomic) {
+            if ($atomic instanceof TNamedObject && strtolower($atomic->value) === strtolower($fq_class_name)) {
+                return $atomic->setIntersectionTypes([]);
+            }
+        }
+
+        return $lhs_type_part;
+    }
+
+    /**
      * Forward static call to instance call, using `VirtualMethodCall` and `MethodCallAnalyzer::analyze()`
      * The resolved method return type will be set as type of the $stmt node.
      *
@@ -1576,10 +1597,15 @@ final class AtomicStaticCallAnalyzer
             $statements_analyzer->node_data->setIfFalseAssertions($stmt, $if_false_assertions);
         }
 
-        if ($fake_method_call_type) {
-            $statements_analyzer->node_data->setType($stmt, $fake_method_call_type);
-        } elseif ($always_set_node_type) {
-            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+        // the call on another class of a union of class-strings (`class-string<A>|class-string<B>`) has typed the
+        // call already: this class's call is one more of the types it may have
+        $forwarded_type = $fake_method_call_type ?? ($always_set_node_type ? Type::getMixed() : null);
+
+        if ($forwarded_type) {
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                Type::combineUnionTypes($statements_analyzer->node_data->getType($stmt), $forwarded_type),
+            );
         }
 
         return true;
