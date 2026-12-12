@@ -154,6 +154,7 @@ final class NegatedAssertionReconciler extends Reconciler
             $failed_reconciliation,
             $is_equality,
             $inside_loop,
+            $statements_analyzer->getFilePath(),
         );
 
         if ($simple_negated_type) {
@@ -294,9 +295,11 @@ final class NegatedAssertionReconciler extends Reconciler
 
             $is_direct_hit = $assertion_type
                 && (!$same_key_type
-                    // the key of an iterable leaves out its intersected types
+                    // the key of an array or an iterable leaves out its type params
                     || ($same_key_type::class === $assertion_type::class
-                        && !($assertion_type instanceof TIterable && $assertion_type->extra_types))
+                        && !$assertion_type instanceof TArray
+                        && !$assertion_type instanceof TKeyedArray
+                        && !$assertion_type instanceof TIterable)
                     || AtomicTypeComparator::isContainedBy($codebase, $same_key_type, $assertion_type))
                 && (!$late_static_assertion || self::isLateStatic($same_key_type))
                 && $existing_var_type->removeType($assertion_type->getKey());

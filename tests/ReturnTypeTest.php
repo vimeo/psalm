@@ -2152,6 +2152,32 @@ final class ReturnTypeTest extends TestCase
                         return $a;
                     }',
             ],
+            'arrayOfLiteralKeysWithNeverValuesIsAnEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<"from", never> $a
+                     * @return array{from?: bool}
+                     */
+                    function toShape(array $a) : array {
+                        return $a;
+                    }
+
+                    /**
+                     * @param array<0, never> $a
+                     * @return list<bool>
+                     */
+                    function toList(array $a) : array {
+                        return $a;
+                    }
+
+                    /**
+                     * @param array<0, never> $a
+                     * @return array<string, bool>
+                     */
+                    function toArrayOfOtherKeys(array $a) : array {
+                        return $a;
+                    }',
+            ],
             'returnStaticThis' => [
                 'code' => '<?php
                     namespace Foo;
@@ -3176,6 +3202,53 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
             ],
+            'allowLessSpecificReturnTypeForAMethodThatCanBeOverridden' => [
+                'code' => '<?php
+                    class Repository {
+                        public function find(): ?string {
+                            return "a";
+                        }
+                    }
+
+                    trait Finds {
+                        final public function find(): ?string {
+                            return "a";
+                        }
+                    }
+
+                    final class UsesFinds {
+                        use Finds;
+                    }
+
+                    /** @final */
+                    class FinalInItsDocblock {
+                        public function find(): ?string {
+                            return "a";
+                        }
+                    }',
+            ],
+            'allowLessSpecificReturnTypeForAMethodOfAFinalClassOverridingOne' => [
+                'code' => '<?php
+                    interface Finder {
+                        public function find(): ?string;
+                    }
+
+                    abstract class Repository {
+                        abstract public function findAll(): ?array;
+                    }
+
+                    final class Users extends Repository implements Finder {
+                        public function find(): ?string {
+                            return "a";
+                        }
+
+                        public function findAll(): ?array {
+                            return [];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+            ],
         ];
     }
 
@@ -3186,6 +3259,33 @@ final class ReturnTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'mixedDocblockOfAVoidFunctionDoesNotHideAReturnedValue' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function m(int $a): void {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => ['MismatchingDocblockReturnType', 'InvalidReturnType'],
+            ],
+            'mixedDocblockOfAVoidMethodIsMismatching' => [
+                'code' => '<?php
+                    final class A {
+                        /** @return non-empty-mixed */
+                        public function m(): void {}
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
+            ],
+            'mixedDocblockOfANeverFunctionIsMismatching' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function fail(): never {
+                        throw new Exception();
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'selfDocblockForStaticSignatureOfAFinalMethodOfAnExtensibleClass' => [
                 'code' => '<?php
                     class Impl {
@@ -3573,6 +3673,17 @@ final class ReturnTypeTest extends TestCase
                     /**
                      * @param array{a: Base} $a
                      * @return array{a: Child, b: int}
+                     */
+                    function f(array $a): array {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'arrayOfLiteralKeysWithNeverValuesIsNoNonEmptyShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array<"from", never> $a
+                     * @return array{from: bool}
                      */
                     function f(array $a): array {
                         return $a;
@@ -3979,6 +4090,37 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Not all code paths',
+            ],
+            'lessSpecificReturnTypeOfAMethodOfAFinalClass' => [
+                'code' => '<?php
+                    final class Repository {
+                        public function find(): ?string {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:49 - The inferred return type',
+            ],
+            'lessSpecificReturnTypeOfAFinalMethod' => [
+                'code' => '<?php
+                    abstract class Repository {
+                        final public static function find(): ?string {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:62',
+            ],
+            'lessSpecificReturnTypeOfAnEnumMethod' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+
+                        public function label(): ?string {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:50',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'mixedDocblockReturnTypeIsLessSpecificThanTheInferredOne' => [
                 'code' => '<?php

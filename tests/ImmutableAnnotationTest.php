@@ -73,7 +73,7 @@ final class ImmutableAnnotationTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MissingPureAnnotation'],
+                'ignored_issues' => ['MissingPureAnnotation', 'LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'memoizedImmutableCallSurvivesAConstructorCalledMethod' => [
