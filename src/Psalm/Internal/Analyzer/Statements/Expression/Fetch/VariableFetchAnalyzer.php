@@ -308,8 +308,8 @@ final class VariableFetchAnalyzer
             ) {
                 if ($array_assignment || $assigned_to_reference) {
                     if ($array_assignment) {
-                        // if we're in an array assignment, let's assign the variable because PHP allows it
-                        $stmt_type = Type::getArray();
+                        // writing an item to an undefined variable creates the array
+                        $stmt_type = Type::getEmptyArray();
                     } else {
                         // If a variable is assigned by reference to a variable that
                         // does not exist, they are automatically initialized as `null`
@@ -334,10 +334,9 @@ final class VariableFetchAnalyzer
                         // Since this variable was created by being assigned to as a reference (ie for
                         // `$a = &$b` this variable is $b), we need to analyze it as an assignment to null.
                         AssignmentAnalyzer::analyze($statements_analyzer, $stmt, null, $stmt_type, $context, null);
-
-                        // Stop here, we don't want it to be considered possibly undefined like the array case.
-                        return true;
                     }
+
+                    return true;
                 } elseif (!$context->inside_isset
                     || $statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
                 ) {
@@ -488,13 +487,18 @@ final class VariableFetchAnalyzer
                 $stmt,
                 $context->inside_isset
                     ? $stmt_type
-                    : ($stmt_type->possibly_undefined
-                        && !$stmt_type->possibly_undefined_from_try
-                        && !$array_assignment
-                        && !$stmt_type->isNullable()
+                    : ($array_assignment
+                        && ($stmt_type->possibly_undefined || $stmt_type->possibly_undefined_from_try)
                         && !$stmt_type->hasMixed()
-                        ? $stmt_type->setPossiblyUndefined(false)->getBuilder()->addType(new TNull())->freeze()
-                        : $stmt_type->setPossiblyUndefined(false)),
+                        // where it isn't defined, the item written creates the array
+                        ? Type::combineUnionTypes($stmt_type->setPossiblyUndefined(false, false), Type::getEmptyArray())
+                        : ($stmt_type->possibly_undefined
+                            && !$stmt_type->possibly_undefined_from_try
+                            && !$array_assignment
+                            && !$stmt_type->isNullable()
+                            && !$stmt_type->hasMixed()
+                            ? $stmt_type->setPossiblyUndefined(false)->getBuilder()->addType(new TNull())->freeze()
+                            : $stmt_type->setPossiblyUndefined(false))),
             );
 
             // a variable some branches or a loop's previous iterations define
@@ -502,8 +506,9 @@ final class VariableFetchAnalyzer
                 && !$stmt_type->possibly_undefined_from_try
                 && !$context->inside_isset
                 && !$context->inside_unset
-                // assigning it by reference defines it
+                // assigning it by reference or an item to it defines it
                 && !$assigned_to_reference
+                && !$array_assignment
             ) {
                 // extract() defines variables without a first appearance
                 $first_appearance = $statements_analyzer->getFirstAppearance($var_name);
@@ -537,7 +542,11 @@ final class VariableFetchAnalyzer
                 }
             }
 
-            if ($stmt_type->possibly_undefined_from_try && !$context->inside_isset && !$assigned_to_reference) {
+            if ($stmt_type->possibly_undefined_from_try
+                && !$context->inside_isset
+                && !$assigned_to_reference
+                && !$array_assignment
+            ) {
                 if ($context->is_global) {
                     IssueBuffer::maybeAdd(
                         new PossiblyUndefinedGlobalVariable(

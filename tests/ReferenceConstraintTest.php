@@ -53,6 +53,72 @@ final class ReferenceConstraintTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'paramOutOfATemplateInheritedByAnOverride' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     */
+                    abstract class X {
+                        /**
+                         * @param-out T $s
+                         */
+                        abstract public function addFoo(string &$s): void;
+                    }
+
+                    /**
+                     * @extends X<int>
+                     */
+                    final class Y extends X {
+                        public function addFoo(string &$s): void {
+                            $s = 42;
+                        }
+                    }',
+            ],
+            'paramOutInheritedByAnOverrideIsTheTypeAfterACall' => [
+                'code' => '<?php
+                    interface Filler {
+                        /**
+                         * @param-out int $s
+                         */
+                        public function fill(string &$s): void;
+                    }
+
+                    final class Y implements Filler {
+                        public function fill(string &$s): void {
+                            $s = 42;
+                        }
+                    }
+
+                    $a = "x";
+                    (new Y())->fill($a);',
+                'assertions' => [
+                    '$a===' => 'int',
+                ],
+            ],
+            'paramOutOfAnOverrideWinsOverTheInheritedOne' => [
+                'code' => '<?php
+                    abstract class X {
+                        /**
+                         * @param-out int $s
+                         */
+                        abstract public function fill(string &$s): void;
+                    }
+
+                    final class Y extends X {
+                        /**
+                         * @param-out 42 $s
+                         */
+                        public function fill(string &$s): void {
+                            $s = 42;
+                        }
+                    }
+
+                    $a = "x";
+                    (new Y())->fill($a);',
+                'assertions' => [
+                    '$a===' => '42',
+                ],
+            ],
             'foreachByReferenceOverAPropertyMayWriteItsItemType' => [
                 'code' => '<?php
                     final class A {
@@ -1220,6 +1286,51 @@ final class ReferenceConstraintTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'inheritedParamOutIsCheckedInTheOverride' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     */
+                    abstract class X {
+                        /**
+                         * @param-out T $s
+                         */
+                        abstract public function addFoo(string &$s): void;
+                    }
+
+                    /**
+                     * @extends X<int>
+                     */
+                    final class Y extends X {
+                        public function addFoo(string &$s): void {
+                            $s = 1.5;
+                        }
+                    }',
+                'error_message' => 'Variable $s is limited to values of type int because it is passed by reference',
+            ],
+            'unrelatedInterfacesWithDifferentParamOutGiveNone' => [
+                'code' => '<?php
+                    interface A {
+                        /**
+                         * @param-out int $s
+                         */
+                        public function fill(string &$s): void;
+                    }
+
+                    interface B {
+                        /**
+                         * @param-out float $s
+                         */
+                        public function fill(string &$s): void;
+                    }
+
+                    final class Y implements A, B {
+                        public function fill(string &$s): void {
+                            $s = 42;
+                        }
+                    }',
+                'error_message' => 'Variable $s is limited to values of type string because it is passed by reference',
+            ],
             'staticVariableThatIsAssignedIsNotOfTheTypeOfItsInitializer' => [
                 'code' => '<?php
                     function f(): int {

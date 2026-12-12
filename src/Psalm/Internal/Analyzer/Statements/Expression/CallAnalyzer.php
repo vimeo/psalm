@@ -680,7 +680,7 @@ abstract class CallAnalyzer
             );
         }
 
-        if (ArgumentsAnalyzer::checkArgumentsMatch(
+        ArgumentsAnalyzer::checkArgumentsMatch(
             $statements_analyzer,
             $args,
             $method_id,
@@ -691,9 +691,7 @@ abstract class CallAnalyzer
             $code_location,
             $context,
             $static_is_called_class,
-        ) === false) {
-            return false;
-        }
+        );
 
         if ($template_result->template_types) {
             self::checkTemplateResult(
@@ -1143,6 +1141,15 @@ abstract class CallAnalyzer
 
         foreach ($object_type->getAtomicTypes() as $type_part) {
             if ($type_part instanceof TNamedObject) {
+                // the method method_exists() asserts on an object is none the class declares
+                foreach ($type_part->extra_types as $extra_type) {
+                    if ($extra_type instanceof TObjectWithProperties
+                        && isset($extra_type->methods[strtolower($method_name)])
+                    ) {
+                        continue 2;
+                    }
+                }
+
                 $method_id = $type_part->value . '::' . $method_name;
 
                 foreach (CallableTypeComparator::getIntersectionClassNames($type_part->extra_types) as $class_name) {
