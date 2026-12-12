@@ -144,6 +144,25 @@ final class ClassLikes
     private const KIND_ENUM = 8;
 
     /**
+     * The issues only consolidateAnalyzedData() reports, which a run of some files skips
+     */
+    public const CONSOLIDATED_DATA_ISSUES = [
+        ClassMustBeFinal::class,
+        MissingImmutableAnnotation::class,
+        MissingInterfaceImmutableAnnotation::class,
+        PossiblyUnusedMethod::class,
+        PossiblyUnusedParam::class,
+        PossiblyUnusedProperty::class,
+        PossiblyUnusedReturnValue::class,
+        UnusedClass::class,
+        UnusedConstructor::class,
+        UnusedMethod::class,
+        UnusedParam::class,
+        UnusedProperty::class,
+        UnusedReturnValue::class,
+    ];
+
+    /**
      * @var array<lowercase-string, bool>
      */
     private array $existing_classlikes_lc = [];
@@ -942,8 +961,11 @@ final class ClassLikes
                 if ($mut !== Capabilities::ALL
                     && !$classlike_storage->has_mutations_annotation
                 ) {
-                    $change = $codebase->alter_code
-                        && isset($project_analyzer->getIssuesToFix()['MissingImmutableAnnotation']);
+                    $change = $codebase->shouldFixIssueType(
+                        'MissingImmutableAnnotation',
+                        $classlike_storage->location->file_path,
+                        $classlike_storage->suppressed_issues,
+                    );
 
                     $stmts = $codebase->getStatementsForFile(
                         $classlike_storage->location->file_path,
@@ -2672,9 +2694,11 @@ final class ClassLikes
                                 );
                             }
 
-                            if ($codebase->alter_code
-                                && isset($project_analyzer->getIssuesToFix()['MissingParamType'])
-                            ) {
+                            if ($codebase->shouldFixIssueType(
+                                'MissingParamType',
+                                $method_storage->location->file_path,
+                                $method_storage->suppressed_issues,
+                            )) {
                                 $function_analyzer = $project_analyzer->getFunctionLikeAnalyzer(
                                     $method_id,
                                     $method_storage->location->file_path,
