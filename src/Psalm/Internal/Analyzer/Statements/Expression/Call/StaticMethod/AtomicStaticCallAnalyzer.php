@@ -60,6 +60,7 @@ use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function count;
@@ -403,7 +404,7 @@ final class AtomicStaticCallAnalyzer
             && isset($class_storage->declaring_method_ids['__callstatic'])
             && $stmt->getAttribute(ClassAnalyzer::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE) !== true;
 
-        $receiver = self::getReceiver($lhs_type_part, $fq_class_name);
+        $receiver = self::getReceiver($lhs_type_part, $fq_class_name, $statements_analyzer->getTemplateTypeMap());
         $type_params = $receiver instanceof TGenericObject
             && strtolower($receiver->value) === strtolower($fq_class_name)
                 ? $receiver->type_params
@@ -1516,15 +1517,28 @@ final class AtomicStaticCallAnalyzer
 
     /**
      * The class a static call is made on, with its template params: the one a `class-string<Host<int>>` names, or the
-     * class of an object (`get_class($host)`) or of a template (`T of Host<int>`) bound to it. A template, and a
-     * `class-string<T>`, holds only the first class of the bound of `T` (`T of A<int>|B`), and the method of an
-     * intersection can be found on another of its classes.
+     * class of an object (`get_class($host)`) or of a template (`T of Host<int>`) bound to it. A template with several
+     * classes in its bound (`T of A<int>|B`) is not typed by the first one, and the method of an intersection can be
+     * found on another of its classes.
      *
+     * @param array<string, array<string, Union>>|null $template_type_map
      * @psalm-pure
      */
-    private static function getReceiver(Atomic $lhs_type_part, string $fq_class_name): Atomic
-    {
+    private static function getReceiver(
+        Atomic $lhs_type_part,
+        string $fq_class_name,
+        ?array $template_type_map,
+    ): Atomic {
+        // a `class-string<T>` only holds the first class of the bound of `T`
+        $template_bound = $lhs_type_part instanceof TTemplateParamClass
+            ? $template_type_map[$lhs_type_part->param_name][$lhs_type_part->defining_class] ?? null
+            : null;
+
         $bound = match (true) {
+            $lhs_type_part instanceof TTemplateParamClass
+                => $template_bound !== null && $template_bound->isSingleAtomic()
+                    ? $template_bound->getAtomicTypes()
+                    : [],
             $lhs_type_part instanceof TClassString => $lhs_type_part->as_type !== null ? [$lhs_type_part->as_type] : [],
             $lhs_type_part instanceof TDependentGetClass => $lhs_type_part->as_type->getAtomicTypes(),
             $lhs_type_part instanceof TTemplateParam && $lhs_type_part->as->isSingleAtomic()
