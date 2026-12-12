@@ -108,6 +108,9 @@ final class SerializationTest extends TestCase
         yield 'assertion with a readonly property' => [static fn(): object => new HasArrayKey('a')];
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function issueData(): IssueData
     {
         $issue = new IssueData(
@@ -141,6 +144,9 @@ final class SerializationTest extends TestCase
         return $issue;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function traceNode(): DataFlowNodeData
     {
         return new DataFlowNodeData('$a', 3, 3, 'a.php', '/a.php', 'snippet', 10, 12, 5, 2, 4);
@@ -266,6 +272,7 @@ final class SerializationTest extends TestCase
 
     /**
      * @return iterable<string, array{Closure(): object}>
+     * @psalm-pure
      */
     public static function providerReportedObjects(): iterable
     {
