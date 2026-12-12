@@ -2481,6 +2481,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     throw new LogicException('This should never happen');
                 }
 
+                // the method is not analysed here, so what its docblock got wrong is reported now, unless another
+                // trait supplies the method (`insteadof`) and this one is not used
+                if ($declaring_method_id
+                    && strtolower($declaring_method_id->fq_class_name) === strtolower($class_context->self)
+                ) {
+                    foreach ($declaring_method_storage->docblock_issues as $docblock_issue) {
+                        IssueBuffer::maybeAdd($docblock_issue);
+                    }
+                }
+
                 if ($declaring_method_id && $declaring_method_storage->abstract) {
                     $implementer_method_storage = $codebase->methods->getStorage($declaring_method_id);
                     $declaring_storage = $codebase->classlike_storage_provider->get(
