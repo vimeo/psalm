@@ -285,6 +285,58 @@ final class WhileTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nestedOffsetAWhileWaitsForIsSetAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{in: array{k?: int}} $a
+                     * @return array{in: array{k: int}}
+                     */
+                    function f(array $a): array {
+                        while (!isset($a['in']['k'])) {
+                            if (rand(0, 1)) {
+                                $a['in']['k'] = 1;
+                            }
+                        }
+
+                        return $a;
+                    }
+                    PHP,
+            ],
+            'offsetOfAPropertyAWhileWaitsForIsSetAfterTheLoop' => [
+                'code' => '<?php
+                    final class Holder {
+                        /** @var array{in: array{k?: int}} */
+                        public array $nested = ["in" => []];
+
+                        /** @var array{k?: int} */
+                        public array $flat = [];
+
+                        /** @return array{in: array{k: int}} */
+                        public function nested(): array {
+                            while (!isset($this->nested["in"]["k"])) {
+                                if (rand(0, 1)) {
+                                    $this->nested["in"]["k"] = 1;
+                                }
+                            }
+
+                            return $this->nested;
+                        }
+
+                        public function flat(): int {
+                            while (!isset($this->flat["k"])) {
+                                if (rand(0, 1)) {
+                                    $this->flat["k"] = 1;
+                                }
+                            }
+
+                            return $this->flat["k"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'breakOfAnInfiniteLoopBeforeANestedLoopLeavesIt' => [
                 'code' => '<?php
                     /** @return list<int> */
@@ -1717,6 +1769,37 @@ final class WhileTest extends TestCase
                 ],
                 'ignored_issues' => ['RedundantCondition', 'MixedAssignment'],
                 'php_version' => '8.2',
+            ],
+            'variableOnlyDefinedInAWhileIsNarrowedByTheConditionBeingFalse' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function withIsset(): int {
+                        while (!isset($a['k'])) {
+                            $a = rand(0, 1) ? ['k' => 1] : [];
+                        }
+                        return $a['k'];
+                    }
+
+                    $f = function (): int {
+                        while (!isset($b)) {
+                            $b = rand(0, 1) ? 1 : null;
+                        }
+                        return $b;
+                    };
+                PHP,
+            ],
+            'whileConditionOnAnOffsetNarrowsTheArrayAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return 1 */
+                    function f(): int {
+                        $a = [];
+                        while (!isset($a['k'])) {
+                            $a = rand(0, 1) ? ['k' => 1] : [];
+                        }
+                        return $a['k'];
+                    }
+                PHP,
             ],
             'variableAssignedInTheWhileConditionIsDefinedAfterTheLoop' => [
                 'code' => '<?php
@@ -3430,6 +3513,37 @@ final class WhileTest extends TestCase
 
                     echo $value;',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
+            ],
+            'offsetOfAVariableOnlyDefinedInAWhileIsNotEmptyAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): int {
+                        while (empty($a['k'])) {
+                            $a = ['k' => rand(0, 1)];
+                        }
+                        if ($a['k'] === 0) {
+                            return 0;
+                        }
+                        return 1;
+                    }
+                PHP,
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'variableOnlyDefinedInAWhileLeftByABreakIsNotNarrowedByTheCondition' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return int<1, max> */
+                    function f(): int {
+                        while (empty($a['k'])) {
+                            $a = ['k' => rand(0, 1)];
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+                        return $a['k'];
+                    }
+                PHP,
+                'error_message' => 'InvalidReturnStatement',
             ],
             'variableAssignedInTheRightOperandOfAnAndInTheWhileConditionIsPossiblyUndefined' => [
                 'code' => '<?php
