@@ -87,6 +87,7 @@ final class UnsetAnalyzer
 
         foreach ($stmt->vars as $var) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $var);
+            AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $var);
 
             // unsetting an element of a variable captured by reference changes the array the reference shares, while
             // unsetting the variable only drops the closure's binding
