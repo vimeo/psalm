@@ -1207,6 +1207,8 @@ final class ArrayAssignmentAnalyzer
 
         $has_matching_objectlike_property = false;
         $has_matching_string = false;
+        // an array of no shape is written by adding the offset, whatever the other types match
+        $has_unwritten_array = false;
 
         $changed = false;
         $had_null = false;
@@ -1288,6 +1290,8 @@ final class ArrayAssignmentAnalyzer
             ) {
                 // `$map[Foo::class] = new Foo()` is what the class-string-map holds
                 $has_matching_objectlike_property = true;
+            } elseif ($type instanceof TArray) {
+                $has_unwritten_array = true;
             } elseif ($type instanceof TString) {
                 foreach ($key_values as $key_value) {
                     if ($key_value instanceof TLiteralInt) {
@@ -1317,7 +1321,7 @@ final class ArrayAssignmentAnalyzer
             $child_stmt_type = $child_stmt_type->getBuilder()->setTypes($types)->freeze();
         }
 
-        $adds_offset = !$has_matching_objectlike_property && !$has_matching_string;
+        $adds_offset = $has_unwritten_array || (!$has_matching_objectlike_property && !$has_matching_string);
 
         if (!$adds_offset && !$had_null) {
             return $child_stmt_type;
