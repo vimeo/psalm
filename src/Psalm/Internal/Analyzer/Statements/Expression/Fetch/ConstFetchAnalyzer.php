@@ -135,8 +135,11 @@ final class ConstFetchAnalyzer
                     );
                 }
 
-                // an unqualified name falls back to the global constant
-                $global_const_name = $is_unqualified ? $const_name : $fq_const_name;
+                // an unqualified name falls back to the global constant when the namespace has none of that name
+                $falls_back = $is_unqualified
+                    && ($fq_const_name === $const_name
+                        || self::getConstType($statements_analyzer, $fq_const_name, true, $context) === null);
+                $global_const_name = $falls_back ? $const_name : $fq_const_name;
                 $deprecation_message = $const_type && !str_contains($global_const_name, '\\')
                     ? PhpDeprecations::getConstantMessage($global_const_name)
                     : null;
@@ -145,7 +148,7 @@ final class ConstFetchAnalyzer
                     ? self::getDeprecatedName(
                         $statements_analyzer,
                         $fq_const_name,
-                        $is_unqualified,
+                        $falls_back,
                     )
                     : null;
                 if ($deprecated_name !== null) {
