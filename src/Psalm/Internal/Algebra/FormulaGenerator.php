@@ -671,11 +671,15 @@ final class FormulaGenerator
             }
         }
 
-        if ($conditional instanceof PhpParser\Node\Expr\Cast\Bool_) {
+        $bool_cast_operand = $conditional instanceof PhpParser\Node\Expr\Cast\Bool_
+            ? $conditional->expr
+            : AssertionFinder::getBoolvalArgument($conditional, $source);
+
+        if ($bool_cast_operand !== null) {
             return self::getFormula(
                 $conditional_object_id,
-                spl_object_id($conditional->expr),
-                $conditional->expr,
+                spl_object_id($bool_cast_operand),
+                $bool_cast_operand,
                 $this_class_name,
                 $source,
                 $codebase,

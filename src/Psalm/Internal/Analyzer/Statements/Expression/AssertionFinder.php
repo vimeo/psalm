@@ -2922,6 +2922,22 @@ final class AssertionFinder
     }
 
     /**
+     * The `$a` of `boolval($a)`, which is `(bool) $a`
+     */
+    public static function getBoolvalArgument(PhpParser\Node\Expr $expr, FileSource $source): ?PhpParser\Node\Expr
+    {
+        if (!$expr instanceof PhpParser\Node\Expr\FuncCall
+            || !self::isFunctionCallToOneOf($expr, $source, ['boolval'])
+        ) {
+            return null;
+        }
+
+        $argument = $expr->getArgs()[0] ?? null;
+
+        return $argument === null || $argument->unpack ? null : $argument->value;
+    }
+
+    /**
      * @psalm-pure
      */
     private static function getIsAssertion(string $function_name): ?Assertion
