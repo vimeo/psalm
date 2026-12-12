@@ -12,7 +12,9 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\RedundantNullsafeOperator;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
+use Psalm\Node\Expr\VirtualBooleanNot;
 use Psalm\Node\Expr\VirtualConstFetch;
+use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Node\Expr\VirtualTernary;
@@ -22,6 +24,8 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 
 use function array_all;
 use function is_string;
@@ -62,6 +66,46 @@ final class NullsafeAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         ) !== null;
+    }
+
+    /**
+     * Whether the array always has the item: the key, or each of the keys, is one that the shape requires
+     */
+    private static function isAlwaysSet(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $expr,
+    ): bool {
+        $array_type = $statements_analyzer->node_data->getType($expr->var);
+        $dim_type = $expr->dim ? $statements_analyzer->node_data->getType($expr->dim) : null;
+
+        if ($array_type === null
+            || $dim_type === null
+            || $array_type->possibly_undefined
+            || $array_type->possibly_undefined_from_try
+            || !$array_type->isSingleAtomic()
+        ) {
+            return false;
+        }
+
+        $array = $array_type->getSingleAtomic();
+
+        if (!$array instanceof TKeyedArray) {
+            return false;
+        }
+
+        foreach ($dim_type->getAtomicTypes() as $key) {
+            if (!$key instanceof TLiteralString && !$key instanceof TLiteralInt) {
+                return false;
+            }
+
+            $value = $array->properties[$key->value] ?? null;
+
+            if ($value === null || $value->possibly_undefined) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -311,14 +355,9 @@ final class NullsafeAnalyzer
             $tmp_var = $stmt->var;
         } elseif (!$stmt->var instanceof PhpParser\Node\Expr\Variable) {
             // a property, static property or array item is the one the call acts on: what the call does to the
-            // object (what it stores in it, for the taint analysis) would be lost on a temporary variable. An item read
-            // by isset(), empty() and `??` is null where the array doesn't have it, which the item that its id names is
-            // not: it is checked against null as it was read
+            // object (what it stores in it, for the taint analysis) would be lost on a temporary variable
             if ($var_type
-                && (!self::isStoredInPlace($statements_analyzer, $stmt->var)
-                    || ($context->inside_isset
-                        && $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
-                        && $var_type->isNullable()))
+                && !self::isStoredInPlace($statements_analyzer, $stmt->var)
             ) {
                 $tmp_name = '__tmp_nullsafe__' . (int) $stmt->var->getAttribute('startFilePos');
 
@@ -338,11 +377,21 @@ final class NullsafeAnalyzer
             $stmt->var->getAttributes(),
         );
 
-        $null_comparison = new VirtualIdentical(
-            $tmp_var,
-            $null_value1,
-            $stmt->var->getAttributes(),
-        );
+        // an item read by isset(), empty() and `??` is null where the array doesn't have it, which the item that its
+        // id names is not: whether it is set is checked, as isset() does
+        $null_comparison = $context->inside_isset
+            && $tmp_var === $stmt->var
+            && $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && !self::isAlwaysSet($statements_analyzer, $stmt->var)
+            ? new VirtualBooleanNot(
+                new VirtualIsset([$tmp_var], $stmt->var->getAttributes()),
+                $stmt->var->getAttributes(),
+            )
+            : new VirtualIdentical(
+                $tmp_var,
+                $null_value1,
+                $stmt->var->getAttributes(),
+            );
 
         $null_value2 = new VirtualConstFetch(
             new VirtualName('null'),

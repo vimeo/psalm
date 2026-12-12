@@ -202,13 +202,18 @@ final class IssetAnalyzer
     ): void {
         NullsafeAnalyzer::markIssetChain($stmt);
 
+        // isset mode is restored, not left: a nullsafe fetch in isset mode checks with isset() whether the array has
+        // its receiver
+        $was_inside_isset = $context->inside_isset;
+        $was_isset_root_id = $context->isset_root_id;
+
         $context->inside_isset = true;
         $context->isset_root_id = spl_object_id($stmt);
 
         ExpressionAnalyzer::analyze($statements_analyzer, $stmt, $context);
 
-        $context->inside_isset = false;
-        $context->isset_root_id = 0;
+        $context->inside_isset = $was_inside_isset;
+        $context->isset_root_id = $was_isset_root_id;
     }
 
     /**
