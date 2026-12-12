@@ -1075,6 +1075,32 @@ final class IssetTest extends TestCase
                     /** @param array{a?: Ext} $arr */
                     function narrowedByEmpty(array $arr): int {
                         return !empty($arr["a"]?->parent) ? $arr["a"]->w : 0;
+                    }
+
+                    /** @param array{a: array{b?: Ext}} $arr */
+                    function nestedOffset(array $arr): int {
+                        return $arr["a"]["b"]?->w ?? -1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeFetchInIssetModeOnAnItemThatIsAlwaysSetNarrowsTheItem' => [
+                'code' => '<?php
+                    final class Row {
+                        /** @var "weight" */
+                        public string $name = "weight";
+                        public int $weight = 0;
+                    }
+
+                    /** @param array{a: ?Row} $rows */
+                    function dynamicName(array $rows): int {
+                        return $rows["a"]?->{$rows["a"]->name} ?? 0;
+                    }
+
+                    /** @param list{Row, ?Row} $rows */
+                    function listItem(array $rows): int {
+                        return $rows[1]?->{$rows[1]->name} ?? 0;
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RedundantNullsafeOperator'],
@@ -4802,20 +4828,6 @@ final class IssetTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'nullsafeFetchInIssetModeOnAnItemOfAClosedShapeIsNeverNull' => [
-                'code' => '<?php
-                    final class Ext {
-                        public int $weight = 0;
-                    }
-
-                    /** @param array{a: Ext} $l */
-                    function f(array $l): int {
-                        return $l["a"]?->weight ?? -1;
-                    }',
-                'error_message' => 'DocblockTypeContradiction',
-                'error_levels' => ['RedundantNullsafeOperator'],
-                'php_version' => '8.0',
-            ],
             'issetAsOneAlternativeOfAClauseDoesNotSetAnOffsetWhoseValueIsNever' => [
                 'code' => '<?php
                     /** @param array{id?: never, ...<string, string>} $m */
@@ -6017,6 +6029,65 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullPropertyFetch',
                 'error_levels' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeFetchInIssetModeOnAnItemOfAClosedShapeIsNeverNull' => [
+                'code' => '<?php
+                    final class Ext {
+                        public int $weight = 0;
+                    }
+
+                    /** @param array{a: Ext} $l */
+                    function f(array $l): int {
+                        return $l["a"]?->weight ?? -1;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeFetchInIssetModeOnARequiredKeyOfAnOpenShapeIsNeverNull' => [
+                'code' => '<?php
+                    final class Ext {
+                        public int $weight = 0;
+                    }
+
+                    /** @param array{a: Ext, ...<string, Ext>} $l */
+                    function f(array $l): int {
+                        return $l["a"]?->weight ?? -1;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeFetchInIssetModeOnRequiredKeysOfAClosedShapeIsNeverNull' => [
+                'code' => '<?php
+                    final class Ext {
+                        public int $weight = 0;
+                    }
+
+                    /**
+                     * @param array{a: Ext, b: Ext} $l
+                     * @param "a"|"b" $k
+                     */
+                    function f(array $l, string $k): int {
+                        return $l[$k]?->weight ?? -1;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeFetchInIssetModeOnAnItemThatMayBeMissingIsStillRedundant' => [
+                'code' => '<?php
+                    final class Ext {
+                        public int $weight = 0;
+                    }
+
+                    /** @param array<string, Ext> $l */
+                    function f(array $l, string $k): int {
+                        return $l[$k]?->weight ?? -1;
+                    }',
+                'error_message' => 'RedundantNullsafeOperator',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'issetOfADocblockPropertyOfANarrowedReceiverIsStillContradictory' => [
