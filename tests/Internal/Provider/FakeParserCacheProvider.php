@@ -35,6 +35,16 @@ final class FakeParserCacheProvider extends ParserCacheProvider
     {
     }
 
+    /**
+     * The statements are kept by the analysed PHP version already (see getKey())
+     *
+     * @psalm-capabilities read-props
+     */
+    #[Override]
+    public function setAnalysisPhpVersion(int $analysis_php_version_id): void
+    {
+    }
+
     #[Override]
     public function loadStatementsFromCache(string $file_path, ?string $file_content_hash): ?array
     {

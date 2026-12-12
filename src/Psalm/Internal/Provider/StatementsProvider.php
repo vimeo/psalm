@@ -98,6 +98,9 @@ final class StatementsProvider
 
     private static ?Parser $parser = null;
 
+    /** The analysed PHP version that $parser parses for */
+    private static int $parser_php_version_id = 0;
+
     /**
      * @psalm-mutation-free
      */
@@ -451,11 +454,12 @@ final class StatementsProvider
         ?array  $existing_statements = null,
         ?array  $file_changes = null,
     ): array {
-        if (!self::$parser) {
+        if (!self::$parser || self::$parser_php_version_id !== $analysis_php_version_id) {
             $major_version = Codebase::transformPhpVersionId($analysis_php_version_id, 10_000);
             $minor_version = Codebase::transformPhpVersionId($analysis_php_version_id % 10_000, 100);
             $php_version = PhpVersion::fromComponents($major_version, $minor_version);
             self::$parser = (new PhpParser\ParserFactory())->createForVersion($php_version);
+            self::$parser_php_version_id = $analysis_php_version_id;
         }
 
         $used_cached_statements = false;

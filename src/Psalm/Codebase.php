@@ -341,6 +341,7 @@ final class Codebase
 
     public bool $allow_backwards_incompatible_changes = true;
 
+    /** Set it with ProjectAnalyzer::setPhpVersion(), which also moves the caches to that version */
     public int $analysis_php_version_id = PHP_VERSION_ID;
 
     /** @var 'cli'|'config'|'composer'|'tests'|'runtime' */

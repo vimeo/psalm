@@ -43,6 +43,11 @@ class ParserCacheProvider
         $this->stmtCache->consolidate();
     }
 
+    public function setAnalysisPhpVersion(int $analysis_php_version_id): void
+    {
+        $this->stmtCache->setAnalysisPhpVersion($analysis_php_version_id);
+    }
+
     /**
      * @return array{list<PhpParser\Node\Stmt>, list<PhpParser\Error>}|null
      */
