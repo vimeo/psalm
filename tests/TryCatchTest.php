@@ -1061,6 +1061,64 @@ final class TryCatchTest extends TestCase
                         private function workThatMayOrMayNotThrow(): void {}
                     }',
             ],
+            'finallySeesAVariableTheCatchOfEveryExceptionDefinesInABlock' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            {
+                                $x = 20;
+                            }
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+            ],
+            'finallySeesAVariableTheTryAndTheCatchOfEveryExceptionDefine' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function throwable(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }
+
+                    function exceptionOrError(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Exception | Error $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }
+
+                    function exceptionThenError(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (RuntimeException $e) {
+                            $x = 20;
+                        } catch (Exception $e) {
+                            $x = 30;
+                        } catch (Error $e) {
+                            $x = 40;
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+            ],
             'finallyArgIsNotUndefinedIfSet' => [
                 'code' => '<?php
                     function fooFunction (): string {
@@ -1896,6 +1954,105 @@ final class TryCatchTest extends TestCase
                         }
 
                         echo $u;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableTheCatchOfEveryExceptionMayThrowBeforeDefining' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            mightThrow();
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableACatchOfEveryExceptionDefinesInABlockAfterAThrowingCall' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            {
+                                mightThrow();
+                                $x = 20;
+                            }
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableACatchOfEveryExceptionDoesNotDefine' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Exception $e) {
+                            $x = 20;
+                        } catch (Error $e) {
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallySeesAVariableOnlyTheCatchOfEveryExceptionDefines' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                        } catch (Throwable $e) {
+                            $failure = $e;
+                        } finally {
+                            echo get_class($failure);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:44 - Possibly undefined variable $failure',
+            ],
+            'finallySeesAVariableOnlyTheTryDefinesWithACatchOfEveryException' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $duration = 1.5;
+                        } catch (Throwable $e) {
+                        } finally {
+                            echo $duration;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34 - Possibly undefined variable $duration',
+            ],
+            'finallySeesAVariableTheCatchOfSomeExceptionsDefines' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function f(): void {
+                        try {
+                            mightThrow();
+                            $x = 10;
+                        } catch (Exception $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
