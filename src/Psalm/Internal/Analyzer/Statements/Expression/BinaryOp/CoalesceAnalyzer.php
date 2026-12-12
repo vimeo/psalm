@@ -17,6 +17,7 @@ use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -179,6 +180,24 @@ final class CoalesceAnalyzer
             ? $context->vars_in_scope[$left_operand_var_id] ?? null
             : null;
 
+        // a sealed shape has no item under a key it doesn't list, so that read is null; its type is taken before the
+        // isset() narrows it, as the narrowing adds the key
+        $left_missing_sealed_key = false;
+
+        if ($left_expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && ($left_expr->dim instanceof PhpParser\Node\Scalar\String_
+                || $left_expr->dim instanceof PhpParser\Node\Scalar\LNumber)
+        ) {
+            ExpressionAnalyzer::analyze($statements_analyzer, $left_expr->var, $context);
+            $left_array_type = $statements_analyzer->node_data->getType($left_expr->var);
+
+            $left_missing_sealed_key = $left_array_type !== null
+                && $left_array_type->isSingleAtomic()
+                && ($sealed_shape = $left_array_type->getSingleAtomic()) instanceof TKeyedArray
+                && $sealed_shape->fallback_params === null
+                && !isset($sealed_shape->properties[$left_expr->dim->value]);
+        }
+
         $ternary = new VirtualTernary(
             new VirtualIsset(
                 [$left_expr],
@@ -196,10 +215,18 @@ final class CoalesceAnalyzer
         // the left side is only the result when it isn't null, even when isset() can't narrow it (ArrayAccess)
         $left_type = $statements_analyzer->node_data->getType($left_expr);
         $right_type = $statements_analyzer->node_data->getType($stmt->right);
+
+        if ($left_missing_sealed_key) {
+            $left_type = Type::getNull();
+        }
+
         if ($left_type && $right_type && $left_type->isNullable() && !$left_type->isNull()) {
             $left_not_null = $left_type->getBuilder();
             $left_not_null->removeType('null');
             $ternary_type = Type::combineUnionTypes($left_not_null->freeze(), $right_type);
+        } elseif ($left_type && $right_type && $left_type->isNull()) {
+            // a left side that is only null is never set: the right side is the result
+            $ternary_type = $right_type;
         }
 
         // a left side known to be set and not null is the result: the right side is never evaluated
