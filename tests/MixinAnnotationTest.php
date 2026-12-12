@@ -675,6 +675,187 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'genericClassReachedThroughFailedMixinIsLookedUpWithOtherTemplateArguments' => [
+                'code' => '<?php
+                    final class EmptyReader {}
+
+                    final class Reader
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template-covariant U of object
+                     * @mixin U
+                     */
+                    class Wrapper {}
+
+                    /** @extends Wrapper<EmptyReader> */
+                    final class A extends Wrapper {}
+
+                    /** @extends Wrapper<EmptyReader> */
+                    final class B extends Wrapper {}
+
+                    /**
+                     * @template T of Wrapper<EmptyReader>
+                     * @mixin T
+                     * @mixin Wrapper<Reader>
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @param class-string<Host> $class */
+                    function read(string $class): int
+                    {
+                        return $class::read();
+                    }
+
+                    /** @param class-string<Host<A|B>> $class */
+                    function readUnion(string $class): int
+                    {
+                        return $class::read();
+                    }
+
+                    /** @var class-string<Host> $host_class */
+                    $host_class = Host::class;
+                    $a = $host_class::read();
+
+                    /** @var class-string<Host<A|B>> $union_class */
+                    $union_class = Host::class;
+                    $b = $union_class::read();',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericClassWithNamedGenericMixinIsLookedUpWithOtherTemplateArguments' => [
+                'code' => '<?php
+                    final class EmptyReader {}
+
+                    final class Reader
+                    {
+                        public int $value = 1;
+
+                        public function read(): int
+                        {
+                            return $this->value;
+                        }
+                    }
+
+                    /**
+                     * @template-covariant V of object
+                     * @mixin V
+                     */
+                    final class Box {}
+
+                    /**
+                     * @template-covariant U of object
+                     * @mixin Box<U>
+                     */
+                    class Wrapper {}
+
+                    /** @extends Wrapper<EmptyReader> */
+                    final class EmptyChild extends Wrapper {}
+
+                    /** @extends Wrapper<Reader> */
+                    final class ReaderChild extends Wrapper {}
+
+                    /**
+                     * @template T of Wrapper<EmptyReader>
+                     * @mixin T
+                     * @mixin Wrapper<Reader>
+                     */
+                    final class DirectHost
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+
+                        public function __get(string $name): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @mixin EmptyChild
+                     * @mixin ReaderChild
+                     */
+                    final class ChildHost
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @extends Wrapper<EmptyReader>
+                     * @mixin Wrapper<Reader>
+                     */
+                    final class ExtendingHost extends Wrapper
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @var DirectHost<Wrapper<EmptyReader>> $direct */
+                    $direct = new DirectHost();
+                    $direct_method = $direct->read();
+                    $direct_prop = $direct->value;
+                    $child_method = (new ChildHost())->read();
+                    $extending_method = (new ExtendingHost())->read();',
+                'assertions' => [
+                    '$direct_method===' => 'int',
+                    '$direct_prop===' => 'int',
+                    '$child_method===' => 'int',
+                    '$extending_method===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nestedGenericClassMixinIsLookedUpWithOtherTemplateArguments' => [
+                'code' => '<?php
+                    final class Reader
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template-covariant U of object
+                     * @mixin U
+                     */
+                    final class Wrapper {}
+
+                    /** @param Wrapper<Wrapper<Reader>> $wrapper */
+                    function f(Wrapper $wrapper): int
+                    {
+                        return $wrapper->read();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'inheritedTemplatedMixinOfANonGenericChild' => [
                 'code' => '<?php
                     final class Implementation
@@ -2647,6 +2828,205 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'genericTraitAndStarProjectedMixinAreLookedUpWithOtherTemplateArguments' => [
+                'code' => '<?php
+                    final class EmptyReader {}
+
+                    final class Reader
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template-covariant W of object
+                     * @mixin W
+                     */
+                    final class Box {}
+
+                    /**
+                     * @template-covariant V of object
+                     * @mixin Box<V>
+                     */
+                    trait HasBox {}
+
+                    /**
+                     * @template-covariant U of object
+                     */
+                    class TraitWrapper
+                    {
+                        /** @use HasBox<U> */
+                        use HasBox;
+                    }
+
+                    /**
+                     * @template T of TraitWrapper<EmptyReader>
+                     * @mixin T
+                     * @mixin TraitWrapper<Reader>
+                     */
+                    final class TraitHost
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @mixin TraitWrapper<*>
+                     * @mixin TraitWrapper<Reader>
+                     */
+                    final class StarHost
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @var TraitHost<TraitWrapper<EmptyReader>> $trait_host */
+                    $trait_host = new TraitHost();
+                    $from_trait = $trait_host->read();
+                    $from_star = (new StarHost())->read();',
+                'assertions' => [
+                    '$from_trait===' => 'int',
+                    '$from_star===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'sharedTraitStaticBindingIsPreservedOnGenericHost' => [
+                'code' => '<?php
+                    /** @template TModel */
+                    final class Builder
+                    {
+                        /** @return TModel */
+                        public function first(): mixed
+                        {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @mixin Builder<static> */
+                    trait HasBuilder {}
+
+                    final class ChildB
+                    {
+                        use HasBuilder;
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @mixin ChildB
+                     */
+                    final class ChildA
+                    {
+                        use HasBuilder;
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @param ChildA<int> $host */
+                    function read(ChildA $host): ChildA
+                    {
+                        return $host->first();
+                    }
+
+                    /** @var ChildA<int> $host */
+                    $host = new ChildA();
+                    $a = $host->first();',
+                'assertions' => [
+                    '$a===' => 'ChildA<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericClassWithTraitSelfMixinPreservesTemplateArguments' => [
+                'code' => '<?php
+                    /** @template V */
+                    final class Box
+                    {
+                        /** @return V */
+                        public function get(): mixed
+                        {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @mixin Box<U>
+                     */
+                    abstract class Base {}
+
+                    /** @mixin self */
+                    trait SelfTrait {}
+
+                    /**
+                     * @template U
+                     * @extends Base<U>
+                     */
+                    final class Host extends Base
+                    {
+                        use SelfTrait;
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Base<U>
+                     */
+                    abstract class TraitBase extends Base
+                    {
+                        use SelfTrait;
+                    }
+
+                    /**
+                     * @template U
+                     * @extends TraitBase<U>
+                     */
+                    final class SubHost extends TraitBase
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @var Host<int> $host */
+                    $host = new Host();
+                    $a = $host->get();
+
+                    /** @var SubHost<string> $sub */
+                    $sub = new SubHost();
+                    $b = $sub->get();',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'magicMemberOfAMixinUnreachableWithoutMagicMethodsDoesNotHideALaterMixin' => [
                 'code' => '<?php
                     /**
@@ -3170,6 +3550,121 @@ final class MixinAnnotationTest extends TestCase
                         return $left->get();
                     }',
                 'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'cyclicGrowingGenericMixinTerminatesAndFallsThroughToLaterMixin' => [
+                'code' => '<?php
+                    final class Reader
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @mixin SelfCycle<SelfCycle<T>>
+                     */
+                    final class SelfCycle {}
+
+                    /**
+                     * @template T
+                     * @mixin MutualB<MutualA<T>>
+                     */
+                    final class MutualA {}
+
+                    /**
+                     * @template T
+                     * @mixin MutualA<MutualB<T>>
+                     */
+                    final class MutualB {}
+
+                    /**
+                     * @mixin SelfCycle<int>
+                     * @mixin MutualA<string>
+                     * @mixin Reader
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    $result = (new Host())->read();',
+                'assertions' => [
+                    '$result===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'cyclicBareMixinToGenericHostPreservesTemplateArguments' => [
+                'code' => '<?php
+                    /** @template V */
+                    final class Box
+                    {
+                        /** @return V */
+                        public function get(): mixed
+                        {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @mixin Host */
+                    final class Companion {}
+
+                    /**
+                     * @template T
+                     * @mixin Companion
+                     * @mixin Box<T>
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @mixin Box<U>
+                     */
+                    abstract class Base {}
+
+                    /** @mixin Base */
+                    final class BaseCompanion {}
+
+                    /**
+                     * @template U
+                     * @extends Base<U>
+                     * @mixin BaseCompanion
+                     */
+                    final class SubHost extends Base
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @var Host<int> $host */
+                    $host = new Host();
+                    $a = $host->get();
+
+                    /** @var SubHost<string> $sub */
+                    $sub = new SubHost();
+                    $b = $sub->get();',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'string',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
