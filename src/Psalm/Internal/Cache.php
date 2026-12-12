@@ -524,6 +524,19 @@ final class Cache
         unset($this->cache[$key]);
     }
 
+    /**
+     * Drops the copy of the item that this process holds in the array when the disk has the item too. Without a disk
+     * cache, or with a read-only one, the array is the only copy, which getHash() and hasItem() need to see changes.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function evictItemKeptOnDisk(string $key): void
+    {
+        if ($this->persistent && !$this->read_only) {
+            unset($this->cache[$key]);
+        }
+    }
+
     /** @param T $item */
     public function saveItem(string $key, array|object|string $item, ?string $hash = null): void
     {

@@ -76,6 +76,16 @@ class ParserCacheProvider
         $this->stmtCache->evictItem($file_path);
     }
 
+    /**
+     * Drops the statements of a file from memory if the cache on disk has them, from which they are read again
+     *
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function evictStatementsKeptOnDisk(string $file_path): void
+    {
+        $this->stmtCache->evictItemKeptOnDisk($file_path);
+    }
+
     public function getHash(string $file_path): ?string
     {
         return $this->stmtCache->getHash($file_path);

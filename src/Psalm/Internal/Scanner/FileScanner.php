@@ -105,6 +105,12 @@ class FileScanner implements FileSource
             && !$codebase->server_mode
         ) {
             $codebase->statements_provider->evictStatements($file_storage->file_path);
+        } elseif ($codebase->language_server
+            && !isset($codebase->file_provider->getOpenFilesPath()[$file_storage->file_path])
+        ) {
+            // an editor analyses only its open files, and the diff with the next version of another file reads its
+            // statements from disk
+            $codebase->statements_provider->evictStatementsKeptOnDisk($file_storage->file_path);
         }
     }
 
