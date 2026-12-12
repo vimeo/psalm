@@ -94,6 +94,8 @@ final class StatementsAfterAnalysisTest extends TestCase
         parent::setUp();
 
         RuntimeCaches::clearAll();
+        StatementsReader::$file_path = '';
+        StatementsReader::$reads = [];
         $this->src_dir = __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir' . DIRECTORY_SEPARATOR . 'src'
             . DIRECTORY_SEPARATOR;
     }
@@ -105,8 +107,6 @@ final class StatementsAfterAnalysisTest extends TestCase
     public function tearDown(): void
     {
         RuntimeCaches::clearAll();
-        StatementsReader::$file_path = '';
-        StatementsReader::$reads = [];
 
         parent::tearDown();
     }
