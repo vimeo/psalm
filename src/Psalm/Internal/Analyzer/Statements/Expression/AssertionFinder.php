@@ -2819,11 +2819,22 @@ final class AssertionFinder
             return null;
         }
 
-        $type_id = $source->node_data->getType($expr)?->getId();
+        $type = $source->node_data->getType($expr);
+        $range = $type !== null && $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+
+        if (!$range instanceof TIntRange) {
+            return null;
+        }
 
         return match (true) {
-            $expr->name->name === 'PHP_INT_MAX' && $type_id === 'int<1, max>' => PHP_INT_MAX,
-            $expr->name->name === 'PHP_INT_MIN' && $type_id === 'int<min, -1>' => PHP_INT_MIN,
+            $expr->name->name === 'PHP_INT_MAX'
+                && $range->max_bound === null
+                && $range->min_bound !== null
+                && $range->min_bound > 0 => PHP_INT_MAX,
+            $expr->name->name === 'PHP_INT_MIN'
+                && $range->min_bound === null
+                && $range->max_bound !== null
+                && $range->max_bound < 0 => PHP_INT_MIN,
             default => null,
         };
     }

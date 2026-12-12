@@ -15,15 +15,21 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\Issue\PluginIssue;
 use Psalm\IssueBuffer;
 use Psalm\Report;
+use Psalm\Report\ConsoleReport;
 use Psalm\Report\JsonReport;
 use Psalm\Report\ReportOptions;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use UnexpectedValueException;
 
 use function array_column;
+use function array_merge;
+use function array_values;
 use function assert;
+use function count;
 use function file_get_contents;
+use function implode;
 use function ini_set;
+use function iterator_to_array;
 use function json_decode;
 use function mb_check_encoding;
 use function ob_end_clean;
@@ -461,6 +467,26 @@ final class ReportOutputTest extends TestCase
             EOF,
             IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $console_report_options),
         );
+    }
+
+    /** The console report comes in one part per issue, the others in one part: together they make create() */
+    public function testReportPartsMakeUpWhatItCreates(): void
+    {
+        $this->analyzeFileForReport();
+
+        $issues_data = array_merge(...array_values(IssueBuffer::getIssuesData()));
+        $report_options = new ReportOptions();
+        $report_options->use_color = false;
+
+        foreach ([
+            [new ConsoleReport($issues_data, [], $report_options), count($issues_data)],
+            [new JsonReport($issues_data, [], $report_options), 1],
+        ] as [$report, $part_count]) {
+            $parts = iterator_to_array($report->createParts(), false);
+
+            $this->assertCount($part_count, $parts);
+            $this->assertSame($report->create(), implode('', $parts));
+        }
     }
 
     public function testConsoleReportNoSnippet(): void
