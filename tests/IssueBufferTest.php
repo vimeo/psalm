@@ -14,9 +14,12 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\EventDispatcher;
+use Psalm\Issue\UnresolvableConstant;
 use Psalm\IssueBuffer;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
+use Psalm\Tests\Config\Plugin\DirectCodeIssue;
+use ReflectionClass;
 
 use function array_keys;
 use function getcwd;
@@ -251,6 +254,16 @@ final class IssueBufferTest extends TestCase
         }
 
         $this->assertSame(['MissingThrowsDocblock' => true], $fixable);
+    }
+
+    public function testAPluginIssueThatExtendsCodeIssueStaysFixable(): void
+    {
+        $this->assertTrue(ProjectAnalyzer::canFixIssue(
+            (new ReflectionClass(DirectCodeIssue::class))->newInstanceWithoutConstructor(),
+        ));
+        $this->assertFalse(ProjectAnalyzer::canFixIssue(
+            (new ReflectionClass(UnresolvableConstant::class))->newInstanceWithoutConstructor(),
+        ));
     }
 
     public function testTheUnusedBaselineEntriesAreKeyedByTheirFile(): void

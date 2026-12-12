@@ -1692,6 +1692,7 @@ final class ProjectAnalyzer
     public static function canFixIssue(CodeIssue $issue): bool
     {
         return $issue instanceof PluginIssue
+            || !str_starts_with($issue::class, 'Psalm\\Issue\\')
             || in_array(
                 $issue::getIssueType(),
                 [...self::getSupportedIssuesToFix(), ...self::NAMED_ISSUES_TO_FIX],
