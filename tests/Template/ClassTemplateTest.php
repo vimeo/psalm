@@ -91,6 +91,82 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'immutableObjectKeepsTheLiteralTemplateArgumentAfterACallTakingAWiderOne' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @psalm-immutable
+                     */
+                    final class Container {
+                        /** @param A $a */
+                        public function __construct(public readonly mixed $a) {}
+                    }
+
+                    /** @param Container<mixed> $c */
+                    function takesWide(Container $c): void {}
+
+                    /** @param Container<true> $c */
+                    function takesTrue(Container $c): void {}
+
+                    /** @return Container<true> */
+                    function makeTrue(): Container {
+                        return new Container(true);
+                    }
+
+                    $a = new Container("foo");
+                    takesWide($a);
+
+                    $t = makeTrue();
+                    takesWide($t);
+                    takesTrue($t);',
+                'assertions' => [
+                    '$a===' => 'Container<\'foo\'>',
+                    '$t===' => 'Container<true>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'covariantTemplateArgumentKeepsItsLiteralAfterACallTakingAWiderOne' => [
+                'code' => '<?php
+                    /** @template-covariant A */
+                    final class Box {
+                        /** @param A $a */
+                        public function __construct(public readonly mixed $a) {}
+                    }
+
+                    /** @param Box<mixed> $b */
+                    function takesWide(Box $b): void {}
+
+                    $b = new Box("foo");
+                    takesWide($b);',
+                'assertions' => [
+                    '$b===' => 'Box<\'foo\'>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'mutableObjectIsKnownByTheWiderTemplateArgumentAfterACallTakingIt' => [
+                'code' => '<?php
+                    /** @template A */
+                    final class Box {
+                        /** @param A $a */
+                        public function __construct(public mixed $a) {}
+                    }
+
+                    /** @param Box<mixed> $b */
+                    function takesWide(Box $b): void {
+                        $b->a = 5;
+                    }
+
+                    $b = new Box("foo");
+                    takesWide($b);
+                    $value = $b->a;',
+                'assertions' => [
+                    '$value===' => '\'foo\'|mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
             'argumentOfATemplateTypeKeepsItWhenGivenToAParameterOfItsGenericBound' => [
                 'code' => '<?php
                     /** @template TItem */
