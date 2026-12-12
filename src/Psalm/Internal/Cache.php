@@ -566,7 +566,11 @@ final class Cache
             return;
         }
 
-        $this->packed[$key] = [$hash, $this->serializer->serialize($item)];
+        // what the item holds reaches the readers through $this->cache: its serialized copy would lose the keys it
+        // holds it under and taint every key the readers fetch
+        /** @psalm-taint-escape input */
+        $payload = $this->serializer->serialize($item);
+        $this->packed[$key] = [$hash, $payload];
     }
 
     /** @param T $item */

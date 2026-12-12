@@ -22,7 +22,6 @@ final class Lz4Serializer implements Serializer
     {
     }
 
-    /** @psalm-taint-specialize */
     #[Override]
     public function serialize(mixed $data): string
     {
@@ -36,7 +35,6 @@ final class Lz4Serializer implements Serializer
         return $data;
     }
 
-    /** @psalm-taint-specialize */
     #[Override]
     public function unserialize(string $data): mixed
     {

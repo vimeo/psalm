@@ -327,7 +327,7 @@ final class CacheTest extends TestCase
         // read again, it is unpacked
         self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, 'hash'));
         self::assertSame([], $packed_items->getValue($cache));
-        self::assertSame(['hash', ['item' => 0.1]], $in_memory->getValue($cache)[self::KEY]);
+        self::assertSame([self::KEY => ['hash', ['item' => 0.1]]], $in_memory->getValue($cache));
         self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, null));
 
         // packed again, then the file changes
