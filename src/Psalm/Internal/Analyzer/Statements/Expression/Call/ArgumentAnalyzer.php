@@ -747,12 +747,13 @@ final class ArgumentAnalyzer
             return $array->getGenericValueType();
         }
 
-        if ($codebase->analysis_php_version_id >= 8_00_00 && isset($array->properties[$function_param->name])) {
-            return $array->properties[$function_param->name];
-        }
+        $property = $codebase->analysis_php_version_id >= 8_00_00 && isset($array->properties[$function_param->name])
+            ? $array->properties[$function_param->name]
+            : ($array->is_list ? $array->properties[$unpacked_argument_offset] ?? null : null);
 
-        if ($array->is_list && isset($array->properties[$unpacked_argument_offset])) {
-            return $array->properties[$unpacked_argument_offset];
+        if ($property !== null) {
+            // an array that may hold more than its known keys is of any length, as array<int, T> is
+            return $array->fallback_params !== null ? $property->setPossiblyUndefined(false) : $property;
         }
 
         if ($array->fallback_params) {
