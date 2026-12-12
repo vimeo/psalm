@@ -5462,6 +5462,13 @@ final class TaintTest extends TestCase
                     $lists = [["a"], ["b"]];
                     echo implode("", array_merge(...$lists));',
             ],
+            'spreadKeepsTheItemsAtKnownKeysApart' => [
+                'code' => '<?php
+                    $a = ["safe" => "lit", "bad" => (string) $_GET["x"]];
+                    $r = [...$a];
+                    echo $r["safe"];',
+                'php_version' => '8.1',
+            ],
             'noTaintOfStrvalAndImplodeOfObjectsWhoseToStringEscapesTheirProperty' => [
                 'code' => '<?php // --taint-analysis
                     final class Tag {
@@ -33738,6 +33745,30 @@ final class TaintTest extends TestCase
                     $b = ["safe", ...explode(",", (string) $_GET["a"])];
                     echo $b[1];',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughSpreadOfAnArrayWithAMaybeMissingTaintedItemAndAStringKey' => [
+                'code' => '<?php
+                    function f(bool $cond, string $safe): void {
+                        $a = ["named" => $safe, 3 => "x"];
+                        if ($cond) {
+                            $a[5] = (string) $_GET["b"];
+                        }
+                        $r = [...$a];
+                        echo $r[1];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfAnArrayOfUnknownKeysBesideATaintedItem' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a): void {
+                        $a[] = (string) $_GET["b"];
+                        $r = [...$a, "k" => (string) $_GET["c"]];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintThroughForeachOverSpread' => [
                 'code' => '<?php

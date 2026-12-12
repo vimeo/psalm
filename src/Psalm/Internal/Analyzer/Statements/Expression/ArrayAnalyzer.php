@@ -487,7 +487,7 @@ final class ArrayAnalyzer
             $codebase,
         );
 
-        self::handleUnpackedArray(
+        $has_items_at_unknown_keys = self::handleUnpackedArray(
             $statements_analyzer,
             $array_creation_info,
             $item,
@@ -502,6 +502,7 @@ final class ArrayAnalyzer
                     new CodeLocation($statements_analyzer->getSource(), $item->value),
                 ),
                 $unpacked_array_type->parent_nodes,
+                $has_items_at_unknown_keys,
             ];
         }
 
@@ -1102,7 +1103,7 @@ final class ArrayAnalyzer
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
             $type = new Union([$array_type]);
 
-            foreach ($array_creation_info->unpacked_nodes as [$unpacked_node, $unpacked_parent_nodes]) {
+            foreach ($array_creation_info->unpacked_nodes as [$unpacked_node, $unpacked_parent_nodes, $unknown_keys]) {
                 $location = $unpacked_node->code_location;
 
                 if (!$location) {
@@ -1111,7 +1112,8 @@ final class ArrayAnalyzer
 
                 // The unpacked items keep their taint under the keys they end up at, if they have parent
                 // nodes of their own. The paths from the array unpacked take its values at any key, so
-                // they only carry the taint it has when they don't.
+                // they only carry the taint it has when they don't, or when some of its items are not
+                // at a key of their own.
                 $has_item_paths = $taint_flow_graph?->addPathsFromNestedParentNodes(
                     $unpacked_node,
                     $type,
@@ -1119,7 +1121,7 @@ final class ArrayAnalyzer
                 ) ?? false;
 
                 if ($unpacked_parent_nodes) {
-                    $removed_taints = $has_item_paths ? TaintKind::ALL : 0;
+                    $removed_taints = $has_item_paths && !$unknown_keys ? TaintKind::ALL : 0;
 
                     $value_node = DataFlowNode::getForAssignment('unpacked-value', $location);
                     $key_node = DataFlowNode::getForAssignment('unpacked-key', $location);
@@ -1152,8 +1154,9 @@ final class ArrayAnalyzer
         PhpParser\Node\ArrayItem $item,
         Union $unpacked_array_type,
         Codebase $codebase,
-    ): void {
+    ): bool {
         $all_non_empty = true;
+        $has_items_at_unknown_keys = false;
 
         $has_possibly_undefined = false;
         foreach ($unpacked_array_type->getAtomicTypes() as $unpacked_atomic_type) {
@@ -1180,6 +1183,7 @@ final class ArrayAnalyzer
                         }
 
                         $has_possibly_undefined = true;
+                        $has_items_at_unknown_keys = true;
                         continue;
                     }
                     if (is_string($key)) {
@@ -1213,6 +1217,7 @@ final class ArrayAnalyzer
                             $array_creation_info->item_key_atomic_types[] =
                                 $array_creation_info->getAppendedIntKeyType();
                             $array_creation_info->addItemValueTypes($property_value);
+                            $has_items_at_unknown_keys = true;
                             continue;
                         }
                         $array_creation_info->int_key_seen = true;
@@ -1258,6 +1263,8 @@ final class ArrayAnalyzer
             if ($iterable_type->type_params[0]->isNever()) {
                 continue;
             }
+
+            $has_items_at_unknown_keys = true;
 
             $array_creation_info->can_create_objectlike = false;
 
@@ -1317,5 +1324,7 @@ final class ArrayAnalyzer
         if ($all_non_empty) {
             $array_creation_info->can_be_empty = false;
         }
+
+        return $has_items_at_unknown_keys;
     }
 }
