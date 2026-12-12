@@ -362,26 +362,6 @@ final class ReferenceTest extends TestCase
                         preg_match("/x/", "x", $o[0]);
                     }',
             ],
-            'itemOfATemplatedMixinArrayObjectPassedByReference' => [
-                'code' => '<?php
-                    /**
-                     * @template T
-                     * @mixin ArrayObject<int, T>
-                     */
-                    abstract class Wrapper {
-                        public function __call(string $name, array $args): mixed {
-                            return [];
-                        }
-                    }
-
-                    /** @param Wrapper<list<int>>&ArrayAccess<int, mixed> $w */
-                    function sortWrapped(Wrapper $w): void {
-                        sort($w[0]);
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'itemOfAnArrayObjectPushedTo' => [
                 'code' => '<?php
                     /** @param ArrayObject<int, list<int>> $o */
@@ -2516,6 +2496,26 @@ final class ReferenceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'itemOfATemplatedMixinArrayObjectNextToArrayAccessIsTheItemOfTheArrayAccess' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @mixin ArrayObject<int, T>
+                     */
+                    abstract class Wrapper {
+                        public function __call(string $name, array $args): mixed {
+                            return [];
+                        }
+                    }
+
+                    /** @param Wrapper<list<int>>&ArrayAccess<int, mixed> $w */
+                    function sortWrapped(Wrapper $w): void {
+                        sort($w[0]);
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:30 - Argument 1 of sort cannot be mixed',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'itemOfAMixinArrayObjectPassedByReference' => [
                 'code' => '<?php
                     /** @mixin ArrayObject<int, list<int>> */

@@ -262,6 +262,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $result->check_visibility = $result->check_visibility && !$class_storage->override_method_visibility;
 
         $intersection_types = $lhs_type_part->getIntersectionTypes();
+        // the receiver is a member of the intersection the other members are analysed next to, even when the call
+        // goes through its mixin
+        $receiver_type_part = $lhs_type_part;
 
         if (!$stmt->name instanceof PhpParser\Node\Identifier) {
             if (!$context->ignore_variable_method) {
@@ -388,7 +391,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             // a `@method` of the class, of its parent classes or of its interfaces, a method an existence provider
             // adds to the class, or a return type a provider of the class gives the call through __call(), wins over
-            // its mixins
+            // its mixins, and so does a method another member of an intersection receiver declares, as PHP calls it
+            // without reaching __call()
             if (!$fake_method_exists
                 && MissingMethodCallHandler::findPseudoMethodAndClassStorages(
                     $codebase,
@@ -396,6 +400,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $method_name_lc,
                 ) === null
                 && $provided_return_type === null
+                && !self::hasVisibleIntersectionMethod(
+                    $statements_analyzer,
+                    $codebase,
+                    $context,
+                    $method_id,
+                    [...$intersection_siblings, ...array_values($intersection_types)],
+                )
             ) {
                 [$mixin, $mixin_method_exists] = self::findMixinWithMethod(
                     $statements_analyzer,
@@ -462,6 +473,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $context,
                     $lhs_type,
                     $lhs_type_part,
+                    $receiver_type_part,
                     $lhs_var_id,
                     $result,
                     $intersection_types,
@@ -664,6 +676,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
     /**
      * @param  TNamedObject|TTemplateParam $lhs_type_part
+     * @param  TNamedObject|TTemplateParam $receiver_type_part
      * @param   array<string, Atomic> $intersection_types
      * @param   list<Atomic> $intersection_siblings
      * @return  array{?Union, array<string, bool>}
@@ -675,6 +688,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         Context $context,
         Union $lhs_type,
         Atomic $lhs_type_part,
+        Atomic $receiver_type_part,
         ?string $lhs_var_id,
         AtomicMethodCallAnalysisResult $result,
         array $intersection_types,
@@ -706,7 +720,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $intersection_result,
                 null,
                 [
-                    $lhs_type_part->setIntersectionTypes([]),
+                    $receiver_type_part->setIntersectionTypes([]),
                     ...array_values($siblings),
                     ...$intersection_siblings,
                 ],
@@ -740,6 +754,27 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         return [$all_intersection_return_type, $all_intersection_existent_method_ids];
+    }
+
+    /**
+     * Whether another member of an intersection receiver declares the method, visible from the call
+     *
+     * @param list<Atomic> $intersection_siblings
+     */
+    private static function hasVisibleIntersectionMethod(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        MethodIdentifier $method_id,
+        array $intersection_siblings,
+    ): bool {
+        foreach (self::getIntersectionMethodIds($codebase, $method_id, $intersection_siblings) as $sibling_method_id) {
+            if (MethodAnalyzer::isMethodVisible($sibling_method_id, $context, $statements_analyzer->getSource())) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

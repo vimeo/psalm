@@ -31,6 +31,110 @@ final class MixinAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'methodAnotherIntersectionMemberDeclaresWinsOverAMixinMethodInEitherOrder' => [
+                'code' => '<?php
+                    /** @method string read() */
+                    class Mixin {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return "";
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @mixin Mixin
+                     */
+                    interface Host {}
+
+                    interface Real {
+                        public function read(): int;
+                    }
+
+                    /** @param Real&Host<string> $x */
+                    function realFirst($x): int {
+                        return $x->read();
+                    }
+
+                    /** @param Host<string>&Real $x */
+                    function hostFirst($x): int {
+                        return $x->read();
+                    }
+
+                    /** @var Real&Host<string> $a */
+                    $a = null;
+                    $r = $a->read();
+
+                    /** @var Host<string>&Real $b */
+                    $b = null;
+                    $h = $b->read();',
+                'assertions' => [
+                    '$r===' => 'int',
+                    '$h===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodAnotherIntersectionMemberDeclaresWinsOverARealMethodOfAMixin' => [
+                'code' => '<?php
+                    class Mixin {
+                        public function read(): string {
+                            return "";
+                        }
+                    }
+
+                    /** @mixin Mixin */
+                    interface Host {}
+
+                    interface Real {
+                        public function read(): int;
+                    }
+
+                    /** @var Real&Host $a */
+                    $a = null;
+                    $r = $a->read();
+
+                    /** @var Host&Real $b */
+                    $b = null;
+                    $h = $b->read();',
+                'assertions' => [
+                    '$r===' => 'int',
+                    '$h===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'mixinMethodOfAnIntersectionMemberIsUsedWhenNoOtherMemberDeclaresTheMethod' => [
+                'code' => '<?php
+                    /** @method string read() */
+                    class Mixin {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return "";
+                        }
+                    }
+
+                    /** @mixin Mixin */
+                    interface Host {}
+
+                    interface Other {
+                        public function write(): void;
+                    }
+
+                    /** @var Other&Host $a */
+                    $a = null;
+                    $r = $a->read();
+
+                    /** @var Host&Other $b */
+                    $b = null;
+                    $h = $b->read();',
+                'assertions' => [
+                    '$r===' => 'string',
+                    '$h===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertiesAMethodOfTheMixinOfAnInterfaceWritesAreForgotten' => [
                 'code' => '<?php
                     /** @template T of int|string */
