@@ -575,12 +575,12 @@ final class FunctionCallTest extends TestCase
 
                     $a = fooBar();
                     $b = \\Foo\\fooBar();
-                    $c = strlen("foo");
-                    $d = \\strlen("foo");
+                    $c = ucfirst("foo");
+                    $d = \\ucfirst("foo");
                     runThis("Foo\\\\fooBar");',
                 'assertions' => [
                     '$a===' => 'int',
-                    '$c===' => 'int<1, max>',
+                    '$c===' => 'string',
                 ],
             ],
             'psalmOverloadIsChosenByTheTypeOfTheArgument' => [
@@ -3074,6 +3074,38 @@ final class FunctionCallTest extends TestCase
                     '$b' => 'array<string, int>',
                     '$c' => 'array<string, int>',
                 ],
+            ],
+            'strlenOfALiteralStringIsItsLength' => [
+                'code' => '<?php
+                    $n = strlen("abc");
+                    $empty = strlen("");
+                    $bytes = strlen("é");
+                    $last = "abc"[strlen("abc") - 1];',
+                'assertions' => [
+                    '$n===' => '3',
+                    '$empty===' => '0',
+                    '$bytes===' => '2',
+                ],
+            ],
+            'strlenOfSeveralLiteralStringsIsOneOfTheirLengths' => [
+                'code' => '<?php
+                    $s = rand(0, 1) ? "a" : "bcd";
+                    $n = strlen($s);',
+                'assertions' => [
+                    '$n===' => '1|3',
+                ],
+            ],
+            'strlenOfANonLiteralStringIsStillARange' => [
+                'code' => '<?php
+                    function f(string $s, string $t): void {
+                        $a = strlen($s);
+                        /** @psalm-check-type-exact $a = int<0, max> */;
+                        if ($t !== "") {
+                            $b = strlen($t);
+                            /** @psalm-check-type-exact $b = int<1, max> */;
+                        }
+                    }',
+                'assertions' => [],
             ],
             'parseUrlArray' => [
                 'code' => '<?php
