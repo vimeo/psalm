@@ -1462,11 +1462,13 @@ final class Populator
     }
 
     /**
+     * @param array<string, array<string, Union>> $parent_extended_params
      * @psalm-mutation-free
      */
     private static function extendType(
         Union $type,
         ClassLikeStorage $storage,
+        array $parent_extended_params = [],
     ): Union {
         $extended_types = [];
 
@@ -1475,6 +1477,18 @@ final class Populator
                 $referenced_type
                     = $storage->template_extended_params[$atomic_type->defining_class][$atomic_type->param_name]
                         ?? null;
+
+                // a template of another parent of the parent (`interface C extends A, B`, both extending the
+                // same interface) whose argument isn't extended yet
+                if ($referenced_type === null
+                    && isset($parent_extended_params[$atomic_type->defining_class][$atomic_type->param_name])
+                ) {
+                    $referenced_type = self::extendType(
+                        $parent_extended_params[$atomic_type->defining_class][$atomic_type->param_name],
+                        $storage,
+                        $parent_extended_params,
+                    );
+                }
 
                 if ($referenced_type) {
                     foreach ($referenced_type->getAtomicTypes() as $atomic_referenced_type) {
@@ -1917,6 +1931,7 @@ final class Populator
                             $storage->template_extended_params[$t_storage_class][$i] = self::extendType(
                                 $type,
                                 $storage,
+                                $parent_storage->template_extended_params,
                             );
                         }
                     }
