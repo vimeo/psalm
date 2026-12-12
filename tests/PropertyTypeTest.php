@@ -1208,6 +1208,112 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'initializationCheckInWakeupOfAnImmutableClass' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-immutable
+                     */
+                    final class Some {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function __wakeup(): void {
+                            if (false === isset($this->locale)) {
+                                $this->locale = "";
+                            }
+                        }
+
+                        public function getLocale(): string {
+                            return $this->locale;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'initializationCheckInUnserialize' => [
+                'code' => '<?php
+                    final class Some {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function __unserialize(array $data): void {
+                            if (!isset($this->locale)) {
+                                $this->locale = (string) ($data["locale"] ?? "");
+                            }
+                        }
+
+                        public function getLocale(): string {
+                            return $this->locale;
+                        }
+                    }',
+            ],
+            'initializationCheckInUnserializeOfSerializable' => [
+                'code' => '<?php
+                    final class Some implements Serializable {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function serialize(): string {
+                            return $this->locale;
+                        }
+
+                        public function unserialize($data): void {
+                            if (!isset($this->locale)) {
+                                $this->locale = $data;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax', 'DeprecatedInterface', 'MissingParamType'],
+            ],
+            'readonlyPropertyInitializedInWakeup' => [
+                'code' => '<?php
+                    final class Some {
+                        private readonly string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function __wakeup(): void {
+                            if (!isset($this->locale)) {
+                                $this->locale = "";
+                            }
+                        }
+
+                        public function getLocale(): string {
+                            return $this->locale;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+                'php_version' => '8.1',
+            ],
+            'propertyReadInWakeupWithoutACheck' => [
+                'code' => '<?php
+                    final class Some {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function __wakeup(): void {
+                            echo $this->locale;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
             'propertyOfAnArgumentKeptByACycleOfCallsThatWritesNothing' => [
                 'code' => '<?php
                     final class Obj {
@@ -6973,6 +7079,57 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'initializationCheckInAMethodCalledAfterTheConstructor' => [
+                'code' => '<?php
+                    final class Some {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function reset(): void {
+                            if (!isset($this->locale)) {
+                                $this->locale = "";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantPropertyInitializationCheck',
+            ],
+            'initializationCheckInAMethodNamedUnserializeOfAClassThatIsNotSerializable' => [
+                'code' => '<?php
+                    final class Cache {
+                        private array $items;
+
+                        public function __construct() {
+                            $this->items = [];
+                        }
+
+                        public function unserialize(string $s): void {
+                            if (!isset($this->items)) {
+                                $this->items = [];
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantPropertyInitializationCheck',
+            ],
+            'initializationCheckInClone' => [
+                'code' => '<?php
+                    final class Some {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function __clone() {
+                            if (!isset($this->locale)) {
+                                $this->locale = "";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantPropertyInitializationCheck',
+            ],
             'propertyOfAnArgumentWrittenThroughACycleOfCallsResolvedFromAnotherMemberFirst' => [
                 'code' => '<?php
                     final class Obj {

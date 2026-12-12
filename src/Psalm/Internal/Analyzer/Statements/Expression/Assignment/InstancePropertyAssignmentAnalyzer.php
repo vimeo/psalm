@@ -673,6 +673,7 @@ final class InstancePropertyAssignmentAnalyzer
                 && (str_ends_with($context->calling_method_id, '::__construct')
                     || str_ends_with($context->calling_method_id, '::unserialize')
                     || str_ends_with($context->calling_method_id, '::__unserialize')
+                    || str_ends_with($context->calling_method_id, '::__wakeup')
                     || str_ends_with($context->calling_method_id, '::__clone')
                     || $property_storage->allow_private_mutation
                     || $property_var_pure_compatible);
@@ -694,6 +695,7 @@ final class InstancePropertyAssignmentAnalyzer
                 && $codebase->analysis_php_version_id >= 8_06_00
                 && !str_ends_with((string) $context->calling_method_id, '::unserialize')
                 && !str_ends_with((string) $context->calling_method_id, '::__unserialize')
+                && !str_ends_with((string) $context->calling_method_id, '::__wakeup')
                 && !str_ends_with((string) $context->calling_method_id, '::__clone')
             ) {
                 IssueBuffer::maybeAdd(
