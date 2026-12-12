@@ -17,7 +17,9 @@ use function file_put_contents;
 use function implode;
 use function in_array;
 use function ini_get;
+use function intdiv;
 use function is_int;
+use function max;
 use function preg_replace;
 use function strlen;
 use function strtolower;
@@ -44,6 +46,16 @@ final class PsalmRestarter extends XdebugHandler
         'restrict_api' => '',
         'jit' => 'off',
     ];
+
+    /**
+     * Settings Psalm needs at least the value of: a higher one is kept
+     */
+    private const MINIMUM_OPCACHE_SETTINGS = ['max_accelerated_files', 'interned_strings_buffer', 'jit_buffer_size'];
+
+    /**
+     * Above PHP's default, opcache logs warnings and more while Psalm runs
+     */
+    private const MAXIMUM_LOG_VERBOSITY_LEVEL = 1;
 
     private const JIT_OPCACHE_SETTINGS = [
         'jit' => 1205,
@@ -106,23 +118,8 @@ final class PsalmRestarter extends XdebugHandler
             return true;
         }
 
-        foreach ($this->getEffectiveOpcacheSettings() as $ini_name => $required_value) {
-            $value = (string) ini_get("opcache.$ini_name");
-            if ($ini_name === 'jit_buffer_size') {
-                $value = self::toBytes($value);
-            } elseif ($ini_name === 'enable_cli') {
-                $value = in_array($value, ['1', 'true', true, 1]) ? 1 : 0;
-            } elseif ($ini_name === 'jit' && $required_value === 'off') {
-                // a bare `off` reads back as '' (as do no/false/none)
-                $value = in_array(strtolower($value), ['', '0', 'off', 'no', 'false', 'disable'], true)
-                    ? 'off'
-                    : $value;
-            } elseif (is_int($required_value)) {
-                $value = (int) $value;
-            }
-            if ($value !== $required_value) {
-                return true;
-            }
+        if ($this->getOpcacheSettingsToChange() !== []) {
+            return true;
         }
 
         $requiredMemoryConsumption = $this->getRequiredMemoryConsumption();
@@ -191,7 +188,8 @@ final class PsalmRestarter extends XdebugHandler
         // if it wasn't loaded then we apparently don't have opcache installed and there's no point trying
         // to tweak it
         $additional_options = $opcache_loaded ? [] : ['-dzend_extension=opcache'];
-        foreach ($this->getEffectiveOpcacheSettings() as $key => $value) {
+        $settings = $opcache_loaded ? $this->getOpcacheSettingsToPass() : $this->getEffectiveOpcacheSettings();
+        foreach ($settings as $key => $value) {
             $additional_options []= "-dopcache.{$key}={$value}";
         }
 
@@ -222,6 +220,81 @@ final class PsalmRestarter extends XdebugHandler
     }
 
     /**
+     * The settings whose current value Psalm can't run with, and the value to give them
+     *
+     * @return array<string, int|string>
+     * @psalm-capabilities read-props|read-globals
+     */
+    private function getOpcacheSettingsToChange(): array
+    {
+        $settings = [];
+
+        foreach ($this->getEffectiveOpcacheSettings() as $ini_name => $required_value) {
+            $value = self::getOpcacheSetting($ini_name);
+
+            if ($ini_name === 'jit_buffer_size') {
+                $value = self::toBytes($value);
+            } elseif ($ini_name === 'enable_cli') {
+                $value = in_array($value, ['1', 'true', true, 1]) ? 1 : 0;
+            } elseif ($ini_name === 'jit' && $required_value === 'off') {
+                // a bare `off` reads back as '' (as do no/false/none)
+                $value = in_array(strtolower($value), ['', '0', 'off', 'no', 'false', 'disable'], true)
+                    ? 'off'
+                    : $value;
+            } elseif (is_int($required_value)) {
+                $value = (int) $value;
+            }
+
+            if ($ini_name === 'log_verbosity_level') {
+                $acceptable = $value <= self::MAXIMUM_LOG_VERBOSITY_LEVEL;
+            } elseif (in_array($ini_name, self::MINIMUM_OPCACHE_SETTINGS, true)) {
+                $acceptable = $value >= $required_value;
+            } else {
+                $acceptable = $value === $required_value;
+            }
+
+            if (!$acceptable) {
+                $settings[$ini_name] = $required_value;
+            }
+        }
+
+        return $settings;
+    }
+
+    /**
+     * Every setting of Psalm, as the restarted process needs it passed: XdebugHandler adds opcache.enable_cli=0 to the
+     * ini it restarts with, so a setting that is fine here is passed too, with the value it has here when that is a
+     * higher minimum or a lower log level
+     *
+     * @return array<string, int|string>
+     * @psalm-capabilities read-props|read-globals
+     */
+    private function getOpcacheSettingsToPass(): array
+    {
+        $to_change = $this->getOpcacheSettingsToChange();
+        $settings = [];
+
+        foreach ($this->getEffectiveOpcacheSettings() as $ini_name => $required_value) {
+            $keeps_current_value = !isset($to_change[$ini_name])
+                && ($ini_name === 'log_verbosity_level' || in_array($ini_name, self::MINIMUM_OPCACHE_SETTINGS, true));
+
+            $settings[$ini_name] = $keeps_current_value
+                ? self::getOpcacheSetting($ini_name)
+                : $to_change[$ini_name] ?? $required_value;
+        }
+
+        return $settings;
+    }
+
+    /**
+     * @psalm-capabilities read-globals
+     */
+    private static function getOpcacheSetting(string $ini_name): string
+    {
+        return (string) ini_get("opcache.$ini_name");
+    }
+
+    /**
      * @psalm-mutation-free
      * @return array<string, int|string>
      */
@@ -235,19 +308,28 @@ final class PsalmRestarter extends XdebugHandler
     }
 
     /**
-     * @return positive-int
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|read-globals
      */
     private function getRequiredMemoryConsumption(): int
     {
         // Reserve for byte-codes
         $result = 256;
 
+        // a higher setting than Psalm's is kept
         if ($this->enableJit) {
-            $result += self::JIT_OPCACHE_SETTINGS['jit_buffer_size'] / 1024 / 1024;
+            $result += intdiv(
+                max(
+                    self::JIT_OPCACHE_SETTINGS['jit_buffer_size'],
+                    self::toBytes(self::getOpcacheSetting('jit_buffer_size')),
+                ),
+                1024 * 1024,
+            );
         }
 
-        $result += self::REQUIRED_OPCACHE_SETTINGS['interned_strings_buffer'];
+        $result += max(
+            self::REQUIRED_OPCACHE_SETTINGS['interned_strings_buffer'],
+            (int) self::getOpcacheSetting('interned_strings_buffer'),
+        );
 
         return $result;
     }
