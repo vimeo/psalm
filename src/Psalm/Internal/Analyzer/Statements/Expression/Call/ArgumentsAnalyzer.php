@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -3217,6 +3218,57 @@ final class ArgumentsAnalyzer
         return null;
     }
 
+    /**
+     * A property taken by reference is written through the reference
+     */
+    public static function handleByRefPropertyFetch(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\PropertyFetch $fetch,
+    ): void {
+        $prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $fetch);
+
+        if ($prop_name === null) {
+            return;
+        }
+
+        // @todo atm only works for simple fetch, $a->foo, not $a->foo->bar
+        // I guess there's a function to do this, but I couldn't locate it
+        $var_id = ExpressionIdentifier::getVarId(
+            $fetch->var,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if (!empty($statements_analyzer->getFQCLN())) {
+            $fq_class_name = $statements_analyzer->getFQCLN();
+
+            self::handleByRefReadonlyArg(
+                $statements_analyzer,
+                $context,
+                $fetch,
+                $fq_class_name,
+                $prop_name,
+                $var_id,
+            );
+        } elseif ($var_id && isset($context->vars_in_scope[$var_id])) {
+            foreach ($context->vars_in_scope[$var_id]->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof TNamedObject) {
+                    $fq_class_name = $atomic_type->value;
+
+                    self::handleByRefReadonlyArg(
+                        $statements_analyzer,
+                        $context,
+                        $fetch,
+                        $fq_class_name,
+                        $prop_name,
+                        $var_id,
+                    );
+                }
+            }
+        }
+    }
+
     private static function handleByRefReadonlyArg(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
@@ -3283,44 +3335,15 @@ final class ArgumentsAnalyzer
             $statements_analyzer,
         );
 
-        if ($arg->value instanceof PhpParser\Node\Expr\PropertyFetch
-            && $arg->value->name instanceof PhpParser\Node\Identifier) {
-            $prop_name = $arg->value->name->name;
+        if ($arg->value instanceof PhpParser\Node\Expr\PropertyFetch) {
+            self::handleByRefPropertyFetch($statements_analyzer, $context, $arg->value);
 
-            // @todo atm only works for simple fetch, $a->foo, not $a->foo->bar
-            // I guess there's a function to do this, but I couldn't locate it
-            $var_id = ExpressionIdentifier::getVarId(
-                $arg->value->var,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            if (!empty($statements_analyzer->getFQCLN())) {
-                $fq_class_name = $statements_analyzer->getFQCLN();
-
-                self::handleByRefReadonlyArg(
+            if ($arg->value->name instanceof PhpParser\Node\Identifier) {
+                $var_id = ExpressionIdentifier::getVarId(
+                    $arg->value->var,
+                    $statements_analyzer->getFQCLN(),
                     $statements_analyzer,
-                    $context,
-                    $arg->value,
-                    $fq_class_name,
-                    $prop_name,
-                    $var_id,
                 );
-            } elseif ($var_id && isset($context->vars_in_scope[$var_id])) {
-                foreach ($context->vars_in_scope[$var_id]->getAtomicTypes() as $atomic_type) {
-                    if ($atomic_type instanceof TNamedObject) {
-                        $fq_class_name = $atomic_type->value;
-
-                        self::handleByRefReadonlyArg(
-                            $statements_analyzer,
-                            $context,
-                            $arg->value,
-                            $fq_class_name,
-                            $prop_name,
-                            $var_id,
-                        );
-                    }
-                }
             }
         }
 
