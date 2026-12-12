@@ -119,7 +119,14 @@ final class KeyedArrayComparator
             && !$input_type_part->is_list
             && !($container_sealed && $input_type_part->fallback_params !== null)
         ) {
-            if ($atomic_comparison_result) {
+            if ($atomic_comparison_result
+                && ArrayTypeComparator::canBeList(
+                    $codebase,
+                    $input_type_part,
+                    $container_type_part,
+                    $allow_interface_equality,
+                )
+            ) {
                 $atomic_comparison_result->type_coerced = true;
             }
             return false;
