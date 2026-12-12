@@ -758,6 +758,27 @@ final class TraitTest extends TestCase
                     (new Plain)->overridden();
                     (new Narrowing)->exposed();',
             ],
+            'docblockOfATraitMethodLeftOutByInsteadofIsNotReported' => [
+                'code' => '<?php
+                    trait A {
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    trait B {
+                        /** @psalm-taint-sink html $nope */
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    final class U {
+                        use A, B {
+                            A::run insteadof B;
+                        }
+                    }',
+            ],
             'insteadofPicksTheTraitListedSecond' => [
                 'code' => <<<'PHP'
                     <?php
