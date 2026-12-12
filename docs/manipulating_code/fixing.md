@@ -445,6 +445,38 @@ class A {
 new A();
 ```
 
+### UnusedConstructor
+
+This removes a private constructor Psalm reports as unused. A private constructor with an empty body and no parameters stays: it is there to forbid `new`.
+
+Running `vendor/bin/psalter --issues=UnusedConstructor` on
+
+```php
+<?php
+final class H {
+    private function __construct(int $x) { echo $x; }
+
+    public static function make() : void {}
+}
+
+H::make();
+```
+
+gives
+
+```php
+<?php
+final class H {
+
+
+    public static function make() : void {}
+}
+
+H::make();
+```
+
+`--issues=UnusedMethod` removes that constructor too.
+
 ### PossiblyUnusedMethod
 
 This removes protected/public unused methods.
