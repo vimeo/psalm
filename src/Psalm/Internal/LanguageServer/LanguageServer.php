@@ -78,6 +78,7 @@ use function array_values;
 use function cli_set_process_title;
 use function explode;
 use function fwrite;
+use function gc_mem_caches;
 use function get_object_vars;
 use function getcwd;
 use function hrtime;
@@ -485,6 +486,9 @@ final class LanguageServer extends Dispatcher
         $this->codebase->config->eventDispatcher->dispatchAfterCodebasePopulated(
             new AfterCodebasePopulatedEvent($this->codebase),
         );
+
+        // PHP keeps the pages of the small values that the scan freed for values of their size: this process lives on
+        gc_mem_caches();
 
         if ($session !== null) {
             $session->setReady();

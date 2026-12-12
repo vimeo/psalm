@@ -43,6 +43,7 @@ use function clearstatcache;
 use function count;
 use function explode;
 use function file_put_contents;
+use function gc_mem_caches;
 use function get_included_files;
 use function implode;
 use function is_dir;
@@ -405,6 +406,9 @@ final class Session
             $codebase->taint_flow_graph = null;
             $codebase->track_unused_suppressions = false;
         }
+
+        // the pages of the small values the analysis freed, see start()
+        gc_mem_caches();
 
         foreach ($files as $file_path) {
             $this->analyzed_in[$file_path] = $this->generation;
@@ -996,6 +1000,8 @@ final class Session
         if ($stale !== []) {
             $this->analyze($stale);
             IssueBuffer::clear();
+            // the pages of the small values the analysis freed, see start()
+            gc_mem_caches();
         }
     }
 
@@ -1079,6 +1085,9 @@ final class Session
         $this->config->eventDispatcher->dispatchAfterCodebasePopulated(
             new AfterCodebasePopulatedEvent($this->codebase),
         );
+
+        // PHP keeps the pages of the small values that the scan freed for values of their size: this process lives on
+        gc_mem_caches();
 
         $this->ready = true;
     }
