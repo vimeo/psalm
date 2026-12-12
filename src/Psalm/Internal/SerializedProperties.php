@@ -9,6 +9,7 @@ use ReflectionProperty;
 
 use function is_array;
 use function is_float;
+use function is_string;
 
 /**
  * What UnserializeMemoryUsageSuppressionTrait needs to know about the properties of a class: the keys
@@ -34,6 +35,36 @@ final class SerializedProperties
      * @var array<string, array<string, mixed>>
      */
     public static array $defaults = [];
+
+    /**
+     * A string => the copy of it the unserialized objects share (see shareStrings())
+     *
+     * @var array<string, string>
+     */
+    public static array $shared_strings = [];
+
+    /**
+     * $properties with the strings $keys hold replaced by the copies other unserialized objects hold
+     *
+     * unserialize() makes a new copy of each string (igbinary shares them only within one payload): without this,
+     * each location the workers send, or a cache gives back, holds its own copy of its file's path. $keys only name
+     * properties holding few distinct values, as the copies are kept for the whole run.
+     *
+     * @param array<string, mixed> $properties
+     * @param list<string> $keys
+     * @return array<string, mixed>
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function shareStrings(array $properties, array $keys): array
+    {
+        foreach ($keys as $key) {
+            if (isset($properties[$key]) && is_string($properties[$key])) {
+                $properties[$key] = self::$shared_strings[$properties[$key]] ??= $properties[$key];
+            }
+        }
+
+        return $properties;
+    }
 
     /**
      * Key in `(array) $object` => the name of the property when $scope can write it, else the property
