@@ -3247,6 +3247,48 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticCallOnTheClassOfAnObjectBindsTheTemplatedMixinOfTheClass' => [
+                'code' => '<?php
+                    final class Builder
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @mixin T
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @param Host<Builder> $host */
+                    function viaGetClass(Host $host): int
+                    {
+                        $class = get_class($host);
+                        return $class::read();
+                    }
+
+                    /**
+                     * @template T of Host<Builder>
+                     * @param T $host
+                     */
+                    function viaTemplate(Host $host): int
+                    {
+                        return $host::read();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallOnAClassStringWithoutTemplateParamsReachesTheMixinOfTheClass' => [
                 'code' => '<?php
                     final class Builder
@@ -4117,6 +4159,48 @@ final class MixinAnnotationTest extends TestCase
                     function read(string $class): int
                     {
                         return $class::read();
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticCallOnATemplateObjectWithSeveralClassesIsNotTypedByTheFirstOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box
+                    {
+                        /** @return T */
+                        abstract public function read(): mixed;
+                    }
+
+                    /**
+                     * @template X
+                     * @mixin Box<X>
+                     */
+                    final class A
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    final class B
+                    {
+                        public static function read(): string
+                        {
+                            return "b";
+                        }
+                    }
+
+                    /**
+                     * @template T of A<int>|B
+                     * @param T $object
+                     */
+                    function read(object $object): int
+                    {
+                        return $object::read();
                     }',
                 'error_message' => 'MixedReturnStatement',
                 'error_levels' => [],

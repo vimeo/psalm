@@ -4962,6 +4962,13 @@ final class ConstantTest extends TestCase
                     }',
                 'error_message' => 'UndefinedConstant',
             ],
+            'relativeUppercaseTrueIsAConstantOfTheNamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    echo (string) namespace\\TRUE;',
+                'error_message' => 'UndefinedConstant',
+            ],
             'preventStaticClassConstWithoutRef' => [
                 'code' => '<?php
                     class Foo {

@@ -30,9 +30,11 @@ use Psalm\Issue\ReservedWord;
 use Psalm\Issue\UndefinedConstant;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Union;
+use WeakMap;
 
 use function array_change_key_case;
 use function array_key_exists;
@@ -55,6 +57,9 @@ final class ConstFetchAnalyzer
 {
     /** @var ?array<string, int> */
     private static ?array $constant_introductions = null;
+
+    /** @var ?WeakMap<ClassLikeStorage, list<PhpParser\Node\Stmt>> */
+    private static ?WeakMap $initialized_members = null;
 
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -214,9 +219,12 @@ final class ConstFetchAnalyzer
         if ($fq_name === null && $namespace !== '' && !$fetch->name->isFullyQualified()) {
             $fq_name = $namespace . '\\' . $name;
 
-            // an unqualified name falls back to the global constant while the namespace has none
+            // an unqualified name falls back to the global constant while the namespace has none (only one the file
+            // declares matters)
             if ($fetch->name->isUnqualified() && !isset($declared[strtolower($fq_name)])) {
-                $fq_name = self::isDeclaredInCode($codebase, $fq_name) ? null : $name;
+                $fq_name = isset($declared[strtolower($name)]) && !self::isDeclaredInCode($codebase, $fq_name)
+                    ? $name
+                    : null;
             } elseif ($fetch->name->isUnqualified() && !isset($declared[strtolower($name)])
                 && (self::getGlobalConstType($codebase, $name, $name) || self::isDeclaredInCode($codebase, $name))
             ) {
@@ -324,14 +332,9 @@ final class ConstFetchAnalyzer
 
         $storage = $codebase->classlike_storage_provider->get($fq_class_name);
         $const_name = $storage->is_enum ? null : $const_name;
-        $class = (new NodeFinder())->findFirst(
-            $codebase->getStatementsForFile($location->file_path),
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\ClassLike
-                && $node->getStartFilePos() === $location->raw_file_start,
-        );
         $initializers = [];
 
-        foreach ($class instanceof PhpParser\Node\Stmt\ClassLike ? $class->stmts : [] as $class_stmt) {
+        foreach (self::getInitializedMembers($codebase, $storage, $location) as $class_stmt) {
             if ($class_stmt instanceof PhpParser\Node\Stmt\ClassConst) {
                 foreach ($class_stmt->consts as $const) {
                     if ($const_name === null || $const->name->name === $const_name) {
@@ -374,6 +377,53 @@ final class ConstFetchAnalyzer
         foreach ($fetches as $fetch) {
             self::checkDeclaredLater($statements_analyzer, $context, $fetch, $stmt, $aliases, "class $storage->name");
         }
+    }
+
+    /**
+     * The constants, enum cases, properties and constructor (without its body) of a class, found once per class:
+     * finding the class in the statements of its file costs much more than checking them, at each of its uses
+     *
+     * @return list<PhpParser\Node\Stmt>
+     */
+    private static function getInitializedMembers(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        CodeLocation $location,
+    ): array {
+        self::$initialized_members ??= new WeakMap();
+        $memoized = self::$initialized_members[$storage] ?? null;
+
+        if ($memoized !== null) {
+            return $memoized;
+        }
+
+        $class = (new NodeFinder())->findFirst(
+            $codebase->getStatementsForFile($location->file_path),
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\ClassLike
+                && $node->getStartFilePos() === $location->raw_file_start,
+        );
+        $members = [];
+
+        foreach ($class instanceof PhpParser\Node\Stmt\ClassLike ? $class->stmts : [] as $class_stmt) {
+            if ($class_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
+                if ($class_stmt->name->toLowerString() !== '__construct') {
+                    continue;
+                }
+
+                // the cache would otherwise keep the body alive
+                $class_stmt = clone $class_stmt;
+                $class_stmt->stmts = null;
+            } elseif (!$class_stmt instanceof PhpParser\Node\Stmt\ClassConst
+                && !$class_stmt instanceof PhpParser\Node\Stmt\EnumCase
+                && !$class_stmt instanceof PhpParser\Node\Stmt\Property
+            ) {
+                continue;
+            }
+
+            $members[] = $class_stmt;
+        }
+
+        return self::$initialized_members[$storage] = $members;
     }
 
     /**

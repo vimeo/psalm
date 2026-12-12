@@ -969,4 +969,12 @@ final class InternalCallMapHandler
     {
         return self::inCallMap($function_id) || self::getIntroducingPhpVersionId($function_id) !== null;
     }
+
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$call_map_callables = [];
+    }
 }

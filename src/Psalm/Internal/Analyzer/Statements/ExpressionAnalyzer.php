@@ -172,7 +172,7 @@ final class ExpressionAnalyzer
         if (($stmt instanceof PhpParser\Node\Expr\Array_
                 || $stmt instanceof PhpParser\Node\Scalar\String_
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat)
-            && $codebase->code_use_graph->record_edges
+            && $codebase->code_use_graph->recordsEdges()
         ) {
             self::addCallableLiteralUse($statements_analyzer, $stmt, $context);
         }
