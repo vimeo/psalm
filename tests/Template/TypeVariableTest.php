@@ -734,6 +734,38 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'constructorArrayOrBareTemplateParamIsBoundByTheItemsOfAnArrayArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class MArr
+                    {
+                        /** @param array<TKey, TValue>|TValue $input */
+                        public function __construct(mixed $input = []) {}
+
+                        /** @param Closure(TValue, TKey): bool $f */
+                        public function filter(Closure $f): void {}
+                    }
+
+                    $default = new MArr();
+                    $default->filter(fn (string $p): bool => $p !== "");
+
+                    /** @var list<non-empty-string> $list */
+                    $list = ["a"];
+                    $of_list = new MArr($list);
+                    $of_list->filter(fn (string $p): bool => strlen($p) > 3);
+
+                    $of_string = new MArr("x");',
+                'assertions' => [
+                    '$default===' => 'MArr<`_0:never, `_1:never>',
+                    '$of_list===' => 'MArr<`_2:int<0, max>, `_3:non-empty-string>',
+                    '$of_string===' => "MArr<`_4:array-key, `_5:'x'>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'constructorClassStringParamsAreBoundByEachArgument' => [
                 'code' => '<?php
                     final class Foo {}
