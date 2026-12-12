@@ -3263,14 +3263,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $node_data = $statements_analyzer->node_data;
-        $skipped_stmts = self::getStmtsNotLeadingTo($stmts, $start, $end, $node_data);
+        $leaving_stmts = self::getStmtsLeavingBefore($stmts, $start, $node_data);
 
         foreach (FormulaGenerator::getWrittenExprs($stmts, false, $node_data) as $target) {
             if ($target instanceof PhpParser\Node\Expr
                 && $target->getStartFilePos() <= $end
                 && ExpressionIdentifier::getRootVarId($target, $this->source->getFQCLN()) === $var_id
                 && !array_any(
-                    $skipped_stmts,
+                    $leaving_stmts,
                     static fn(PhpParser\Node\Stmt $stmt): bool => self::containsPosition(
                         $stmt,
                         $target->getStartFilePos(),
@@ -3285,71 +3285,46 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * The statements of the branches that leave the function before $position, or that are alternatives to the branch
-     * it is in, unless a loop that ends at $end runs the whole if again.
+     * The statements of the branches that always leave the function, but for the one $position is in
      *
      * @param array<PhpParser\Node\Stmt> $stmts
      * @return list<PhpParser\Node\Stmt>
      */
-    private static function getStmtsNotLeadingTo(
-        array $stmts,
-        int $position,
-        int $end,
-        NodeDataProvider $node_data,
-    ): array {
+    private static function getStmtsLeavingBefore(array $stmts, int $position, NodeDataProvider $node_data): array
+    {
         $finder = new NodeFinder();
         $tries = $finder->findInstanceOf($stmts, PhpParser\Node\Stmt\TryCatch::class);
-        $skipped_stmts = [];
+        $leaving_stmts = [];
 
         foreach ($finder->find(
             $stmts,
             static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\If_
-                || $node instanceof PhpParser\Node\Stmt\Switch_,
-        ) as $node) {
-            $branches = [];
-
-            if ($node instanceof PhpParser\Node\Stmt\If_) {
-                $branches = [$node->stmts, $node->else->stmts ?? []];
-
-                foreach ($node->elseifs as $elseif) {
-                    $branches[] = $elseif->stmts;
-                }
-            } elseif ($node instanceof PhpParser\Node\Stmt\Switch_) {
-                foreach ($node->cases as $case) {
-                    $branches[] = $case->stmts;
-                }
-            }
-
-            $holds_position = static fn(PhpParser\Node\Stmt $stmt): bool => self::containsPosition($stmt, $position);
-
-            $is_alternative = $node instanceof PhpParser\Node\Stmt\If_
-                && $end <= $node->getEndFilePos()
-                && array_any($branches, static fn(array $branch): bool => array_any($branch, $holds_position));
-
-            // what a try throws may be caught, and its finally runs after a return
-            $may_leave = !array_any(
-                $tries,
-                static fn(PhpParser\Node $try): bool => self::containsPosition($try, $node->getStartFilePos()),
-            );
-
-            foreach ($branches as $branch) {
-                if (!array_any($branch, $holds_position)
-                    && ($is_alternative
-                        || ($may_leave
-                            && ScopeAnalyzer::getControlActions($branch, $node_data, []) === [ScopeAnalyzer::ACTION_END]
-                        ))
-                ) {
-                    $skipped_stmts = [...$skipped_stmts, ...array_values($branch)];
-                }
+                || $node instanceof PhpParser\Node\Stmt\ElseIf_
+                || $node instanceof PhpParser\Node\Stmt\Else_
+                || $node instanceof PhpParser\Node\Stmt\Case_,
+        ) as $branch) {
+            if (($branch instanceof PhpParser\Node\Stmt\If_
+                    || $branch instanceof PhpParser\Node\Stmt\ElseIf_
+                    || $branch instanceof PhpParser\Node\Stmt\Else_
+                    || $branch instanceof PhpParser\Node\Stmt\Case_)
+                && ScopeAnalyzer::getControlActions($branch->stmts, $node_data, []) === [ScopeAnalyzer::ACTION_END]
+                && !array_any(
+                    $branch->stmts,
+                    static fn(PhpParser\Node\Stmt $stmt): bool => self::containsPosition($stmt, $position),
+                )
+                // what a try throws may be caught, and its finally runs after a return
+                && !array_any(
+                    $tries,
+                    static fn(PhpParser\Node $try): bool => self::containsPosition($try, $branch->getStartFilePos()),
+                )
+            ) {
+                $leaving_stmts = [...$leaving_stmts, ...$branch->stmts];
             }
         }
 
-        return $skipped_stmts;
+        return $leaving_stmts;
     }
 
-    /**
-     * @psalm-mutation-free
-     */
     private static function containsPosition(PhpParser\Node $node, int $position): bool
     {
         return $node->getStartFilePos() <= $position && $node->getEndFilePos() >= $position;
