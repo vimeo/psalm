@@ -136,6 +136,15 @@ final class InstancePropertyAssignmentAnalyzer
                 // do nothing
             }
 
+            // the default is a value of an untyped property, which the scanner could only infer without other classes
+            $source = $statements_analyzer->getSource();
+            if (!$class_property_type && $source instanceof ClassAnalyzer) {
+                $source->inferred_property_types[$prop_name] = Type::combineUnionTypes(
+                    $assignment_value_type,
+                    $source->inferred_property_types[$prop_name] ?? null,
+                );
+            }
+
             if ($class_property_type) {
                 $class_storage = $codebase->classlike_storage_provider->get($context->self);
 
