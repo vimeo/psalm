@@ -390,6 +390,49 @@ final class ArgTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'unpackedShapeWithAnOptionalIntKeyPassesItsItemsByPosition' => [
+                'code' => '<?php
+                    /** @return array{0: string, 1?: array<int, int>} */
+                    function foo(): array {
+                        return ["test"];
+                    }
+
+                    /** @param array<int, int> $second */
+                    function bar(string $first, array $second = []): void {
+                        echo $first, count($second);
+                    }
+
+                    bar(...foo());',
+            ],
+            'unpackedShapeWithSeveralTrailingOptionalIntKeysIsCheckedAsAList' => [
+                'code' => '<?php
+                    /** @return array{0: string, 1?: int, 2?: float} */
+                    function foo(): array {
+                        return ["a"];
+                    }
+
+                    function bar(string $a, int $b = 0, float $c = 0.0): void {
+                        echo $a, $b, $c;
+                    }
+
+                    bar(...foo());',
+            ],
+            'unpackedShapeWithALeadingOptionalIntKeyPassesTheNextItemInItsPlace' => [
+                'code' => '<?php
+                    /** @return array{0?: string, 1: int} */
+                    function foo(): array {
+                        return [1 => 2];
+                    }
+
+                    /**
+                     * @param int|string $first
+                     */
+                    function bar($first, int $second = 0): void {
+                        echo $first, $second;
+                    }
+
+                    bar(...foo());',
+            ],
             'arrayOfTheScalarsOfAnIterableIsAccepted' => [
                 'code' => '<?php
                     /** @param iterable<int, positive-int> $ids */
@@ -1253,6 +1296,34 @@ final class ArgTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'unpackedShapeWithAnOptionalIntKeyIsCheckedByPosition' => [
+                'code' => '<?php
+                    /** @return array{0: string, 1?: array<int, int>} */
+                    function foo(): array {
+                        return ["test"];
+                    }
+
+                    function bar(int $first): void {
+                        echo $first;
+                    }
+
+                    bar(...foo());',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'unpackedShapeWithALeadingOptionalIntKeyMayPassTheNextItemInItsPlace' => [
+                'code' => '<?php
+                    /** @return array{0?: string, 1: int} */
+                    function foo(): array {
+                        return [1 => 2];
+                    }
+
+                    function bar(string $first, int $second = 0): void {
+                        echo $first, $second;
+                    }
+
+                    bar(...foo());',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:28 - Argument 1 of bar expects string, but int|string provided',
+            ],
             'arrayUnionPassedToASealedShapeParamIsAMixedCoercion' => [
                 'code' => '<?php
                     /** @param array{a?: int, b?: string} $x */
