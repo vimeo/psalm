@@ -213,6 +213,7 @@ final class ArrayAssignmentAnalyzer
             $current_dim,
             $offset_already_existed,
             $by_reference,
+            $assigns_root_property,
         );
 
         $root_is_string = $root_type->isString();
@@ -2379,6 +2380,7 @@ final class ArrayAssignmentAnalyzer
         ?PhpParser\Node\Expr &$current_dim,
         bool &$offset_already_existed,
         bool $by_reference,
+        bool $assigns_root_property,
     ): void {
         $var_id_additions = [];
         $written_offsets = [];
@@ -2519,8 +2521,16 @@ final class ArrayAssignmentAnalyzer
                 }
 
                 $context->vars_in_scope[$rooted_parent_id] = $array_type;
-                // an assignment to an offset assigns the arrays that hold it
-                $context->assigned_var_ids[$rooted_parent_id] = (int) $child_stmt->var->getAttribute('startFilePos');
+                // an assignment to an offset assigns the arrays that hold it, a property only has its type updated
+                // when a reference to the offset is taken
+                if ($assigns_root_property
+                    || !($root_var instanceof PhpParser\Node\Expr\PropertyFetch
+                        || $root_var instanceof PhpParser\Node\Expr\StaticPropertyFetch)
+                ) {
+                    $context->assigned_var_ids[$rooted_parent_id]
+                        = (int) $child_stmt->var->getAttribute('startFilePos');
+                }
+
                 $context->possibly_assigned_var_ids[$rooted_parent_id] = true;
             }
 
