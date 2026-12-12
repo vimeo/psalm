@@ -910,6 +910,8 @@ final class ArrayFetchAnalyzer
      * @psalm-suppress ComplexMethod to be refactored.
      * Good type/bad type behaviour could be mutualised with ArrayAnalyzer
      * @param bool $by_reference whether the item is written by a call it is passed to by reference
+     * @param bool $has_array_access set to whether some type of the array has offsets
+     * @param-out bool $has_array_access
      */
     public static function getArrayAccessTypeGivenOffset(
         StatementsAnalyzer $statements_analyzer,
@@ -922,6 +924,7 @@ final class ArrayFetchAnalyzer
         ?PhpParser\Node\Expr $assign_value = null,
         ?Union $replacement_type = null,
         bool $by_reference = false,
+        bool &$has_array_access = false,
     ): Union {
         $offset_type = $offset_type_original->getBuilder();
 
@@ -1096,6 +1099,7 @@ final class ArrayFetchAnalyzer
             ) {
                 $bound_type = $type->as;
                 $bound_offset_type = $offset_type->freeze();
+                $bound_has_array_access = false;
 
                 $array_access_type = Type::combineUnionTypes(
                     $array_access_type,
@@ -1110,9 +1114,11 @@ final class ArrayFetchAnalyzer
                         $assign_value,
                         $replacement_type,
                         $by_reference,
+                        $bound_has_array_access,
                     ),
                 );
 
+                $has_array_access = $has_array_access || $bound_has_array_access;
                 $has_valid_expected_offset = true;
 
                 continue;
@@ -1231,6 +1237,8 @@ final class ArrayFetchAnalyzer
             }
 
             if ($type instanceof TString) {
+                $has_array_access = true;
+
                 self::handleArrayAccessOnString(
                     $statements_analyzer,
                     $codebase,
