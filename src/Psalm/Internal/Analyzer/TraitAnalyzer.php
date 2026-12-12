@@ -140,6 +140,13 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
             $storage->suppressed_issues + $statements_analyzer->getSuppressedIssues(),
         );
 
+        self::checkTemplateNames(
+            $statements_analyzer,
+            $storage,
+            new CodeLocation($statements_analyzer, $stmt),
+            $storage->suppressed_issues + $statements_analyzer->getSuppressedIssues(),
+        );
+
         self::checkMixins(
             $statements_analyzer,
             $storage,
