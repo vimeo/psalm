@@ -2740,9 +2740,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $union_comparison_result,
                 ) && !$union_comparison_result->type_coerced_from_mixed
                 ) {
-                    if ($codebase->alter_code
-                        && isset($project_analyzer->getIssuesToFix()['MismatchingDocblockParamType'])
-                    ) {
+                    if ($codebase->shouldFixIssueType(
+                        'MismatchingDocblockParamType',
+                        $this->getFilePath(),
+                        $storage->suppressed_issues,
+                    )) {
                         $this->addOrUpdateParamType($project_analyzer, $function_param->name, $signature_type, true);
 
                         continue;
@@ -3894,9 +3896,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     true,
                 );
 
-                if ($codebase->alter_code
-                    && $storage->stmt_location !== null
-                    && isset($this->getProjectAnalyzer()->getIssuesToFix()['MissingOverrideAttribute'])
+                if ($storage->stmt_location !== null
+                    && $codebase->shouldFixIssueType(
+                        'MissingOverrideAttribute',
+                        $this->getFilePath(),
+                        $this->getSuppressedIssues(),
+                    )
                 ) {
                     $idx = $storage->stmt_location->getSelectionBounds()[0];
                     FileManipulationBuffer::add($storage->stmt_location->file_path, [
@@ -3967,6 +3972,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         );
                     }
                 }
+            }
+
+            if (!$context->collect_initializations) {
+                $this->compareWithParentPseudoMethod(
+                    $codebase,
+                    $storage,
+                    $classlike_storage_provider->get($fq_class_name),
+                    $codeLocation,
+                );
             }
 
             MethodAnalyzer::checkMethodSignatureMustOmitReturnType($storage, $codeLocation);
@@ -4111,6 +4125,59 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         return Type::combineUnionTypeArray($path_types, $codebase);
+    }
+
+    /**
+     * A public method of a class overrides the `@method` of that name its parent has, which describes what the
+     * parent's `__call` or `__callStatic` takes and gives: it is compared with it as with a method the parent declares
+     */
+    private function compareWithParentPseudoMethod(
+        Codebase $codebase,
+        MethodStorage $storage,
+        ClassLikeStorage $class_storage,
+        CodeLocation $code_location,
+    ): void {
+        $method_name = strtolower($storage->cased_name ?? '');
+        $parent_storage = $class_storage->parent_class !== null
+            ? $codebase->classlikes->getStorageFor($class_storage->parent_class)
+            : null;
+
+        if ($parent_storage === null
+            || ($class_storage->trait_visibility_map[$method_name] ?? $storage->visibility)
+                !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+        ) {
+            return;
+        }
+
+        [$pseudo_methods, $declaring_pseudo_method_ids] = $storage->is_static
+            ? [$parent_storage->pseudo_static_methods, $parent_storage->declaring_pseudo_static_method_ids]
+            : [$parent_storage->pseudo_methods, $parent_storage->declaring_pseudo_method_ids];
+
+        // without the magic method, the `@method` describes no call the parent takes
+        if (!isset($pseudo_methods[$method_name])
+            || !isset($parent_storage->declaring_method_ids[$storage->is_static ? '__callstatic' : '__call'])
+        ) {
+            return;
+        }
+
+        MethodComparator::compare(
+            $codebase,
+            $this->function instanceof ClassMethod ? $this->function : null,
+            $class_storage,
+            $codebase->classlike_storage_provider->get(
+                ($declaring_pseudo_method_ids[$method_name] ?? null)?->fq_class_name ?? $parent_storage->name,
+            ),
+            $storage,
+            $pseudo_methods[$method_name],
+            $class_storage->name,
+            ClassLikeAnalyzer::VISIBILITY_PUBLIC,
+            $code_location,
+            $storage->suppressed_issues,
+            // a `@method` is neither abstract nor final
+            false,
+            // a `@method` has no native signature
+            false,
+        );
     }
 
     /**

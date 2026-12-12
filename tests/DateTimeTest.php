@@ -211,6 +211,153 @@ final class DateTimeTest extends TestCase
                     '$format' => 'string',
                 ],
             ],
+            'formatOfANumericFormatIsANumericString' => [
+                'code' => '<?php
+                    final class Subclass extends DateTimeImmutable {}
+
+                    function makeDate(): DateTimeInterface {
+                        return new DateTime();
+                    }
+
+                    /** @var "U"|"Ymd" */
+                    $either = "U";
+
+                    $timestamp = (new DateTime())->format("U");
+                    $year = (new DateTimeImmutable())->format("Y");
+                    $day = makeDate()->format("Ymd");
+                    $offset = (new DateTimeImmutable())->format("O");
+                    $of_subclass = (new Subclass())->format("His");
+                    $procedural = date_format(new DateTime(), "U");
+                    $of_either = (new DateTime())->format($either);
+                    ',
+                'assertions' => [
+                    '$timestamp===' => 'numeric-string',
+                    '$year===' => 'numeric-string',
+                    '$day===' => 'numeric-string',
+                    '$offset===' => 'numeric-string',
+                    '$of_subclass===' => 'numeric-string',
+                    '$procedural===' => 'numeric-string',
+                    '$of_either===' => 'numeric-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'dateOfTheXFormatIsNumericOnlyWhereItExists' => [
+                'code' => '<?php
+                    $before = date("x");
+                    $before_gm = gmdate("x");
+                    $escaped = date("\\\\x");
+                    $year = date("Y");
+                    $timestamp = gmdate("U");',
+                'assertions' => [
+                    '$before===' => 'string',
+                    '$before_gm===' => 'string',
+                    '$escaped===' => 'string',
+                    '$year===' => 'numeric-string',
+                    '$timestamp===' => 'numeric-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'dateOfTheXFormatIsNumericFromPhp82' => [
+                'code' => '<?php
+                    $format = date("x");
+                    $format_gm = gmdate("x");',
+                'assertions' => [
+                    '$format===' => 'numeric-string',
+                    '$format_gm===' => 'numeric-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'formatOfANumericFormatMayFailBeforePhp8WhereItsDeclaredTypeSaysSo' => [
+                'code' => '<?php
+                    $timestamp = (new DateTime())->format("U");
+                    $procedural = date_format(new DateTime(), "U");
+                    $immutable = (new DateTimeImmutable())->format("U");
+                    ',
+                'assertions' => [
+                    '$timestamp===' => 'false|numeric-string',
+                    '$procedural===' => 'false|numeric-string',
+                    '$immutable===' => 'numeric-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'formatOfANumericFormatBeforePhp8IsTakenAsAStringLikeItsDeclaredType' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    takesString((new DateTime())->format("U"));
+                    ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'formatsTheAnalysedPhpVersionDoesNotPrintAsNumbersAreStrings' => [
+                'code' => '<?php
+                    // PHP < 8.2 prints `x` as it is
+                    $year = (new DateTimeImmutable())->format("x");
+                    ',
+                'assertions' => [
+                    '$year===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'formatWithATrailingSpaceBeforePhp8IsAString' => [
+                'code' => '<?php
+                    $timestamp = (new DateTimeImmutable())->format("U ");
+                    ',
+                'assertions' => [
+                    '$timestamp===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'formatThatIsNotNumericForEveryDateIsAString' => [
+                'code' => '<?php
+                    function makeFormat(): string {
+                        return "U";
+                    }
+
+                    /** @var "U"|"Y-m" */
+                    $either = "U";
+
+                    // a year before 1 is negative: "12-0055"
+                    $month_and_year = (new DateTime())->format("mY");
+                    $year_and_offset = (new DateTimeImmutable())->format("YO");
+                    $procedural = date_format(new DateTime(), "Y-m-d");
+                    $of_either = (new DateTime())->format($either);
+                    $unknown = (new DateTime())->format(makeFormat());
+                    ',
+                'assertions' => [
+                    '$month_and_year===' => 'string',
+                    '$year_and_offset===' => 'non-empty-string',
+                    '$procedural===' => 'string',
+                    '$of_either===' => 'string',
+                    '$unknown===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'formatOfASubclassThatOverridesItIsWhatTheOverrideReturns' => [
+                'code' => '<?php
+                    final class Subclass extends DateTime {
+                        #[\Override]
+                        public function format(string $format): string {
+                            return "now";
+                        }
+                    }
+
+                    $timestamp = (new Subclass())->format("U");
+                    ',
+                'assertions' => [
+                    '$timestamp===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
         ];
     }
 }
