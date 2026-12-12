@@ -516,6 +516,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $real_stmt,
                 self::getCallableReturnType(
                     $codebase,
+                    $stmt,
                     $function_call_info->callable_return_type,
                     $function_call_info->callable_template_types,
                     $template_result,
@@ -2010,6 +2011,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      */
     private static function getCallableReturnType(
         Codebase $codebase,
+        PhpParser\Node\Expr\FuncCall $stmt,
         Union $return_type,
         array $callable_template_types,
         TemplateResult $template_result,
@@ -2019,10 +2021,23 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         // only the callable's own: the templates of the scope stay
         foreach ($callable_template_types as $template_name => $bounds) {
+            $call_bound = match ($template_name) {
+                // an unpacked argument passes any number of them
+                'TFunctionArgCount' => array_any(
+                    $stmt->getArgs(),
+                    static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack,
+                ) ? null : Type::getInt(false, count($stmt->getArgs())),
+                'TPhpMajorVersion' => Type::getInt(false, $codebase->getMajorAnalysisPhpVersion()),
+                'TPhpVersionId' => Type::getInt(false, $codebase->analysis_php_version_id),
+                default => null,
+            };
+
             foreach ($bounds as $defining_class => $bound) {
                 $bounds_result->lower_bounds[$template_name][$defining_class]
                     = $template_result->lower_bounds[$template_name][$defining_class]
-                        ?? [new TemplateBound($callable_template_defaults[$template_name][$defining_class] ?? $bound)];
+                        ?? [new TemplateBound(
+                            $call_bound ?? $callable_template_defaults[$template_name][$defining_class] ?? $bound,
+                        )];
             }
         }
 
@@ -2047,8 +2062,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
-     * The templates of a function or method a call of its first-class callable can infer: not those of its purity,
-     * nor those standing for the call itself (its argument count or the PHP version)
+     * The templates of a function or method a call of its first-class callable binds: not those of its purity
      *
      * @param array<string, non-empty-array<string, Union>> $template_types
      * @return array<string, non-empty-array<string, Union>>
@@ -2059,13 +2073,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $inferable = [];
 
         foreach ($template_types as $template_name => $bounds) {
-            if ($template_name === 'TFunctionArgCount'
-                || $template_name === 'TPhpMajorVersion'
-                || $template_name === 'TPhpVersionId'
-            ) {
-                return [];
-            }
-
             $type_bounds = array_filter($bounds, static fn(Union $bound): bool => !Capabilities::isPurityType($bound));
 
             if ($type_bounds !== []) {

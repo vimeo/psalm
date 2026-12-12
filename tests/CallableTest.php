@@ -1600,6 +1600,82 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'invokeFirstClassCallableOfArgCountConditionalReturn' => [
+                'code' => '<?php
+                    final class Holder {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return (func_num_args() is 1 ? list<T> : array<string, T>)
+                         */
+                        public function hold(mixed $value, string $key = ""): array {
+                            return func_num_args() === 1 ? [$value] : [$key => $value];
+                        }
+                    }
+                    /** @var array<string, int> $array */;
+                    /** @var non-empty-array<string, int> $non_empty */;
+                    /** @var list{0: non-empty-array<string, int>, 1?: int} $args */;
+                    $keys = array_keys(...);
+                    $all = $keys($array);
+                    $all_non_empty = $keys($non_empty);
+                    $named = $keys(array: $non_empty);
+                    $filtered = $keys($non_empty, 1);
+                    $unpacked = $keys(...$args);
+                    $env = getenv(...);
+                    $vars = $env();
+                    $var = $env("PATH");
+                    $hold = (new Holder())->hold(...);
+                    $list = $hold(5);
+                    $map = $hold(5, "a");',
+                'assertions' => [
+                    '$all===' => 'list<string>',
+                    '$all_non_empty===' => 'non-empty-list<string>',
+                    '$named===' => 'non-empty-list<string>',
+                    '$filtered===' => 'list<string>',
+                    '$unpacked===' => 'list<string>',
+                    '$vars===' => 'array<string, string>',
+                    '$var===' => 'false|string',
+                    '$list===' => 'list<5>',
+                    '$map===' => 'array<string, 5>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableOfPhpVersionConditionalReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (PHP_VERSION_ID is int<80000, max> ? list<T> : null)
+                     */
+                    function wrap(mixed $value): ?array { return PHP_VERSION_ID >= 80000 ? [$value] : null; }
+                    /** @var non-empty-string $text */;
+                    $cut = substr(...);
+                    $start = $cut($text, 0);
+                    $end = $cut($text, 2);
+                    $combine = array_combine(...);
+                    $combined = $combine(["a"], [1]);
+                    $wrap = wrap(...);
+                    $wrapped = $wrap(5);',
+                'assertions' => [
+                    '$start===' => 'non-empty-string',
+                    '$end===' => 'string',
+                    '$combined===' => "non-empty-array<'a', 1>",
+                    '$wrapped===' => 'list<5>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeClosureFromCallableOfPhpVersionConditionalReturnBeforePhp8' => [
+                'code' => '<?php
+                    $combine = Closure::fromCallable("array_combine");
+                    $combined = $combine(["a"], [1]);',
+                'assertions' => [
+                    '$combined===' => "false|non-empty-array<'a', 1>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'invokeFirstClassCallableOfGenericFunctionWithPurityTemplate' => [
                 'code' => '<?php
                     /**
