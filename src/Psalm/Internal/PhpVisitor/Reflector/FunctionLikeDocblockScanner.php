@@ -380,7 +380,6 @@ final class FunctionLikeDocblockScanner
             }
         }
 
-
         self::handleAssertions(
             $docblock_info,
             $storage,
