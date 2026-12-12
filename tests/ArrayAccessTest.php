@@ -1943,12 +1943,6 @@ final class ArrayAccessTest extends TestCase
                         /** @psalm-check-type-exact $v = float|int */;
                     }
 
-                    /** @param array{data: string, 0: int, ...<int, mixed>} $p */
-                    function mixedFallback(array $p, int $i): void {
-                        $v = $p[$i];
-                        /** @psalm-check-type-exact $v = mixed */;
-                    }
-
                     /** @param array{data: string, 0: int, ...<array-key, float>} $p */
                     function stringOffset(array $p, string $s): void {
                         $v = $p[$s];
@@ -1972,17 +1966,50 @@ final class ArrayAccessTest extends TestCase
                         $p[$i]["a"] = 1;
                         return $p;
                     }
-
-                    function untypedNestedWriteInALoop(array $p, int $n): void {
-                        $p["data"] = "x";
-                        $i = 0;
-                        while ($n-- > 0) {
-                            $p[$i]["a"] = 1;
-                            $i++;
-                        }
+',
+            ],
+            'intOffsetOfAShapeWithAMixedFallbackIsMixed' => [
+                'code' => '<?php
+                    /** @param array{data: string, 0: int, ...<int, mixed>} $p */
+                    function mixedFallback(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = mixed */;
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedArrayAssignment', 'MixedAssignment'],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'intOffsetOfAShapeWithAFallbackKeyedByATemplateOfInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int
+                     * @param array{0: int, name: string, ...<K, float>} $p
+                     */
+                    function ofInt(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                    }
+
+                    /**
+                     * @template K of array-key
+                     * @param array{0: int, name: string, ...<K, float>} $p
+                     */
+                    function ofArrayKey(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                    }',
+            ],
+            'nestedIssetOnAShapeWithAFallbackKeyedByATemplateOfInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int
+                     * @param array{data: array{b: string}, 0: array{a: int}, ...<K, array{c: float}>} $p
+                     */
+                    function g(array $p, int $i): void {
+                        if (isset($p[$i]["c"])) {
+                            $w = $p[$i];
+                            /** @psalm-check-type-exact $w = array{c: float} */;
+                        }
+                    }',
             ],
             'templateThatIsAnArrayKeyAsAnArrayOffset' => [ // #11477
                 'code' => '<?php

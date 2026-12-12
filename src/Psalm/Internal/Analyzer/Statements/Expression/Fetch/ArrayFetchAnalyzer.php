@@ -2912,7 +2912,8 @@ final class ArrayFetchAnalyzer
             }
         }
 
-        $fallback_value_type = $type->fallback_params !== null && $type->fallback_params[0]->hasInt()
+        $fallback_value_type = $type->fallback_params !== null
+            && self::replaceTemplatesWithBounds($type->fallback_params[0])->hasInt()
             ? $type->fallback_params[1]
             : null;
 
