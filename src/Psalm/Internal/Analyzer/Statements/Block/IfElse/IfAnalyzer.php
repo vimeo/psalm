@@ -354,6 +354,7 @@ final class IfAnalyzer
                 $has_leaving_statements,
                 array_diff($vars_to_update, $overlapping_var_ids),
                 $if_scope->updated_vars,
+                $codebase,
             );
 
             // after a leaving if, the code continues from the else, whose type IfElseAnalyzer applies
