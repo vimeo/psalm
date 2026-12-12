@@ -668,7 +668,7 @@ final class IncludeTest extends TestCase
                         }
 
                         namespace Other {
-                            /** @psalm-check-type-exact $size = int<1, max> */
+                            /** @psalm-check-type-exact $size = 4|8 */
                             $size = PHP_INT_SIZE;
                         }',
                 ],

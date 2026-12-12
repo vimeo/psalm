@@ -583,6 +583,85 @@ final class AnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'duplicatedParamTagLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param string $string
+                     * @param string $string
+                     * @param array<int, string> $array
+                     * @return list<int>
+                     */
+                    function dup(string $string, array $array): array {
+                        /** @psalm-check-type-exact $array = array<int, string> */;
+                        /** @psalm-check-type-exact $string = string */;
+                        echo $string, count($array);
+
+                        return [];
+                    }
+
+                    $returned = dup("a", []);
+                    echo count($returned);',
+                'assertions' => [
+                    '$returned===' => 'list<int>',
+                ],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
+            'duplicatedParamTagsWithDifferentTypesLeaveTheTypeOfTheSignature' => [
+                'code' => '<?php
+                    /**
+                     * @param int $s
+                     * @param numeric-string $s
+                     * @param non-empty-string $other
+                     */
+                    function conflicting(string $s, string $other): void {
+                        /** @psalm-check-type-exact $s = string */;
+                        /** @psalm-check-type-exact $other = non-empty-string */;
+                        echo $s, $other;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
+            'duplicatedReturnTagLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $array
+                     * @return list<int>
+                     * @return list<string>
+                     */
+                    function dupReturn(array $array): array {
+                        /** @psalm-check-type-exact $array = array<int, string> */;
+                        echo count($array);
+
+                        return [];
+                    }
+
+                    $returned = dupReturn([]);
+                    echo count($returned);',
+                'assertions' => [
+                    '$returned===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['InvalidDocblock', 'MixedAssignment'],
+            ],
+            'duplicatedParamTagOfAMethodLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    interface I {
+                        /**
+                         * @param string $string
+                         * @param string $string
+                         * @param array<int, string> $array
+                         */
+                        public function func(string $string, array $array): void;
+                    }
+
+                    final class C implements I {
+                        public function func(string $string, array $array): void {
+                            /** @psalm-check-type-exact $array = array<int, string> */;
+                            echo $string, count($array);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
             'nonEmptyMixedTakesTruthyValuesAndMixedReturnsAnything' => [
                 'code' => '<?php
                     /** @param non-empty-mixed $x */

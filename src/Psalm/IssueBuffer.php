@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\BaselineMatcher;
+use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\ExecutionEnvironment\BuildInfoCollector;
 use Psalm\Internal\ExecutionEnvironment\GitInfoCollector;
 use Psalm\Internal\Perf;
@@ -1066,6 +1067,15 @@ final class IssueBuffer
             }
 
             if ($codebase->config->find_unused_baseline_entry) {
+                // a run of some files can't tell whether these issues are gone
+                if (!$codebase->analyzer->analyzed_data_consolidated) {
+                    foreach ($issue_baseline as $file_path => $_) {
+                        foreach (ClassLikes::CONSOLIDATED_DATA_ISSUES as $issue_class) {
+                            unset($issue_baseline[$file_path][$issue_class::getIssueType()]);
+                        }
+                    }
+                }
+
                 foreach (self::getUnusedBaselineEntries($issue_baseline) as $file_path => $file_issues) {
                     foreach ($file_issues as $issue_data) {
                         $issues_data[$file_path][] = $issue_data;
