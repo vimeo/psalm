@@ -197,7 +197,7 @@ final class AndAnalyzer
                     $statements_analyzer,
                     $statements_analyzer->getTemplateTypeMap() ?: [],
                     $context->inside_loop,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->left),
+                    self::getLeftLocation($statements_analyzer, $stmt),
                     $context->inside_negation,
                 );
         } else {
@@ -513,5 +513,24 @@ final class AndAnalyzer
         }
 
         return $referenced_var_ids;
+    }
+
+    /**
+     * The location of the left operand, from the start of the `&&` if the operand is in parentheses: the condition
+     * it is part of is reported there, and the issues are not twice the same where they are at the same position
+     */
+    private static function getLeftLocation(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\BinaryOp $stmt,
+    ): CodeLocation {
+        $left = $stmt->left;
+
+        if ($left->getStartFilePos() !== $stmt->getStartFilePos()) {
+            $left = clone $left;
+            $left->setAttribute('startFilePos', $stmt->getStartFilePos());
+            $left->setAttribute('startLine', $stmt->getStartLine());
+        }
+
+        return new CodeLocation($statements_analyzer->getSource(), $left);
     }
 }
