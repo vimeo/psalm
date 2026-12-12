@@ -72,6 +72,22 @@ final class FakeParserCacheProvider extends ParserCacheProvider
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    #[Override]
+    public function packStatements(string $file_path): void
+    {
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    #[Override]
+    public function unpackStatements(string $file_path): void
+    {
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]
