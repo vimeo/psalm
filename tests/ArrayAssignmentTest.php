@@ -2088,6 +2088,43 @@ final class ArrayAssignmentTest extends TestCase
                     $j = $i[$k];
                     /** @psalm-check-type-exact $j = int|string */;',
             ],
+            'stringLiteralWithAnOffsetWrittenIsNoLongerThatLiteral' => [
+                'code' => '<?php
+                    $s = "abc";
+                    $s[1] = "X";
+                    $is_it = $s === "aXc";',
+                'assertions' => [
+                    '$s===' => 'non-empty-string',
+                ],
+            ],
+            'numericStringWithAnOffsetWrittenIsNoLongerNumeric' => [
+                'code' => '<?php
+                    /** @param numeric-string $n */
+                    function f(string $n): void {
+                        $n[0] = "a";
+                        /** @psalm-check-type-exact $n = non-empty-string */;
+                    }',
+                'assertions' => [],
+            ],
+            'stringWithAnOffsetWrittenInOneBranchIsEitherString' => [
+                'code' => '<?php
+                    $s = "abc";
+                    if (rand(0, 1)) {
+                        $s[0] = "q";
+                    }
+                    $is_it = $s === "qbc";',
+                'assertions' => [
+                    '$s===' => 'non-empty-string',
+                ],
+            ],
+            'stringParamWithAnOffsetWrittenStaysAString' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        $s[0] = "x";
+                        return $s;
+                    }',
+                'assertions' => [],
+            ],
             'keyAssignmentKeepsTheOffsetsItsTypeCannotBe' => [
                 'code' => '<?php
                     /** @return int|false */

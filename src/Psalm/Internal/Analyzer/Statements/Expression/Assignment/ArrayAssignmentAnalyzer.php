@@ -56,6 +56,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
@@ -251,7 +252,7 @@ final class ArrayAssignmentAnalyzer
                 $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch,
             );
         } else {
-            $new_child_type = $root_type;
+            $new_child_type = self::getStringWithAnOffsetWritten($root_type);
         }
 
         $new_child_type = $new_child_type->getBuilder();
@@ -1178,6 +1179,32 @@ final class ArrayAssignmentAnalyzer
         );
 
         return $written instanceof TKeyedArray ? $written : $type;
+    }
+
+    /**
+     * A string with one of its offsets written (`$s[1] = 'X'`) is not empty, and no longer a literal, numeric or
+     * lowercase one
+     *
+     * @psalm-pure
+     */
+    private static function getStringWithAnOffsetWritten(Union $string_type): Union
+    {
+        $types = [];
+        $changed = false;
+
+        foreach ($string_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TString
+                && $atomic::class !== TString::class
+                && $atomic::class !== TNonEmptyString::class
+            ) {
+                $atomic = new TNonEmptyString();
+                $changed = true;
+            }
+
+            $types[] = $atomic;
+        }
+
+        return $changed ? $string_type->setTypes($types) : $string_type;
     }
 
     /**
