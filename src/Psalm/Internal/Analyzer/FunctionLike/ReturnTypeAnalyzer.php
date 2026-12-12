@@ -1179,7 +1179,6 @@ final class ReturnTypeAnalyzer
                     $storage->return_type_location,
                 ),
                 $storage->suppressed_issues,
-                true,
             );
             $fleshed_out_return_type = $storage->return_type;
         }

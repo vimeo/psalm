@@ -9,21 +9,28 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use Psalm\Codebase;
 use Psalm\Config;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\EventDispatcher;
+use Psalm\Issue\UnresolvableConstant;
 use Psalm\IssueBuffer;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
+use Psalm\Tests\Config\Plugin\DirectCodeIssue;
+use ReflectionClass;
 
 use function array_keys;
+use function getcwd;
 use function ksort;
 use function microtime;
 use function ob_end_clean;
 use function ob_get_clean;
 use function ob_start;
 use function sort;
+
+use const DIRECTORY_SEPARATOR;
 
 final class IssueBufferTest extends TestCase
 {
@@ -172,6 +179,91 @@ final class IssueBufferTest extends TestCase
             ob_end_clean();
             IssueBuffer::clear();
         }
+    }
+
+    public function testOnlyIssuesPsalterCanFixAreFixable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Foo {
+                    public const BAR = ["bar"];
+
+                    /**
+                     * @param key-of<self::BAT> $key
+                     */
+                    public function bar(int $key): void {}
+
+                    /**
+                     * @return value-of<static::BAT>
+                     */
+                    public function baz(): string {
+                        return "bar";
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $fixable = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $fixable[$issue->type . ' ' . $issue->line_from] = $issue->is_fixable;
+        }
+        ksort($fixable);
+
+        $this->assertSame(
+            [
+                'InvalidReturnStatement 14' => false,
+                'InvalidReturnType 11' => true,
+                'MismatchingDocblockReturnType 11' => true,
+                'UndefinedConstant 11' => false,
+                'UndefinedConstant 6' => false,
+                'UnresolvableConstant 11' => false,
+                'UnresolvableConstant 6' => false,
+            ],
+            $fixable,
+        );
+    }
+
+    public function testAnIssuePsalterFixesOnlyWhenNamedStaysFixable(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(): void {
+                    throw new RuntimeException();
+                }',
+        );
+
+        $context = new Context();
+        $context->collect_exceptions = true;
+        $this->analyzeFile($file_path, $context, false);
+
+        $fixable = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $fixable[$issue->type] = $issue->is_fixable;
+        }
+
+        $this->assertSame(['MissingThrowsDocblock' => true], $fixable);
+    }
+
+    public function testAPluginIssueThatExtendsCodeIssueStaysFixable(): void
+    {
+        $this->assertTrue(ProjectAnalyzer::canFixIssue(
+            (new ReflectionClass(DirectCodeIssue::class))->newInstanceWithoutConstructor(),
+        ));
+        $this->assertFalse(ProjectAnalyzer::canFixIssue(
+            (new ReflectionClass(UnresolvableConstant::class))->newInstanceWithoutConstructor(),
+        ));
     }
 
     public function testTheUnusedBaselineEntriesAreKeyedByTheirFile(): void
