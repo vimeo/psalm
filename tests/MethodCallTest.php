@@ -1026,6 +1026,40 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'overloadReturningAGlobalClassAnImportShadows' => [
+                'code' => '<?php
+                    namespace Vendor\I18n {
+                        final class DateTime {}
+                    }
+
+                    namespace App {
+                        use Vendor\I18n\DateTime;
+
+                        final class Clock {
+                            /**
+                             * @psalm-overload (int $value): \DateTime
+                             * @psalm-overload (string $value): DateTime
+                             */
+                            public function at(int|string $value): \DateTime|DateTime {
+                                if (is_int($value)) {
+                                    return (new \DateTime())->setTimestamp($value);
+                                }
+
+                                return new DateTime();
+                            }
+                        }
+
+                        $clock = new Clock();
+                        $native = $clock->at(1700000000);
+                        $imported = $clock->at("now");
+                    }',
+                'assertions' => [
+                    '$native===' => 'DateTime',
+                    '$imported===' => 'Vendor\I18n\DateTime',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodCallOnAnObjectShapeIntersectedWithAClassResolvesOnTheClass' => [
                 'code' => '<?php
                     class Card
