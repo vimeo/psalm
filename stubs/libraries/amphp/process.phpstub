@@ -1,7 +1,8 @@
 <?php
 
-// The taints amphp/process 2 passes along: the command a process runs is a shell sink. Loaded when the analysed code
-// uses the package, refining its classes (see Config::visitStubFiles()).
+// The taints amphp/process 2 passes along: a command string is a shell sink, and so is the program of a command list,
+// whose arguments Process::start() escapes (a string has no keys, so it reaches the sink of $command[0] whole). Loaded
+// when the analysed code uses the package, refining its classes (see Config::visitStubFiles()).
 
 namespace Amp\Process {
 
@@ -20,7 +21,7 @@ final class Process
      * @throws ProcessException If starting the process fails.
      * @throws \Error If the arguments are invalid.
      *
-     * @psalm-taint-sink shell $command
+     * @psalm-taint-sink shell $command[0]
      */
     public static function start(
         string|array $command,

@@ -5309,6 +5309,11 @@ final class TaintTest extends TestCase
                     shell_exec(implode("", array_map($name, strings())));',
                 'php_version' => '8.1',
             ],
+            'procOpenEscapesTheArgumentsOfACommandList' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["input"];
+                    proc_open(["ls", "-l", $input], [], $pipes);',
+            ],
             'callableOfAFunctionWithAKeySinkGivenAnotherKey' => [
                 'code' => '<?php // --taint-analysis
                     /**
@@ -34607,6 +34612,12 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     $arr = [];
                     $cb = proc_open($_POST[\'x\'], [], $arr);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandListProgram' => [
+                'code' => '<?php
+                    $arr = [];
+                    $cb = proc_open([(string) $_POST[\'x\'], \'-l\'], [], $arr);',
                 'error_message' => 'TaintedShell',
             ],
             'taintedCurlInit' => [

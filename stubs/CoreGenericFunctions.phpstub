@@ -2170,6 +2170,21 @@ if (defined('GLOB_BRACE')) {
 function exec(string $command, &$output = null, int &$result_code = null): string|false {}
 
 /**
+ * proc_open() escapes the arguments of a command list, so only its program reaches the sink; a command string has no
+ * keys, so it reaches the sink whole
+ *
+ * @param array<array-key, mixed>|string $command
+ * @param array<array-key, mixed> $descriptor_spec
+ * @param-out array<array-key, resource> $pipes
+ * @param array<array-key, mixed>|null $env_vars
+ * @param array<array-key, mixed>|null $options
+ * @return resource|false
+ *
+ * @psalm-taint-sink shell $command[0]
+ */
+function proc_open(array|string $command, array $descriptor_spec, &$pipes, ?string $cwd = null, ?array $env_vars = null, ?array $options = null) {}
+
+/**
  * @psalm-taint-specialize
  * @psalm-taint-sink sleep $seconds
  */

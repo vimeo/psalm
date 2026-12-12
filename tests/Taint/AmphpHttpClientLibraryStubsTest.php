@@ -83,6 +83,17 @@ final class AmphpHttpClientLibraryStubsTest extends LibraryStubsTestCase
                     'TaintedShell on line 3',
                 ],
             ],
+            'processCommandList' => [
+                '<?php
+                    $input = (string) $_GET["input"];
+                    Amp\Process\Process::start(["ffmpeg", "-i", $input]);
+                    Amp\Process\Process::start([$input, "-l"]);
+                    Amp\Process\Process::start($_GET);',
+                [
+                    'TaintedShell on line 4',
+                    'TaintedShell on line 5',
+                ],
+            ],
             'responseSources' => [
                 '<?php
                     function show(Amp\Http\Client\Response $response): void {
