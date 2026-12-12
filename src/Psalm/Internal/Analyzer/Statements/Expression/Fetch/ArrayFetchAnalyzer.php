@@ -373,9 +373,10 @@ final class ArrayFetchAnalyzer
 
             // an item of a value that cannot be is not there to be missing either
             if ($context->inside_isset && !$stmt_type->hasMixed() && !$stmt_var_type->isNever()) {
-                // a key of a sealed shape is there, unlike one of an array of unknown keys
+                // a key of a sealed shape is there, unlike one of an array of unknown keys, if the shape is
                 $dim_type = $stmt->dim ? $statements_analyzer->node_data->getType($stmt->dim) : null;
                 $key_is_declared = !$stmt_type->possibly_undefined
+                    && !$stmt_var_type->possibly_undefined
                     && $dim_type !== null
                     && ($dim_type->isSingleStringLiteral() || $dim_type->isSingleIntLiteral())
                     && $stmt_var_type->isSingleAtomic()
