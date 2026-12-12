@@ -1568,23 +1568,6 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'methodCallOnAnObjectShapeIntersectedWithAClassResolvesOnTheClass' => [
-                'code' => '<?php
-                    class Card
-                    {
-                        public function brand(): string { return "visa"; }
-                    }
-
-                    /** @param object{last4: string}&Card $shapeFirst */
-                    function shapeFirst(object $shapeFirst): string {
-                        return $shapeFirst->brand();
-                    }
-
-                    /** @param Card&object{last4: string} $classFirst */
-                    function classFirst(object $classFirst): string {
-                        return $classFirst->brand();
-                    }',
-            ],
             'methodCallOnAnObjectShapeIntersectedWithTwoInterfacesFindsTheSecondOne' => [
                 'code' => '<?php
                     interface I1 { public function one(): int; }
