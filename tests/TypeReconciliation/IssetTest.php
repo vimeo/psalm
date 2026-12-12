@@ -1036,6 +1036,30 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
+            'nullsafeFetchInIssetModeOnAnItemThatMayBeMissing' => [
+                'code' => '<?php
+                    final class Ext {
+                        public int $w = 0;
+                    }
+
+                    /** @param array<string, Ext> $list */
+                    function coalesced(array $list, string $k): int {
+                        return $list[$k]?->w ?? -999;
+                    }
+
+                    /** @param array<string, Ext> $list */
+                    function inIsset(array $list, string $k): bool {
+                        return isset($list[$k]?->w);
+                    }
+
+                    /** @param array{a?: Ext} $arr */
+                    function optionalOffset(array $arr): int {
+                        return $arr["a"]?->w ?? -1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
             'issetInALoopOverLiteralKeysOfAnIntersectionShape' => [
                 'code' => '<?php
                     /**

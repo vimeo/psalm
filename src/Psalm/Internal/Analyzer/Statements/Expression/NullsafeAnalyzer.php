@@ -311,9 +311,14 @@ final class NullsafeAnalyzer
             $tmp_var = $stmt->var;
         } elseif (!$stmt->var instanceof PhpParser\Node\Expr\Variable) {
             // a property, static property or array item is the one the call acts on: what the call does to the
-            // object (what it stores in it, for the taint analysis) would be lost on a temporary variable
+            // object (what it stores in it, for the taint analysis) would be lost on a temporary variable. An item read
+            // by isset(), empty() and `??` is null where the array doesn't have it, which the item that its id names is
+            // not: it is checked against null as it was read
             if ($var_type
-                && !self::isStoredInPlace($statements_analyzer, $stmt->var)
+                && (!self::isStoredInPlace($statements_analyzer, $stmt->var)
+                    || ($context->inside_isset
+                        && $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+                        && $var_type->isNullable()))
             ) {
                 $tmp_name = '__tmp_nullsafe__' . (int) $stmt->var->getAttribute('startFilePos');
 
