@@ -1134,7 +1134,7 @@ final class AssertionFinder
                 );
                 if ($first_var_name_in_array_argument) {
                     $if_types[$first_var_name_in_array_argument] = [
-                        [new HasMethod($first_arg->value->items[1]->value->value)],
+                        [new HasMethod($first_arg->value->items[1]->value->value, true)],
                     ];
                 }
             }
@@ -2124,12 +2124,16 @@ final class AssertionFinder
 
             if ($stmt_class_type) {
                 $literal_class_strings = [];
+                $names_one_class = $stmt_class_type->isSingleAtomic();
 
                 foreach ($stmt_class_type->getAtomicTypes() as $atomic_type) {
                     // a class-string only bounds the class: the object may be of any subclass of it, so the
-                    // check isn't redundant, and its negation tells nothing
+                    // check isn't redundant, and its negation tells nothing; the same for one class of several
                     if ($atomic_type instanceof TLiteralClassString) {
-                        $literal_class_strings[] = new IsType(new TNamedObject($atomic_type->value));
+                        $named_object = new TNamedObject($atomic_type->value);
+                        $literal_class_strings[] = $names_one_class
+                            ? new IsType($named_object)
+                            : new IsIdentical($named_object);
                     } elseif ($atomic_type instanceof TTemplateParamClass) {
                         $literal_class_strings[] = new IsIdentical(
                             new TTemplateParam(
