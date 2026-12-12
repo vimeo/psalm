@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Internal;
 
+use Psalm\CodeLocation;
+use Psalm\Internal\Analyzer\IssueData;
 use ReflectionClass;
 use ReflectionProperty;
 
@@ -37,7 +39,16 @@ final class SerializedProperties
     public static array $defaults = [];
 
     /**
-     * A string => the copy of it the unserialized objects share (see shareStrings())
+     * The class using UnserializeMemoryUsageSuppressionTrait => its properties that hold few distinct strings, which
+     * the unserialized objects share (see shareStrings())
+     */
+    public const SHARED_STRING_KEYS = [
+        CodeLocation::class => ['file_path', 'file_name'],
+        IssueData::class => ['file_path', 'file_name', 'type', 'link', 'severity'],
+    ];
+
+    /**
+     * A string => the copy of it the unserialized objects share
      *
      * @var array<string, string>
      */
@@ -47,13 +58,13 @@ final class SerializedProperties
      * $properties with the strings $keys hold replaced by the copies other unserialized objects hold
      *
      * unserialize() makes a new copy of each string (igbinary shares them only within one payload): without this,
-     * each location the workers send, or a cache gives back, holds its own copy of its file's path. $keys only name
-     * properties holding few distinct values, as the copies are kept for the whole run.
+     * each location the workers send, or a cache gives back, holds its own copy of its file's path. The copies are
+     * kept for the whole run.
      *
      * @param array<string, mixed> $properties
      * @param list<string> $keys
      * @return array<string, mixed>
-     * @psalm-external-mutation-free
+     * @psalm-mutation-free
      */
     public static function shareStrings(array $properties, array $keys): array
     {

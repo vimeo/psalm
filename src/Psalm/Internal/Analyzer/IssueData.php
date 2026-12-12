@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer;
 
-use Psalm\Internal\SerializedProperties;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 
 use function str_pad;
@@ -16,9 +15,7 @@ use const STR_PAD_LEFT;
  */
 final class IssueData
 {
-    use UnserializeMemoryUsageSuppressionTrait {
-        __unserialize as private unserializeProperties;
-    }
+    use UnserializeMemoryUsageSuppressionTrait;
 
     public const SEVERITY_INFO = 'info';
     public const SEVERITY_ERROR = 'error';
@@ -74,18 +71,5 @@ final class IssueData
             $shortcode > 0 => 'https://psalm.dev/' . str_pad((string) $shortcode, 3, "0", STR_PAD_LEFT),
             default => '',
         };
-    }
-
-    /**
-     * The issues of a file share its path and name, and those of a type the type and link
-     *
-     * @param array<string, mixed> $properties
-     * @psalm-external-mutation-free
-     */
-    public function __unserialize(array $properties): void
-    {
-        $this->unserializeProperties(
-            SerializedProperties::shareStrings($properties, ['file_path', 'file_name', 'type', 'link', 'severity']),
-        );
     }
 }

@@ -56,6 +56,13 @@ trait UnserializeMemoryUsageSuppressionTrait
         $special_keys = SerializedProperties::$special_keys[static::class]
             ??= SerializedProperties::findSpecialKeys(static::class, self::class);
 
+        if (isset(SerializedProperties::SHARED_STRING_KEYS[self::class])) {
+            $properties = SerializedProperties::shareStrings(
+                $properties,
+                SerializedProperties::SHARED_STRING_KEYS[self::class],
+            );
+        }
+
         if ($special_keys === []) {
             /** @psalm-suppress MixedAssignment */
             foreach ($properties as $key => $value) {

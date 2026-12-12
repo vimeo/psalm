@@ -12,7 +12,6 @@ use Psalm\CodeLocation\ParseErrorLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\SerializedProperties;
 use Psalm\Storage\ImmutableNonCloneableTrait;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use ReflectionClass;
@@ -44,9 +43,7 @@ use const PREG_OFFSET_CAPTURE;
 class CodeLocation
 {
     use ImmutableNonCloneableTrait;
-    use UnserializeMemoryUsageSuppressionTrait {
-        __unserialize as private unserializeProperties;
-    }
+    use UnserializeMemoryUsageSuppressionTrait;
 
     public string $file_path;
 
@@ -262,17 +259,6 @@ class CodeLocation
         }
 
         return $location;
-    }
-
-    /**
-     * The locations of a file share its path and name
-     *
-     * @param array<string, mixed> $properties
-     * @psalm-external-mutation-free
-     */
-    public function __unserialize(array $properties): void
-    {
-        $this->unserializeProperties(SerializedProperties::shareStrings($properties, ['file_path', 'file_name']));
     }
 
     /**
