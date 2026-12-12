@@ -1787,6 +1787,31 @@ final class UnusedVariableTest extends TestCase
                         foo(++$a);
                     }',
             ],
+            'incrementOfAStringReadsTheValueAssignedBefore' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $s
+                     * @return int|float
+                     */
+                    function next1(string $s) {
+                        $n = $s;
+                        $n++;
+                        return $n;
+                    }',
+            ],
+            'prefixIncrementOfAStringIsUsedThroughItsResult' => [
+                'code' => '<?php
+                    /** @param numeric-string $s */
+                    function printNext(string $s): void {
+                        $out = ++$s;
+                        echo $out;
+                    }
+
+                    /** @param numeric-string $s */
+                    function printNextAtOnce(string $s): void {
+                        echo ++$s;
+                    }',
+            ],
             'afterMethodExistsCheck' => [
                 'code' => '<?php
                     class A {
@@ -4320,6 +4345,27 @@ final class UnusedVariableTest extends TestCase
                         $a++;
                     }',
                 'error_message' => 'UnusedVariable',
+            ],
+            'prefixIncrementOfAStringOnlyReturnedIsUnusedAsOfAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $s
+                     * @return int|float
+                     */
+                    function next2(string $s) {
+                        return ++$s;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
+            'incrementOfAStringNeverReadIsUnused' => [
+                'code' => '<?php
+                    /** @param numeric-string $next */
+                    function previous(string $next): string {
+                        $previous = $next;
+                        $next++;
+                        return $previous;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
             ],
             'ifInBothBranchesWithoutReference' => [
                 'code' => '<?php

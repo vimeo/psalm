@@ -17624,6 +17624,13 @@ final class TaintTest extends TestCase
                     level($_GET["level"]);',
                 'error_message' => 'TaintedShell',
             ],
+            'taintedStringKeepsItsTaintThroughAnIncrement' => [
+                'code' => '<?php
+                    $s = (string) $_GET["x"];
+                    $s++;
+                    echo $s;',
+                'error_message' => 'TaintedHtml',
+            ],
             'arrayCastToAStringFoundInAListHoldingArray' => [
                 'code' => '<?php
                     function backup(array|string $data): void {
