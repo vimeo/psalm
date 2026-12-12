@@ -895,10 +895,14 @@ final class FormulaGenerator
 
         if ($nullsafe_receiver_id !== null) {
             $not_null = new IsNotType(new TNull());
+            // of no condition, so that a receiver that is never null is only reported at its `?->`
             $receiver_clause = new Clause(
                 [$nullsafe_receiver_id => [(string) $not_null => $not_null]],
-                $conditional_object_id,
+                0,
                 $creating_object_id,
+                false,
+                true,
+                true,
             );
 
             // `$a?->p === true` already asserts the receiver through the truthiness of `$a?->p`, and a repeated

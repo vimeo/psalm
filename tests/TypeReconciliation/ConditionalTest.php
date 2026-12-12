@@ -2196,6 +2196,47 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'typeCheckOfANullsafeCallOnANeverNullReceiverIsOnlyReportedAtTheOperator' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public ?string $s = null;
+                        public function s(): ?string { return $this->s; }
+                        public function i(): int { return 1; }
+                    }
+
+                    /** @param A $a */
+                    function notNull($a): void {
+                        if ($a?->s() !== null) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @param A $a */
+                    function isString($a): void {
+                        if (is_string($a?->s())) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @param A $a */
+                    function identical($a): void {
+                        if ($a?->i() === 3) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @param A|null $a */
+                    function alreadyChecked($a): void {
+                        if ($a !== null && $a?->s() !== null) {
+                            echo 1;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction', 'RedundantConditionGivenDocblockType'],
+                'php_version' => '8.2',
+            ],
             'identityOfANullsafeFetchWithAnotherVariableAssertsTheReceiver' => [
                 'code' => <<<'PHP'
                     <?php
