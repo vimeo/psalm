@@ -2505,6 +2505,7 @@ final class AssertionReconciler extends Reconciler
             $class_name,
             new TNamedObject($class_name),
             is_interface: $named_storage->is_interface,
+            is_enum: $named_storage->is_enum,
         );
     }
 

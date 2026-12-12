@@ -1894,6 +1894,20 @@ final class ClassLikeStringTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'literalNameOfAnEnumWithALeadingBackslashIsAnEnumStringAfterEnumExists' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    $name = "\\\\Suit";
+                    $r = enum_exists($name) ? $name : null;',
+                'assertions' => [
+                    '$r===' => 'enum-string<Suit>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'literalNameWithALeadingBackslashIsAClassStringAfterClassExists' => [
                 'code' => '<?php
                     namespace NsA;
