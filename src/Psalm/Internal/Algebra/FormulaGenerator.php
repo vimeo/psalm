@@ -884,20 +884,18 @@ final class FormulaGenerator
             }
         }
 
-        // `$x === $a?->p` with an `$x` that can't be null holds only if `$a` isn't null, a clause of its own so that
-        // its negation says nothing about `$a`: `$x !== $a?->p` is also true for another value of `$a->p`
-        $nullsafe_receiver_id = self::getReceiverOfANullsafeFetchThatIsNotNull(
+        // `$a?->p !== null` holds only if `$a` isn't null, a clause of its own so that its negation says nothing about
+        // `$a`: `$a?->p === null` is also true for a null `$a->p`
+        foreach (self::getReceiversOfANullsafeChainThatIsNotNull(
             $conditional,
             true,
             $this_class_name,
             $source,
-        );
-
-        if ($nullsafe_receiver_id !== null) {
+        ) as $receiver_id) {
             $not_null = new IsNotType(new TNull());
-            // of no condition, so that a receiver that is never null is only reported at its `?->`
+            // with conditional id 0, a receiver that is never null is only reported at its `?->`
             $receiver_clause = new Clause(
-                [$nullsafe_receiver_id => [(string) $not_null => $not_null]],
+                [$receiver_id => [(string) $not_null => $not_null]],
                 0,
                 $creating_object_id,
                 false,
@@ -921,15 +919,13 @@ final class FormulaGenerator
             }
         }
 
-        // `$x !== $a?->p` with an `$x` that can't be null is also true where `$a` is null
-        $receiver_id = self::getReceiverOfANullsafeFetchThatIsNotNull(
+        // `$a?->p === null` is also true where `$a` is null
+        foreach (self::getReceiversOfANullsafeChainThatIsNotNull(
             $conditional,
             false,
             $this_class_name,
             $source,
-        );
-
-        if ($receiver_id !== null) {
+        ) as $receiver_id) {
             $null = new IsType(new TNull());
             $clauses = array_map(
                 static fn(Clause $clause): Clause => isset($clause->possibilities[$receiver_id])
@@ -951,21 +947,23 @@ final class FormulaGenerator
     }
 
     /**
-     * The id of the receiver of the nullsafe fetch or call whose result isn't null where the condition is $holds: that
+     * The ids of the receivers of the `?->` of the chain whose result isn't null where the condition is $holds: those
      * of `$a?->p` where `$a?->p === $x` holds with an `$x` that can't be null, where `$a?->p !== null`,
      * `$a?->p instanceof A` or `is_string($a?->p)` does, and where `is_null($a?->p)` doesn't
+     *
+     * @return list<string>
      */
-    private static function getReceiverOfANullsafeFetchThatIsNotNull(
+    private static function getReceiversOfANullsafeChainThatIsNotNull(
         PhpParser\Node\Expr $conditional,
         bool $holds,
         ?string $this_class_name,
         FileSource $source,
-    ): ?string {
+    ): array {
         if (!$source instanceof StatementsAnalyzer) {
-            return null;
+            return [];
         }
 
-        $nullsafe_fetch = null;
+        $chain = null;
 
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
@@ -981,7 +979,7 @@ final class FormulaGenerator
                 $operand,
                 $other_operand,
             ]) {
-                if (!self::isNullsafeFetch($operand)) {
+                if (AssertionFinder::getReceiversOfNullsafeLinks($operand) === []) {
                     continue;
                 }
 
@@ -991,39 +989,58 @@ final class FormulaGenerator
                     ? $is_strict && $other_operand_type && !self::canBeNull($other_operand_type)
                     : self::isNullLiteral($other_operand)
                 ) {
-                    $nullsafe_fetch = $operand;
+                    $chain = $operand;
                     break;
                 }
             }
         } elseif ($conditional instanceof PhpParser\Node\Expr\Instanceof_) {
-            $nullsafe_fetch = $holds ? $conditional->expr : null;
+            $chain = $holds ? $conditional->expr : null;
         } else {
-            $nullsafe_fetch = AssertionFinder::getArgumentCheckedNotToBeNull($conditional, $holds, $source);
+            $chain = AssertionFinder::getArgumentCheckedNotToBeNull($conditional, $holds, $source);
         }
 
-        if (!$nullsafe_fetch instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-            && !$nullsafe_fetch instanceof PhpParser\Node\Expr\NullsafeMethodCall
-        ) {
-            return null;
+        if ($chain === null) {
+            return [];
         }
 
-        $receiver_id = ExpressionIdentifier::getExtendedVarId($nullsafe_fetch->var, $this_class_name, $source);
+        $receiver_ids = [];
 
-        // the call may have changed the receiver, so what it was when called says nothing about it afterwards
-        return $receiver_id !== null
-            && $nullsafe_fetch instanceof PhpParser\Node\Expr\NullsafeMethodCall
-            && self::argumentsMayReassign($nullsafe_fetch, $receiver_id, $this_class_name, $source)
-            ? null
-            : $receiver_id;
+        foreach (AssertionFinder::getReceiversOfNullsafeLinks($chain) as $receiver) {
+            $receiver_id = AssertionFinder::getNullsafeChainVarId($receiver, $this_class_name, $source);
+
+            // a call may have changed the receiver, so what it was when called says nothing about it afterwards
+            if ($receiver_id !== null
+                && !self::callsOfChainMayReassign($chain, $receiver_id, $this_class_name, $source)
+            ) {
+                $receiver_ids[] = $receiver_id;
+            }
+        }
+
+        return $receiver_ids;
     }
 
-    /**
-     * @psalm-pure
-     */
-    private static function isNullsafeFetch(PhpParser\Node\Expr $expr): bool
-    {
-        return $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-            || $expr instanceof PhpParser\Node\Expr\NullsafeMethodCall;
+    private static function callsOfChainMayReassign(
+        PhpParser\Node\Expr $chain,
+        string $receiver_id,
+        ?string $this_class_name,
+        FileSource $source,
+    ): bool {
+        $calls = (new PhpParser\NodeFinder())->find(
+            $chain,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\MethodCall
+                || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall,
+        );
+
+        foreach ($calls as $call) {
+            if (($call instanceof PhpParser\Node\Expr\MethodCall
+                    || $call instanceof PhpParser\Node\Expr\NullsafeMethodCall)
+                && self::argumentsMayReassign($call, $receiver_id, $this_class_name, $source)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

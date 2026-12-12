@@ -2196,6 +2196,105 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'typeCheckOfANullsafeChainAssertsEveryReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        public ?string $s = null;
+                        public ?A $n = null;
+                        public int $i = 1;
+                        public function s(): ?string { return $this->s; }
+                        public function n(): ?A { return $this->n; }
+                        public function self(): A { return $this; }
+                    }
+                    final class B extends A {}
+
+                    function isNotNull(?A $a): void {
+                        if (!is_null($a?->n?->s)) {
+                            echo $a->i, $a->n->i;
+                        }
+                    }
+
+                    function isString(?A $a): void {
+                        if (!is_string($a?->n?->s())) {
+                            return;
+                        }
+                        echo $a->i, $a->n->i;
+                    }
+
+                    function isInstanceof(?A $a): void {
+                        if ($a?->n?->n instanceof B) {
+                            echo $a->i, $a->n->i;
+                        }
+                    }
+
+                    function identical(?A $a): void {
+                        if ($a?->n?->s === 'x') {
+                            echo $a->i, $a->n->i;
+                        }
+                    }
+
+                    function calls(?A $a): void {
+                        if ($a?->n()?->s() !== null) {
+                            echo $a->i;
+                        }
+                    }
+
+                    function shortCircuited(?A $a): void {
+                        if ($a?->self()->s() === null) {
+                            return;
+                        }
+                        echo $a->i;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'typeCheckOfANullsafeChainSaysNothingOfItsReceiversWhereItIsFalse' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        public ?string $s = null;
+                        public ?A $n = null;
+                        public function s(): ?string { return $this->s; }
+                    }
+                    final class B extends A {}
+
+                    function isString(?A $a): void {
+                        if (is_string($a?->n?->s())) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = A|null */
+                        if ($a) {
+                            echo $a->n === null ? 1 : 2;
+                        }
+                    }
+
+                    function isInstanceof(?A $a): void {
+                        if ($a?->n?->n instanceof B) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = A|null */
+                        if ($a) {
+                            echo $a->n === null ? 1 : 2;
+                        }
+                    }
+
+                    function identical(?A $a): void {
+                        if ($a?->n?->s === 'x') {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = A|null */
+                        if ($a) {
+                            echo $a->n === null ? 1 : 2;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'typeCheckOfANullsafeCallOnANeverNullReceiverIsOnlyReportedAtTheOperator' => [
                 'code' => <<<'PHP'
                     <?php
@@ -10450,6 +10549,23 @@ final class ConditionalTest extends TestCase
 
                     function f(?A $a): void {
                         if (is_string($a?->s($a = rand(0, 1) ? new A() : null))) {
+                            echo $a->i;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'typeCheckOfANullsafeChainWithACallReassigningItsFirstReceiverDoesNotAssertIt' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public function n(?A $a): ?A { return $a; }
+                        public function s(): ?string { return "a"; }
+                    }
+
+                    function f(?A $a): void {
+                        if (is_string($a?->n($a = rand(0, 1) ? new A() : null)?->s())) {
                             echo $a->i;
                         }
                     }',
