@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
@@ -40,6 +41,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\CallableTemplates;
@@ -3169,7 +3171,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ): void {
         $storage = $this->getFunctionLikeStorage($statements_analyzer);
 
-        foreach ($storage->params as $param) {
+        foreach ($storage->params as $i => $param) {
             if ($param->by_ref && isset($context->vars_in_scope['$' . $param->name]) && !$param->is_variadic) {
                 $actual_type = $context->vars_in_scope['$' . $param->name];
                 $param_out_type = $param->out_type ?: $param->type;
@@ -3194,6 +3196,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $actual_type->ignore_nullable_issues,
                         $actual_type->ignore_falsable_issues,
                     )
+                        && !$this->isMixedParamOnlyNarrowed($statements_analyzer, $storage, $i)
                     ) {
                         IssueBuffer::maybeAdd(
                             new ReferenceConstraintViolation(
@@ -3212,6 +3215,60 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether the body only tests the type of a mixed parameter that inherits its `@param-out`. The out type isn't
+     * checked against a mixed value, and a test that narrows the value doesn't write it.
+     */
+    private function isMixedParamOnlyNarrowed(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
+        int $param_offset,
+    ): bool {
+        $param = $storage->params[$param_offset];
+
+        return $storage instanceof MethodStorage
+            && $storage->own_signature !== null
+            && $param->out_type !== null
+            && $storage->own_signature->params[$param_offset]->out_type === null
+            && ($param->type === null || $param->type->hasMixed())
+            && !$this->mayWriteVariable($statements_analyzer, '$' . $param->name);
+    }
+
+    private function mayWriteVariable(StatementsAnalyzer $statements_analyzer, string $var_id): bool
+    {
+        $stmts = $this->function->getStmts() ?? [];
+        $this_class_name = $this->source->getFQCLN();
+
+        $assignment_mapper = new AssignmentMapVisitor($this_class_name);
+        $traverser = new PhpParser\NodeTraverser();
+        $traverser->addVisitor($assignment_mapper);
+        $traverser->traverse($stmts);
+
+        if (isset($assignment_mapper->getWrittenVarIds()[$var_id])) {
+            return true;
+        }
+
+        $node_data = $statements_analyzer->node_data;
+
+        return (new NodeFinder())->findFirst(
+            $stmts,
+            static function (PhpParser\Node $node) use ($node_data, $this_class_name, $var_id): bool {
+                if ($node instanceof PhpParser\Node\ClosureUse) {
+                    $target = $node->byRef ? $node->var : null;
+                } elseif ($node instanceof PhpParser\Node\ArrayItem) {
+                    $target = $node->byRef ? $node->value : null;
+                } elseif ($node instanceof PhpParser\Node\Arg) {
+                    $target = $node_data->isWrittenByReference($node->value) ? $node->value : null;
+                } else {
+                    $target = null;
+                }
+
+                return $target !== null
+                    && ExpressionIdentifier::getRootVarId($target, $this_class_name) === $var_id;
+            },
+        ) !== null;
     }
 
     /**

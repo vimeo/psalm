@@ -119,6 +119,50 @@ final class ReferenceConstraintTest extends TestCase
                     '$a===' => '42',
                 ],
             ],
+            'inheritedParamOutOfAMixedParamThatIsOnlyNarrowed' => [
+                'code' => '<?php
+                    abstract class P {
+                        /**
+                         * @param-out string $value
+                         */
+                        abstract protected function getType(mixed &$value): int;
+                    }
+
+                    abstract class C extends P {
+                        protected function getType(mixed &$value): int {
+                            if (is_numeric($value)) {
+                                return 1;
+                            }
+                            return 3;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedParamOutOfANarrowedMixedParamPassedByValueOrUsedAsAKey' => [
+                'code' => '<?php
+                    abstract class P {
+                        /**
+                         * @param-out string $value
+                         */
+                        abstract protected function getType(mixed &$value): int;
+                    }
+
+                    abstract class C extends P {
+                        protected function getType(mixed &$value): int {
+                            if (is_int($value)) {
+                                $names = [];
+                                $names[$value] = "a";
+                                return abs($value) + count($names);
+                            }
+                            return 3;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'foreachByReferenceOverAPropertyMayWriteItsItemType' => [
                 'code' => '<?php
                     final class A {
@@ -1307,6 +1351,131 @@ final class ReferenceConstraintTest extends TestCase
                         }
                     }',
                 'error_message' => 'Variable $s is limited to values of type int because it is passed by reference',
+            ],
+            'inheritedParamOutIsCheckedOnceTheNarrowedParamIsWritten' => [
+                'code' => '<?php
+                    abstract class P {
+                        /**
+                         * @param-out string $value
+                         */
+                        abstract protected function getType(mixed &$value): int;
+                    }
+
+                    abstract class C extends P {
+                        protected function getType(mixed &$value): int {
+                            if (is_int($value)) {
+                                $value++;
+                                return 1;
+                            }
+                            return 3;
+                        }
+                    }',
+                'error_message' => 'Variable $value is limited to values of type string because it is passed by reference, int type found',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedParamOutIsCheckedWhenTheParamIsWrittenByACall' => [
+                'code' => '<?php
+                    abstract class P {
+                        /**
+                         * @param-out string $value
+                         */
+                        abstract protected function getType(mixed &$value): int;
+                    }
+
+                    abstract class C extends P {
+                        protected function getType(mixed &$value): int {
+                            if (is_array($value)) {
+                                sort($value);
+                                return 1;
+                            }
+                            return 3;
+                        }
+                    }',
+                'error_message' => 'Variable $value is limited to values of type string because it is passed by reference, list<mixed> type found',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedParamOutIsCheckedWhenTheParamIsWrittenByAClosure' => [
+                'code' => '<?php
+                    abstract class P {
+                        /**
+                         * @param-out string $value
+                         */
+                        abstract protected function getType(mixed &$value): int;
+                    }
+
+                    abstract class C extends P {
+                        protected function getType(mixed &$value): int {
+                            $write = function () use (&$value): void {
+                                $value = 1;
+                            };
+                            $write();
+                            if (is_int($value)) {
+                                return 1;
+                            }
+                            return 3;
+                        }
+                    }',
+                'error_message' => 'Variable $value is limited to values of type string because it is passed by reference, int type found',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedParamOutIsCheckedWhenTheParamIsWrittenThroughAnArrayItem' => [
+                'code' => '<?php
+                    abstract class P {
+                        /**
+                         * @param-out string $value
+                         */
+                        abstract protected function getType(mixed &$value): int;
+                    }
+
+                    abstract class C extends P {
+                        protected function getType(mixed &$value): int {
+                            $items = [&$value];
+                            $items[0] = 1;
+                            if (is_int($value)) {
+                                return count($items);
+                            }
+                            return 3;
+                        }
+                    }',
+                'error_message' => 'Variable $value is limited to values of type string because it is passed by reference, int type found',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ownParamOutIsCheckedAgainstANarrowedParam' => [
+                'code' => '<?php
+                    /**
+                     * @param-out string $value
+                     */
+                    function checkValue(mixed &$value): int {
+                        if (is_int($value)) {
+                            return 1;
+                        }
+                        return 3;
+                    }',
+                'error_message' => 'Variable $value is limited to values of type string because it is passed by reference, int type found',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedParamOutIsCheckedAgainstATypedParamThatIsNotWritten' => [
+                'code' => '<?php
+                    abstract class P {
+                        /**
+                         * @param-out string $value
+                         */
+                        abstract protected function getType(int|string &$value): int;
+                    }
+
+                    abstract class C extends P {
+                        protected function getType(int|string &$value): int {
+                            return 3;
+                        }
+                    }',
+                'error_message' => 'Variable $value is limited to values of type string because it is passed by reference, int|string type found',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'unrelatedInterfacesWithDifferentParamOutGiveNone' => [
                 'code' => '<?php
