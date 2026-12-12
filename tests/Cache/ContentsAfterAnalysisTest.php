@@ -14,6 +14,7 @@ use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 
+use function array_keys;
 use function basename;
 use function file_put_contents;
 use function microtime;
@@ -47,10 +48,6 @@ final class ContentsAfterAnalysisTest extends TestCase
             PHP,
     ];
 
-    private string $base_dir;
-
-    private FileProvider $disk_file_provider;
-
     #[Override]
     public static function setUpBeforeClass(): void
     {
@@ -67,23 +64,14 @@ final class ContentsAfterAnalysisTest extends TestCase
         parent::setUp();
 
         RuntimeCaches::clearAll();
-        $this->base_dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-contents-' . uniqid('', true);
-        mkdir($this->base_dir . DIRECTORY_SEPARATOR . 'src', 0777, true);
-        foreach (self::FILES as $name => $contents) {
-            file_put_contents($this->srcPath($name), $contents);
-        }
-        $this->disk_file_provider = new FileProvider();
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     #[Override]
     public function tearDown(): void
     {
-        foreach (self::FILES as $name => $_) {
-            $this->disk_file_provider->closeFile($this->srcPath($name));
-            @unlink($this->srcPath($name));
-        }
-        @rmdir($this->base_dir . DIRECTORY_SEPARATOR . 'src');
-        @rmdir($this->base_dir);
         RuntimeCaches::clearAll();
 
         parent::tearDown();
@@ -91,69 +79,85 @@ final class ContentsAfterAnalysisTest extends TestCase
 
     public function testAnalysisForgetsTheContentsOfEachFile(): void
     {
-        self::assertSame([], $this->analyze(false, false));
-
-        foreach (self::FILES as $name => $_) {
-            self::assertFalse($this->disk_file_provider->isOpen($this->srcPath($name)), $name);
-        }
+        self::assertSame([[], []], $this->analyze(false, false));
     }
 
     public function testAnEditorKeepsTheContents(): void
     {
-        self::assertSame([], $this->analyze(true, false));
-
-        foreach (self::FILES as $name => $_) {
-            self::assertTrue($this->disk_file_provider->isOpen($this->srcPath($name)), $name);
-        }
+        self::assertSame([[], array_keys(self::FILES)], $this->analyze(true, false));
     }
 
     public function testIssuesReportedAfterTheAnalysisOfTheirFileReadItAgain(): void
     {
         self::assertSame(
             [
-                'a.php:UnusedClass:A',
-                'b.php:UnusedClass:B',
+                [
+                    'a.php:UnusedClass:A',
+                    'b.php:UnusedClass:B',
+                ],
+                array_keys(self::FILES),
             ],
             $this->analyze(false, true),
         );
     }
 
-    private function srcPath(string $name): string
-    {
-        return $this->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . $name;
-    }
-
     /**
-     * @return list<string> `file:type:snippet` of the issues
+     * @return array{list<string>, list<string>} `file:type:snippet` of the issues, and the files whose contents are
+     *                                            kept after the run
      */
     private function analyze(bool $language_server, bool $find_unused_code): array
     {
-        $config = Config::loadFromXML(
-            $this->base_dir,
-            '<?xml version="1.0"?>'
-            . '<psalm findUnusedCode="' . ($find_unused_code ? 'true' : 'false') . '">'
-            . '<projectFiles><directory name="src" /></projectFiles></psalm>',
-        );
-        $config->setIncludeCollector(new IncludeCollector());
-
-        IssueBuffer::clear();
-
-        $project_analyzer = new ProjectAnalyzer($config, new Providers($this->disk_file_provider));
-        $codebase = $project_analyzer->getCodebase();
-        $codebase->language_server = $language_server;
-        if ($find_unused_code) {
-            $codebase->reportUnusedCode();
+        $base_dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-contents-' . uniqid('', true);
+        $src_dir = $base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        mkdir($src_dir, 0777, true);
+        foreach (self::FILES as $name => $contents) {
+            file_put_contents($src_dir . $name, $contents);
         }
-        $project_analyzer->check($config->base_dir);
-        $project_analyzer->finish(microtime(true), PSALM_VERSION);
 
-        $issues = [];
-        foreach (IssueBuffer::getIssuesData() as $file_issues) {
-            foreach ($file_issues as $issue) {
-                $issues[] = basename($issue->file_path) . ':' . $issue->type . ':' . $issue->selected_text;
+        $file_provider = new FileProvider();
+
+        try {
+            $config = Config::loadFromXML(
+                $base_dir,
+                '<?xml version="1.0"?>'
+                . '<psalm findUnusedCode="' . ($find_unused_code ? 'true' : 'false') . '">'
+                . '<projectFiles><directory name="src" /></projectFiles></psalm>',
+            );
+            $config->setIncludeCollector(new IncludeCollector());
+
+            IssueBuffer::clear();
+
+            $project_analyzer = new ProjectAnalyzer($config, new Providers($file_provider));
+            $codebase = $project_analyzer->getCodebase();
+            $codebase->language_server = $language_server;
+            if ($find_unused_code) {
+                $codebase->reportUnusedCode();
             }
-        }
+            $project_analyzer->check($config->base_dir);
+            $project_analyzer->finish(microtime(true), PSALM_VERSION);
 
-        return $issues;
+            $issues = [];
+            foreach (IssueBuffer::getIssuesData() as $file_issues) {
+                foreach ($file_issues as $issue) {
+                    $issues[] = basename($issue->file_path) . ':' . $issue->type . ':' . $issue->selected_text;
+                }
+            }
+
+            $kept = [];
+            foreach (self::FILES as $name => $_) {
+                if ($file_provider->isOpen($src_dir . $name)) {
+                    $kept[] = $name;
+                }
+            }
+
+            return [$issues, $kept];
+        } finally {
+            foreach (self::FILES as $name => $_) {
+                $file_provider->closeFile($src_dir . $name);
+                @unlink($src_dir . $name);
+            }
+            @rmdir($src_dir);
+            @rmdir($base_dir);
+        }
     }
 }
