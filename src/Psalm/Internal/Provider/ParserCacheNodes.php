@@ -46,10 +46,16 @@ final class ParserCacheNodes
     {
         self::$reached = [];
         self::$keep_objects = false;
-        $arrays = self::encode($value);
-        self::$reached = [];
+        try {
+            return self::chooseEncoded(self::encode($value), $value);
+        } finally {
+            self::$reached = [];
+        }
+    }
 
-        return self::$keep_objects ? $value : $arrays;
+    private static function chooseEncoded(mixed $encoded, mixed $value): mixed
+    {
+        return self::$keep_objects ? $value : $encoded;
     }
 
     private static function encode(mixed $value): mixed
