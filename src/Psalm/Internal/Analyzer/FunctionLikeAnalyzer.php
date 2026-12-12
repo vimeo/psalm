@@ -21,6 +21,7 @@ use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\UnresolvableConstantException;
 use Psalm\FileManipulation;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeCollector;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
@@ -41,7 +42,6 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
-use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\CallableTemplates;
@@ -3196,7 +3196,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $actual_type->ignore_nullable_issues,
                         $actual_type->ignore_falsable_issues,
                     )
-                        && !$this->isMixedParamOnlyNarrowed($statements_analyzer, $storage, $i)
+                        && !$this->isMixedParamOnlyNarrowed($statements_analyzer, $storage, $i, $stmt)
                     ) {
                         IssueBuffer::maybeAdd(
                             new ReferenceConstraintViolation(
@@ -3218,13 +3218,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Whether the body only tests the type of a mixed parameter that inherits its `@param-out`. The out type isn't
-     * checked against a mixed value, and a test that narrows the value doesn't write it.
+     * Whether a mixed parameter that inherits its `@param-out` is not written before $stmt (or the end of the body).
+     * The out type isn't checked against a mixed value, and a test that narrows the value doesn't write it.
      */
     private function isMixedParamOnlyNarrowed(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
         int $param_offset,
+        ?PhpParser\Node $stmt,
     ): bool {
         $param = $storage->params[$param_offset];
 
@@ -3233,42 +3234,45 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             && $param->out_type !== null
             && $storage->own_signature->params[$param_offset]->out_type === null
             && ($param->type === null || $param->type->hasMixed())
-            && !$this->mayWriteVariable($statements_analyzer, '$' . $param->name);
+            && !$this->mayWriteVariable($statements_analyzer, '$' . $param->name, $stmt);
     }
 
-    private function mayWriteVariable(StatementsAnalyzer $statements_analyzer, string $var_id): bool
-    {
+    private function mayWriteVariable(
+        StatementsAnalyzer $statements_analyzer,
+        string $var_id,
+        ?PhpParser\Node $before_stmt,
+    ): bool {
         $stmts = $this->function->getStmts() ?? [];
-        $this_class_name = $this->source->getFQCLN();
+        $end = null;
 
-        $assignment_mapper = new AssignmentMapVisitor($this_class_name);
-        $traverser = new PhpParser\NodeTraverser();
-        $traverser->addVisitor($assignment_mapper);
-        $traverser->traverse($stmts);
+        if ($before_stmt !== null) {
+            $start = $before_stmt->getStartFilePos();
+            $end = $before_stmt->getEndFilePos();
 
-        if (isset($assignment_mapper->getWrittenVarIds()[$var_id])) {
-            return true;
+            // the previous iterations of a loop run before the statement too
+            foreach ((new NodeFinder())->find(
+                $stmts,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\For_
+                    || $node instanceof PhpParser\Node\Stmt\Foreach_
+                    || $node instanceof PhpParser\Node\Stmt\While_
+                    || $node instanceof PhpParser\Node\Stmt\Do_,
+            ) as $loop) {
+                if ($loop->getStartFilePos() <= $start && $loop->getEndFilePos() > $end) {
+                    $end = $loop->getEndFilePos();
+                }
+            }
         }
 
-        $node_data = $statements_analyzer->node_data;
+        foreach (FormulaGenerator::getWrittenExprs($stmts, false, $statements_analyzer->node_data) as $target) {
+            if ($target instanceof PhpParser\Node\Expr
+                && ($end === null || $target->getStartFilePos() <= $end)
+                && ExpressionIdentifier::getRootVarId($target, $this->source->getFQCLN()) === $var_id
+            ) {
+                return true;
+            }
+        }
 
-        return (new NodeFinder())->findFirst(
-            $stmts,
-            static function (PhpParser\Node $node) use ($node_data, $this_class_name, $var_id): bool {
-                if ($node instanceof PhpParser\Node\ClosureUse) {
-                    $target = $node->byRef ? $node->var : null;
-                } elseif ($node instanceof PhpParser\Node\ArrayItem) {
-                    $target = $node->byRef ? $node->value : null;
-                } elseif ($node instanceof PhpParser\Node\Arg) {
-                    $target = $node_data->isWrittenByReference($node->value) ? $node->value : null;
-                } else {
-                    $target = null;
-                }
-
-                return $target !== null
-                    && ExpressionIdentifier::getRootVarId($target, $this_class_name) === $var_id;
-            },
-        ) !== null;
+        return false;
     }
 
     /**
