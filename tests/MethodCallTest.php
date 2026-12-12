@@ -1026,6 +1026,67 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nullsafeResultIsNotNullWhereItsReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo): void {
+                        $id = $foo?->start();
+                        $foo?->cancel($id);
+
+                        $name = $foo?->name;
+                        $foo?->cancel($name);
+
+                        if ($foo !== null) {
+                            echo strlen($id);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'resultOfSeveralNullsafeLinksIsNotNullWhereNoneOfTheirReceiversIs' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo): void {
+                        $id = $foo?->next?->start();
+                        $foo?->next?->cancel($id);
+
+                        $deep = $foo?->next?->next?->start();
+                        if ($foo !== null && $foo->next !== null && $foo->next->next !== null) {
+                            echo strlen($deep);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodCallOnAnObjectShapeIntersectedWithAClassResolvesOnTheClass' => [
                 'code' => '<?php
                     class Card
@@ -4047,6 +4108,68 @@ final class MethodCallTest extends TestCase
                         );
                     }',
             ],
+            'isCallableOfANonPublicMethodIsNotKnown' => [
+                'code' => '<?php
+                    final class Job {
+                        protected function handle(): void {}
+                        private function secret(): void {}
+                        public function run(): void {
+                            $this->handle();
+                            $this->secret();
+                        }
+                    }
+
+                    final class Task {
+                        public function handle(): void {}
+                    }
+
+                    trait Handles {
+                        public function handle(): void {}
+                    }
+
+                    final class Hidden {
+                        use Handles { handle as private; }
+                        public function run(): void {
+                            $this->handle();
+                        }
+                    }
+
+                    class Base {
+                        protected function handle(): void {}
+                    }
+
+                    final class Child extends Base {
+                        public function run(): void {
+                            $this->handle();
+                        }
+                    }
+
+                    function dispatch(Job $job, Hidden $hidden, Child $child): void {
+                        if (!is_callable([$job, "handle"])) {
+                            $job->run();
+                        }
+                        if (is_callable([$job, "secret"])) {
+                            echo "callable";
+                        }
+                        if (!is_callable([$hidden, "handle"])) {
+                            $hidden->run();
+                        }
+                        if (!is_callable([$child, "handle"])) {
+                            $child->run();
+                        }
+                    }
+
+                    function dispatchAny(Job|Task $worker): void {
+                        if (is_callable([$worker, "handle"])) {
+                            /** @psalm-check-type-exact $worker = Job|Task */;
+                        } else {
+                            /** @psalm-check-type-exact $worker = Job */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodExistsDoesntExhaustMemory' => [
                 'code' => '<?php
                     class C {}
@@ -5879,6 +6002,216 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nullCheckOfANullsafeResultAfterTheCheckOfItsReceiverIsRedundant' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function start(): string {
+                            return "test";
+                        }
+                    }
+
+                    function f(?Foo $foo): void {
+                        $id = $foo?->start();
+
+                        if ($foo !== null && $id !== null) {
+                            echo $id;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeResultThatIsNullableItselfMayBeNullWhereItsReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->maybe();
+                        $foo?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeResultMayBeNullWhereAReassignedReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->start();
+                        $foo = $other;
+                        $foo?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'reassignedNullsafeResultIsNotTiedToItsReceiver' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->start();
+                        $id = $other?->start();
+                        $foo?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'resultOfTwoNullsafeLinksMayBeNullWhereTheFirstReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->next?->start();
+                        $foo?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'resultOfTwoNullsafeLinksMayBeNullWhereAReassignedReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, Foo $other): void {
+                        $id = $foo?->next?->start();
+                        if ($foo !== null) {
+                            $foo->next = $other;
+                        }
+                        $foo?->next?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeResultIsNullWhereItsReceiverMayBe' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->start();
+                        echo strlen($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'isCallableOfAPublicMethodIsRedundant' => [
+                'code' => '<?php
+                    final class Task {
+                        public function handle(): void {}
+                    }
+
+                    function dispatch(Task $task): void {
+                        if (is_callable([$task, "handle"])) {
+                            $task->handle();
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'methodExistsOfAPrivateMethodIsRedundant' => [
+                'code' => '<?php
+                    final class Job {
+                        private function secret(): void {}
+                        public function run(): void {
+                            $this->secret();
+                        }
+                    }
+
+                    function dispatch(Job $job): void {
+                        if (method_exists($job, "secret")) {
+                            $job->run();
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
             'pdoStatementLobStreamContentsCanBeFalse' => [
                 'code' => '<?php
                     function read(\PDOStatement $stmt): string {
