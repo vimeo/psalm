@@ -1881,6 +1881,38 @@ final class ValueTest extends TestCase
                     '$n===' => 'null|numeric',
                 ],
             ],
+            'negativeZeroIsIdenticalToZero' => [
+                'code' => '<?php
+                    /** @param -0.0|1.5 $refund */
+                    function describe(float $refund): string {
+                        if ($refund === 0.0) {
+                            return "no refund";
+                        }
+
+                        return "refund";
+                    }
+
+                    /** @param -0.0|1.5 $refund */
+                    function describeRefund(float $refund): string {
+                        if ($refund !== 0.0) {
+                            return "refund";
+                        }
+
+                        return "no refund";
+                    }
+
+                    $refund = rand(0, 1) ? -0.0 : 1.5;
+                    if ($refund === 0.0) {
+                        exit;
+                    }
+
+                    $refunds = [-0.0, 1.5];
+                    $found = in_array(0.0, $refunds, true);',
+                'assertions' => [
+                    '$refund===' => 'float(1.5)',
+                    '$found===' => 'bool',
+                ],
+            ],
             'notIdenticalToNumericKeepsWiderTypes' => [
                 'code' => <<<'PHP'
                     <?php
