@@ -32,6 +32,7 @@ use function implode;
 use function in_array;
 use function intdiv;
 use function is_array;
+use function is_string;
 use function ksort;
 use function max;
 use function min;
@@ -1080,6 +1081,20 @@ final class TaintFlowResolution
     private array $pass_through_next = [];
 
     /**
+     * The edges the walk takes (see walkEdges()): node => the node its edge leads to if it has one edge, whose path is
+     * in $single_edge_paths, or else node => node an edge leads to => path. Most nodes have a single edge: an array for
+     * each would take a large part of the memory of the walk.
+     *
+     * @var array<string, string|array<string, Path>>
+     */
+    private array $walk_edges = [];
+
+    /**
+     * @var array<string, Path>
+     */
+    private array $single_edge_paths = [];
+
+    /**
      * Pass-through node => the path type id of its edge
      *
      * @var array<string, int>
@@ -1160,6 +1175,18 @@ final class TaintFlowResolution
 
         $this->contractPassThroughNodes();
 
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            if (count($destinations) === 1) {
+                $to_id = array_key_first($destinations);
+                $this->walk_edges[$from_id] = $to_id;
+                $this->single_edge_paths[$from_id] = $destinations[$to_id];
+            } else {
+                $this->walk_edges[$from_id] = $destinations;
+            }
+        }
+
+        $this->forward_edges = [];
+
         // Each round walks the states reached, or given more taints, in the previous one. The states are
         // finitely many: there is an entry per unspecialized node entered and per convergence, a filter per
         // open assignment and fetched key or class (see getFilter() and dependOnClass()), and finitely many
@@ -1183,7 +1210,8 @@ final class TaintFlowResolution
 
         // the walks back to the origins of the flows (see buildTrace()) only need the states, how they were reached,
         // and the calls entering the entries first or with new taints: the rest goes before they make theirs
-        $this->forward_edges = [];
+        $this->walk_edges = [];
+        $this->single_edge_paths = [];
         $this->observable_depths = [];
         $this->taint_adding_reachable = [];
         $this->state_ids = [];
@@ -2667,7 +2695,7 @@ final class TaintFlowResolution
         $id = $this->state_nodes[$state];
         $context = (($this->state_keys[$state] >> 32) - 1);
 
-        if (isset($this->forward_edges[$id]) && !$this->isOutsideOfCalls($context)) {
+        if (isset($this->walk_edges[$id]) && !$this->isOutsideOfCalls($context)) {
             if (isset($this->shared_state[$id])) {
                 // What a specialized call leaves in shared state (see TaintFlowGraph::addSharedState()), any other
                 // call may read: the flow leaves the calls there (see leaveCalls()), rather than staying in the call
@@ -2690,7 +2718,7 @@ final class TaintFlowResolution
             }
         }
 
-        if (isset($this->forward_edges[$id])) {
+        if (isset($this->walk_edges[$id])) {
             if (count($this->state_ids[$id]) >= self::CONVERGING_STATES
                 && !$this->isRoot($state)
                 && ($this->isOutsideOfCalls(($this->state_keys[$state] >> 32) - 1)
@@ -2722,7 +2750,7 @@ final class TaintFlowResolution
             /** @var string $unspecialized_id */
             $unspecialized_id = $this->table->getUnspecializedId($id, $row);
 
-            if (!isset($this->forward_edges[$unspecialized_id])) {
+            if (!isset($this->walk_edges[$unspecialized_id])) {
                 return;
             }
 
@@ -2831,61 +2859,97 @@ final class TaintFlowResolution
 
         $input_taints = $this->codebase->getInputTaints();
 
-        foreach ($this->forward_edges[$from_id] as $to_id => $path) {
-            $removed_taints = $path->removed_taints;
-            $path_added = $path->added_taints;
+        $destinations = $this->walk_edges[$from_id];
 
-            // A path adds the input taints (a decoder giving back what escapes removed) to a flow of input only: a
-            // flow of secrets doesn't become user input. A source of input a plugin adds is a source of its own.
-            if ((($kept | $added) & $input_taints) === 0) {
-                $path_added &= ~($input_taints | TaintShadows::of($input_taints) | TaintKind::ENCODED_INPUT);
-            }
-
-            $next_kept = $kept;
-
-            // the flow gets back the taints it has the shadows of (see TaintShadows): in the walk of an entry, what the
-            // calls pass it is a taint with its shadow, or neither (see getPassedTaints())
-            if ($path->restored_taints !== 0) {
-                $next_kept |= TaintShadows::restore($kept & $path->restored_taints);
-                $path_added |= TaintShadows::restore($added & $path->restored_taints);
-            }
-
-            $next_added = ($added | $path_added) & ~$removed_taints;
-
-            $path_type = $this->path_type_ids[$path->type] ?? $this->getPathTypeId($path->type);
-
-            // What a builtin decodes from a string (see DataFlowGraph::DECODED_TAINTS) has the taints the escapes of
-            // the string removed again, but those the call itself removes. It can be an array or an object again,
-            // whatever the string's type took away. In the walk of an entry, the taints the calls keep aren't known:
-            // any of them may be user input.
-            if (isset($this->decoded_taints[$path_type])) {
-                // the digits bin2hex() encodes user input as
-                $encoded_taint = $this->path_types[$path_type] === DataFlowGraph::HEX_DECODING_PATH_TYPE
-                    ? TaintKind::ENCODED_INPUT
-                    : 0;
-
-                if ((($next_kept | $next_added)
-                    & ~$removed_taints
-                    & (($input_taints & ~TaintKind::NUMERIC_ONLY) | $encoded_taint)) !== 0
-                ) {
-                    $decoded_taints = $this->decoded_taints[$path_type] & $input_taints;
-                    $next_added |= ($decoded_taints | TaintShadows::of($decoded_taints) | $encoded_taint)
-                        & (~$removed_taints | TaintKind::ARRAY_ONLY);
-                }
-            }
-
-            $this->takeEdge(
+        if (is_string($destinations)) {
+            $this->walkEdge(
+                $state,
                 $context,
                 $open_assignments,
-                $next_kept & ~$removed_taints,
-                $next_added,
-                $state,
-                0,
+                $kept,
+                $added,
+                $input_taints,
                 $from_id,
-                $to_id,
-                $path_type,
+                $destinations,
+                $this->single_edge_paths[$from_id],
             );
+
+            return;
         }
+
+        foreach ($destinations as $to_id => $path) {
+            $this->walkEdge($state, $context, $open_assignments, $kept, $added, $input_taints, $from_id, $to_id, $path);
+        }
+    }
+
+    /**
+     * Follows the edge from node $from_id to node $to_id from a state in context $context with open assignments
+     * $open_assignments, keeping $kept and adding $added taints.
+     */
+    private function walkEdge(
+        int $state,
+        int $context,
+        int $open_assignments,
+        int $kept,
+        int $added,
+        int $input_taints,
+        string $from_id,
+        string $to_id,
+        Path $path,
+    ): void {
+        $removed_taints = $path->removed_taints;
+        $path_added = $path->added_taints;
+
+        // A path adds the input taints (a decoder giving back what escapes removed) to a flow of input only: a
+        // flow of secrets doesn't become user input. A source of input a plugin adds is a source of its own.
+        if ((($kept | $added) & $input_taints) === 0) {
+            $path_added &= ~($input_taints | TaintShadows::of($input_taints) | TaintKind::ENCODED_INPUT);
+        }
+
+        $next_kept = $kept;
+
+        // the flow gets back the taints it has the shadows of (see TaintShadows): in the walk of an entry, what the
+        // calls pass it is a taint with its shadow, or neither (see getPassedTaints())
+        if ($path->restored_taints !== 0) {
+            $next_kept |= TaintShadows::restore($kept & $path->restored_taints);
+            $path_added |= TaintShadows::restore($added & $path->restored_taints);
+        }
+
+        $next_added = ($added | $path_added) & ~$removed_taints;
+
+        $path_type = $this->path_type_ids[$path->type] ?? $this->getPathTypeId($path->type);
+
+        // What a builtin decodes from a string (see DataFlowGraph::DECODED_TAINTS) has the taints the escapes of
+        // the string removed again, but those the call itself removes. It can be an array or an object again,
+        // whatever the string's type took away. In the walk of an entry, the taints the calls keep aren't known:
+        // any of them may be user input.
+        if (isset($this->decoded_taints[$path_type])) {
+            // the digits bin2hex() encodes user input as
+            $encoded_taint = $this->path_types[$path_type] === DataFlowGraph::HEX_DECODING_PATH_TYPE
+                ? TaintKind::ENCODED_INPUT
+                : 0;
+
+            if ((($next_kept | $next_added)
+                & ~$removed_taints
+                & (($input_taints & ~TaintKind::NUMERIC_ONLY) | $encoded_taint)) !== 0
+            ) {
+                $decoded_taints = $this->decoded_taints[$path_type] & $input_taints;
+                $next_added |= ($decoded_taints | TaintShadows::of($decoded_taints) | $encoded_taint)
+                    & (~$removed_taints | TaintKind::ARRAY_ONLY);
+            }
+        }
+
+        $this->takeEdge(
+            $context,
+            $open_assignments,
+            $next_kept & ~$removed_taints,
+            $next_added,
+            $state,
+            0,
+            $from_id,
+            $to_id,
+            $path_type,
+        );
     }
 
     /**
