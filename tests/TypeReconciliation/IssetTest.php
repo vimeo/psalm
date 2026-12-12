@@ -4802,6 +4802,20 @@ final class IssetTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nullsafeFetchInIssetModeOnAnItemOfAClosedShapeIsNeverNull' => [
+                'code' => '<?php
+                    final class Ext {
+                        public int $weight = 0;
+                    }
+
+                    /** @param array{a: Ext} $l */
+                    function f(array $l): int {
+                        return $l["a"]?->weight ?? -1;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
             'issetAsOneAlternativeOfAClauseDoesNotSetAnOffsetWhoseValueIsNever' => [
                 'code' => '<?php
                     /** @param array{id?: never, ...<string, string>} $m */
