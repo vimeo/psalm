@@ -29,11 +29,6 @@ trait CanAlias
     private array $aliased_classes = [];
 
     /**
-     * @var array<lowercase-string, CodeLocation>
-     */
-    private array $aliased_class_locations = [];
-
-    /**
      * @var array<lowercase-string, string>
      */
     private array $aliased_classes_flipped = [];
@@ -59,7 +54,6 @@ trait CanAlias
 
         foreach ($stmt->uses as $use) {
             $use_path = $use->name->toString();
-            $use_path_lc = strtolower($use_path);
             $use_alias = $use->alias->name ?? $use->name->getLast();
             $use_alias_lc = strtolower($use_alias);
             $use_type = $use->type !== PhpParser\Node\Stmt\Use_::TYPE_UNKNOWN ? $use->type : $stmt->type;
@@ -76,12 +70,16 @@ trait CanAlias
                     break;
 
                 case PhpParser\Node\Stmt\Use_::TYPE_NORMAL:
-                    $codebase->analyzer->addOffsetReference(
-                        $this->getFilePath(),
-                        (int) $use->getAttribute('startFilePos'),
-                        (int) $use->getAttribute('endFilePos'),
-                        $use_path,
-                    );
+                    $use_path_lc = strtolower($use_path);
+
+                    if ($codebase->store_node_types) {
+                        $codebase->analyzer->addOffsetReference(
+                            $this->getFilePath(),
+                            (int) $use->getAttribute('startFilePos'),
+                            (int) $use->getAttribute('endFilePos'),
+                            $use_path,
+                        );
+                    }
                     if ($codebase->collect_locations) {
                         // register the path
                         $location = new CodeLocation($this, $use);
@@ -109,7 +107,6 @@ trait CanAlias
                     $this->checkCasingOfUsedClassLike($use_path, $use);
 
                     $this->aliased_classes[$use_alias_lc] = $use_path;
-                    $this->aliased_class_locations[$use_alias_lc] = new CodeLocation($this, $stmt);
                     $this->aliased_classes_flipped[$use_path_lc] = $use_alias;
                     break;
             }

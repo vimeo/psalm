@@ -12,6 +12,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 
+use function array_diff_key;
 use function array_intersect_key;
 use function array_keys;
 use function array_pop;
@@ -26,8 +27,9 @@ use function substr;
 /**
  * A directed graph of "uses" between code elements (classes, function-likes,
  * properties, class constants), used for dead code detection, for reference
- * lookups (language server, `--find-references-to`) and for invalidating
- * cached analysis results in `--diff` mode.
+ * lookups (language server, `--find-references-to`), for invalidating
+ * cached analysis results in `--diff` mode, and to find the private methods
+ * only running from the command line (see CliOutput::getCliOnlyMethods()).
  *
  * Every node is identified by a string of the form `<kind> <member>`.
  * An edge `A -> B` means "if A is alive, B is used by A".
@@ -48,6 +50,12 @@ final class CodeUseGraph
 
     /** A regular use of the target: the target is used if the source is alive. */
     public const EDGE_USE = 'use';
+
+    /**
+     * A use from code that runs when a closure or a first-class callable is called, rather than where it is
+     * created: like a regular use, but the target may run in any code the closure ends up in.
+     */
+    public const EDGE_ESCAPE = 'escape';
 
     /**
      * A write to a property: the property is not considered used (only
@@ -212,6 +220,17 @@ final class CodeUseGraph
      */
     private ?array $mutation_levels = null;
 
+    /** How many closures or first-class callables the code being analyzed is in (see enterEscapingCode()) */
+    private int $escaping_code_depth = 0;
+
+    /**
+     * While edges aren't recorded, the nodes the edges to which still are: all CliOutput::getCliOnlyMethods() reads of
+     * the graph
+     *
+     * @var array<string, true>|null
+     */
+    public ?array $recorded_targets = null;
+
     /**
      * @psalm-mutation-free
      */
@@ -219,7 +238,8 @@ final class CodeUseGraph
         public bool $collect_locations = false,
         /**
          * Whether edges (and their locations) are recorded. Only unused code detection, reference
-         * lookups and the `--diff` file references read them, not the mutation info.
+         * lookups, the `--diff` file references and the taint analysis of what methods print read
+         * them, not the mutation info.
          */
         public bool $record_edges = true,
     ) {
@@ -448,15 +468,18 @@ final class CodeUseGraph
      */
     public function addEdge(string $source_node, string $target_node, string $type = self::EDGE_USE): void
     {
-        if (!$this->record_edges || $source_node === $target_node) {
+        if (!$this->recordsEdgeTo($target_node) || $source_node === $target_node) {
             return;
         }
 
         if (isset($this->forward_edges[$source_node][$target_node])) {
             $existing_type = $this->forward_edges[$source_node][$target_node];
 
-            // a write never downgrades a read
-            if ($existing_type === $type || $type === self::EDGE_WRITE) {
+            // a write never downgrades a read, nor a use from a closure one from anywhere else
+            if ($existing_type === $type
+                || $type === self::EDGE_WRITE
+                || ($type === self::EDGE_USE && $existing_type === self::EDGE_ESCAPE)
+            ) {
                 return;
             }
         }
@@ -465,6 +488,41 @@ final class CodeUseGraph
         $this->backward_edges[$target_node][$source_node] = $type;
         $this->used = null;
         $this->class_referencing_nodes = null;
+    }
+
+    /**
+     * Whether any edges are recorded: all of them, or those CliOutput::getCliOnlyMethods() reads
+     *
+     * @psalm-mutation-free
+     */
+    public function recordsEdges(): bool
+    {
+        return $this->record_edges || $this->recorded_targets !== null;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function recordsEdgeTo(string $target_node): bool
+    {
+        return $this->record_edges || isset($this->recorded_targets[$target_node]);
+    }
+
+    /**
+     * Starts the analysis of code that runs when a closure or a first-class callable is called: until the matching
+     * leaveEscapingCode(), the uses addReference() records are escapes (see EDGE_ESCAPE)
+     *
+     * @psalm-external-mutation-free
+     */
+    public function enterEscapingCode(): void
+    {
+        $this->escaping_code_depth++;
+    }
+
+    /** @psalm-external-mutation-free */
+    public function leaveEscapingCode(): void
+    {
+        $this->escaping_code_depth--;
     }
 
     /**
@@ -484,7 +542,7 @@ final class CodeUseGraph
         string $type = self::EDGE_USE,
         ?string $file_path = null,
     ): void {
-        if (!$this->record_edges) {
+        if (!$this->recordsEdgeTo($target_node)) {
             return;
         }
 
@@ -506,7 +564,11 @@ final class CodeUseGraph
             return;
         }
 
-        $this->addEdge($source_node, $target_node, $type);
+        $this->addEdge(
+            $source_node,
+            $target_node,
+            $type === self::EDGE_USE && $this->escaping_code_depth > 0 ? self::EDGE_ESCAPE : $type,
+        );
 
         if ($file_path !== null) {
             $this->noteNodeFile($source_node, $file_path);
@@ -893,7 +955,7 @@ final class CodeUseGraph
         }
 
         foreach ($this->backward_edges[$node_id] ?? [] as $source_node => $type) {
-            if (($type === self::EDGE_USE || $type === self::EDGE_WRITE)
+            if (($type === self::EDGE_USE || $type === self::EDGE_ESCAPE || $type === self::EDGE_WRITE)
                 && (isset($this->used[$source_node]) || isset($this->possibly_used[$source_node]))
                 && self::getOwnerClass($source_node) !== self::getOwnerClass($node_id)
             ) {
@@ -907,8 +969,94 @@ final class CodeUseGraph
     // Queries
 
     /**
+     * The nodes the nodes of $through reach, but that the rest of the code
+     * doesn't: what is used from the entry points that $is_entry_point accepts
+     * without going through a node of $through, or from a closure. Unlike
+     * resolve(), this follows every use edge as soon as its source is reached,
+     * and $potential_calls only from the rest of the code: a dynamic name in a
+     * node of $through may call anything.
+     *
+     * @param array<string, true> $through
+     * @param Closure[pure](string): bool $is_entry_point
+     * @param array<string, array<string, array<string, true>>> $potential_calls as in resolve()
+     * @return array<string, true>
+     * @psalm-mutation-free
+     */
+    public function getOnlyReachableThrough(array $through, Closure $is_entry_point, array $potential_calls): array
+    {
+        $outside = [];
+        foreach ($this->forward_edges as $node_id => $_) {
+            if (!isset($through[$node_id]) && $is_entry_point($node_id)) {
+                $outside[$node_id] = true;
+            }
+        }
+
+        foreach ($potential_calls as $node_id => $_) {
+            if (!isset($through[$node_id]) && $is_entry_point($node_id)) {
+                $outside[$node_id] = true;
+            }
+        }
+
+        // a closure may be called anywhere
+        foreach ($this->forward_edges as $targets) {
+            foreach ($targets as $target_node => $type) {
+                if ($type === self::EDGE_ESCAPE) {
+                    $outside[$target_node] = true;
+                }
+            }
+        }
+
+        return array_diff_key(
+            $this->reachAll($through, [], []),
+            $this->reachAll($outside, $through, $potential_calls),
+            $through,
+        );
+    }
+
+    /**
+     * Everything $from reaches through use edges, without going on from the nodes of $stop
+     *
+     * @param array<string, true> $from
+     * @param array<string, true> $stop
+     * @param array<string, array<string, array<string, true>>> $potential_calls
+     * @return array<string, true>
+     * @psalm-mutation-free
+     */
+    private function reachAll(array $from, array $stop, array $potential_calls): array
+    {
+        $reached = $from;
+        $queue = array_keys($from);
+
+        while (($node_id = array_pop($queue)) !== null) {
+            if (isset($stop[$node_id])) {
+                continue;
+            }
+
+            $targets = [];
+            foreach ($this->forward_edges[$node_id] ?? [] as $target_node => $type) {
+                if ($type !== self::EDGE_WRITE) {
+                    $targets[$target_node] = true;
+                }
+            }
+
+            foreach ($potential_calls[$node_id] ?? [] as $callees) {
+                $targets += $callees;
+            }
+
+            foreach ($targets as $target_node => $_) {
+                if (!isset($reached[$target_node])) {
+                    $reached[$target_node] = true;
+                    $queue[] = $target_node;
+                }
+            }
+        }
+
+        return $reached;
+    }
+
+    /**
      * Returns the nodes referencing $node_id, optionally only through edges
-     * of the given type.
+     * of the given type (an escape is a use too).
      *
      * @return array<string, true>
      * @psalm-mutation-free
@@ -918,7 +1066,10 @@ final class CodeUseGraph
         $references = [];
 
         foreach ($this->backward_edges[$node_id] ?? [] as $source_node => $edge_type) {
-            if ($type === null || $edge_type === $type) {
+            if ($type === null
+                || $edge_type === $type
+                || ($type === self::EDGE_USE && $edge_type === self::EDGE_ESCAPE)
+            ) {
                 $references[$source_node] = true;
             }
         }
@@ -1004,7 +1155,7 @@ final class CodeUseGraph
             }
 
             foreach ($sources as $source_node => $type) {
-                if (($type === self::EDGE_USE || $type === self::EDGE_WRITE)
+                if (($type === self::EDGE_USE || $type === self::EDGE_ESCAPE || $type === self::EDGE_WRITE)
                     && self::getKind($source_node) === self::KIND_FUNCTION_LIKE
                 ) {
                     $result[$member_id][substr($source_node, 5)] = true;
@@ -1190,7 +1341,8 @@ final class CodeUseGraph
     {
         $edges = [];
 
-        foreach ($this->forward_edges as $source_node => $targets) {
+        // the edges to the recorded targets only are no use to a later run
+        foreach ($this->record_edges ? $this->forward_edges : [] as $source_node => $targets) {
             foreach ($targets as $target_node => $type) {
                 if (!isset(self::STRUCTURAL_EDGES[$type])) {
                     $edges[$source_node][$target_node] = $type;

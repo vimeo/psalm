@@ -88,9 +88,9 @@ final class OrAnalyzer
 
         // we cap this at max depth of 4 to prevent quadratic behaviour
         // when analysing <expr> || <expr> || <expr> || <expr> || <expr>
-        if (!$stmt->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-            || !$stmt->left->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-            || !$stmt->left->left->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+        if (!self::isOr($stmt->left)
+            || !self::isOr($stmt->left->left)
+            || !self::isOr($stmt->left->left->left)
         ) {
             $if_scope = new IfScope();
             $pre_left_remove_vars = $context->parent_remove_vars;
@@ -113,7 +113,7 @@ final class OrAnalyzer
                 $left_referenced_var_ids = $if_conditional_scope->cond_referenced_var_ids;
                 $left_assigned_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
 
-                if ($stmt->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr) {
+                if (self::isOr($stmt->left)) {
                     $post_leaving_if_context = clone $context;
                 }
             } catch (ScopeAnalysisException) {
@@ -256,7 +256,7 @@ final class OrAnalyzer
         // the classes checked with class_exists() on the left are checked after the condition too
         $context->phantom_classes = array_merge($context->phantom_classes, $left_context->phantom_classes);
 
-        if ($stmt->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+        if (self::isOr($stmt->left)
             && $left_assigned_var_ids
             && $post_leaving_if_context
         ) {
@@ -828,5 +828,15 @@ final class OrAnalyzer
         return IfAnalyzer::isNarrowedMixed($codebase, $operand_type, $type)
             ? $type->addParentNodes($operand_type->parent_nodes)
             : null;
+    }
+
+    /**
+     * @psalm-assert-if-true PhpParser\Node\Expr\BinaryOp\BooleanOr|PhpParser\Node\Expr\BinaryOp\LogicalOr $expr
+     * @psalm-pure
+     */
+    private static function isOr(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr;
     }
 }

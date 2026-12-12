@@ -223,6 +223,109 @@ final class MagicPropertyTest extends TestCase
                 }',
             [],
         ];
+        yield 'pseudoPropertyOfClassIntersectedWithInterface' => [
+            '<?php
+                /** @property-read string $title */
+                abstract class Model {
+                    public function __get(string $n): mixed { return ""; }
+                }
+                interface Publishable {}
+                /** @param Model&Publishable $m */
+                function classFirst(object $m): string {
+                    $t = $m->title;
+                    /** @psalm-check-type-exact $t = string */
+                    return $t;
+                }
+                /** @param Publishable&Model $m */
+                function interfaceFirst(object $m): string {
+                    return $m->title;
+                }
+                /** @param Model&Publishable $m */
+                function undocumented(object $m): mixed {
+                    return $m->other;
+                }',
+            ['19:UndefinedMagicPropertyFetch'],
+        ];
+        yield 'pseudoPropertyOfClassIntersectedWithMagicInterface' => [
+            '<?php
+                /** @property-read string $title */
+                abstract class Model {
+                    public function __get(string $n): mixed { return ""; }
+                }
+                interface HasMagic {
+                    public function __get(string $n): mixed;
+                }
+                /** @param Model&HasMagic $m */
+                function classFirst(object $m): string {
+                    $t = $m->title;
+                    /** @psalm-check-type-exact $t = string */
+                    return $t;
+                }
+                /** @param HasMagic&Model $m */
+                function interfaceFirst(object $m): string {
+                    $t = $m->title;
+                    /** @psalm-check-type-exact $t = string */
+                    return $t;
+                }',
+            [],
+        ];
+        yield 'pseudoPropertyOfClassWinsOverMixinOfIntersectedInterface' => [
+            '<?php
+                /** @property-read string $title */
+                abstract class Model {
+                    public function __get(string $n): mixed { return ""; }
+                }
+                /** @property int $title */
+                final class Documented {
+                    public function __get(string $n): mixed { return 0; }
+                }
+                /** @mixin Documented */
+                interface HasMixin {}
+                /** @param Model&HasMixin $m */
+                function classFirst(object $m): string {
+                    $t = $m->title;
+                    /** @psalm-check-type-exact $t = string */
+                    return $t;
+                }
+                /** @param HasMixin&Model $m */
+                function interfaceFirst(object $m): string {
+                    $t = $m->title;
+                    /** @psalm-check-type-exact $t = string */
+                    return $t;
+                }',
+            [],
+        ];
+        yield 'undefinedPropertyOfClassIntersectedWithInterface' => [
+            '<?php
+                abstract class Plain {}
+                interface Publishable {}
+                /** @param Plain&Publishable $m */
+                function classFirst(object $m): mixed {
+                    return $m->title;
+                }
+                /** @param Publishable&Plain $m */
+                function interfaceFirst(object $m): mixed {
+                    return $m->title;
+                }',
+            ['6:UndefinedPropertyFetch', '10:UndefinedPropertyFetch'],
+        ];
+        yield 'pseudoPropertyOfMagicInterfaceIntersectedWithClass' => [
+            '<?php
+                abstract class Plain {}
+                /** @property string $title */
+                interface Magic {
+                    public function __get(string $n): mixed;
+                }
+                /** @param Plain&Magic $m */
+                function classFirst(object $m): mixed {
+                    return $m->title;
+                }
+                /** @param Magic&Plain $m */
+                function interfaceFirst(object $m): mixed {
+                    return $m->title;
+                }',
+            ['9:UndefinedPropertyFetch', '13:UndefinedPropertyFetch'],
+        ];
         yield 'magicSetterOnUnionWithRealProperty' => [
             '<?php
                 /** @psalm-no-seal-properties */
@@ -1888,6 +1991,39 @@ final class MagicPropertyTest extends TestCase
                     $a = new A();
                     $a->takesString($a->foo);',
             ],
+            'magicPropertyWrittenByCalleeKeepsItsDocblockType' => [
+                'code' => '<?php
+                    /**
+                     * @property list<int> $items
+                     */
+                    final class A {
+                        /** @var array<string, mixed> */
+                        private array $data = [];
+
+                        /** @return mixed */
+                        public function __get(string $name) {
+                            return $this->data[$name];
+                        }
+
+                        /** @param mixed $value */
+                        public function __set(string $name, $value): void {
+                            $this->data[$name] = $value;
+                        }
+
+                        public function normalize(): void {
+                            $this->items = array_values(array_unique($this->items));
+                        }
+                    }
+
+                    function takesInt(int $_i): void {}
+
+                    $a = new A();
+                    $a->items = [1, 1, 2];
+                    $a->normalize();
+                    foreach ($a->items as $item) {
+                        takesInt($item);
+                    }',
+            ],
             'removeAssertionsAfterCall' => [
                 'code' => '<?php
                     /** @psalm-no-seal-properties */
@@ -2907,6 +3043,22 @@ final class MagicPropertyTest extends TestCase
                     }',
                 'error_message' => 'MixedPropertyTypeCoercion',
             ],
+            'magicSetterCalledWithAShapeThatDoesNotFitNamesItsKeys' => [
+                'code' => '<?php
+                    /** @property-write array{id: int, name: string} $shape */
+                    final class Magic {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    function f(Magic $magic): void {
+                        $magic->__set("shape", ["id" => "bad"]);
+                    }',
+                'error_message' => 'cannot be assigned type \'array{id: \'bad\'}\'' . "\n"
+                    . '  key \'name\' is missing' . "\n"
+                    . '  offset \'id\' expects int, \'bad\' provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'magicInterfacePropertyWrongProperty' => [
                 'code' => '<?php
                     /**
@@ -2989,6 +3141,12 @@ final class MagicPropertyTest extends TestCase
                        /** @property string[] */
                       public array $arr;
                     }',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'propertyTypeWithLoneBackslash' => [
+                'code' => '<?php
+                    /** @property \ $foo */
+                    class A {}',
                 'error_message' => 'InvalidDocblock',
             ],
             'sealedWithNoProperties' => [

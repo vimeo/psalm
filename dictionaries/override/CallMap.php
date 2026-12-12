@@ -18188,7 +18188,7 @@ return array (
     'algo' => 'string',
     'data' => 'string',
     'binary=' => 'bool',
-    'options=' => 'array{seed: scalar}',
+    'options=' => 'array{secret?: string, seed?: int}',
   ),
   'hash_algos' => 
   array (
@@ -18211,7 +18211,7 @@ return array (
     'algo' => 'string',
     'filename' => 'string',
     'binary=' => 'bool',
-    'options=' => 'array{seed: scalar}',
+    'options=' => 'array{secret?: string, seed?: int}',
   ),
   'hash_final' => 
   array (
@@ -18254,7 +18254,7 @@ return array (
     'algo' => 'string',
     'flags=' => 'int',
     'key=' => 'string',
-    'options=' => 'array{seed: scalar}',
+    'options=' => 'array{secret?: string, seed?: int}',
   ),
   'hash_pbkdf2' => 
   array (
@@ -50569,8 +50569,8 @@ return array (
   ),
   'set_error_handler' => 
   array (
-    0 => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
-    'callback' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
+    0 => 'callable[impure](int, string, string, int):bool|null',
+    'callback' => 'callable[impure](int, string, string, int):bool|null',
     'error_levels=' => 'int',
   ),
   'set_exception_handler' => 

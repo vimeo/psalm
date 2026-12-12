@@ -179,6 +179,30 @@ final class Functions
     }
 
     /**
+     * Whether a string names a native function, a stubbed one or one declared in code the file can see
+     */
+    public function isNameOfAFunction(string $name, ?string $file_path): bool
+    {
+        if (InternalCallMapHandler::inCallMap($name)) {
+            return true;
+        }
+
+        $function_id = strtolower($name);
+
+        if ($function_id !== '' && $function_id[0] === '\\') {
+            $function_id = substr($function_id, 1);
+        }
+
+        if (isset(self::$stubbed_functions[$function_id])) {
+            return true;
+        }
+
+        return $file_path !== null
+            && $this->file_storage_provider->has($file_path)
+            && isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id]);
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
@@ -426,9 +450,9 @@ final class Functions
 
         foreach ($function_map as $function_name => $function) {
             foreach ($match_function_patterns as $pattern) {
-                $pattern_lc = strtolower($pattern);
-
                 if (str_ends_with($pattern, '*')) {
+                    $pattern_lc = strtolower($pattern);
+
                     if (!str_starts_with($function_name, rtrim($pattern_lc, '*'))) {
                         continue;
                     }

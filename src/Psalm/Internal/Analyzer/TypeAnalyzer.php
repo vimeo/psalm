@@ -53,8 +53,9 @@ final class TypeAnalyzer
             $existing_var_types = $existing_types[$key];
             $new_var_types = $new_types[$key];
 
-            if ($new_var_types->getId() === $existing_var_types->getId()
-                && $new_var_types->containsFromTypeVariable() === $existing_var_types->containsFromTypeVariable()
+            if ($new_var_types === $existing_var_types
+                || ($new_var_types->getId() === $existing_var_types->getId()
+                    && $new_var_types->containsFromTypeVariable() === $existing_var_types->containsFromTypeVariable())
             ) {
                 $result_types[$key] = $new_var_types;
             } else {

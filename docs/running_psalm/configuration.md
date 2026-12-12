@@ -227,7 +227,46 @@ When `true`, disables wildcard suppression of all issues with `@psalm-suppress a
   memoizeMethodCallResults="[bool]"
 >
 ```
-When `true`, the results of method calls without arguments passed are [memoized](https://en.wikipedia.org/wiki/Memoization) between repeated calls of that method on a given object. Defaults to `false`.
+When `true`, Psalm assumes that calling a method without arguments again on the same variable returns what the first call returned, whatever the method does. Defaults to `false`.
+
+Psalm already remembers the result for methods that can't change their object: methods of [immutable](../annotating_code/supported_annotations.md#psalm-immutable) classes, methods annotated `@psalm-capabilities read-props` (see the [purity model](../annotating_code/purity_model.md)), and private or final methods whose body doesn't write properties. It forgets that result after a call that may change the object. With `rememberPropertyAssignmentsAfterCall="false"`, it remembers results for immutable classes only. This option adds every other method, without checking what it does:
+
+```php
+<?php
+class User {
+    public function __construct(private ?string $email) {}
+    public function getEmail(): ?string { return $this->email; }
+}
+
+function send(User $user): string {
+    if ($user->getEmail() !== null) {
+        return $user->getEmail(); // NullableReturnStatement, no issue with memoizeMethodCallResults="true"
+    }
+    return '';
+}
+```
+
+It is off by default because it hides real bugs: Psalm reuses the first result even when the method returns something else on each call.
+
+```php
+<?php
+class Queue {
+    /** @var list<string> */
+    private array $items = [];
+    public function pop(): ?string { return array_pop($this->items); }
+}
+
+function take(Queue $queue): string {
+    if ($queue->pop() !== null) {
+        return $queue->pop(); // can return null, but no issue with memoizeMethodCallResults="true"
+    }
+    return '';
+}
+```
+
+Like the results Psalm remembers by default, these are forgotten after a call in between that may change the object.
+
+Prefer making `User` final or annotating `getEmail()` with `@psalm-capabilities read-props`: Psalm then remembers its result without this option. Enable it for a codebase with many such getters you can't annotate, if you accept the missed issues.
 
 #### hoistConstants
 
@@ -634,7 +673,7 @@ Whether or not to report issues only for files that were passed explicitly as ar
   cacheDirectory="[string]"
 >
 ```
-The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache.
+The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache. When it is inside the `<projectFiles>` or `<extraFiles>` directories, Psalm doesn't look for files in it.
 
 Defaults to `$XDG_CACHE_HOME/psalm`. If `$XDG_CACHE_HOME` is either not set or empty, `$HOME/.cache/psalm` is used (on Windows, `%HOMEDRIVE%%HOMEPATH%` is used when `$HOME` is not set). If no home directory is set, or it is not writable (for example `$HOME` is `/` or does not exist), `sys_get_temp_dir() . '/psalm'` is used.
 
@@ -712,6 +751,7 @@ Allows you to hard-code the number of threads Psalm will use during the scan pha
 ```
 This setting controls the maximum length of literal strings that will be transformed into a literal string type during Psalm analysis.
 Strings longer than this value (by default 1000 bytes) will be transformed in a generic `non-empty-string` type, instead.
+The type of `Foo::class` keeps the name of the class, whatever its length.
 
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
@@ -736,7 +776,26 @@ $d = getList();
 assert(count($d) < 500); // $d: list<int>
 ```
 
+`array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key.
+
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
+
+#### maxDisjointShapes
+```xml
+<psalm
+  maxDisjointShapes="8"
+>
+```
+This setting controls how many array shapes a union keeps apart, so that a check of one of their keys narrows it to the shapes it holds for:
+```php
+/** @param array{type: 'a', a: int}|array{type: 'b', b: string} $item */
+function f(array $item): void {
+    if ($item['type'] === 'a') {
+        echo $item['a']; // $item: array{type: 'a', a: int}
+    }
+}
+```
+A union with more shapes than this (8 by default) combines them into one shape, whose keys hold the types of all of them. A higher value lets bigger tagged unions narrow, at the cost of analysis time.
 
 #### longScanWarning
 ```xml
@@ -818,6 +877,18 @@ class PremiumCar extends StandardCar {
 
 Emits [UnusedBaselineEntry](issues/UnusedBaselineEntry.md) when a baseline entry
 is not being used to suppress an issue. Defaults to `true`.
+
+#### allowAddBaselineEntries
+```xml
+<psalm
+  allowAddBaselineEntries="false"
+>
+```
+With `false`, the baseline can only shrink, so new issues have to be fixed. Defaults to `true`.
+```
+vendor/bin/psalm --set-baseline     # error, the baseline stays as it is
+vendor/bin/psalm --update-baseline  # removes the fixed issues from the baseline
+```
 
 #### findUnusedIssueHandlerSuppression
 
