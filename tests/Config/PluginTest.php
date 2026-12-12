@@ -3017,6 +3017,66 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->assertSame(['InvalidArgument on line 13'], $issues);
     }
 
+    public function testPropertiesAProviderTypedMagicCallWritesKeepTheTemplateParamsOfTheObject(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        foreach (['Bag', 'StringBag'] as $class) {
+            $codebase->methods->return_type_provider->registerClosure(
+                $class,
+                static fn(): Union => Type::getInt(),
+            );
+        }
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+            /**
+             * @template T
+             * @method int read()
+             */
+            class Bag {
+                /** @var T|null */
+                public mixed $value = null;
+
+                /** @param list<mixed> $args */
+                public function __call(string $name, array $args): mixed {
+                    $this->value = null;
+                    return 0;
+                }
+            }
+
+            /** @extends Bag<string> */
+            final class StringBag extends Bag {}
+
+            /** @var Bag<int> $bag */
+            $bag = new Bag();
+            $bag->read();
+            $after_method = $bag->value;
+            $bag->other();
+            $after_call = $bag->value;
+
+            $string_bag = new StringBag();
+            $string_bag->read();
+            $after_subclass = $string_bag->value;',
+        );
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('int|null', $context->vars_in_scope['$after_method']->getId());
+        $this->assertSame('int|null', $context->vars_in_scope['$after_call']->getId());
+        $this->assertSame('null|string', $context->vars_in_scope['$after_subclass']->getId());
+    }
+
     /**
      * @param list<string> $expected_events
      */

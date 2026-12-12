@@ -31,6 +31,56 @@ final class MixinAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertiesTheCallOfTheClassWritesForAMethodOfItsMixinKeepTheTemplateParamsOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Builder {
+                        /** @var T|null */
+                        public mixed $b = null;
+
+                        public function read(): int {
+                            $this->b = null;
+                            return 0;
+                        }
+                    }
+
+                    /** @method int pseudo() */
+                    final class PseudoBuilder {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return 0;
+                        }
+                    }
+
+                    /**
+                     * @template X
+                     * @mixin Builder<string>
+                     * @mixin PseudoBuilder
+                     */
+                    final class Host {
+                        /** @var X|null */
+                        public mixed $value = null;
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            $this->value = null;
+                            return 0;
+                        }
+                    }
+
+                    /** @var Host<int> $host */
+                    $host = new Host();
+                    $host->read();
+                    $after_method = $host->value;
+                    $host->pseudo();
+                    $after_pseudo_method = $host->value;',
+                'assertions' => [
+                    '$after_method===' => 'int|null',
+                    '$after_pseudo_method===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallOnAUnionOfClassStringsHasTheTypesOfEachMixin' => [
                 'code' => '<?php
                     final class IntMixin {

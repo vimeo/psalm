@@ -214,6 +214,14 @@ final class MissingMethodCallHandler
 
                 self::checkMagicCallArgs($statements_analyzer, $codebase, $stmt, $method_id, $context);
 
+                $call_template_params = ClassTemplateParamCollector::addMagicCallParams(
+                    $codebase,
+                    [],
+                    $class_storage,
+                    $lhs_type_part,
+                    $lhs_var_id === '$this',
+                );
+
                 self::analyzeMagicCallPurity(
                     $statements_analyzer,
                     $codebase,
@@ -226,8 +234,8 @@ final class MissingMethodCallHandler
                     $context,
                     $config,
                     $result,
-                    new TemplateResult([], []),
-                    [],
+                    new TemplateResult([], $call_template_params),
+                    $call_template_params,
                     [],
                 );
 
@@ -329,7 +337,13 @@ final class MissingMethodCallHandler
                 $config,
                 $result,
                 $template_result,
-                $found_generic_params ?? [],
+                ClassTemplateParamCollector::addMagicCallParams(
+                    $codebase,
+                    $found_generic_params ?? [],
+                    $class_storage,
+                    $lhs_type_part,
+                    $lhs_var_id === '$this',
+                ),
             );
 
             if ($pseudo_method_storage->return_type) {
