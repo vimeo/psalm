@@ -65,6 +65,7 @@ use function count;
 use function in_array;
 use function preg_match;
 use function reset;
+use function str_replace;
 use function strlen;
 use function strpbrk;
 use function strtolower;
@@ -95,11 +96,17 @@ final class ConcatAnalyzer
      * After a prefix fixing the scheme of a URL to one that doesn't run code (see StringContext::fixesUrlScheme()), a
      * path, a query or `https:`, what follows can't make it a `javascript:` URL either (`url_scheme` taint).
      *
+     * Browsers drop the tabs and line breaks in a URL, so the prefix is read without them: `/\n/` is `//`, the start of
+     * a host. A file path keeps them: only a prefix with none fixes a network scheme for it.
+     *
      * @psalm-pure
      */
     public static function getTaintsRemovedAfterUrlOrigin(string $prefix): int
     {
         $scheme_removed_taints = StringContext::fixesUrlScheme($prefix) ? TaintKind::INPUT_URL_SCHEME : 0;
+        $url_prefix = str_replace(["\t", "\n", "\r"], '', $prefix);
+        $file_removed_taints = $url_prefix === $prefix ? TaintKind::INPUT_FILE : 0;
+        $prefix = $url_prefix;
 
         if (preg_match('~^/[^/\\\\]~', $prefix) === 1) {
             $removed_taints = strpbrk(substr($prefix, 1), '/?#') === false
@@ -110,7 +117,7 @@ final class ConcatAnalyzer
             $removed_taints = TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
 
             if (($matches[1] ?? '') !== '') {
-                $removed_taints |= TaintKind::INPUT_FILE;
+                $removed_taints |= $file_removed_taints;
             }
 
             // from the `/`, `?` or `#` ending the host
@@ -611,6 +618,23 @@ final class ConcatAnalyzer
     }
 
     /**
+     * Whether a value of the type may be a template whose bound, read through the templates it names, isn't a string
+     * or a type that converts to one: neither a concatenation nor an interpolation can tell what it gives
+     *
+     * @psalm-pure
+     */
+    public static function hasNonStringTemplateParam(Union $type): bool
+    {
+        foreach (self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes())) as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam && !$atomic_type->as->isString()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The types of an operand, where a template that a class bounds is read as its bound and the classes it is
      * intersected with (`T of Stringable`, `T&Stringable`): such a value concatenates through __toString()
      *
@@ -643,22 +667,16 @@ final class ConcatAnalyzer
     }
 
     /**
-     * Report the mixed operand of a concatenation and check the other one, returning the type of the result if the
-     * other one tells it
+     * Report a mixed value converted to a string by a concatenation or an interpolation, pointing to where it came from
      */
-    private static function analyzeOperandsWithAMixedOne(
+    public static function reportMixedOperand(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr $left,
-        PhpParser\Node\Expr $right,
-        Union $left_type,
-        Union $right_type,
         Context $context,
-    ): ?Union {
+        PhpParser\Node\Expr $operand,
+        Union $operand_type,
+        string $message,
+    ): void {
         $statements_analyzer->countMixed($context, true);
-
-        [$side, $operand, $operand_type] = $left_type->hasMixed()
-            ? ['Left', $left, $left_type]
-            : ['Right', $right, $right_type];
 
         $arg_location = new CodeLocation($statements_analyzer->getSource(), $operand);
         $origin_locations = [];
@@ -679,12 +697,33 @@ final class ConcatAnalyzer
         }
 
         IssueBuffer::maybeAdd(
-            new MixedOperand(
-                $side . ' operand cannot be mixed',
-                $arg_location,
-                $origin_location,
-            ),
+            new MixedOperand($message, $arg_location, $origin_location),
             $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * Report the mixed operand of a concatenation and check the other one, returning the type of the result if the
+     * other one tells it
+     */
+    private static function analyzeOperandsWithAMixedOne(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        Union $left_type,
+        Union $right_type,
+        Context $context,
+    ): ?Union {
+        [$side, $operand, $operand_type] = $left_type->hasMixed()
+            ? ['Left', $left, $left_type]
+            : ['Right', $right, $right_type];
+
+        self::reportMixedOperand(
+            $statements_analyzer,
+            $context,
+            $operand,
+            $operand_type,
+            $side . ' operand cannot be mixed',
         );
 
         // what the other operand can be concatenated with doesn't depend on the mixed one
