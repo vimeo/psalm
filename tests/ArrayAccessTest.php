@@ -3680,6 +3680,74 @@ final class ArrayAccessTest extends TestCase
                         return $v->value();
                     }',
             ],
+            'listIsLongerWhenItsCountIsNotTheNumberOfItsRequiredItems' => [
+                'code' => '<?php
+                    function first(string $cell): string {
+                        $parts = explode("|", $cell, 2);
+                        if (count($parts) === 1) {
+                            return "";
+                        }
+
+                        return $parts[1];
+                    }
+
+                    function second(string $cell): string {
+                        $parts = explode("|", $cell, 2);
+                        if (count($parts) !== 1) {
+                            return $parts[1];
+                        }
+
+                        return "";
+                    }
+
+                    function third(string $cell): string {
+                        $parts = explode("|", $cell, 2);
+                        if (count($parts) == 1) {
+                            return "";
+                        }
+
+                        return $parts[1];
+                    }',
+            ],
+            'listWithSeveralOptionalItemsIsLongerWhenItsCountIsNotTheNumberOfItsRequiredItems' => [
+                'code' => '<?php
+                    /** @var list{0: string, 1?: string, 2?: string} $parts */
+                    $parts = [];
+                    if (count($parts) === 1) {
+                        exit;
+                    }
+
+                    $x = $parts;',
+                'assertions' => [
+                    '$x===' => 'list{0: string, 1: string, 2?: string}',
+                ],
+            ],
+            'listIsNotNarrowedWhenItsCountIsNotAnotherNumber' => [
+                'code' => '<?php
+                    /** @var list{0: string, 1?: string, 2?: string} $parts */
+                    $parts = [];
+                    if (count($parts) === 2) {
+                        exit;
+                    }
+
+                    $x = $parts;',
+                'assertions' => [
+                    '$x===' => 'list{0: string, 1?: string, 2?: string}',
+                ],
+            ],
+            'shapeIsNotNarrowedWhenItsCountIsNotTheNumberOfItsRequiredItems' => [
+                'code' => '<?php
+                    /** @var array{a: string, b?: string} $parts */
+                    $parts = [];
+                    if (count($parts) === 1) {
+                        exit;
+                    }
+
+                    $x = $parts;',
+                'assertions' => [
+                    '$x===' => 'array{a: string, b?: string}',
+                ],
+            ],
             'allowEmptyList' => [
                 'code' => '<?php
                     function test(): void {
