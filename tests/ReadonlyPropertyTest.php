@@ -169,6 +169,36 @@ final class ReadonlyPropertyTest extends TestCase
 
                     echo (new A)->bar;',
             ],
+            'readonlyTagOnAnInstancePropertyNextToAStaticOne' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @psalm-readonly */
+                        public array $items;
+
+                        /** @psalm-allow-private-mutation */
+                        public static int $count = 0;
+
+                        public function __construct() {
+                            $this->items = [];
+                            self::$count++;
+                        }
+                    }
+
+                    echo count((new Registry)->items) + Registry::$count;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nativeReadonlyStaticPropertyOnPhp86WithADocblockTag' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @psalm-readonly */
+                        public static readonly array $items;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
             'readonlyPropertySetInConstructor' => [
                 'code' => '<?php
                     class A {
@@ -413,6 +443,58 @@ final class ReadonlyPropertyTest extends TestCase
                     . ' - Readonly property A::$foo must have a type',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'docblockReadonlyOnAStaticProperty' => [
+                'code' => '<?php
+                    final class Writer {
+                        /** @psalm-readonly */
+                        public static array $map = [];
+                    }
+
+                    Writer::$map = ["x"];',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25'
+                    . ' - A static property cannot be readonly',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'plainReadonlyTagOnAStaticProperty' => [
+                'code' => '<?php
+                    final class Writer {
+                        /** @readonly */
+                        public static array $map = [];
+                    }
+
+                    Writer::$map = ["x"];',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25'
+                    . ' - A static property cannot be readonly',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'readonlyWithPrivateMutationAllowedOnAStaticProperty' => [
+                'code' => '<?php
+                    final class Writer {
+                        /** @psalm-readonly-allow-private-mutation */
+                        public static array $map = [];
+                    }
+
+                    Writer::$map = ["x"];',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25'
+                    . ' - A static property cannot be readonly',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'readonlyAttributeOnAStaticProperty' => [
+                'code' => '<?php
+                    final class Writer {
+                        #[\\Psalm\\Readonly]
+                        public static array $map = [];
+                    }
+
+                    Writer::$map = ["x"];',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25'
+                    . ' - A static property cannot be readonly',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'readonlyAttributeOnAPromotedProperty' => [
                 'code' => '<?php

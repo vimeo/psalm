@@ -2448,6 +2448,15 @@ final class ClassLikeNodeScanner
                 $property_storage->attributes[] = $attribute;
             }
 
+            // a static property has no constructor to initialize it, so nothing could write it once
+            if ($stmt->isStatic() && $property_storage->readonly && !$property_storage->native_readonly) {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    'A static property cannot be readonly',
+                    new CodeLocation($this->file_scanner, $stmt, null, true),
+                );
+                $property_storage->readonly = false;
+            }
+
             // Process property hooks
             foreach ($stmt->hooks as $hook) {
                 $hook_name = strtolower($hook->name->toString());
