@@ -18,6 +18,8 @@ use function gc_disable;
 /**
  * Psalm's own CLI runs with the cycle collector off. Its runs inside an analysis walk the big live heap of the codebase
  * again and again, so the garbage of a test is collected once, when the test finishes.
+ *
+ * @psalm-api phpunit.xml.dist registers it
  */
 final class CollectCyclesExtension implements Extension
 {
