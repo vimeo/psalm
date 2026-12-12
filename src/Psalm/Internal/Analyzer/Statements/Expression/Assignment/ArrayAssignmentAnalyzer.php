@@ -85,6 +85,7 @@ use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function strlen;
 use function substr;
 
@@ -2806,9 +2807,12 @@ final class ArrayAssignmentAnalyzer
     ): void {
         $key_types = [];
         $vars_in_scope = $context->vars_in_scope;
+        $offset_prefix = $root_var_id . '[';
+        $written_literal_keys = [];
+        $literal_keys = [];
 
         foreach ($vars_in_scope as $var_id => $_) {
-            if (!str_starts_with($var_id, $root_var_id . '[')) {
+            if (!str_starts_with($var_id, $offset_prefix)) {
                 continue;
             }
 
@@ -2816,7 +2820,7 @@ final class ArrayAssignmentAnalyzer
             $is_written_path = true;
             $is_under_written_offset = true;
 
-            foreach ($written_offsets as $written_offset) {
+            foreach ($written_offsets as $depth => $written_offset) {
                 if ($written_offset === null) {
                     $key = self::getKeyAt($var_id, $position);
 
@@ -2854,8 +2858,17 @@ final class ArrayAssignmentAnalyzer
                 }
 
                 if ($key !== $written_key) {
-                    if (self::isDifferentLiteralKey($key, $written_key_type)) {
-                        continue 2;
+                    $written_literal_key = $written_literal_keys[$depth]
+                        ??= self::getOnlyLiteralKey($written_key_type) ?? false;
+
+                    if ($written_literal_key !== false) {
+                        $literal_key = $literal_keys[$key]
+                            ??= self::getLiteralKeyOfOffset(substr($key, 1, -1)) ?? false;
+
+                        // two different literal keys never alias, which spares comparing their types
+                        if ($literal_key !== false && $literal_key !== $written_literal_key) {
+                            continue 2;
+                        }
                     }
 
                     $key_types[$key] ??= self::getArrayKeysOfOffsetType(
@@ -2884,34 +2897,32 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * Whether the offset of a var id is a literal key that differs from the only key the written offset may be:
-     * those two never alias, which spares comparing their types
+     * The key a written offset is when it can only be one literal, null otherwise
      *
      * @psalm-pure
      */
-    private static function isDifferentLiteralKey(string $offset_key, Union $written_key_type): bool
+    private static function getOnlyLiteralKey(Union $written_key_type): int|string|null
     {
         // not isSingle(): that takes several literals of one kind for a single type
         $written_atomics = $written_key_type->getAtomicTypes();
 
         if (count($written_atomics) !== 1) {
-            return false;
+            return null;
         }
 
         $written_atomic = reset($written_atomics);
 
         if ($written_atomic instanceof TLiteralInt) {
-            $written_key = $written_atomic->value;
-        } elseif ($written_atomic instanceof TLiteralString) {
-            $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($written_atomic->value);
-            $written_key = $int_key === false ? $written_atomic->value : $int_key;
-        } else {
-            return false;
+            return $written_atomic->value;
         }
 
-        $literal_key = self::getLiteralKeyOfOffset(substr($offset_key, 1, -1));
+        if ($written_atomic instanceof TLiteralString) {
+            $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($written_atomic->value);
 
-        return $literal_key !== null && $literal_key !== $written_key;
+            return $int_key === false ? $written_atomic->value : $int_key;
+        }
+
+        return null;
     }
 
     /**
@@ -3041,8 +3052,25 @@ final class ArrayAssignmentAnalyzer
             return null;
         }
 
-        $depth = 0;
         $length = strlen($var_id);
+
+        // most keys are a literal, a variable or a quoted string without an escape: no need to walk them as the loop
+        // below does, which reads the same syntax
+        if (substr($var_id, $position + 1, 1) === "'") {
+            $end = $position + 2 + strcspn($var_id, "'\\", $position + 2);
+
+            if ($end + 1 < $length && $var_id[$end] === "'" && $var_id[$end + 1] === ']') {
+                return substr($var_id, $position, $end - $position + 2);
+            }
+        } else {
+            $end = $position + 1 + strcspn($var_id, "[]'", $position + 1);
+
+            if ($end < $length && $var_id[$end] === ']') {
+                return substr($var_id, $position, $end - $position + 1);
+            }
+        }
+
+        $depth = 0;
 
         for ($i = $position; $i < $length; $i++) {
             if ($var_id[$i] === "'") {

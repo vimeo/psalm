@@ -2184,6 +2184,74 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess', 'MixedArrayAssignment', 'MixedAssignment'],
             ],
+            'unknownKeyAssignmentReadsTheQuotesAndBracketsOfLiteralKeys' => [
+                'code' => '<?php
+                    /** @var array<string, array<string, int|string>> $d */
+                    $d = [];
+                    $d["q\']r"]["x"] = 1;
+                    $d["q\']r"]["y"] = 2;
+                    $d["a]b"]["x"] = 3;
+                    $d["a]b"]["y"] = 4;
+                    $d["back\\\\"]["x"] = 5;
+                    $d["back\\\\"]["y"] = 6;
+                    $d[str_repeat("a", rand(1, 3))]["x"] = "s";
+                    $a = $d["q\']r"]["x"];
+                    /** @psalm-check-type-exact $a = \'s\'|1 */;
+                    $b = $d["q\']r"]["y"];
+                    /** @psalm-check-type-exact $b = 2 */;
+                    $c = $d["a]b"]["x"];
+                    /** @psalm-check-type-exact $c = \'s\'|3 */;
+                    $e = $d["a]b"]["y"];
+                    /** @psalm-check-type-exact $e = 4 */;
+                    $f = $d["back\\\\"]["x"];
+                    /** @psalm-check-type-exact $f = \'s\'|5 */;
+                    $g = $d["back\\\\"]["y"];
+                    /** @psalm-check-type-exact $g = 6 */;',
+            ],
+            'nestedWriteComparesEachKeyWithTheOffsetAtItsOwnDepth' => [
+                'code' => '<?php
+                    /** @var array<string, array<string, int|string>> $a */
+                    $a = [];
+                    $k = uniqid();
+                    $a["y"]["m"] = 6;
+                    $a["x"]["m"] = 5;
+                    $a["x"][$k] = "s";
+                    $b = $a["x"]["m"];
+                    /** @psalm-check-type-exact $b = \'s\'|5 */;
+                    $c = $a["y"]["m"];
+                    /** @psalm-check-type-exact $c = 6 */;
+
+                    /** @var array<string, array<string, int|string>> $d */
+                    $d = [];
+                    $d["q"]["y"] = 5;
+                    $d[$k]["x"] = 6;
+                    $d["p"]["x"] = "s";
+                    $e = $d["q"]["y"];
+                    /** @psalm-check-type-exact $e = 5 */;
+                    $f = $d[$k]["x"];
+                    /** @psalm-check-type-exact $f = int|string */;',
+            ],
+            'nestedWriteComparesEachKeyWithTheOffsetAtItsOwnDepthThreeLevelsDown' => [
+                'code' => '<?php
+                    /** @var array<string, array<string, array<string, int|string>>> $a */
+                    $a = [];
+                    $k = uniqid();
+                    $a["x"]["y"]["z"] = 1;
+                    $a["x"]["z"]["y"] = 2;
+                    $a["y"]["x"]["z"] = 3;
+                    $a["x"][$k]["z"] = "t";
+                    $b = $a["x"]["y"]["z"];
+                    /** @psalm-check-type-exact $b = \'t\'|1 */;
+                    $c = $a["x"]["z"]["y"];
+                    /** @psalm-check-type-exact $c = 2 */;
+                    $d = $a["y"]["x"]["z"];
+                    /** @psalm-check-type-exact $d = 3 */;
+                    $a["x"]["z"][$k] = "s";
+                    $e = $a["x"]["z"]["y"];
+                    /** @psalm-check-type-exact $e = int|string */;
+                    $f = $a["x"]["y"]["z"];
+                    /** @psalm-check-type-exact $f = \'t\'|1 */;',
+            ],
             'unknownKeyAssignmentKeepsTheOffsetsItCannotBe' => [
                 'code' => '<?php
                     /** @var array{x: array<string, int>, y: int} $a */
