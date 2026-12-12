@@ -1777,6 +1777,8 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             if ($type instanceof TNamedObject
                 && $codebase->classOrInterfaceExists($type->value)
                 && self::isMethodAlwaysDeclared($codebase, $type->value, $assertion->method)
+                && (!$assertion->callable
+                    || SimpleAssertionReconciler::isMethodPublic($codebase, $type->value, $assertion->method))
             ) {
                 $found_class_with_method = true;
 

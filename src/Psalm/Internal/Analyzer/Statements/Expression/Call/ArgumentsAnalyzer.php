@@ -1684,7 +1684,6 @@ final class ArgumentsAnalyzer
     /**
      * @param   list<PhpParser\Node\Arg>  $args
      * @param   array<int,FunctionLikeParameter>        $function_params
-     * @return  false|null
      * @psalm-suppress ComplexMethod there's just not much that can be done about this
      */
     public static function checkArgumentsMatch(
@@ -1698,7 +1697,7 @@ final class ArgumentsAnalyzer
         CodeLocation $code_location,
         Context $context,
         bool $static_is_called_class = false,
-    ): ?bool {
+    ): void {
         $in_call_map = $method_id ? InternalCallMapHandler::inCallMap((string) $method_id) : false;
 
         $variadic_collects_named_args = !$in_call_map
@@ -2146,7 +2145,7 @@ final class ArgumentsAnalyzer
                     $specialize_taint,
                     $args,
                 ) === false) {
-                    return null;
+                    return;
                 }
             }
 
@@ -2159,7 +2158,7 @@ final class ArgumentsAnalyzer
             );
 
             foreach ($arg_function_params[$argument_offset] as $param_offset => $function_param) {
-                $argument_matches = ArgumentAnalyzer::checkArgumentMatches(
+                ArgumentAnalyzer::checkArgumentMatches(
                     $statements_analyzer,
                     $cased_method_id,
                     $method_id instanceof MethodIdentifier ? $method_id : null,
@@ -2180,12 +2179,6 @@ final class ArgumentsAnalyzer
                     $in_call_map,
                     $static_is_called_class,
                 );
-
-                if ($argument_matches === false) {
-                    $statements_analyzer->removeSuppressedIssues($argument_suppressed_issues);
-
-                    return false;
-                }
             }
 
             $statements_analyzer->removeSuppressedIssues($argument_suppressed_issues);
@@ -2226,7 +2219,7 @@ final class ArgumentsAnalyzer
                 $specialize_taint,
                 $args,
             ) === false) {
-                return null;
+                return;
             }
         }
 
@@ -2365,7 +2358,7 @@ final class ArgumentsAnalyzer
                 $context->check_functions,
             );
 
-            return null;
+            return;
         }
 
         if (($method_id === 'array_walk' || $method_id === 'array_walk_recursive')
@@ -2403,7 +2396,7 @@ final class ArgumentsAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
 
-                return null;
+                return;
             }
         }
 
@@ -2429,8 +2422,6 @@ final class ArgumentsAnalyzer
                 TemplateDefaults::bindUninferred($template_result, $function_storage, $codebase);
             }
         }
-
-        return null;
     }
 
     /**
