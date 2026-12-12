@@ -383,7 +383,12 @@ final class OrAnalyzer
                 $right_context->vars_in_scope,
                 $right_context->references_in_scope,
                 $right_changed_var_ids,
-                $right_referenced_var_ids,
+                IfConditionalAnalyzer::withoutAlwaysTruthyUpdate(
+                    $statements_analyzer,
+                    $stmt->right,
+                    $context->self,
+                    $right_referenced_var_ids,
+                ),
                 $statements_analyzer,
                 [],
                 $left_context->inside_loop,

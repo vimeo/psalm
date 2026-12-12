@@ -1233,6 +1233,165 @@ final class RedundantConditionTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MissingReturnType', 'MixedArrayAccess'],
             ],
+            'loopConditionThatAdvancesAPosition' => [
+                'code' => '<?php
+                    function countParts(string $s): int {
+                        $count = 0;
+                        $position = 0;
+
+                        do {
+                            $count++;
+                            $position = strpos($s, "[", $position);
+                        } while ($position !== false && ++$position);
+
+                        return $count;
+                    }',
+            ],
+            'whileConditionThatIncrements' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i, bool $b): int {
+                        while (++$i) {
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+                        return $i;
+                    }',
+            ],
+            'forConditionThatIncrements' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i, bool $b): int {
+                        for (; $b && ++$i;) {
+                            $b = (bool) rand(0, 1);
+                        }
+
+                        return $i;
+                    }',
+            ],
+            'conditionThatIncrementsAProperty' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @var int<0, max> */
+                        public int $i = 0;
+
+                        public function f(bool $b): void {
+                            while ($b && ++$this->i) {
+                                $b = (bool) rand(0, 1);
+                            }
+                        }
+                    }',
+            ],
+            'ifConditionThatIncrements' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i, bool $b): int {
+                        if (++$i) {
+                            echo "a";
+                        } else {
+                            echo "b";
+                        }
+
+                        return $i;
+                    }',
+            ],
+            'rightOfAndThatIncrements' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i, bool $b): int {
+                        if ($b && ++$i) {
+                            echo "a";
+                        }
+
+                        return $i;
+                    }',
+            ],
+            'leftOfAndThatIncrements' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i, bool $b): int {
+                        if (++$i && $b) {
+                            echo "a";
+                        }
+
+                        return $i;
+                    }',
+            ],
+            'rightOfOrThatIncrements' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i, bool $b): int {
+                        if ($b || ++$i) {
+                            echo "a";
+                        }
+
+                        return $i;
+                    }',
+            ],
+            'leftOfOrThatIncrements' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i, bool $b): int {
+                        if (++$i || $b) {
+                            echo "a";
+                        }
+
+                        return $i;
+                    }',
+            ],
+            'rightOfNegatedOrThatIncrements' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i, bool $b): int {
+                        if (!($b || ++$i)) {
+                            echo "a";
+                        }
+
+                        return $i;
+                    }',
+            ],
+            'ternaryConditionThatIncrements' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i, bool $b): int {
+                        echo ++$i ? "a" : "b";
+
+                        return $i;
+                    }',
+            ],
+            'conditionThatAdds' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i, bool $b): int {
+                        if ($b && $i += 2) {
+                            echo "a";
+                        }
+
+                        return $i;
+                    }',
+            ],
+            'conditionThatAppends' => [
+                'code' => '<?php
+                    function f(string $s, bool $b): string {
+                        if ($b && $s .= "b") {
+                            echo "a";
+                        }
+
+                        return $s;
+                    }',
+            ],
+            'conditionThatPostIncrementsAPositiveInt' => [
+                'code' => '<?php
+                    /** @param int<1, max> $i */
+                    function f(int $i, bool $b): int {
+                        if ($b && $i++) {
+                            echo "a";
+                        }
+
+                        return $i;
+                    }',
+            ],
             'nullCoalescePossiblyUndefined' => [
                 'code' => '<?php
                     if (rand(0,1)) {
@@ -4743,6 +4902,34 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - $a[$i] is isset has already been asserted',
+            ],
+            'variableCheckedAfterItsIncrementInTheCondition' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i, bool $b): int {
+                        while ($b && ++$i && $i) {
+                            $b = (bool) rand(0, 1);
+                        }
+
+                        return $i;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:46 - Type int<1, max> for $i is never falsy',
+            ],
+            'conditionThatDecrementsToZero' => [
+                'code' => '<?php
+                    $i = 1;
+
+                    if (--$i) {
+                        echo "a";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - Operand of type 0 is always falsy',
+            ],
+            'conditionThatAssignsATruthyValue' => [
+                'code' => '<?php
+                    if ($date = new DateTime()) {
+                        echo $date->format("Y");
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:25 - Operand of type DateTime is always truthy',
             ],
             'propertyThatAMethodCalledInTheConditionDoesNotWrite' => [
                 'code' => '<?php

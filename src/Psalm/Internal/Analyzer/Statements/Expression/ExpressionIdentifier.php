@@ -429,6 +429,17 @@ final class ExpressionIdentifier
     }
 
     /**
+     * Whether $node changes the value its `var` already holds (`$a += 1`, `++$a`)
+     *
+     * @psalm-assert-if-true AssignOp|PreInc|PreDec|PostInc|PostDec $node
+     * @psalm-pure
+     */
+    public static function isVarUpdate(PhpParser\Node $node): bool
+    {
+        return self::isVarWrite($node) && !$node instanceof Assign && !$node instanceof AssignRef;
+    }
+
+    /**
      * Whether a key of the types of a context is an id made by {@see self::getFunctionCallId()}
      *
      * @psalm-pure

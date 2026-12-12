@@ -703,6 +703,7 @@ final class IfConditionalAnalyzer
                 }
             } elseif ($type->isAlwaysTruthy() &&
                 (!$stmt instanceof PhpParser\Node\Expr\Assign || $emit_redundant_with_assignation)
+                && !ExpressionIdentifier::isVarUpdate($stmt)
             ) {
                 if ($type->from_docblock) {
                     IssueBuffer::maybeAdd(
@@ -729,6 +730,30 @@ final class IfConditionalAnalyzer
                 ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt);
             }
         }
+    }
+
+    /**
+     * The variables whose redundant checks are reported when $expr is assumed true: not the one that $expr updates to
+     * an always truthy value (`++$i`), as $expr is needed for the update
+     *
+     * @param array<string, bool> $referenced_var_ids
+     * @return array<string, bool>
+     */
+    public static function withoutAlwaysTruthyUpdate(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        ?string $this_class_name,
+        array $referenced_var_ids,
+    ): array {
+        if (ExpressionIdentifier::isVarUpdate($expr)
+            && $statements_analyzer->node_data->getType($expr)?->isAlwaysTruthy()
+        ) {
+            $var_id = ExpressionIdentifier::getExtendedVarId($expr->var, $this_class_name, $statements_analyzer);
+
+            unset($referenced_var_ids[$var_id ?? '']);
+        }
+
+        return $referenced_var_ids;
     }
 
     /**

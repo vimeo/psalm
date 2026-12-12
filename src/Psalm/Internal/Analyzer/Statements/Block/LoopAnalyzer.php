@@ -2574,7 +2574,12 @@ final class LoopAnalyzer
                 $loop_context->vars_in_scope,
                 $loop_context->references_in_scope,
                 $changed_var_ids,
-                $new_referenced_var_ids,
+                IfConditionalAnalyzer::withoutAlwaysTruthyUpdate(
+                    $statements_analyzer,
+                    $pre_condition,
+                    $loop_context->self,
+                    $new_referenced_var_ids,
+                ),
                 $statements_analyzer,
                 [],
                 true,
