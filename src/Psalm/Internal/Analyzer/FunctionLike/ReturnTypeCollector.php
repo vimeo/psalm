@@ -201,43 +201,10 @@ final class ReturnTypeCollector
                         ),
                     ];
                 }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\For_) {
-                $return_types = [
-                    ...$return_types,
-                    ...self::getReturnTypes(
-                        $codebase,
-                        $nodes,
-                        $stmt->stmts,
-                        $yield_types,
-                        false,
-                        $collect_yields,
-                    ),
-                ];
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\Foreach_) {
-                $return_types = [
-                    ...$return_types,
-                    ...self::getReturnTypes(
-                        $codebase,
-                        $nodes,
-                        $stmt->stmts,
-                        $yield_types,
-                        false,
-                        $collect_yields,
-                    ),
-                ];
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\While_) {
-                $return_types = [
-                    ...$return_types,
-                    ...self::getReturnTypes(
-                        $codebase,
-                        $nodes,
-                        $stmt->stmts,
-                        $yield_types,
-                        false,
-                        $collect_yields,
-                    ),
-                ];
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\Do_
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\For_
+                || $stmt instanceof PhpParser\Node\Stmt\Foreach_
+                || $stmt instanceof PhpParser\Node\Stmt\While_
+                || $stmt instanceof PhpParser\Node\Stmt\Do_
                 || $stmt instanceof PhpParser\Node\Stmt\Block
             ) {
                 $return_types = [
