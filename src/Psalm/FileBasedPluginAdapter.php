@@ -62,8 +62,12 @@ final class FileBasedPluginAdapter implements PluginEntryPointInterface
         /** @psalm-suppress UnresolvableInclude */
         require_once($path);
 
-        // realpath() doesn't know the files of a phar
-        $real_path = realpath($path) ?: $path;
+        $real_path = realpath($path);
+
+        if ($real_path === false) {
+            // realpath() doesn't know the files of a phar
+            $real_path = $path;
+        }
 
         foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
             $fq_class_name = $classlike->namespacedName?->toString();
