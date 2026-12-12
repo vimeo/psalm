@@ -41,6 +41,8 @@ final class SerializedProperties
     /**
      * The class using UnserializeMemoryUsageSuppressionTrait => its properties that hold few distinct strings, which
      * the unserialized objects share (see shareStrings())
+     *
+     * @var array<string, list<string>>
      */
     public const SHARED_STRING_KEYS = [
         CodeLocation::class => ['file_path', 'file_name'],
