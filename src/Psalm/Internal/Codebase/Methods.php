@@ -141,6 +141,18 @@ final class Methods
             }
         }
 
+        $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+        if ($declaring_method_id === null && $with_pseudo) {
+            $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name] ?? null;
+        }
+
+        if ($declaring_method_id !== null && $calling_method_id === strtolower((string) $declaring_method_id)) {
+            return true;
+        }
+
+        // the references below are edges of the code use graph
+        $record_edges = $codebase->code_use_graph->recordsEdges();
+
         $source_file_path = $source ? $source->getFilePath() : $source_file_path;
 
         $calling_class_name = $source ? $source->getFQCLN() : null;
@@ -150,17 +162,13 @@ final class Methods
         }
 
         $calling_context = null;
-        if ($calling_method_id !== null || $calling_class_name !== null) {
+        if ($record_edges && ($calling_method_id !== null || $calling_class_name !== null)) {
             $calling_context = new Context($calling_class_name);
             $calling_context->calling_method_id = $calling_method_id;
         }
 
-        $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
-        if ($declaring_method_id === null && $with_pseudo) {
-            $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name] ?? null;
-        }
         if ($declaring_method_id !== null) {
-            if ($calling_method_id === strtolower((string) $declaring_method_id)) {
+            if (!$record_edges) {
                 return true;
             }
 
@@ -275,6 +283,11 @@ final class Methods
                 || ($old_method_id && InternalCallMapHandler::inCallMap($old_method_id)))
         ) {
             return true;
+        }
+
+        // a method that doesn't exist is none of the targets a graph recording only some edges records
+        if (!$codebase->code_use_graph->record_edges) {
+            return false;
         }
 
         foreach ($class_storage->parent_classes + $class_storage->used_traits as $potential_future_declaring_fqcln) {
@@ -1179,6 +1192,38 @@ final class Methods
         $method_name = $method_id->method_name;
 
         return $class_storage->overridden_method_ids[$method_name] ?? [];
+    }
+
+    /**
+     * The name $method_id calls its method by, cased as its class declares it, or as the trait alias naming it does
+     *
+     * @psalm-mutation-free
+     */
+    public function getCasedMethodName(MethodIdentifier $method_id): string
+    {
+        $declaring_method_id = $this->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id !== null) {
+            $cased_name = (string) $this->getStorage($declaring_method_id)->cased_name;
+
+            if (strtolower($cased_name) === $method_id->method_name) {
+                return $cased_name;
+            }
+        }
+
+        $appearing_method_id = $this->getAppearingMethodId($method_id);
+
+        if ($appearing_method_id !== null) {
+            $appearing_class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+
+            foreach ($appearing_class_storage->trait_alias_map_cased as $alias => $_) {
+                if (strtolower($alias) === $method_id->method_name) {
+                    return $alias;
+                }
+            }
+        }
+
+        return $method_id->method_name;
     }
 
     /**

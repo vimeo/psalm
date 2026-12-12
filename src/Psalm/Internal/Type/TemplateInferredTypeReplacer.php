@@ -892,19 +892,12 @@ final class TemplateInferredTypeReplacer
         $template = $template_type->isSingleAtomic() ? $template_type->getSingleAtomic() : null;
 
         if ($template instanceof TTemplateParam && CallableTemplates::isOwner($template->defining_class)) {
-            return $atomic_type instanceof TTemplateKeyOf
-                ? new TTemplateKeyOf(
-                    $template->param_name,
-                    $template->defining_class,
-                    $template->as,
-                    $atomic_type->from_docblock,
-                )
-                : new TTemplateValueOf(
-                    $template->param_name,
-                    $template->defining_class,
-                    $template->as,
-                    $atomic_type->from_docblock,
-                );
+            return TemplateKeyOrValueOf::withTemplate(
+                $atomic_type,
+                $template->param_name,
+                $template->defining_class,
+                $template->as,
+            );
         }
 
         if ($atomic_type instanceof TTemplateKeyOf
