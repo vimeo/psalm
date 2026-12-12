@@ -240,7 +240,7 @@ final class CollectorTest extends TestCase
         Collector::start(null, []);
 
         $this->assertNotSame('int', IntMask::getType(0b1_1111_1111)->getId());
-        $this->assertSame('int', IntMask::getType(0b11_1111_1111)->getId());
+        $this->assertSame('int<0, 1023>', IntMask::getType(0b11_1111_1111)->getId());
         $this->assertSame(['ac', 'ad', 'bc', 'bd'], ConcatAnalyzer::concatLiterals(['a', 'b'], ['c', 'd']));
         $this->assertNull(
             ConcatAnalyzer::concatLiterals(array_map(strval(...), range(1, 9)), array_map(strval(...), range(1, 8))),

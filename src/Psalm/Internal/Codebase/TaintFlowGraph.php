@@ -66,9 +66,11 @@ use function count;
 use function ctype_digit;
 use function end;
 use function explode;
+use function gc_mem_caches;
 use function get_object_vars;
 use function implode;
 use function in_array;
+use function is_string;
 use function ksort;
 use function min;
 use function pack;
@@ -625,6 +627,8 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
         }
+
+        $this->speculative_calls = [];
     }
 
     /**
@@ -1876,14 +1880,21 @@ final class TaintFlowGraph extends DataFlowGraph
             $codebase,
         );
 
-        // the resolution changes its own copy of the edges: kept here too, both would stay in memory for the whole
-        // resolution
+        // the resolution changes its own copy of the edges and of the specializations: kept here too, both would stay
+        // in memory for the whole resolution
         if (!$this->keep_edges) {
             $this->forward_edges = [];
         }
 
+        $this->specializations = [];
+
         $this->sinks = [];
         $this->sources = [];
+
+        // PHP keeps a page of small values assigned to their size even once all of them are freed. The analysis and
+        // the preparation above leave up to a few hundred MB of such pages, in sizes the walk hardly uses: handed back,
+        // the walk, where the run peaks, reuses them rather than taking new memory
+        gc_mem_caches();
 
         $resolution->resolve($progress);
 
@@ -2536,8 +2547,8 @@ final class TaintFlowGraph extends DataFlowGraph
      * What is sent to the generator of a specialized call goes into its specialization, so that it only
      * reaches that call's body walk.
      *
-     * @param array<string, array<string, true>> $reverse see getReverseEdges()
-     * @param-out array<string, array<string, true>> $reverse
+     * @param array<string, string|array<string, true>> $reverse see getReverseEdges()
+     * @param-out array<string, string|array<string, true>> $reverse
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function linkGeneratorSends(array &$reverse): void
@@ -2672,7 +2683,10 @@ final class TaintFlowGraph extends DataFlowGraph
                     $origins[$id] = [];
                     $call_prefix = $specialization_key === null ? $id . self::SPECIALIZATION_SEPARATOR : null;
 
-                    foreach ($reverse[$id] ?? [] as $from_id => $_) {
+                    $reverse_origins = $reverse[$id] ?? [];
+                    $reverse_origins = is_string($reverse_origins) ? [$reverse_origins => true] : $reverse_origins;
+
+                    foreach ($reverse_origins as $from_id => $_) {
                         if (!isset($reaching[$from_id])) {
                             // a specialization linked during the walk isn't in $reaching
                             $separator = strpos($from_id, self::SPECIALIZATION_SEPARATOR);
@@ -2748,7 +2762,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * receives, or into a specialization of it, so a node that reaches what a generator receives may reach a sent
      * node later: those count from the start.
      *
-     * @param array<string, array<string, true>> $reverse see getReverseEdges()
+     * @param array<string, string|array<string, true>> $reverse see getReverseEdges()
      * @return array<string, true>
      * @psalm-mutation-free
      */
@@ -2771,7 +2785,9 @@ final class TaintFlowGraph extends DataFlowGraph
             $targets = $this->forward_edges[$id] ?? [];
 
             // the specialization links go both ways in $reverse
-            foreach ($reverse[$id] ?? [] as $linked_id => $_) {
+            $linked_ids = $reverse[$id] ?? [];
+
+            foreach (is_string($linked_ids) ? [$linked_ids => true] : $linked_ids as $linked_id => $_) {
                 if (str_starts_with($linked_id, $id . self::SPECIALIZATION_SEPARATOR)
                     || str_starts_with($id, $linked_id . self::SPECIALIZATION_SEPARATOR)
                 ) {
@@ -2794,8 +2810,8 @@ final class TaintFlowGraph extends DataFlowGraph
      * Links $send_node to what is sent to the generators of the function-like with the return node
      * $return_node_id, in the specialization $specialization_key if given.
      *
-     * @param array<string, array<string, true>> $reverse see getReverseEdges()
-     * @param-out array<string, array<string, true>> $reverse
+     * @param array<string, string|array<string, true>> $reverse see getReverseEdges()
+     * @param-out array<string, string|array<string, true>> $reverse
      * @return array<string, string> the nodes that got a new predecessor in $reverse => that predecessor
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -2818,7 +2834,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 null,
             );
 
-            if (!isset($reverse[$unspecialized_id][$sent_node->id])) {
+            if (!self::hasOrigin($reverse, $unspecialized_id, $sent_node->id)) {
                 $new_predecessors[$unspecialized_id] = $sent_node->id;
             }
 
@@ -2828,8 +2844,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $this->addPath($send_node, $sent_node, 'generator-send');
 
-        if (!isset($reverse[$sent_node->id][$send_node->id])) {
-            $reverse[$sent_node->id][$send_node->id] = true;
+        if (!self::hasOrigin($reverse, $sent_node->id, $send_node->id)) {
+            self::addOrigin($reverse, $sent_node->id, $send_node->id);
             $new_predecessors[$sent_node->id] = $send_node->id;
         }
 
@@ -2858,9 +2874,10 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The edges of the graph from their destinations to their origins, with the specialization links (see
-     * linkSpecialization()) in both directions, for linkGeneratorSends() (TaintFlowResolution computes its own).
+     * linkSpecialization()) in both directions, for linkGeneratorSends() (TaintFlowResolution computes its own). A
+     * single origin is kept as its id: most nodes have one, and an array for each would take hundreds of MB.
      *
-     * @return array<string, array<string, true>>
+     * @return array<string, string|array<string, true>>
      * @psalm-capabilities read-props|write-refs
      */
     private function getReverseEdges(): array
@@ -2871,7 +2888,15 @@ final class TaintFlowGraph extends DataFlowGraph
             self::linkSpecialization($reverse, $from_id);
 
             foreach ($destinations as $to_id => $_) {
-                $reverse[$to_id][$from_id] = true;
+                // addOrigin(), inline: once per edge
+                if (!isset($reverse[$to_id])) {
+                    $reverse[$to_id] = $from_id;
+                } elseif (!is_string($reverse[$to_id])) {
+                    $reverse[$to_id][$from_id] = true;
+                } elseif ($reverse[$to_id] !== $from_id) {
+                    $reverse[$to_id] = [$reverse[$to_id] => true, $from_id => true];
+                }
+
                 self::linkSpecialization($reverse, $to_id);
             }
         }
@@ -2880,15 +2905,17 @@ final class TaintFlowGraph extends DataFlowGraph
             $unspecialized_id = $this->table->getUnspecializedId($id, $row);
 
             if ($unspecialized_id !== null) {
-                $reverse[$id][$unspecialized_id] = true;
-                $reverse[$unspecialized_id][$id] = true;
+                self::addOrigin($reverse, $id, $unspecialized_id);
+                self::addOrigin($reverse, $unspecialized_id, $id);
             }
         }
 
         // which call stacks a node is reached with first matters to linkGeneratorSends(), and the graphs of the
         // forked workers are merged in any order
         foreach ($reverse as &$origins) {
-            ksort($origins, SORT_STRING);
+            if (!is_string($origins)) {
+                ksort($origins, SORT_STRING);
+            }
         }
 
         unset($origins);
@@ -2897,10 +2924,39 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records $from_id as an origin of $to_id in $reverse (see getReverseEdges())
+     *
+     * @param array<string, string|array<string, true>> $reverse
+     * @param-out array<string, string|array<string, true>> $reverse
+     * @psalm-capabilities write-refs
+     */
+    private static function addOrigin(array &$reverse, string $to_id, string $from_id): void
+    {
+        if (!isset($reverse[$to_id])) {
+            $reverse[$to_id] = $from_id;
+        } elseif (!is_string($reverse[$to_id])) {
+            $reverse[$to_id][$from_id] = true;
+        } elseif ($reverse[$to_id] !== $from_id) {
+            $reverse[$to_id] = [$reverse[$to_id] => true, $from_id => true];
+        }
+    }
+
+    /**
+     * @param array<string, string|array<string, true>> $reverse see getReverseEdges()
+     * @psalm-pure
+     */
+    private static function hasOrigin(array $reverse, string $to_id, string $from_id): bool
+    {
+        $origins = $reverse[$to_id] ?? null;
+
+        return is_string($origins) ? $origins === $from_id : isset($origins[$from_id]);
+    }
+
+    /**
      * If $id is a specialized node id, records a link between it and its unspecialized base in both directions
      *
-     * @param array<string, array<string, true>> $reverse
-     * @param-out array<string, array<string, true>> $reverse
+     * @param array<string, string|array<string, true>> $reverse
+     * @param-out array<string, string|array<string, true>> $reverse
      * @psalm-capabilities write-refs
      */
     private static function linkSpecialization(array &$reverse, string $id): void
@@ -2913,8 +2969,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $unspecialized_id = substr($id, 0, $pos);
 
-        $reverse[$id][$unspecialized_id] = true;
-        $reverse[$unspecialized_id][$id] = true;
+        self::addOrigin($reverse, $id, $unspecialized_id);
+        self::addOrigin($reverse, $unspecialized_id, $id);
     }
 
     /**
