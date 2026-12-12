@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -3225,11 +3226,11 @@ final class ArgumentsAnalyzer
         Context $context,
         PhpParser\Node\Expr\PropertyFetch $fetch,
     ): void {
-        if (!$fetch->name instanceof PhpParser\Node\Identifier) {
+        $prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $fetch);
+
+        if ($prop_name === null) {
             return;
         }
-
-        $prop_name = $fetch->name->name;
 
         // @todo atm only works for simple fetch, $a->foo, not $a->foo->bar
         // I guess there's a function to do this, but I couldn't locate it
@@ -3336,6 +3337,14 @@ final class ArgumentsAnalyzer
 
         if ($arg->value instanceof PhpParser\Node\Expr\PropertyFetch) {
             self::handleByRefPropertyFetch($statements_analyzer, $context, $arg->value);
+
+            if ($arg->value->name instanceof PhpParser\Node\Identifier) {
+                $var_id = ExpressionIdentifier::getVarId(
+                    $arg->value->var,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                );
+            }
         }
 
         $was_inside_by_ref_offset = $context->inside_by_ref_offset;
