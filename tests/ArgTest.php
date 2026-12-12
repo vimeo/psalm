@@ -390,6 +390,29 @@ final class ArgTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'unsealedShapeForAnUnsealedShapeWithAnOptionalKeyItMayHold' => [
+                'code' => '<?php
+                    /** @param array{a: int, b?: int, ...<string, mixed>} $x */
+                    function takes(array $x): int {
+                        return $x["b"] ?? 0;
+                    }
+
+                    /** @param array{a: int, 0?: int, ...<array-key, mixed>} $x */
+                    function takesIntKey(array $x): void {}
+
+                    /**
+                     * @param array{a: int, ...<string, int>} $ints
+                     * @param array{a: int} $sealed
+                     * @param array{a: int, b: int, ...<string, string>} $declared
+                     * @param array{a: int, ...<string, string>} $string_keys
+                     */
+                    function f(array $ints, array $sealed, array $declared, array $string_keys): void {
+                        takes($ints);
+                        takes($sealed);
+                        takes($declared);
+                        takesIntKey($string_keys);
+                    }',
+            ],
             'arrayOfTheScalarsOfAnIterableIsAccepted' => [
                 'code' => '<?php
                     /** @param iterable<int, positive-int> $ids */
@@ -1253,6 +1276,41 @@ final class ArgTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'unsealedShapeForAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
+                'code' => '<?php
+                    /** @param array{a: int, b?: int, ...<string, mixed>} $x */
+                    function takes(array $x): int {
+                        return $x["b"] ?? 0;
+                    }
+
+                    /** @param array{a: int, ...<string, string>} $in */
+                    function f(array $in): int {
+                        return takes($in);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'unsealedShapeReturnedAsAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, ...<string, string>} $in
+                     * @return array{a: int, b?: int, ...<string, mixed>}
+                     */
+                    function f(array $in): array {
+                        return $in;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsealedShapeWithIntKeysForAnUnsealedShapeWithAnOptionalIntKeyOfAnotherType' => [
+                'code' => '<?php
+                    /** @param array{a: int, 0?: int, ...<array-key, mixed>} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: int, ...<int, string>} $in */
+                    function f(array $in): void {
+                        takes($in);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'arrayUnionPassedToASealedShapeParamIsAMixedCoercion' => [
                 'code' => '<?php
                     /** @param array{a?: int, b?: string} $x */

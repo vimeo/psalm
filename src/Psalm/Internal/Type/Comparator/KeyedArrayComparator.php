@@ -160,6 +160,27 @@ final class KeyedArrayComparator
                     }
                 }
 
+                // an unsealed input may hold the key, with a value of the type of its other items (a sealed
+                // container compares them as a whole below)
+                if (!$container_sealed
+                    && $input_type_part instanceof TKeyedArray
+                    && $input_type_part->fallback_params !== null
+                    && UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        is_string($key) ? Type::getString($key) : Type::getInt(false, $key),
+                        $input_type_part->fallback_params[0],
+                    )
+                    && !self::isPartContainedBy(
+                        $codebase,
+                        $input_type_part->fallback_params[1],
+                        $container_property_type,
+                        $allow_interface_equality,
+                        $atomic_comparison_result,
+                    )
+                ) {
+                    $all_types_contain = false;
+                }
+
                 continue;
             }
 
