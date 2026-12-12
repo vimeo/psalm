@@ -574,6 +574,16 @@ final class Cache
     }
 
     /**
+     * Does packItem() for every item of the array
+     */
+    public function packAll(): void
+    {
+        foreach ($this->cache as $key => $_) {
+            $this->packItem($key);
+        }
+    }
+
+    /**
      * Puts a packed item back in the array, for the reads that follow to share it until it is evicted
      */
     public function unpackItem(string $key): void

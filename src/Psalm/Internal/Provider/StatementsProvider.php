@@ -120,6 +120,11 @@ final class StatementsProvider
         $this->parser_cache_provider?->packStatements($file_path);
     }
 
+    public function packAllStatements(): void
+    {
+        $this->parser_cache_provider?->packAllStatements();
+    }
+
     public function unpackStatements(string $file_path): void
     {
         $this->parser_cache_provider?->unpackStatements($file_path);

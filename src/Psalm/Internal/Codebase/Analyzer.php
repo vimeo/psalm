@@ -326,6 +326,12 @@ final class Analyzer
         Perf\Collector::stage('analysis.files');
         $this->doAnalysis($project_analyzer, $pool_size, $in_copy);
 
+        // analysisWorker() evicted the statements of each file it analysed, but the analyses of other files read some
+        // of them again afterwards
+        if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
+            $codebase->statements_provider->packAllStatements();
+        }
+
         $scanned_files = $codebase->scanner->getScannedFiles();
 
         if ($codebase->taint_flow_graph) {

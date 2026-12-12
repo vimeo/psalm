@@ -85,6 +85,14 @@ class ParserCacheProvider
     }
 
     /**
+     * Does packStatements() for every file whose statements are in memory
+     */
+    public function packAllStatements(): void
+    {
+        $this->stmtCache->packAll();
+    }
+
+    /**
      * Unserializes the packed statements of a file, for the reads of its analysis to share them
      */
     public function unpackStatements(string $file_path): void
