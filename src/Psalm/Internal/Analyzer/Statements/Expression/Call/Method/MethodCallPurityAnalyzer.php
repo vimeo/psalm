@@ -58,8 +58,11 @@ use function array_pop;
 use function array_values;
 use function count;
 use function explode;
+use function in_array;
 use function preg_match;
+use function str_ends_with;
 use function str_starts_with;
+use function strlen;
 use function strrpos;
 use function strtolower;
 use function substr;
@@ -1064,6 +1067,20 @@ final class MethodCallPurityAnalyzer
         array $class_template_params,
         bool $runs_on_mixin,
     ): void {
+        // reading or assigning a magic property leaves the others as they were, as for declared ones
+        if (isset($class_storage->declaring_method_ids['__get'])
+            && !in_array(strtolower($method_storage->cased_name ?? ''), ['__get', '__set'], true)
+        ) {
+            self::resetMagicProperties(
+                $codebase,
+                $context,
+                $result,
+                $lhs_var_id,
+                $class_storage,
+                $this_property_mutations,
+            );
+        }
+
         foreach ($this_property_mutations as $name => $writes_property) {
             $mutation_var_id = $lhs_var_id . '->' . $name;
 
@@ -1135,6 +1152,123 @@ final class MethodCallPurityAnalyzer
                 $context->possibly_assigned_var_ids[$mutation_var_id] = true;
             }
         }
+    }
+
+    /**
+     * Resets what is known of the properties of the receiver that `__get()` reads (those its class does not
+     * declare), and of what they hold, after a call wrote a property of the receiver: `__get()` may read any of
+     * them from it. One with a `@property` type holds that type again, the others are forgotten
+     *
+     * @param array<string, bool> $written_properties the properties the call writes, which are reset as such
+     */
+    private static function resetMagicProperties(
+        Codebase $codebase,
+        Context $context,
+        AtomicMethodCallAnalysisResult $result,
+        string $lhs_var_id,
+        ClassLikeStorage $class_storage,
+        array $written_properties,
+    ): void {
+        $prefix = $lhs_var_id . '->';
+        $prefix_length = strlen($prefix);
+        $magic_properties = [];
+
+        foreach ($context->vars_in_scope as $var_id => $_) {
+            if (!str_starts_with($var_id, $prefix)) {
+                continue;
+            }
+
+            // `$a->p` of `$a->p->q` and `$a->p['k']` too; a literal name (`$a->{'b-c'}`) may hold any other character
+            $name = explode('[', explode('->', substr($var_id, $prefix_length), 2)[0], 2)[0];
+
+            // a method result is forgotten with those of every receiver
+            if (!str_ends_with($name, '()')
+                && !isset($class_storage->declaring_property_ids[$name])
+                && !isset($written_properties[$name])
+            ) {
+                $magic_properties[$prefix . $name] = $name;
+            }
+        }
+
+        // the type of a property of a generic class depends on the receiver: the next fetch works it out
+        $is_generic = ($class_storage->template_types ?? []) !== [];
+
+        // on a sealed class, one without a `@property` type is only known to exist from an `isset()`: it holds what
+        // `__get()` returns, not nothing, or reading it would be reported as undefined
+        $is_sealed = $class_storage->hasSealedProperties($codebase->config);
+
+        foreach ($magic_properties as $property_id => $name) {
+            $declared_type = $class_storage->pseudo_property_get_types['$' . $name] ?? null;
+            $keeps_existence = $declared_type === null && $is_sealed;
+
+            if ($keeps_existence) {
+                $declared_type = self::getMagicGetReturnType($codebase, $class_storage, $is_generic);
+            }
+
+            if ($declared_type !== null && (!$is_generic || $keeps_existence)) {
+                $type_before_call = $context->vars_in_scope[$property_id] ?? null;
+
+                // the call is analysed once for each type of a receiver of several
+                if (!array_key_exists($property_id, $result->property_types_before_call)) {
+                    $result->property_types_before_call[$property_id] = $type_before_call;
+                }
+
+                $context->forgetPropertyDescendents($property_id);
+
+                $type = TypeExpander::expandUnion(
+                    $codebase,
+                    $declared_type,
+                    $class_storage->name,
+                    $class_storage->name,
+                    $class_storage->parent_class,
+                );
+
+                // a fetch through the var id reuses this type, so it keeps the flow of what the property held
+                if ($type_before_call !== null) {
+                    $type = $type->addParentNodes($type_before_call->parent_nodes);
+                }
+
+                // assigned rather than forgotten, so that it holds this type after the branches of a condition too
+                self::setPropertyTypeAfterCall($context, $result, $property_id, $type);
+                $context->possibly_assigned_var_ids[$property_id] = true;
+            } else {
+                $context->forgetWrittenProperty($property_id);
+
+                // of a receiver of several types, nothing is known of what the property held for the others either
+                $result->property_types_before_call[$property_id] = null;
+                unset($result->property_types_after_call[$property_id], $result->property_writer_counts[$property_id]);
+            }
+
+            // the condition has no clause about what it holds now
+            if ($context->inside_conditional) {
+                $context->assigned_var_ids[$property_id] ??= 0;
+            }
+        }
+    }
+
+    /**
+     * What `__get()` returns for any name, as a property of the receiver holds it: mixed when that depends on the name
+     * or on the template types of the receiver
+     */
+    private static function getMagicGetReturnType(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        bool $is_generic,
+    ): Union {
+        $self_class = $class_storage->name;
+        $return_type = $is_generic
+            ? null
+            : $codebase->methods->getMethodReturnType(
+                $codebase,
+                new MethodIdentifier($class_storage->name, '__get'),
+                $self_class,
+            );
+
+        if ($return_type === null || $return_type->hasTemplate() || $return_type->hasConditional()) {
+            return Type::getMixed();
+        }
+
+        return $return_type;
     }
 
     /**
