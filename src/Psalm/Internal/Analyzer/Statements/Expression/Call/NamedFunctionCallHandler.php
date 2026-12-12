@@ -470,8 +470,6 @@ final class NamedFunctionCallHandler
 
         if ($function_id === 'get_defined_vars') {
             $statements_analyzer->markVariablesInScopeUsed($context);
-
-            return;
         }
 
         if ($function_id === 'func_get_args') {
@@ -488,8 +486,6 @@ final class NamedFunctionCallHandler
                     }
                 }
             }
-
-            return;
         }
 
         if ($function_id === 'var_dump'
