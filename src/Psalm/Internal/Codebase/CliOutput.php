@@ -111,16 +111,53 @@ final class CliOutput
         $codebase = $statements_analyzer->getCodebase();
         $source = $statements_analyzer->getSource();
 
-        // a closure runs in the process of the code creating it
-        while ($source instanceof ClosureAnalyzer) {
-            $closure_storage = $source->getFunctionLikeStorage($statements_analyzer);
-            if ($closure_storage->cli_only || self::requiresCliOnlyInstance($codebase, $closure_storage)) {
-                return true;
+        // once out of an anonymous class, the class of the method the code is in is no longer the one of the context
+        $left_anonymous_class = false;
+        $method_class = null;
+
+        // a closure runs in the process of the code creating it, and so does an anonymous class, which is only
+        // instantiated where it is declared
+        while (true) {
+            if ($source instanceof ClosureAnalyzer) {
+                $closure_storage = $source->getFunctionLikeStorage($statements_analyzer);
+                if ($closure_storage->cli_only || self::requiresCliOnlyInstance($codebase, $closure_storage)) {
+                    return true;
+                }
+            } elseif ($source instanceof MethodAnalyzer
+                && ($anonymous_class = $left_anonymous_class ? $method_class : $context->self) !== null
+                && $codebase->classlike_storage_provider->has($anonymous_class)
+                && ($anonymous_class_storage = $codebase->classlike_storage_provider->get($anonymous_class))
+                    ->anonymous
+                && $source->getSource() instanceof ClassLikeAnalyzer
+            ) {
+                $method_storage = $source->getFunctionLikeStorage($statements_analyzer);
+                if ($anonymous_class_storage->cli_only
+                    || $method_storage->cli_only
+                    || self::requiresCliOnlyInstance($codebase, $method_storage)
+                ) {
+                    return true;
+                }
+
+                // the code declaring the class
+                $source = $source->getSource()->getSource();
+                if ($source instanceof StatementsAnalyzer) {
+                    $source = $source->getSource();
+                }
+
+                $left_anonymous_class = true;
+                $method_class = $source instanceof MethodAnalyzer ? $source->getFQCLN() : null;
+                continue;
+            } else {
+                break;
             }
 
             $source = $source->getSource();
             if ($source instanceof StatementsAnalyzer) {
                 $source = $source->getSource();
+            }
+
+            if ($left_anonymous_class) {
+                $method_class = $source instanceof MethodAnalyzer ? $source->getFQCLN() : null;
             }
         }
 
@@ -141,7 +178,8 @@ final class CliOutput
             return false;
         }
 
-        $class = $context->self; // For a trait method, this is the class that uses the trait.
+        // For a trait method, the class of the context is the class that uses the trait.
+        $class = $left_anonymous_class ? $method_class : $context->self;
         return $class !== null
             && $codebase->classlike_storage_provider->has($class)
             && ($codebase->classlike_storage_provider->get($class)->cli_only
