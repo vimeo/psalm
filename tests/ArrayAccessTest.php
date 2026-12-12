@@ -179,6 +179,28 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testEnsureArrayIntOffsetsExistForTheFirstItemOfAListAfterANestedIssetCheck(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedIntArrayOffset - somefile.php:5');
+
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param list<array{host?: string, path: string}> $a */
+                function f(array $a): string {
+                    if (!isset($a[0]["host"])) {
+                        return $a[0]["path"];
+                    }
+                    return "";
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testOffsetPassedByReferenceIsNullWhenItMayBeMissing(): void
     {
         $this->expectException(CodeException::class);
@@ -4082,6 +4104,32 @@ final class ArrayAccessTest extends TestCase
                     echo $a[3];
                     echo $a[4];',
             ],
+            'writePastTheEndOfALiteralStringPadsIt' => [
+                'code' => '<?php
+                    function pad(): string {
+                        $s = "abc";
+                        $s[5] = "x";
+                        return $s;
+                    }
+
+                    function fromEmpty(): string {
+                        $s = "";
+                        $s[3] = "x";
+                        return $s;
+                    }
+
+                    function fromLetter(string $s): string {
+                        $c = $s[0];
+                        $c[2] = "x";
+                        return $c;
+                    }
+
+                    function mark(int $col): string {
+                        $line = "..........";
+                        $line[$col] = "*";
+                        return $line;
+                    }',
+            ],
             'arrayAccessAfterPossibleGeneralisation' => [
                 'code' => '<?php
                     function getArray() : array { return []; }
@@ -5234,6 +5282,19 @@ final class ArrayAccessTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'keyOfAShapeOrANonEmptyArrayOfLiteralKeysMayBeMissing' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: string} $shape
+                     * @param non-empty-array<"a"|"b", int> $map
+                     */
+                    function f(array $shape, array $map, bool $c): int {
+                        $z = $c ? $shape : $map;
+
+                        return $z["b"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
             'templateWithoutABoundAsAnArrayOffset' => [ // #11477
                 'code' => '<?php
                     /**
@@ -6273,6 +6334,15 @@ final class ArrayAccessTest extends TestCase
                 'code' => '<?php
                     $a = "hello";
                     echo $a[-6];',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'writeBeforeTheStartOfALiteralString' => [
+                'code' => '<?php
+                    function pad(): string {
+                        $s = "abc";
+                        $s[-4] = "x";
+                        return $s;
+                    }',
                 'error_message' => 'InvalidArrayOffset',
             ],
             'emptyStringAccess' => [

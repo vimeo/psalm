@@ -540,23 +540,6 @@ final class FilterUtils
             );
         }
 
-        if ($filter_int_used === FILTER_VALIDATE_REGEXP
-            && (
-                self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY)
-                || self::hasFlag($flags_int_used, FILTER_FORCE_ARRAY)
-                || self::hasFlag($flags_int_used, FILTER_REQUIRE_SCALAR))
-        ) {
-            IssueBuffer::maybeAdd(
-                new RedundantFlag(
-                    'FILTER_VALIDATE_REGEXP will ignore ' .
-                    'FILTER_REQUIRE_ARRAY/FILTER_FORCE_ARRAY/FILTER_REQUIRE_SCALAR ' .
-                    'as it only works on scalar types',
-                    $code_location,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
         if (self::hasFlag($flags_int_used, FILTER_FLAG_STRIP_LOW)
             && self::hasFlag($flags_int_used, FILTER_FLAG_ENCODE_LOW)) {
             IssueBuffer::maybeAdd(
@@ -805,9 +788,7 @@ final class FilterUtils
 
         $from_array = [];
         // will only handle arrays correctly if either flag is set, otherwise always error
-        // regexp doesn't work on arrays
         if ((self::hasFlag($flags_int_used, FILTER_FORCE_ARRAY) || self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY))
-            && $filter_int_used !== FILTER_VALIDATE_REGEXP
             && !self::hasFlag($flags_int_used, FILTER_REQUIRE_SCALAR)
         ) {
             foreach ($input_type->getAtomicTypes() as $key => $atomic_type) {
@@ -1534,6 +1515,12 @@ final class FilterUtils
                         continue;
                     }
 
+                    // an invalid UTF-8 string becomes ''
+                    if ($filter_int_used === FILTER_SANITIZE_FULL_SPECIAL_CHARS && $atomic_type instanceof TString) {
+                        $filter_types[] = new TString();
+                        continue;
+                    }
+
                     if ($atomic_type instanceof TNonFalsyString) {
                         $filter_types[] = new TNonFalsyString();
                         continue;
@@ -1639,6 +1626,9 @@ final class FilterUtils
                 $sanitize_flags = $filter_int_used === FILTER_SANITIZE_NUMBER_FLOAT
                     ? FILTER_FLAG_ALLOW_FRACTION | FILTER_FLAG_ALLOW_THOUSAND | FILTER_FLAG_ALLOW_SCIENTIFIC
                     : FILTER_FLAG_NONE;
+                // without the exponent marker, a sign stays inside the number: '1.5e-3' becomes '15-3'
+                $keeps_numbers = $filter_int_used === FILTER_SANITIZE_NUMBER_FLOAT
+                    && self::hasFlag($flags_int_used, FILTER_FLAG_ALLOW_SCIENTIFIC);
 
                 foreach ($input_type->getAtomicTypes() as $atomic_type) {
                     if ($atomic_type instanceof TLiteralString
@@ -1660,19 +1650,24 @@ final class FilterUtils
                         continue;
                     }
 
-                    if ($atomic_type instanceof TFloat
-                        || $atomic_type instanceof TNumericString
-                        || $atomic_type instanceof TInt
-                        || $atomic_type instanceof TNumeric) {
+                    if ($atomic_type instanceof TInt) {
                         $filter_types[] = new TNumericString();
                         continue;
                     }
 
+                    if ($atomic_type instanceof TNumericString) {
+                        $filter_types[] = $keeps_numbers ? new TNumericString() : new TNonEmptyString();
+                        continue;
+                    }
+
+                    if ($atomic_type instanceof TFloat || $atomic_type instanceof TNumeric) {
+                        // whatever the flags, INF becomes '' and -INF '-'
+                        $filter_types[] = new TString();
+                        continue;
+                    }
+
                     if ($atomic_type instanceof TString) {
-                        $filter_types[] = new TNumericString();
-                        // for numeric-string it won't collapse since https://github.com/vimeo/psalm/pull/10459
-                        // therefore we can add both
-                        $filter_types[] = Type::getAtomicStringFromLiteral('');
+                        $filter_types[] = new TString();
                         continue;
                     }
 
@@ -1693,8 +1688,7 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TMixed || $atomic_type instanceof TScalar) {
-                        $filter_types[] = new TNumericString();
-                        $filter_types[] = Type::getAtomicStringFromLiteral('');
+                        $filter_types[] = new TString();
                     }
 
                     $can_fail = true;
@@ -1785,7 +1779,6 @@ final class FilterUtils
     ): Union {
         if ($statements_analyzer->data_flow_graph) {
             $function_return_sink = DataFlowNode::getForCallableReturn(
-                'builtin',
                 $function_id,
                 $code_location,
             );
