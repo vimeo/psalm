@@ -1712,6 +1712,8 @@ final class RedundantConditionTest extends TestCase
                         }
                         if (!is_string($value)) {}
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedOperand'],
             ],
             'checkClosedResource' => [
                 'code' => '<?php

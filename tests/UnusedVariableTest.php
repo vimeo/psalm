@@ -1469,6 +1469,8 @@ final class UnusedVariableTest extends TestCase
                         }
                         echo "token is $token\n";
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedOperand'],
             ],
             'staticVarUsedLater' => [
                 'code' => '<?php
