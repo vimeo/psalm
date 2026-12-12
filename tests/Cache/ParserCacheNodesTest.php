@@ -7,6 +7,9 @@ namespace Psalm\Tests\Cache;
 use ArrayObject;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PhpParser\Node\Stmt\Namespace_;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\ParentConnectingVisitor;
 use Psalm\Config;
 use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
@@ -197,5 +200,35 @@ final class ParserCacheNodesTest extends TestCase
 
         self::assertSame($object, ParserCacheNodes::toArrays($object));
         self::assertSame(1, $object->getHidden());
+    }
+
+    /** A visitor that links each node to its parent makes a cycle, which arrays can't hold */
+    public function testCyclicStatementsAreReadBackWithTheirLinks(): void
+    {
+        $parsed = StatementsProvider::parseStatements(self::CODE, 80_400);
+        $traverser = new NodeTraverser(new ParentConnectingVisitor());
+        $traverser->traverse($parsed);
+
+        $this->newProvider(CacheMode::Persistent)->saveStatementsToCache(self::FILE, self::CODE, $parsed, []);
+        $read = $this->newProvider(CacheMode::Persistent)->loadStatementsFromCache(self::FILE, self::CODE);
+
+        self::assertNotNull($read);
+        $namespace = $read[0][0];
+        self::assertInstanceOf(Namespace_::class, $namespace);
+        self::assertSame($namespace, $namespace->stmts[0]->getAttribute('parent'));
+    }
+
+    public function testObjectsThatCannotBeClonedAreReadBack(): void
+    {
+        $parsed = StatementsProvider::parseStatements(self::CODE, 80_400);
+        $parsed[0]->setAttribute('metadata', new ParserCacheNodesUncloneable('kept'));
+
+        $this->newProvider(CacheMode::Persistent)->saveStatementsToCache(self::FILE, self::CODE, $parsed, []);
+        $read = $this->newProvider(CacheMode::Persistent)->loadStatementsFromCache(self::FILE, self::CODE);
+
+        self::assertNotNull($read);
+        $metadata = $read[0][0]->getAttribute('metadata');
+        self::assertInstanceOf(ParserCacheNodesUncloneable::class, $metadata);
+        self::assertSame('kept', $metadata->value);
     }
 }
