@@ -857,6 +857,22 @@ final class Php84Test extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'propertyHookIgnoringFalseInTheReadValueKeepsItInTheSetValue' => [
+                'code' => '<?php
+                    final class Name {
+                        public string|false $value = "" {
+                            /** @psalm-ignore-falsable-return */
+                            get => $this->value;
+                            set {
+                                echo strlen($value);
+                                $this->value = $value;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'propertyHookShortSetAssignsTheProperty' => [
                 'code' => '<?php
                     final class Foo {

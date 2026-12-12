@@ -233,28 +233,7 @@ final class FunctionLikeDocblockScanner
         $storage->purity_from_templates = $docblock_info->purity_from_templates;
         $storage->cli_only = $docblock_info->cli_only;
 
-
-        // we make sure we only add ignore flag for internal stubs if the config is set to true
-        if ($docblock_info->ignore_nullable_return
-            && $storage->return_type
-            && ($codebase->config->ignore_internal_nullable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs)
-            )
-        ) {
-            /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->ignore_nullable_issues = true;
-        }
-
-        // we make sure we only add ignore flag for internal stubs if the config is set to true
-        if ($docblock_info->ignore_falsable_return
-            && $storage->return_type
-            && ($codebase->config->ignore_internal_falsable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs)
-            )
-        ) {
-            /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->ignore_falsable_issues = true;
-        }
+        self::addIgnoredReturnIssues($codebase, $docblock_info, $storage, $file_storage);
 
         if ($docblock_info->stub_override && !$is_functionlike_override) {
             throw new InvalidMethodOverrideException(
@@ -1561,27 +1540,7 @@ final class FunctionLikeDocblockScanner
             );
         }
 
-        // we make sure we only add ignore flag for internal stubs if the config is set to true
-        if ($docblock_info->ignore_nullable_return
-            && $storage->return_type
-            && ($codebase->config->ignore_internal_nullable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs)
-            )
-        ) {
-            /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->ignore_nullable_issues = true;
-        }
-
-        // we make sure we only add ignore flag for internal stubs if the config is set to true
-        if ($docblock_info->ignore_falsable_return
-            && $storage->return_type
-            && ($codebase->config->ignore_internal_falsable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs)
-            )
-        ) {
-            /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->ignore_falsable_issues = true;
-        }
+        self::addIgnoredReturnIssues($codebase, $docblock_info, $storage, $file_storage);
 
         if ($stmt->returnsByRef() && $storage->return_type) {
             /** @psalm-suppress InaccessibleProperty We just created this type */
@@ -1589,6 +1548,47 @@ final class FunctionLikeDocblockScanner
         }
 
         $storage->return_type_description = $docblock_info->return_type_description;
+    }
+
+    /**
+     * Applies `@psalm-ignore-nullable-return` and `@psalm-ignore-falsable-return`
+     */
+    private static function addIgnoredReturnIssues(
+        Codebase $codebase,
+        FunctionDocblockComment $docblock_info,
+        FunctionLikeStorage $storage,
+        FileStorage $file_storage,
+    ): void {
+        if ($storage->return_type === null) {
+            return;
+        }
+
+        $ignored_issues = [];
+
+        // we make sure we only add ignore flag for internal stubs if the config is set to true
+        if ($docblock_info->ignore_nullable_return
+            && ($codebase->config->ignore_internal_nullable_issues
+                || !in_array($file_storage->file_path, $codebase->config->internal_stubs))
+        ) {
+            $ignored_issues['ignore_nullable_issues'] = true;
+        }
+
+        if ($docblock_info->ignore_falsable_return
+            && ($codebase->config->ignore_internal_falsable_issues
+                || !in_array($file_storage->file_path, $codebase->config->internal_stubs))
+        ) {
+            $ignored_issues['ignore_falsable_issues'] = true;
+        }
+
+        // not changed in place: other declarations may share it, as those of a stubbed method or of a property hook do
+        $return_type = $storage->return_type->setProperties($ignored_issues);
+
+        // the same instance tells that no docblock declares the return type
+        if ($storage->signature_return_type === $storage->return_type) {
+            $storage->signature_return_type = $return_type;
+        }
+
+        $storage->return_type = $return_type;
     }
 
     /**
