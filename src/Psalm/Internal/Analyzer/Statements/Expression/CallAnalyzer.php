@@ -440,6 +440,52 @@ abstract class CallAnalyzer
     }
 
     /**
+     * The items of an array that are references share their value with the variable they were bound to, so the callee
+     * that gets the array may write that variable
+     */
+    public static function forgetVarsBoundByReferenceInto(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $arg,
+    ): void {
+        if ($context->references_in_scope === [] && $context->references_possibly_bound_to === []) {
+            return;
+        }
+
+        $arg_id = ExpressionIdentifier::getExtendedVarId($arg, $statements_analyzer->getFQCLN(), $statements_analyzer);
+
+        if ($arg_id === null) {
+            return;
+        }
+
+        $item_prefix = $arg_id . '[';
+        $bound_ids = [];
+
+        foreach ($context->references_in_scope as $item_id => $referenced_id) {
+            if (str_starts_with($item_id, $item_prefix)) {
+                $bound_ids[$referenced_id] = true;
+            }
+        }
+
+        foreach ($context->references_possibly_bound_to as $item_id => $referenced_ids) {
+            if (str_starts_with($item_id, $item_prefix)) {
+                $bound_ids += $referenced_ids;
+            }
+        }
+
+        foreach ($bound_ids as $bound_id => $_) {
+            if (!isset($context->vars_in_scope[$bound_id])) {
+                continue;
+            }
+
+            $bound_type = $context->vars_in_scope[$bound_id];
+
+            $context->removeDescendents($bound_id, $bound_type, null, $statements_analyzer);
+            $context->vars_in_scope[$bound_id] = $bound_type->isArray() ? Type::getArray() : Type::getMixed();
+        }
+    }
+
+    /**
      * Forgets what is known of the properties that calling the closures $callable may be writes of the objects held by
      * the variables they captured
      */
