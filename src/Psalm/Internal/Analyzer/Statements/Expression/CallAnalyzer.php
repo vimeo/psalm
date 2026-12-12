@@ -63,6 +63,7 @@ use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\Truthy;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
@@ -377,6 +378,21 @@ abstract class CallAnalyzer
         FunctionLikeStorage $function_storage,
         array $args,
     ): void {
+        if (($function_storage->capabilities & Capabilities::WRITE_PROPS) !== 0) {
+            foreach ($args as $arg) {
+                $arg_var_id = ExpressionIdentifier::getExtendedVarId(
+                    $arg->value,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                );
+
+                if ($arg_var_id !== null) {
+                    // the callee may unset a property of the object: what isset() or property_exists() found of it
+                    $context->forgetFoundProperty($arg_var_id . '->{}');
+                }
+            }
+        }
+
         $param_property_mutations = ParamPropertyMutationResolver::getParamPropertyMutations(
             $statements_analyzer,
             $function_storage,
@@ -444,6 +460,13 @@ abstract class CallAnalyzer
 
             if ($storage === null || !$storage->captured_vars) {
                 continue;
+            }
+
+            if (($storage->capabilities & Capabilities::WRITE_PROPS) !== 0) {
+                foreach ($storage->captured_vars as $var_name => $_) {
+                    // the closure may unset a property of the object, itself or through what it passes it to
+                    $context->forgetFoundProperty('$' . $var_name . '->{}');
+                }
             }
 
             $written = ParamPropertyMutationResolver::getCapturedPropertyMutations(
