@@ -349,7 +349,7 @@ final class Pool
      */
     public function runAll(Task $task): array
     {
-        return array_map(fn(Worker $w): Future => $w->submit($task)->getFuture(), $this->getAllWorkers());
+        return array_map(static fn(Worker $w): Future => $w->submit($task)->getFuture(), $this->getAllWorkers());
     }
 
     /**
