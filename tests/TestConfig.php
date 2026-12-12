@@ -36,6 +36,7 @@ final class TestConfig extends Config
         $this->ignore_internal_nullable_issues = true;
         $this->ensure_override_attribute = false;
         $this->strict_binary_operands = false;
+        $this->filetype_scanners = ['phpstub' => MemoizedStubScanner::class];
 
         $this->base_dir = (string) getcwd();
 
@@ -80,13 +81,6 @@ final class TestConfig extends Config
                         <directory name="src/Psalm/Internal/Stubs" />
                     </ignoreFiles>
                 </projectFiles>';
-    }
-
-    #[Override]
-    public function getFiletypeScanners(): array
-    {
-        return parent::getFiletypeScanners()
-            + ($this->memoize_stub_scans ? ['phpstub' => MemoizedStubScanner::class] : []);
     }
 
     /**

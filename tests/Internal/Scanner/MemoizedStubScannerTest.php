@@ -58,7 +58,7 @@ final class MemoizedStubScannerTest extends TestCase
         }';
 
     /**
-     * @return iterable<string, array{string, string, 2?: string, 3?: bool, 4?: bool, 5?: class-string}>
+     * @return iterable<string, array{0: string, 1: string, 2?: string, 3?: bool, 4?: bool, 5?: class-string}>
      * @psalm-pure
      */
     public static function providerCodebases(): iterable
@@ -152,9 +152,9 @@ final class MemoizedStubScannerTest extends TestCase
      * Two states a scan of the stub gives different results from
      *
      * @return iterable<string, array{
-     *     string,
-     *     string,
-     *     string,
+     *     0: string,
+     *     1: string,
+     *     2: string,
      *     3?: (Closure(Codebase): void)|null,
      *     4?: Closure(Codebase): void,
      * }>

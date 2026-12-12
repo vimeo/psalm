@@ -22,6 +22,7 @@ use Psalm\IssueBuffer;
 use Psalm\Progress\Progress;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
+use Psalm\Tests\TestConfig;
 use ReflectionClass;
 
 use function array_diff_key;
@@ -47,7 +48,7 @@ use function is_array;
 use function is_object;
 use function is_resource;
 use function ksort;
-use function preg_split;
+use function preg_match_all;
 use function serialize;
 use function str_replace;
 use function str_starts_with;
@@ -58,7 +59,6 @@ use function trim;
 use function unserialize;
 
 use const ARRAY_FILTER_USE_KEY;
-use const PREG_SPLIT_NO_EMPTY;
 use const T_COMMENT;
 use const T_DOC_COMMENT;
 use const T_VARIABLE;
@@ -172,6 +172,8 @@ final class MemoizedStubScanner extends FileScanner
         return $this->will_analyze
             && $codebase->register_stub_files
             && $codebase->config === Config::getInstance()
+            && $codebase->config instanceof TestConfig
+            && $codebase->config->memoize_stub_scans
             && str_starts_with(
                 str_replace('\\', '/', $this->file_path),
                 str_replace('\\', '/', dirname(__DIR__, 3)) . '/stubs/',
@@ -464,8 +466,7 @@ final class MemoizedStubScanner extends FileScanner
         $earlier_reflected = $scanner->getThreadData()[8];
         $earlier_taint_count = $codebase->taint_count;
         $earlier_issues = IssueBuffer::getIssuesData();
-        $earlier_starts = $codebase->constructor_argument_starts;
-        $codebase->constructor_argument_starts = null;
+        $earlier_starts = self::takeConstructorArgumentStarts($codebase);
         $earlier_queue = $scanner->takeQueue();
 
         parent::scan($codebase, $file_storage, false, $progress);
@@ -486,10 +487,10 @@ final class MemoizedStubScanner extends FileScanner
         $scanner->restoreQueue([$queued_files + $files, $queued_classes, $queued_deep_classes + $deep_classes]);
 
         // a string start resolved from the `new` of every class scanned so far
-        $read_all_storages = $codebase->constructor_argument_starts !== null;
-        $codebase->constructor_argument_starts ??= $earlier_starts;
+        $starts = self::takeConstructorArgumentStarts($codebase);
+        $codebase->constructor_argument_starts = $starts ?? $earlier_starts;
 
-        if ($read_all_storages
+        if ($starts !== null
             || $files !== []
             || $file_storage->has_visitor_issues
             || $file_storage->classlike_aliases !== []
@@ -536,7 +537,7 @@ final class MemoizedStubScanner extends FileScanner
         }
 
         return [
-            'storages' => serialize([$file_storage, $touched]),
+            'storages' => self::serializeStorages($file_storage, $touched),
             'storage_order' => array_keys(array_intersect_key($new_storages, $touched)),
             'kinds' => $this->getKinds($file_storage, $created, $storages),
             'reflected' => array_diff_key($scanner_data[8], $earlier_reflected),
@@ -544,6 +545,29 @@ final class MemoizedStubScanner extends FileScanner
             'functions' => $functions,
             'constants' => $constants,
         ];
+    }
+
+    /**
+     * @return array<string, list<array{string, string}>>|null
+     * @psalm-external-mutation-free
+     */
+    private static function takeConstructorArgumentStarts(Codebase $codebase): ?array
+    {
+        $starts = $codebase->constructor_argument_starts;
+        $codebase->constructor_argument_starts = null;
+
+        return $starts;
+    }
+
+    /**
+     * What serialize() makes of the storages is safe to unserialize, whatever the stub they come from
+     *
+     * @param array<string, ClassLikeStorage> $classlike_storages
+     * @psalm-taint-escape unserialize
+     */
+    private static function serializeStorages(FileStorage $file_storage, array $classlike_storages): string
+    {
+        return serialize([$file_storage, $classlike_storages]);
     }
 
     /**
@@ -615,7 +639,9 @@ final class MemoizedStubScanner extends FileScanner
             }
         }
 
-        return array_flip(preg_split('/[^\w\x80-\xff]+/', strtolower($text), -1, PREG_SPLIT_NO_EMPTY));
+        preg_match_all('/[\w\x80-\xff]+/', strtolower($text), $words);
+
+        return array_flip($words[0]);
     }
 
     /**
