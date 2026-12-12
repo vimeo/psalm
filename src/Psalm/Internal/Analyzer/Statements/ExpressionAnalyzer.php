@@ -84,6 +84,7 @@ use function in_array;
 use function is_string;
 use function ltrim;
 use function preg_match;
+use function str_contains;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -296,7 +297,7 @@ final class ExpressionAnalyzer
         Type\Union $type,
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
-        Context $context,
+        ?Context $context,
     ): void {
         $operand = $stmt instanceof PhpParser\Node\Expr\BooleanNot || $stmt instanceof PhpParser\Node\Expr\Empty_
             ? $stmt->expr
@@ -309,7 +310,7 @@ final class ExpressionAnalyzer
             && !$type->isNull()
             && $operand instanceof PhpParser\Node\Expr\Variable
             && is_string($operand->name)
-            && isset($context->references_in_scope['$' . $operand->name])
+            && str_contains($context?->references_in_scope['$' . $operand->name] ?? '', '[')
         ) {
             $type = $type->getBuilder();
             $type->removeType('null');

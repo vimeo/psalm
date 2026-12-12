@@ -683,7 +683,7 @@ final class IfConditionalAnalyzer
     public static function handleParadoxicalCondition(
         StatementsAnalyzer  $statements_analyzer,
         PhpParser\Node\Expr $stmt,
-        Context $context,
+        ?Context $context = null,
         bool $emit_redundant_with_assignation = false,
     ): void {
         $compared_stmt = $stmt;
