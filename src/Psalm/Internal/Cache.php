@@ -83,7 +83,7 @@ use const LOCK_UN;
 final class Cache
 {
     /** Changing the format of the records or the consolidated files requires changing this. */
-    private const LAYOUT_VERSION = '3';
+    private const LAYOUT_VERSION = '4';
     private const RECORD_PREFIX_LENGTH = 28;
     private const CONSOLIDATED_INDEX = 'consolidated';
     private const TEMP_SUFFIX = '.tmp';

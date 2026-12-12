@@ -382,6 +382,38 @@ final class CacheConsolidationTest extends TestCase
         $this->assertSame(['new'], $this->newCache()->getItem('loose', 'new hash'));
     }
 
+    /** The index of layout 3 holds whole hashes, which consolidate() would carry over as they are */
+    public function testConsolidatedCacheOfLayout3IsIgnored(): void
+    {
+        $config = $this->newConfig();
+        $serializer = $config->getCacheSerializer();
+
+        $name = hash_init('xxh128');
+        hash_update($name, $config->computeHash());
+        hash_update($name, "\0");
+        hash_update($name, $serializer->serialize($serializer));
+        hash_update($name, "\0");
+        hash_update($name, '3');
+        $old = $config->getCacheDirectory() . DIRECTORY_SEPARATOR . 'test_subdir'
+            . DIRECTORY_SEPARATOR . hash_final($name) . DIRECTORY_SEPARATOR;
+        mkdir($old, 0777, true);
+
+        $payload = $serializer->serialize(['item a']);
+        $record = pack('VVV', strlen('hash a'), strlen('a'), strlen($payload)) . hash('xxh128', $payload, true)
+            . 'hash a' . 'a' . $payload;
+        file_put_contents($old . 'consolidated-old.data', $record);
+        file_put_contents(
+            $old . 'consolidated',
+            $serializer->serialize(['consolidated-old.data', ['a' => ['hash a', 0, strlen($record)]], null]),
+        );
+
+        $cache = $this->newCache();
+
+        $this->assertFalse($cache->hasItem('a'));
+        $this->assertNull($cache->getHash('a'));
+        $this->assertNull($cache->getItem('a', null));
+    }
+
     /** What forgetItem() drops is the copy of this process, as before the entries were read on demand */
     public function testForgettingAConsolidatedEntryDoesNotChangeTheCacheOnDisk(): void
     {
