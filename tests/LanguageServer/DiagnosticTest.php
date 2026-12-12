@@ -13,11 +13,15 @@ use LanguageServerProtocol\DiagnosticSeverity;
 use LanguageServerProtocol\DocumentSymbolClientCapabilities;
 use LanguageServerProtocol\DocumentSymbolClientCapabilitiesSymbolKind;
 use LanguageServerProtocol\FileChangeType;
+use LanguageServerProtocol\FileEvent;
 use LanguageServerProtocol\MessageType;
 use LanguageServerProtocol\Range;
 use LanguageServerProtocol\SymbolInformation;
 use LanguageServerProtocol\TextDocumentClientCapabilities;
+use LanguageServerProtocol\TextDocumentContentChangeEvent;
 use LanguageServerProtocol\TextDocumentIdentifier;
+use LanguageServerProtocol\TextDocumentItem;
+use LanguageServerProtocol\VersionedTextDocumentIdentifier;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
@@ -31,6 +35,8 @@ use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\LanguageServer\Message;
 use Psalm\Internal\LanguageServer\PathMapper;
 use Psalm\Internal\LanguageServer\Progress;
+use Psalm\Internal\LanguageServer\Server\TextDocument as ServerTextDocument;
+use Psalm\Internal\LanguageServer\Server\Workspace as ServerWorkspace;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
@@ -46,6 +52,7 @@ use Revolt\EventLoop;
 use Revolt\EventLoop\CallbackType;
 
 use function Amp\delay;
+use function array_keys;
 use function array_map;
 use function array_slice;
 use function basename;
@@ -327,6 +334,459 @@ final class DiagnosticTest extends AsyncTestCase
         );
     }
 
+    public function testOpenDocumentsArePublishedWithTheirOwnVersionsAndADeletedFileIsInvalidated(): void
+    {
+        $this->codebase->config->throw_exception = false;
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $base = $src . 'LspBase.php';
+        $child = $src . 'LspChild.php';
+        $caller = $src . 'LspCaller.php';
+        $base_returning = static fn(string $type, string $value): string
+            => '<?php class LspBase { public function value(): ' . $type . ' { return ' . $value . '; } }';
+        $caller_contents = '<?php function lspCaller(LspBase $base): int { return $base->value(); }';
+        $this->addFile($base, $base_returning('int', '1'));
+        $this->addFile($child, '<?php final class LspChild extends LspBase {}');
+        $this->addFile($caller, $caller_contents);
+
+        [$server, $write, $document, $workspace] = $this->startServer();
+
+        $caller_uri = $server->pathToUri($caller);
+        $base_uri = $server->pathToUri($base);
+        $child_uri = $server->pathToUri($child);
+
+        $opened = $this->publishedFor($write, static fn() => $document->didOpen(
+            new TextDocumentItem($caller_uri, 'php', 63, $caller_contents),
+        ));
+        $this->assertSame([$caller_uri], array_keys($opened));
+        $this->assertSame(63, $opened[$caller_uri][0]);
+
+        $opened = $this->publishedFor($write, static fn() => $document->didOpen(
+            new TextDocumentItem($base_uri, 'php', 5, $base_returning('int', '1')),
+        ));
+        $this->assertSame([$base_uri], array_keys($opened));
+        $this->assertSame(5, $opened[$base_uri][0]);
+
+        // a change analyses only the changed document, a save every open one
+        $changed = $this->publishedFor($write, static fn() => $document->didChange(
+            new VersionedTextDocumentIdentifier($base_uri, 6),
+            [new TextDocumentContentChangeEvent(text: $base_returning('string', '""'))],
+        ));
+        $this->assertSame([$base_uri], array_keys($changed));
+        $this->assertSame(6, $changed[$base_uri][0]);
+
+        $saved = $this->publishedFor($write, static fn() => $document->didSave(
+            new TextDocumentIdentifier($base_uri),
+            $base_returning('string', '""'),
+        ));
+        $this->assertSame(6, $saved[$base_uri][0] ?? null);
+        $this->assertSame(63, $saved[$caller_uri][0] ?? null);
+        $this->assertContains('InvalidReturnStatement', $saved[$caller_uri][1]);
+
+        $changed = $this->publishedFor($write, static fn() => $document->didChange(
+            new VersionedTextDocumentIdentifier($base_uri, 7),
+            [new TextDocumentContentChangeEvent(text: $base_returning('int', '2'))],
+        ));
+        $this->assertSame([$base_uri], array_keys($changed));
+        $this->assertSame(7, $changed[$base_uri][0]);
+
+        $saved = $this->publishedFor($write, static fn() => $document->didSave(
+            new TextDocumentIdentifier($base_uri),
+            $base_returning('int', '2'),
+        ));
+        $this->assertSame(7, $saved[$base_uri][0] ?? null);
+        $this->assertSame(63, $saved[$caller_uri][0] ?? null);
+        $this->assertNotContains('InvalidReturnStatement', $saved[$caller_uri][1]);
+
+        // it had no issue published, and the open documents are analyzed against what is left
+        $this->file_provider->deleteFile($child);
+        $deleted = $this->publishedFor($write, static fn() => $workspace->didChangeWatchedFiles([
+            new FileEvent($child_uri, FileChangeType::DELETED),
+        ]));
+        $this->assertEquals([$base_uri => [7, []], $caller_uri => [63, []]], $deleted);
+
+        // the deleted file still inherits from the changed one in the reference cache
+        $changed = $this->publishedFor($write, static fn() => $document->didChange(
+            new VersionedTextDocumentIdentifier($base_uri, 8),
+            [new TextDocumentContentChangeEvent(text: $base_returning('int', '3'))],
+        ));
+        $this->assertSame([$base_uri], array_keys($changed));
+        $this->assertSame(8, $changed[$base_uri][0]);
+
+        $document->didClose(new TextDocumentIdentifier($base_uri));
+        $document->didClose(new TextDocumentIdentifier($caller_uri));
+    }
+
+    public function testAFileDeletedAndCreatedAgainReportsItsIssuesAgain(): void
+    {
+        $this->codebase->config->throw_exception = false;
+        $restored = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'LspRestored.php';
+        $contents = '<?php final class LspRestored { public function value(): int { return ""; } }';
+        $this->addFile($restored, $contents);
+
+        [$server, $write, , $workspace] = $this->startServer();
+        $uri = $server->pathToUri($restored);
+
+        $changed = $this->publishedFor($write, static fn() => $workspace->didChangeWatchedFiles([
+            new FileEvent($uri, FileChangeType::CHANGED),
+        ]));
+        $this->assertContains('InvalidReturnStatement', $changed[$uri][1] ?? []);
+
+        $this->file_provider->deleteFile($restored);
+        $deleted = $this->publishedFor($write, static fn() => $workspace->didChangeWatchedFiles([
+            new FileEvent($uri, FileChangeType::DELETED),
+        ]));
+        $this->assertSame([$uri => [null, []]], $deleted);
+
+        $this->file_provider->registerFile($restored, $contents);
+        $created = $this->publishedFor($write, static fn() => $workspace->didChangeWatchedFiles([
+            new FileEvent($uri, FileChangeType::CREATED),
+        ]));
+        $this->assertContains('InvalidReturnStatement', $created[$uri][1] ?? []);
+    }
+
+    public function testADeletionClearsOnlyTheFilesWhoseLastDiagnosticsWereNotEmpty(): void
+    {
+        $this->codebase->config->throw_exception = false;
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $broken = $src . 'LspBroken.php';
+        $closed = $src . 'LspClosed.php';
+        $this->addFile($broken, '<?php lspBroken(');
+        $this->addFile($closed, '<?php lspUndefinedFunction();');
+
+        [$server, $write, $document, $workspace] = $this->startServer();
+        $broken_uri = $server->pathToUri($broken);
+        $closed_uri = $server->pathToUri($closed);
+
+        // the issue cache never stores a ParseError
+        $changed = $this->publishedFor($write, static fn() => $workspace->didChangeWatchedFiles([
+            new FileEvent($broken_uri, FileChangeType::CHANGED),
+        ]));
+        $this->assertContains('ParseError', $changed[$broken_uri][1] ?? []);
+
+        $opened = $this->publishedFor($write, static fn() => $document->didOpen(
+            new TextDocumentItem($closed_uri, 'php', 1, '<?php lspUndefinedFunction();'),
+        ));
+        $this->assertContains('UndefinedFunction', $opened[$closed_uri][1] ?? []);
+        $this->assertSame(
+            [$closed_uri => [null, []]],
+            $this->publishedFor($write, static fn() => $document->didClose(new TextDocumentIdentifier($closed_uri))),
+        );
+
+        $this->file_provider->deleteFile($broken);
+        $this->file_provider->deleteFile($closed);
+        $deleted = $this->publishedFor($write, static fn() => $workspace->didChangeWatchedFiles([
+            new FileEvent($broken_uri, FileChangeType::DELETED),
+            new FileEvent($closed_uri, FileChangeType::DELETED),
+        ]));
+        $this->assertSame([$broken_uri => [null, []]], $deleted);
+    }
+
+    public function testAClosedFileOutsideTheProjectDeletedAndCreatedAgainIsNotUsedAsItWasBefore(): void
+    {
+        $this->codebase->config->throw_exception = false;
+        $extra = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'lsp-extra'
+            . DIRECTORY_SEPARATOR . 'LspExtra.php';
+        $caller = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'LspExtraCaller.php';
+        $caller_contents = '<?php function lspExtraCaller(LspExtra $extra): int { return $extra->value(); }';
+        $this->addFile($extra, '<?php final class LspExtra { public function value(): int { return 1; } }');
+        $this->addFile($caller, $caller_contents);
+
+        [$server, $write, $document, $workspace] = $this->startServer();
+        $extra_uri = $server->pathToUri($extra);
+        $caller_uri = $server->pathToUri($caller);
+
+        $opened = $this->publishedFor($write, static fn() => $document->didOpen(
+            new TextDocumentItem($caller_uri, 'php', 1, $caller_contents),
+        ));
+        $this->assertSame([], $opened[$caller_uri][1] ?? null);
+
+        // a file outside the project is not analysed
+        $this->file_provider->registerFile($extra, '<?php final class LspExtra {}');
+        $recreated = $this->publishedFor($write, static fn() => $workspace->didChangeWatchedFiles([
+            new FileEvent($extra_uri, FileChangeType::DELETED),
+            new FileEvent($extra_uri, FileChangeType::CREATED),
+        ]));
+        $this->assertSame([], $recreated);
+
+        $changed = $this->publishedFor($write, static fn() => $document->didChange(
+            new VersionedTextDocumentIdentifier($caller_uri, 2),
+            [new TextDocumentContentChangeEvent(text: $caller_contents . "\n")],
+        ));
+        $this->assertNotSame([], $changed[$caller_uri][1] ?? []);
+
+        $document->didClose(new TextDocumentIdentifier($caller_uri));
+    }
+
+    public function testADelayedChangeAnalysisSkipsADocumentChangedAgainSince(): void
+    {
+        $this->codebase->config->throw_exception = false;
+        $this->project_analyzer->onchange_line_limit = 1;
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $first = $src . 'LspDelayedFirst.php';
+        $second = $src . 'LspDelayedSecond.php';
+        $this->addFile($first, '<?php echo 1;');
+        $this->addFile($second, '<?php echo 2;');
+
+        [$server, $write, $document] = $this->startServer(50);
+        $first_uri = $server->pathToUri($first);
+        $second_uri = $server->pathToUri($second);
+        $over_the_limit = "<?php\necho 1;\necho 2;";
+
+        $this->publishedFor($write, static fn() => $document->didOpen(
+            new TextDocumentItem($first_uri, 'php', 1, '<?php echo 1;'),
+        ));
+        $this->publishedFor($write, static fn() => $document->didOpen(
+            new TextDocumentItem($second_uri, 'php', 1, '<?php echo 2;'),
+        ));
+
+        // the change over the limit leaves the pending analysis of the other document
+        $published = $this->publishedFor(
+            $write,
+            static function () use ($document, $first_uri, $second_uri, $over_the_limit): void {
+                $document->didChange(
+                    new VersionedTextDocumentIdentifier($first_uri, 2),
+                    [new TextDocumentContentChangeEvent(text: '<?php lspUndefinedFunction();')],
+                );
+                $document->didChange(
+                    new VersionedTextDocumentIdentifier($second_uri, 2),
+                    [new TextDocumentContentChangeEvent(text: $over_the_limit)],
+                );
+            },
+            0.3,
+        );
+        $this->assertSame([$first_uri], array_keys($published));
+        $this->assertSame(2, $published[$first_uri][0]);
+        $this->assertContains('UndefinedFunction', $published[$first_uri][1]);
+
+        // the contents of version 4 are not published as version 3
+        $published = $this->publishedFor(
+            $write,
+            static function () use ($document, $first_uri, $over_the_limit): void {
+                $document->didChange(
+                    new VersionedTextDocumentIdentifier($first_uri, 3),
+                    [new TextDocumentContentChangeEvent(text: '<?php echo 3;')],
+                );
+                $document->didChange(
+                    new VersionedTextDocumentIdentifier($first_uri, 4),
+                    [new TextDocumentContentChangeEvent(text: $over_the_limit)],
+                );
+            },
+            0.3,
+        );
+        $this->assertSame([], $published);
+
+        $document->didClose(new TextDocumentIdentifier($first_uri));
+        $document->didClose(new TextDocumentIdentifier($second_uri));
+    }
+
+    public function testAnOpenDocumentClearedForItsDeletionIsNotClearedAgainWhenClosed(): void
+    {
+        $this->codebase->config->throw_exception = false;
+        $deleted_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'LspOpenDeleted.php';
+        $this->addFile($deleted_file, '<?php lspUndefinedFunction();');
+
+        [$server, $write, $document, $workspace] = $this->startServer();
+        $uri = $server->pathToUri($deleted_file);
+
+        $opened = $this->publishedFor($write, static fn() => $document->didOpen(
+            new TextDocumentItem($uri, 'php', 1, '<?php lspUndefinedFunction();'),
+        ));
+        $this->assertContains('UndefinedFunction', $opened[$uri][1] ?? []);
+
+        $this->file_provider->deleteFile($deleted_file);
+        $deleted = $this->publishedFor($write, static fn() => $workspace->didChangeWatchedFiles([
+            new FileEvent($uri, FileChangeType::DELETED),
+        ]));
+        $this->assertSame([$uri => [1, []]], $deleted);
+
+        $this->assertSame([], $this->publishedFor($write, static fn() => $document->didClose(
+            new TextDocumentIdentifier($uri),
+        )));
+    }
+
+    public function testAnOpenFileOutsideTheProjectReplacedOnDiskIsUsedAsItWasUntilClosed(): void
+    {
+        $this->codebase->config->throw_exception = false;
+        $extra = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'lsp-open-extra'
+            . DIRECTORY_SEPARATOR . 'LspOpenExtra.php';
+        $extra_contents = '<?php final class LspOpenExtra { public function value(): int { return 1; } }';
+        $caller = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'LspOpenExtraCaller.php';
+        $caller_contents = '<?php function lspOpenExtraCaller(LspOpenExtra $extra): int { return $extra->value(); }';
+        $this->addFile($extra, $extra_contents);
+        $this->addFile($caller, $caller_contents);
+
+        [$server, $write, $document, $workspace] = $this->startServer();
+        $extra_uri = $server->pathToUri($extra);
+        $caller_uri = $server->pathToUri($caller);
+
+        $opened = $this->publishedFor($write, static fn() => $document->didOpen(
+            new TextDocumentItem($caller_uri, 'php', 1, $caller_contents),
+        ));
+        $this->assertSame([], $opened[$caller_uri][1] ?? null);
+        $this->publishedFor($write, static fn() => $document->didOpen(
+            new TextDocumentItem($extra_uri, 'php', 1, $extra_contents),
+        ));
+
+        $this->file_provider->registerFile($extra, '<?php final class LspOpenExtra {}');
+        $this->assertSame([], $this->publishedFor($write, static fn() => $workspace->didChangeWatchedFiles([
+            new FileEvent($extra_uri, FileChangeType::DELETED),
+            new FileEvent($extra_uri, FileChangeType::CREATED),
+        ])));
+
+        $changed = $this->publishedFor($write, static fn() => $document->didChange(
+            new VersionedTextDocumentIdentifier($caller_uri, 2),
+            [new TextDocumentContentChangeEvent(text: $caller_contents . "\n")],
+        ));
+        $this->assertSame([], $changed[$caller_uri][1] ?? null);
+
+        $document->didClose(new TextDocumentIdentifier($extra_uri));
+        $changed = $this->publishedFor($write, static fn() => $document->didChange(
+            new VersionedTextDocumentIdentifier($caller_uri, 3),
+            [new TextDocumentContentChangeEvent(text: $caller_contents . "\n\n")],
+        ));
+        $this->assertNotSame([], $changed[$caller_uri][1] ?? []);
+
+        $document->didClose(new TextDocumentIdentifier($caller_uri));
+    }
+
+    public function testADeletionLeavesThePendingAnalysisOfAnEditedDocument(): void
+    {
+        $this->codebase->config->throw_exception = false;
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $edited = $src . 'LspEdited.php';
+        $gone = $src . 'LspGone.php';
+        $this->addFile($edited, '<?php final class LspEdited {}');
+        $this->addFile($gone, '<?php final class LspGone {}');
+
+        [$server, $write, $document, $workspace] = $this->startServer(50);
+        $edited_uri = $server->pathToUri($edited);
+        $gone_uri = $server->pathToUri($gone);
+        $file_provider = $this->file_provider;
+
+        $this->publishedFor($write, static fn() => $document->didOpen(
+            new TextDocumentItem($edited_uri, 'php', 1, '<?php final class LspEdited {}'),
+        ));
+
+        $published = $this->publishedFor(
+            $write,
+            static function () use ($document, $workspace, $file_provider, $edited_uri, $gone, $gone_uri): void {
+                $document->didChange(
+                    new VersionedTextDocumentIdentifier($edited_uri, 2),
+                    [new TextDocumentContentChangeEvent(text: '<?php lspUndefinedFunction();')],
+                );
+                $file_provider->deleteFile($gone);
+                $workspace->didChangeWatchedFiles([new FileEvent($gone_uri, FileChangeType::DELETED)]);
+            },
+            0.5,
+        );
+        $this->assertSame([$edited_uri], array_keys($published));
+        $this->assertSame(2, $published[$edited_uri][0]);
+        $this->assertContains('UndefinedFunction', $published[$edited_uri][1]);
+
+        $document->didClose(new TextDocumentIdentifier($edited_uri));
+    }
+
+    public function testTheEventsAboutOneWatchedFileAreAnalysedOnce(): void
+    {
+        $this->codebase->config->throw_exception = false;
+        $watched = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'LspWatched.php';
+        $this->addFile($watched, '<?php lspUndefinedFunction();');
+
+        [$server, $write, , $workspace] = $this->startServer();
+        $uri = $server->pathToUri($watched);
+
+        $published = $this->publishedFor($write, static fn() => $workspace->didChangeWatchedFiles([
+            new FileEvent($uri, FileChangeType::CHANGED),
+            new FileEvent($uri, FileChangeType::DELETED),
+            new FileEvent($uri, FileChangeType::CREATED),
+        ]));
+        $this->assertSame([$uri], array_keys($published));
+        $this->assertContains('UndefinedFunction', $published[$uri][1]);
+    }
+
+    public function testDiagnosticsTheClientDidNotGetAreNotClearedOnceItGetsThem(): void
+    {
+        $this->codebase->config->throw_exception = false;
+        $unsent = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'LspUnsent.php';
+        $this->addFile($unsent, '<?php lspUndefinedFunction();');
+
+        [$server, $write, , $workspace] = $this->startServer();
+        $uri = $server->pathToUri($unsent);
+
+        $server->client->clientConfiguration->provideDiagnostics = false;
+        $this->assertSame([], $this->publishedFor($write, static fn() => $workspace->didChangeWatchedFiles([
+            new FileEvent($uri, FileChangeType::CHANGED),
+        ])));
+
+        $server->client->clientConfiguration->provideDiagnostics = true;
+        $this->file_provider->deleteFile($unsent);
+        $this->assertSame([], $this->publishedFor($write, static fn() => $workspace->didChangeWatchedFiles([
+            new FileEvent($uri, FileChangeType::DELETED),
+        ])));
+    }
+
+    /**
+     * @return array{LanguageServer, MockProtocolStream, ServerTextDocument, ServerWorkspace}
+     */
+    private function startServer(?int $on_change_debounce_ms = null): array
+    {
+        $configuration = new ClientConfiguration();
+        $configuration->provideDiagnostics = true;
+        $configuration->onChangeDebounceMs = $on_change_debounce_ms;
+        $write = new MockProtocolStream();
+        $server = new LanguageServer(
+            new MockProtocolStream(),
+            $write,
+            $this->project_analyzer,
+            $this->codebase,
+            $configuration,
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+        $server->initialize(new ClientCapabilities());
+        $this->assertNotNull($server->textDocument);
+        $this->assertNotNull($server->workspace);
+
+        return [$server, $write, $server->textDocument, $server->workspace];
+    }
+
+    /**
+     * @param callable(): void $notify
+     * @return array<string, array{?int, list<string>}> the version and the issue types published for each uri
+     */
+    private function publishedFor(MockProtocolStream $write, callable $notify, float $wait = 0.01): array
+    {
+        /** @var list<array{string, ?int, list<string>}> $published */
+        $published = [];
+        $listener = static function (Message $message) use (&$published): void {
+            if ($message->body instanceof Notification && $message->body->method === 'textDocument/publishDiagnostics') {
+                /** @var array{params: array{uri: string, version?: ?int, diagnostics: list<array{data: array{type: string}}>}} $body */
+                $body = json_decode((string) $message->body, true, 512, JSON_THROW_ON_ERROR);
+                $published[] = [
+                    $body['params']['uri'],
+                    $body['params']['version'] ?? null,
+                    array_map(static fn(array $diagnostic): string => $diagnostic['data']['type'], $body['params']['diagnostics']),
+                ];
+            }
+        };
+        $write->on('message', $listener);
+
+        try {
+            $notify();
+            delay($wait);
+        } finally {
+            $this->assertTrue($write->removeListener('message', $listener));
+        }
+
+        $by_uri = [];
+        foreach ($published as [$uri, $version, $types]) {
+            $this->assertArrayNotHasKey($uri, $by_uri, 'published twice');
+            $by_uri[$uri] = [$version, $types];
+        }
+
+        return $by_uri;
+    }
+
     public function testOnChangeDebounceMs(): void
     {
         if (defined('PHP_WINDOWS_VERSION_MAJOR')) {
@@ -513,17 +973,20 @@ final class DiagnosticTest extends AsyncTestCase
 
     public function testASaveAfterAChangeOverTheLineLimitPublishesNoVersion(): void
     {
-        $clientConfiguration = new ClientConfiguration();
-        $clientConfiguration->onChangeDebounceMs = 100;
-        $clientConfiguration->onchangeLineLimit = 5;
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1)],
+            2,
+            null,
+            after_published: [
+                $this->didChangeConfiguration(['onchangeLineLimit' => 5]),
+                $this->didChange('a.php', 2),
+                $this->didChange('a.php', 3, str_repeat("\n", 10)),
+                $this->didSave('a.php', 3, str_repeat("\n", 10)),
+            ],
+            published_before: 1,
+        );
 
-        $published = $this->publishedDiagnostics([
-            $this->didChange('a.php', 2),
-            $this->didChange('a.php', 3, str_repeat("\n", 10)),
-            $this->didSave('a.php', 3, str_repeat("\n", 10)),
-        ], 1, $clientConfiguration);
-
-        $this->assertSame([['a.php', null]], $published);
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
     }
 
     public function testTheLanguageServerDoesNotPersistTheReferenceCache(): void
@@ -554,7 +1017,7 @@ final class DiagnosticTest extends AsyncTestCase
             published_before: 2,
         );
 
-        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', 1], ['b.php', 1]], $published);
         $this->assertSame(['UndefinedMethod'], $issue_types['b.php'] ?? null);
     }
 
@@ -631,7 +1094,7 @@ final class DiagnosticTest extends AsyncTestCase
             published_before: 2,
         );
 
-        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', 1], ['b.php', 1]], $published);
         $this->assertSame($expected_issue_types, $issue_types['b.php'] ?? null);
     }
 
@@ -670,7 +1133,7 @@ final class DiagnosticTest extends AsyncTestCase
             published_before: 2,
         );
 
-        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['a.php', null], ['b.php', 1]], $published);
         $this->assertSame($expected_issue_types, $issue_types['b.php'] ?? null);
     }
 
@@ -681,7 +1144,7 @@ final class DiagnosticTest extends AsyncTestCase
             $this->didChangeWatchedFile('a.php', FileChangeType::DELETED),
         ], 2, null, $times, issue_types: $issue_types, disk: ['a.php' => "\nclass A {}"]);
 
-        $this->assertSame([['b.php', 1], ['b.php', null]], $published);
+        $this->assertSame([['b.php', 1], ['b.php', 1]], $published);
         $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
     }
 
@@ -913,7 +1376,7 @@ final class DiagnosticTest extends AsyncTestCase
             $this->didChangeConfiguration(['findUnusedVariables' => true]),
         ], published_before: 1);
 
-        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([['a.php', 1], ['a.php', 1]], $published);
         $this->assertSame(['UnusedVariable'], $issue_types['a.php'] ?? null);
     }
 
@@ -1015,7 +1478,7 @@ final class DiagnosticTest extends AsyncTestCase
             unlink($baseline);
         }
 
-        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([['a.php', 1], ['a.php', 1]], $published);
         $this->assertSame([], $issue_types['a.php'] ?? null);
     }
 
@@ -1047,7 +1510,7 @@ final class DiagnosticTest extends AsyncTestCase
             unlink($baseline);
         }
 
-        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([['a.php', 1], ['a.php', 1]], $published);
         $this->assertSame(['UndefinedFunction'], $issue_types['a.php'] ?? null);
         $this->assertSame([DiagnosticSeverity::ERROR], $severities['a.php'] ?? null);
     }
@@ -1077,7 +1540,7 @@ final class DiagnosticTest extends AsyncTestCase
             unlink($baseline);
         }
 
-        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([['a.php', 1], ['a.php', 1]], $published);
         $this->assertSame([DiagnosticSeverity::WARNING], $severities['a.php'] ?? null);
     }
 
@@ -1365,13 +1828,13 @@ final class DiagnosticTest extends AsyncTestCase
      */
     public static function providerEventsThatOutdateASkippedChange(): iterable
     {
-        yield 'a save' => ['save', 3];
-        yield 'a close and an open' => ['reopen', 4];
-        yield 'a change within the line limit' => ['change', 3];
+        yield 'a save' => ['save', 3, null];
+        yield 'a close and an open' => ['reopen', 4, 3];
+        yield 'a change within the line limit' => ['change', 3, 3];
     }
 
     #[DataProvider('providerEventsThatOutdateASkippedChange')]
-    public function testASkippedChangeThatIsOutdatedIsDropped(string $event, int $expected): void
+    public function testASkippedChangeThatIsOutdatedIsDropped(string $event, int $expected, ?int $version): void
     {
         $newer = "\nundefined_function();";
         $events = match ($event) {
@@ -1395,7 +1858,7 @@ final class DiagnosticTest extends AsyncTestCase
             published_before: 1,
         );
 
-        $this->assertSame(['a.php', null], $published[$expected - 1] ?? null);
+        $this->assertSame(['a.php', $version], $published[$expected - 1] ?? null);
         $this->assertSame(['UndefinedFunction'], $issue_types['a.php'] ?? null);
     }
 

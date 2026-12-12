@@ -156,6 +156,21 @@ final class LanguageServer extends Dispatcher
      */
     private array $skippedChanges = [];
 
+    /**
+     * The version of the text of each open document that the codebase holds, which is not that of a skipped change
+     *
+     * @var array<string, int>
+     */
+    private array $document_versions = [];
+
+    /**
+     * The open files that were replaced on disk while the editor had them: the codebase forgets what it scanned of them
+     * once they are closed
+     *
+     * @var array<string, true>
+     */
+    private array $files_replaced_while_open = [];
+
     /** The findUnusedVariables setting that the cached results of the methods are for, null before one is applied */
     private ?bool $appliedFindUnusedVariables = null;
 
@@ -696,6 +711,8 @@ final class LanguageServer extends Dispatcher
 
         if ($line_limit === 0 || ($line_limit !== null && substr_count($text, "\n") > $line_limit)) {
             $this->skippedChanges[$file_path] = ['uri' => $uri, 'text' => $text, 'version' => $version];
+            // the diagnostics of the text that was analyzed before would be those of an older version
+            unset($this->pendingAnalysis[$file_path], $this->document_versions[$file_path]);
             return;
         }
 
@@ -719,6 +736,7 @@ final class LanguageServer extends Dispatcher
         ['text' => $text, 'version' => $version] = $this->skippedChanges[$file_path];
         unset($this->skippedChanges[$file_path]);
         $this->codebase->addTemporaryFileChanges($file_path, $text, $version);
+        $this->trackDocumentVersion($file_path, $version);
 
         if (isset($this->pendingAnalysis[$file_path])) {
             $this->pendingAnalysis[$file_path]['version'] = $version;
@@ -801,6 +819,7 @@ final class LanguageServer extends Dispatcher
      */
     public function queueChangeFileAnalysis(string $file_path, string $uri, ?int $version = null): void
     {
+        $this->trackDocumentVersion($file_path, $version);
         $this->scheduleAnalysis([$file_path => $uri], $version, $this->client->clientConfiguration->onChangeDebounceMs);
     }
 
@@ -809,6 +828,7 @@ final class LanguageServer extends Dispatcher
      */
     public function queueOpenFileAnalysis(string $file_path, string $uri, ?int $version = null): void
     {
+        $this->trackDocumentVersion($file_path, $version);
         $this->scheduleAnalysis([$file_path => $uri], $version, $this->client->clientConfiguration->onOpenDebounceMs);
     }
 
@@ -846,6 +866,60 @@ final class LanguageServer extends Dispatcher
         }
 
         $this->doVersionedAnalysis($opened);
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function trackDocumentVersion(string $file_path, ?int $version): void
+    {
+        if ($version === null) {
+            unset($this->document_versions[$file_path]);
+        } else {
+            $this->document_versions[$file_path] = $version;
+        }
+    }
+
+    /**
+     * Has the codebase forget what it scanned of a file once its document is closed, as the file was replaced on disk
+     * while the editor had it
+     *
+     * @psalm-external-mutation-free
+     */
+    public function invalidateOnClose(string $file_path): void
+    {
+        $this->files_replaced_while_open[$file_path] = true;
+    }
+
+    /**
+     * Clears the diagnostics of a document that was closed, unless the client has none for a file that is gone
+     */
+    public function closeDocument(string $file_path, string $uri): void
+    {
+        $this->cancelPendingAnalysis($file_path);
+        unset($this->document_versions[$file_path]);
+
+        if (isset($this->files_replaced_while_open[$file_path])) {
+            unset($this->files_replaced_while_open[$file_path]);
+            $this->codebase->invalidateInformationForFile($file_path);
+        }
+
+        // the diagnostics of a deleted file were cleared with it
+        if ($this->codebase->file_provider->fileExists($file_path)
+            || $this->client->textDocument->hasDiagnostics($uri)
+        ) {
+            $this->client->textDocument->publishDiagnostics($uri, []);
+        }
+    }
+
+    /**
+     * Clears the diagnostics of a file that was deleted, if the client has some
+     */
+    public function clearDiagnosticsOfDeletedFile(string $uri): void
+    {
+        if ($this->client->textDocument->hasDiagnostics($uri)) {
+            $this->client->textDocument->clearDiagnostics($uri);
+        }
     }
 
     /**
@@ -1154,7 +1228,7 @@ final class LanguageServer extends Dispatcher
             $this->client->textDocument->publishDiagnostics(
                 $uri,
                 array_values($diagnostics),
-                $versions[$file_path] ?? null,
+                $versions[$file_path] ?? $this->document_versions[$file_path] ?? null,
             );
         }
     }
