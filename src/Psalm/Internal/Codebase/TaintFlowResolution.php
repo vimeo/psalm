@@ -1088,11 +1088,19 @@ final class TaintFlowResolution
 
     /**
      * Node => node an edge of it leads to past a chain of pass-through nodes (see contractPassThroughNodes()) => the
-     * first node of the chain
+     * first node of the chain; or the first node of its only chain, whose end is in $skipped_chain_ends: most nodes
+     * skip one chain, and an array for each would take tens of MB
      *
-     * @var array<string, array<string, string>>
+     * @var array<string, string|array<string, string>>
      */
     private array $skipped_chains = [];
+
+    /**
+     * First node of a chain of pass-through nodes in $skipped_chains => the node the chain leads to
+     *
+     * @var array<string, string>
+     */
+    private array $skipped_chain_ends = [];
 
     /**
      * Pass-through node (see isPassThroughNode()) => the node its edge leads to
@@ -1485,7 +1493,18 @@ final class TaintFlowResolution
 
                 unset($destinations[$to_id]);
                 $destinations[$end_id] = $path;
-                $this->skipped_chains[$from_id][$end_id] = $to_id;
+                $chain = $this->skipped_chains[$from_id] ?? null;
+
+                if ($chain === null) {
+                    $this->skipped_chains[$from_id] = $to_id;
+                } elseif (is_string($chain)) {
+                    $this->skipped_chains[$from_id] = [$this->skipped_chain_ends[$chain] => $chain, $end_id => $to_id];
+                } else {
+                    unset($chain);
+                    $this->skipped_chains[$from_id][$end_id] = $to_id;
+                }
+
+                $this->skipped_chain_ends[$to_id] = $end_id;
                 $changed = true;
             }
 
@@ -1610,14 +1629,30 @@ final class TaintFlowResolution
     }
 
     /**
-     * The open assignments $open_assignments of a flow taking the edge from $from_id to $to_id, scoped to the
-     * element slot of each node of the chain it skips (see scopeSlot())
+     * The first node of the chain of pass-through nodes the edge from $from_id to $to_id skips, if it skips one
+     *
+     * @psalm-mutation-free
+     */
+    private function getSkippedChain(string $from_id, string $to_id): ?string
+    {
+        $chains = $this->skipped_chains[$from_id] ?? null;
+
+        if (is_string($chains)) {
+            return $this->skipped_chain_ends[$chains] === $to_id ? $chains : null;
+        }
+
+        return $chains[$to_id] ?? null;
+    }
+
+    /**
+     * The open assignments $open_assignments of a flow taking an edge to $to_id, scoped to the element slot of each
+     * node of the chain it skips from $first_id (see scopeSlot())
      *
      * @psalm-external-mutation-free
      */
-    private function scopeSlotThroughChain(int $open_assignments, string $from_id, string $to_id): int
+    private function scopeSlotThroughChain(int $open_assignments, string $first_id, string $to_id): int
     {
-        for ($id = $this->skipped_chains[$from_id][$to_id]; $id !== $to_id; $id = $this->pass_through_next[$id]) {
+        for ($id = $first_id; $id !== $to_id; $id = $this->pass_through_next[$id]) {
             $slot = $this->open_assignment_slots[$open_assignments];
 
             // the nodes of the chain have a location: only an element slot can change there
@@ -2618,9 +2653,10 @@ final class TaintFlowResolution
         // the edge taken may skip a chain of pass-through nodes (see contractPassThroughNodes())
         if ($slot >= 0
             && $path_type !== -1
-            && isset($this->skipped_chains[$from_id = $this->state_nodes[$predecessor]][$node_id])
+            && isset($this->skipped_chains[$from_id = $this->state_nodes[$predecessor]])
+            && ($first_id = $this->getSkippedChain($from_id, $node_id)) !== null
         ) {
-            $open_assignments = $this->scopeSlotThroughChain($open_assignments, $from_id, $node_id);
+            $open_assignments = $this->scopeSlotThroughChain($open_assignments, $first_id, $node_id);
             $slot = $this->open_assignment_slots[$open_assignments];
         }
 
@@ -5571,7 +5607,7 @@ final class TaintFlowResolution
 
             if ($path_type !== -1 && !$stable_origin) {
                 $to_id = $this->state_nodes[$state];
-                $skipped_id = $this->skipped_chains[$this->state_nodes[$predecessor]][$to_id] ?? null;
+                $skipped_id = $this->getSkippedChain($this->state_nodes[$predecessor], $to_id);
 
                 if ($skipped_id === null) {
                     $steps[] = [$to_id, $path_type];
