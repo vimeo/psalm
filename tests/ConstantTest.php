@@ -1828,11 +1828,24 @@ final class ConstantTest extends TestCase
                     namespace Foo;
                     echo DIRECTORY_SEPARATOR;',
             ],
+            'intConstantsHoldTheValuesOfA32Or64BitPlatform' => [
+                'code' => '<?php
+                    $max = PHP_INT_MAX;
+                    $min = PHP_INT_MIN;
+                    $size = PHP_INT_SIZE;
+                    $smallest = min(5, PHP_INT_MAX);',
+                'assertions' => [
+                    '$max===' => 'int<2147483647, max>',
+                    '$min===' => 'int<min, -2147483648>',
+                    '$size===' => '4|8',
+                    '$smallest===' => '5',
+                ],
+            ],
             'unqualifiedNativeConstantFallsBackToGlobalInNamespace' => [
                 'code' => '<?php
                     namespace Other;
 
-                    /** @psalm-check-type-exact $size = int<1, max> */
+                    /** @psalm-check-type-exact $size = 4|8 */
                     $size = PHP_INT_SIZE;',
             ],
             'namespacedConstantWithNativeShortName' => [
@@ -1853,7 +1866,7 @@ final class ConstantTest extends TestCase
                     }
 
                     namespace Other {
-                        /** @psalm-check-type-exact $size = int<1, max> */
+                        /** @psalm-check-type-exact $size = 4|8 */
                         $size = PHP_INT_SIZE;
                     }',
             ],
@@ -1865,7 +1878,7 @@ final class ConstantTest extends TestCase
 
                     /** @psalm-check-type-exact $own = 2 */
                     $own = PHP_INT_SIZE;
-                    /** @psalm-check-type-exact $global = int<1, max> */
+                    /** @psalm-check-type-exact $global = 4|8 */
                     $global = \PHP_INT_SIZE;',
             ],
             'namespacedConstantDoesNotShadowTheGlobalConstantInFunctionsOfAnotherNamespace' => [
@@ -1876,11 +1889,11 @@ final class ConstantTest extends TestCase
 
                     namespace Other {
                         function f(): void {
-                            /** @psalm-check-type-exact $size = int<1, max> */
+                            /** @psalm-check-type-exact $size = 4|8 */
                             $size = PHP_INT_SIZE;
                         }
 
-                        /** @psalm-check-type-exact $size = int<1, max> */
+                        /** @psalm-check-type-exact $size = 4|8 */
                         $size = (fn() => PHP_INT_SIZE)();
                     }',
                 'assertions' => [],
@@ -1927,9 +1940,9 @@ final class ConstantTest extends TestCase
 
                     use const Missing\\PHP_INT_SIZE;
 
-                    /** @psalm-check-type-exact $size = int<1, max> */
+                    /** @psalm-check-type-exact $size = 4|8 */
                     $size = \\PHP_INT_SIZE;
-                    /** @psalm-check-type-exact $size_via_function = int<1, max> */
+                    /** @psalm-check-type-exact $size_via_function = 4|8 */
                     $size_via_function = constant("PHP_INT_SIZE");',
             ],
             'constantDefinedInRootNamespace' => [
@@ -3067,6 +3080,72 @@ final class ConstantTest extends TestCase
                     '$file===' => 'non-empty-string',
                 ],
             ],
+            'nestedConcatOfAnotherClassConstantIsLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        const TYPE = "smm";
+                    }
+                    final class B {
+                        const FEATURE = A::TYPE;
+                        const DAYS = self::FEATURE . "_days";
+                        const BONUS_DAYS = "bonus_" . self::FEATURE . "_days";
+                        const BONUS_OF_DAYS = "bonus_" . self::DAYS;
+                    }
+                    $days = B::DAYS;
+                    $bonus_days = B::BONUS_DAYS;
+                    $bonus_of_days = B::BONUS_OF_DAYS;
+                ',
+                'assertions' => [
+                    '$days===' => '\'smm_days\'',
+                    '$bonus_days===' => '\'bonus_smm_days\'',
+                    '$bonus_of_days===' => '\'bonus_smm_days\'',
+                ],
+            ],
+            'concatOfAnotherClassConstantInAnArrayIsLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        const TYPE = "smm";
+                    }
+                    final class B {
+                        const FEATURE = A::TYPE;
+                        const BONUS = ["days" => "bonus_" . self::FEATURE . "_days"];
+                        const NESTED = [["name" => A::TYPE . "_" . A::TYPE]];
+                        const BY_KEY = [A::TYPE . "_key" => 1];
+                    }
+                    $bonus = B::BONUS;
+                    $nested = B::NESTED;
+                    $by_key = B::BY_KEY;
+                ',
+                'assertions' => [
+                    '$bonus===' => 'array{days: \'bonus_smm_days\'}',
+                    '$nested===' => 'list{array{name: \'smm_smm\'}}',
+                    '$by_key===' => 'array{smm_key: 1}',
+                ],
+            ],
+            'itemAfterAKeyOfUnknownValueHasAnIntKey' => [
+                'code' => '<?php
+                    final class B {
+                        const ITEMS = ["" . UNKNOWN_KEY => 1, "b"];
+                    }
+                    $items = B::ITEMS;
+                ',
+                'assertions' => [
+                    '$items===' => 'non-empty-array<int|string, \'b\'|1>',
+                ],
+                'ignored_issues' => ['UndefinedConstant'],
+            ],
+            'nestedConcatOfAnUnknownConstantIsNonEmpty' => [
+                'code' => '<?php
+                    final class B {
+                        const BONUS_DAYS = "bonus_" . UNKNOWN_FEATURE . "_days";
+                    }
+                    $bonus_days = B::BONUS_DAYS;
+                ',
+                'assertions' => [
+                    '$bonus_days===' => 'non-empty-string',
+                ],
+                'ignored_issues' => ['UndefinedConstant'],
+            ],
             'noCrashWithStaticInDocblock' => [
                 'code' => '<?php
                     class Test {
@@ -3231,9 +3310,9 @@ final class ConstantTest extends TestCase
                     $pos = A::POS;
                     $plus = A::PLUS;',
                 'assertions' => [
-                    '$neg===' => 'int<min, -1>',
-                    '$pos===' => 'int<1, max>',
-                    '$plus===' => 'int<min, -1>',
+                    '$neg===' => 'int<min, -2147483647>',
+                    '$pos===' => 'int<2147483647, max>',
+                    '$plus===' => 'int<min, -2147483647>',
                 ],
             ],
             'overflowingOperationInClassConstantMayBeAFloat' => [
@@ -4169,7 +4248,7 @@ final class ConstantTest extends TestCase
                     $min = PHP_INT_MIN;
                 ',
                 'assertions' => [
-                    '$min===' => 'int<min, -1>',
+                    '$min===' => 'int<min, -2147483648>',
                 ],
             ],
             'phpIntMinInClassConstantIsNegative' => [
@@ -4180,7 +4259,7 @@ final class ConstantTest extends TestCase
                     $min = A::MIN;
                 ',
                 'assertions' => [
-                    '$min===' => 'int<min, -1>',
+                    '$min===' => 'int<min, -2147483648>',
                 ],
             ],
             'phpDebugAndPhpZtsAreZeroOrOneBeforePhp84' => [
@@ -4881,6 +4960,13 @@ final class ConstantTest extends TestCase
                     namespace B {
                         echo \A\FOO;
                     }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'relativeUppercaseTrueIsAConstantOfTheNamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    echo (string) namespace\\TRUE;',
                 'error_message' => 'UndefinedConstant',
             ],
             'preventStaticClassConstWithoutRef' => [
@@ -5717,6 +5803,15 @@ final class ConstantTest extends TestCase
                 'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'intMaxIsNeverSmall' => [
+                'code' => '<?php
+                    $foo = PHP_INT_MAX;
+
+                    if ($foo < 5) {
+                        echo "impossible";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
         ];
     }
