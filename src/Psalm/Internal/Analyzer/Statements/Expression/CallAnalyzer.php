@@ -63,6 +63,7 @@ use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\Truthy;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
@@ -377,6 +378,21 @@ abstract class CallAnalyzer
         FunctionLikeStorage $function_storage,
         array $args,
     ): void {
+        if (($function_storage->capabilities & Capabilities::WRITE_PROPS) !== 0) {
+            foreach ($args as $arg) {
+                $arg_var_id = ExpressionIdentifier::getExtendedVarId(
+                    $arg->value,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                );
+
+                if ($arg_var_id !== null) {
+                    // the callee may unset a property of the object: what isset() or property_exists() found of it
+                    $context->forgetFoundProperty($arg_var_id . '->{}');
+                }
+            }
+        }
+
         $param_property_mutations = ParamPropertyMutationResolver::getParamPropertyMutations(
             $statements_analyzer,
             $function_storage,
@@ -444,6 +460,13 @@ abstract class CallAnalyzer
 
             if ($storage === null || !$storage->captured_vars) {
                 continue;
+            }
+
+            if (($storage->capabilities & Capabilities::WRITE_PROPS) !== 0) {
+                foreach ($storage->captured_vars as $var_name => $_) {
+                    // the closure may unset a property of the object, itself or through what it passes it to
+                    $context->forgetFoundProperty('$' . $var_name . '->{}');
+                }
             }
 
             $written = ParamPropertyMutationResolver::getCapturedPropertyMutations(
@@ -685,7 +708,7 @@ abstract class CallAnalyzer
             );
         }
 
-        if (ArgumentsAnalyzer::checkArgumentsMatch(
+        ArgumentsAnalyzer::checkArgumentsMatch(
             $statements_analyzer,
             $args,
             $method_id,
@@ -696,9 +719,7 @@ abstract class CallAnalyzer
             $code_location,
             $context,
             $static_is_called_class,
-        ) === false) {
-            return false;
-        }
+        );
 
         if ($template_result->template_types) {
             self::checkTemplateResult(
@@ -1148,6 +1169,15 @@ abstract class CallAnalyzer
 
         foreach ($object_type->getAtomicTypes() as $type_part) {
             if ($type_part instanceof TNamedObject) {
+                // the method method_exists() asserts on an object is none the class declares
+                foreach ($type_part->extra_types as $extra_type) {
+                    if ($extra_type instanceof TObjectWithProperties
+                        && isset($extra_type->methods[strtolower($method_name)])
+                    ) {
+                        continue 2;
+                    }
+                }
+
                 $method_id = $type_part->value . '::' . $method_name;
 
                 foreach (CallableTypeComparator::getIntersectionClassNames($type_part->extra_types) as $class_name) {
@@ -1425,15 +1455,15 @@ abstract class CallAnalyzer
             }
         }
 
-        foreach ($args as $arg_offset => $arg) {
-            if ($arg->name === null ? $arg_offset === $assertion->var_id : $arg->name->name === $param->name) {
-                $arg_type = $node_data->getType($arg->value);
+        $arg = ArgumentsAnalyzer::getArgByPositionOrName(
+            $args,
+            $assertion->var_id,
+            $param->name,
+            stop_at_unpack: false,
+        );
+        $arg_type = $arg ? $node_data->getType($arg->value) : null;
 
-                return $arg_type !== null && $arg_type->hasMixed();
-            }
-        }
-
-        return false;
+        return $arg_type !== null && $arg_type->hasMixed();
     }
 
     /**

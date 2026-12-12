@@ -38,7 +38,13 @@ final class IssetAnalyzer
         string $var_id,
         Context $context,
     ): Type\Union {
+        // isset() only tests whether the property is there: one the class doesn't declare is not reported
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = true;
+
         InstancePropertyFetchAnalyzer::analyze($statements_analyzer, $isset_var, $context);
+
+        $context->inside_isset = $was_inside_isset;
 
         return $context->vars_in_scope[$var_id] ?? Type::getMixed();
     }

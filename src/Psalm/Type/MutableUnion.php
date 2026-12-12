@@ -85,6 +85,11 @@ final class MutableUnion implements TypeNode
     public bool $possibly_filled_by_include = false;
 
     /**
+     * Whether this item of an array was derived from the array for an assertion on one of its offsets
+     */
+    public bool $possibly_missing_offset = false;
+
+    /**
      * Whether the property that this type has been derived from has been initialized in a constructor
      */
     public bool $initialized = true;
