@@ -32,6 +32,7 @@ use Psalm\Issue\TaintedSSRF;
 use Psalm\Issue\TaintedShell;
 use Psalm\Issue\TaintedSleep;
 use Psalm\Issue\TaintedSql;
+use Psalm\Issue\TaintedStackTrace;
 use Psalm\Issue\TaintedSystemSecret;
 use Psalm\Issue\TaintedTextWithQuotes;
 use Psalm\Issue\TaintedTimingComparison;
@@ -131,6 +132,9 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /** The secrets that must not be compared in a time that depends on them */
     public const COMPARED_SECRETS = TaintKind::SECRET_KEY | TaintKind::SYSTEM_SECRET;
+
+    /** The secrets that must not reach a parameter stack traces print (see DataFlowNode::getForStackTrace()) */
+    public const STACK_TRACE_SECRETS = TaintKind::USER_SECRET | TaintKind::SYSTEM_SECRET | TaintKind::SECRET_KEY;
 
     /**
      * The separator DataFlowNode uses to build a specialized node id from its
@@ -3018,6 +3022,21 @@ final class TaintFlowGraph extends DataFlowGraph
         $issue_trace = $this->getIssueTrace($predecessor);
         $path = $this->getPredecessorPath($predecessor)
             . ' -> ' . $this->getSuccessorPath($sink);
+
+        if (DataFlowNode::isStackTrace($sink->id)) {
+            IssueBuffer::maybeAdd(new TaintedStackTrace(
+                'Detected a ' . match (true) {
+                    ($taints & TaintKind::USER_SECRET) !== 0 => 'user secret',
+                    ($taints & TaintKind::SYSTEM_SECRET) !== 0 => 'system secret',
+                    default => 'secret key',
+                } . ' passed to a parameter that stack traces print: mark it #[\\SensitiveParameter]',
+                $issue_location,
+                $issue_trace,
+                $path,
+            ));
+
+            return;
+        }
 
         $max = $codebase->taint_count;
         for ($x = 0; $x < $max; $x++) {

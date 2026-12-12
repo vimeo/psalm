@@ -70,6 +70,11 @@ final class DataFlowNode implements Stringable
     private const NARROWED_AWAY = 'narrowed away from taints ';
 
     /**
+     * The prefix of the ids of the nodes of getForStackTrace()
+     */
+    private const STACK_TRACE = 'stack trace of ';
+
+    /**
      * @psalm-mutation-free
      */
     private function __construct(
@@ -280,6 +285,31 @@ final class DataFlowNode implements Stringable
         $specialization_key = self::getSpecializationKey($code_location);
 
         return self::make($taint_id, $taint_id, $code_location, $specialization_key, $taints);
+    }
+
+    /**
+     * The sink of what the stack traces of the calls of a function-like print of its parameter at $offset, declared at
+     * $location, which isn't marked `#[\SensitiveParameter]`
+     *
+     * @psalm-pure
+     */
+    public static function getForStackTrace(
+        string $cased_function_id,
+        int $offset,
+        CodeLocation $location,
+        int $taints,
+    ): self {
+        return self::getForTaint(self::STACK_TRACE . $cased_function_id . '#' . ($offset + 1), $location, $taints);
+    }
+
+    /**
+     * Whether $id is the id of a node of getForStackTrace()
+     *
+     * @psalm-pure
+     */
+    public static function isStackTrace(string $id): bool
+    {
+        return str_starts_with($id, self::STACK_TRACE);
     }
 
     /**
