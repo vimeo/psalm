@@ -2206,6 +2206,11 @@ final class ConditionalTest extends TestCase
                         public function s(): ?string { return $this->s; }
                         public function n(): ?A { return $this->n; }
                         public function self(): A { return $this; }
+                        /** @var array{k: ?A} */
+                        public array $as = ['k' => null];
+                        public function has(?A $a): bool { return $a === $this; }
+                        /** @param callable(A): bool $f */
+                        public function find(callable $f): ?string { return $f($this) ? 'x' : null; }
                     }
                     final class B extends A {}
 
@@ -2236,6 +2241,27 @@ final class ConditionalTest extends TestCase
 
                     function calls(?A $a): void {
                         if ($a?->n()?->s() !== null) {
+                            echo $a->i;
+                        }
+                    }
+
+                    function throughAnItem(?A $a): void {
+                        if ($a?->as['k']?->s() !== null) {
+                            echo $a->i, $a->as['k']->i;
+                        }
+                    }
+
+                    function assignedInTheReceiver(?A $b): void {
+                        if (is_string(($a = $b)?->s())) {
+                            echo $a->i;
+                        }
+                    }
+
+                    function closures(?A $a): void {
+                        if ($a?->find(fn(A $o): bool => $o->has($a)) === 'x') {
+                            echo $a->i;
+                        }
+                        if (is_string($a?->find(function (A $o) use ($a): bool { return $o->has($a); }))) {
                             echo $a->i;
                         }
                     }
@@ -10566,6 +10592,93 @@ final class ConditionalTest extends TestCase
 
                     function f(?A $a): void {
                         if (is_string($a?->n($a = rand(0, 1) ? new A() : null)?->s())) {
+                            echo $a->i;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'typeCheckOfANullsafeChainWithAnOffsetReassigningItsReceiverDoesNotAssertIt' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?A $n = null;
+                        /** @var array<int, string> */
+                        public array $l = [];
+                    }
+
+                    function byRef(?A &$a): int {
+                        $a = null;
+                        return 0;
+                    }
+
+                    /** @return class-string<A> */
+                    function className(?A &$a): string {
+                        $a = null;
+                        return A::class;
+                    }
+
+                    function f(?A $a): void {
+                        if ($a?->l[($a = rand(0, 1) ? new A() : null) ? 0 : 1] !== null) {
+                            echo $a->i;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'typeCheckOfANullsafeChainWithAnOffsetWritingItsReceiverByReferenceDoesNotAssertIt' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?A $n = null;
+                        /** @var array<int, string> */
+                        public array $l = [];
+                    }
+
+                    function byRef(?A &$a): int {
+                        $a = null;
+                        return 0;
+                    }
+
+                    /** @return class-string<A> */
+                    function className(?A &$a): string {
+                        $a = null;
+                        return A::class;
+                    }
+
+                    function f(?A $a): void {
+                        if (is_string($a?->l[byRef($a)])) {
+                            echo $a->i;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'instanceofOfANullsafeFetchWithAClassReassigningItsReceiverDoesNotAssertIt' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?A $n = null;
+                        /** @var array<int, string> */
+                        public array $l = [];
+                    }
+
+                    function byRef(?A &$a): int {
+                        $a = null;
+                        return 0;
+                    }
+
+                    /** @return class-string<A> */
+                    function className(?A &$a): string {
+                        $a = null;
+                        return A::class;
+                    }
+
+                    function f(?A $a): void {
+                        if ($a?->n instanceof (className($a))) {
                             echo $a->i;
                         }
                     }',

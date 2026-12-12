@@ -1004,43 +1004,50 @@ final class FormulaGenerator
         }
 
         $receiver_ids = [];
+        // what is evaluated after a receiver is read, and may change it
+        $evaluated_after = $conditional instanceof PhpParser\Node\Expr\Instanceof_ ? [$conditional->class] : [];
 
-        foreach (AssertionFinder::getReceiversOfNullsafeLinks($chain) as $receiver) {
-            $receiver_id = AssertionFinder::getNullsafeChainVarId($receiver, $this_class_name, $source);
-
-            // a call may have changed the receiver, so what it was when called says nothing about it afterwards
-            if ($receiver_id !== null
-                && !self::callsOfChainMayReassign($chain, $receiver_id, $this_class_name, $source)
-            ) {
-                $receiver_ids[] = $receiver_id;
+        while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $chain instanceof PhpParser\Node\Expr\PropertyFetch
+            || $chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || $chain instanceof PhpParser\Node\Expr\MethodCall
+            || $chain instanceof PhpParser\Node\Expr\NullsafeMethodCall
+        ) {
+            if ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                if ($chain->dim !== null) {
+                    $evaluated_after[] = $chain->dim;
+                }
+            } else {
+                $evaluated_after[] = $chain->name;
             }
+
+            if (($chain instanceof PhpParser\Node\Expr\MethodCall
+                    || $chain instanceof PhpParser\Node\Expr\NullsafeMethodCall)
+                && !$chain->isFirstClassCallable()
+            ) {
+                $evaluated_after = [...$evaluated_after, ...$chain->getArgs()];
+            }
+
+            if ($chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $chain instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $receiver_id = ExpressionIdentifier::getExtendedVarId(
+                    self::withoutNullsafeFetches($chain->var),
+                    $this_class_name,
+                    $source,
+                );
+
+                if ($receiver_id !== null
+                    && !self::mayReassign($evaluated_after, $receiver_id, $this_class_name, $source)
+                ) {
+                    $receiver_ids[] = $receiver_id;
+                }
+            }
+
+            $chain = $chain->var;
         }
 
         return $receiver_ids;
-    }
-
-    private static function callsOfChainMayReassign(
-        PhpParser\Node\Expr $chain,
-        string $receiver_id,
-        ?string $this_class_name,
-        FileSource $source,
-    ): bool {
-        $calls = (new PhpParser\NodeFinder())->find(
-            $chain,
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\MethodCall
-                || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall,
-        );
-
-        foreach ($calls as $call) {
-            if (($call instanceof PhpParser\Node\Expr\MethodCall
-                    || $call instanceof PhpParser\Node\Expr\NullsafeMethodCall)
-                && self::argumentsMayReassign($call, $receiver_id, $this_class_name, $source)
-            ) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
@@ -1999,7 +2006,22 @@ final class FormulaGenerator
             return false;
         }
 
-        foreach (self::getWrittenExprs($call->getArgs(), $node_data === null, $node_data) as $target) {
+        return self::mayReassign($call->getArgs(), $receiver_id, $this_class_name, $source, $node_data);
+    }
+
+    /**
+     * Whether evaluating the nodes can reassign the receiver, see argumentsMayReassign()
+     *
+     * @param array<PhpParser\Node> $nodes
+     */
+    private static function mayReassign(
+        array $nodes,
+        string $receiver_id,
+        ?string $this_class_name,
+        FileSource $source,
+        ?NodeDataProvider $node_data = null,
+    ): bool {
+        foreach (self::getWrittenExprs($nodes, $node_data === null, $node_data) as $target) {
             $target_id = is_string($target)
                 ? $target
                 : ExpressionIdentifier::getExtendedVarId($target, $this_class_name, $source);
