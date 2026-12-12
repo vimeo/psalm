@@ -843,6 +843,19 @@ final class ReadonlyPropertyTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'readonlyPropertyNamedByALiteralReferencedInAnArrayLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public readonly int $x) {}
+
+                        public function run(): void {
+                            $r = [&$this->{"x"}];
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - A::$x is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'readonlyPropertyReferencedInAnArrayLiteralOfItsClass' => [
                 'code' => '<?php
                     final class A {
