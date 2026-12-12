@@ -8,17 +8,23 @@ use PhpParser;
 use PhpParser\Node\Expr\UnaryMinus;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
-use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function is_int;
@@ -52,19 +58,10 @@ final class UnaryPlusMinusAnalyzer
             $may_overflow = false;
 
             foreach ($stmt_expr_type->getAtomicTypes() as $type_part) {
-                if ($type_part instanceof TInt || $type_part instanceof TFloat) {
-                    if (!$stmt instanceof PhpParser\Node\Expr\UnaryMinus) {
-                        $acceptable_types []= $type_part;
-                        continue;
-                    }
-
-                    $acceptable_types[] = self::negate($type_part, $may_overflow);
-                } elseif ($type_part instanceof TString) {
-                    $acceptable_types[] = new TInt;
-                    $acceptable_types[] = new TFloat;
-                } else {
-                    $acceptable_types[] = new TInt;
-                }
+                $acceptable_types = [
+                    ...$acceptable_types,
+                    ...self::getResultTypes($type_part, $stmt instanceof UnaryMinus, $may_overflow),
+                ];
             }
 
 
@@ -86,6 +83,48 @@ final class UnaryPlusMinusAnalyzer
         );
 
         return true;
+    }
+
+    /**
+     * The types of `-$x` or `+$x` for a type of `$x`: PHP computes them as `$x * -1` and `$x * 1`
+     *
+     * @return non-empty-list<Atomic>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getResultTypes(Atomic $type_part, bool $is_minus, bool &$may_overflow): array
+    {
+        if ($type_part instanceof TInt || $type_part instanceof TFloat) {
+            return [$is_minus ? self::negate($type_part, $may_overflow) : $type_part];
+        }
+
+        if ($type_part instanceof TTemplateParam) {
+            $result_types = [];
+
+            foreach ($type_part->as->getAtomicTypes() as $as_type_part) {
+                $result_types = [
+                    ...$result_types,
+                    ...self::getResultTypes($as_type_part, $is_minus, $may_overflow),
+                ];
+            }
+
+            return $result_types;
+        }
+
+        if ($type_part instanceof TNamedObject && ArithmeticOpAnalyzer::overloadsOperators($type_part->value)) {
+            return [new TNamedObject($type_part->value)];
+        }
+
+        // as for a mixed operand: it may be an object that overloads the operator
+        if ($type_part instanceof TMixed) {
+            return [new TMixed()];
+        }
+
+        // a numeric string, or a scalar that may be a float
+        if ($type_part instanceof Scalar && !$type_part instanceof TBool) {
+            return [new TInt, new TFloat];
+        }
+
+        return [new TInt];
     }
 
     /**
