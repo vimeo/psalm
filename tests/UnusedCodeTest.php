@@ -36,7 +36,7 @@ final class UnusedCodeTest extends TestCase
         parent::setUp();
 
         $this->project_analyzer->getCodebase()->reportUnusedCode();
-        $this->project_analyzer->setPhpVersion('7.3', 'tests');
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
     }
 
     /**

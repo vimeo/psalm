@@ -2423,6 +2423,13 @@ final class ClassLikeNodeScanner
 
             $property_id = $fq_classlike_name . '::$' . $property->name->name;
 
+            if ($signature_type_location !== null && $this->codebase->analysis_php_version_id < 7_04_00) {
+                $storage->docblock_issues[] = new ParseError(
+                    'Typed properties are only available in PHP 7.4 and later, but ' . $property_id . ' uses one',
+                    $signature_type_location,
+                );
+            }
+
             PropertyVisibilityResolver::resolve(
                 $this->codebase,
                 $storage,
