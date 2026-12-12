@@ -154,11 +154,23 @@ final class UnsetAnalyzer
 
                 $context->forgetMethodResultsDependingOn($var_id);
                 $context->remove($var_id);
+                $context->forgetFoundProperty($var_id);
                 // unsetting `$o->{$p}` unsets one of the properties `$p` names
                 $context->forgetPropertiesAliasedBy($var_id);
                 // "possibly assigned" also stands for "possibly unset": either way it differs from the outer scope
                 $context->possibly_assigned_var_ids[$var_id] = true;
                 unset($context->references_possibly_from_confusing_scope[$var_id]);
+            } elseif ($var instanceof PhpParser\Node\Expr\PropertyFetch) {
+                $object_var_id = ExpressionIdentifier::getExtendedVarId(
+                    $var->var,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                );
+
+                if ($object_var_id !== null) {
+                    // a name that isn't known may be the name of any property of the object
+                    $context->forgetFoundProperty($object_var_id . '->{}');
+                }
             }
 
             if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch && $var->dim) {
@@ -184,6 +196,7 @@ final class UnsetAnalyzer
                     );
                     $context->possibly_assigned_var_ids[$root_var_id] = true;
 
+                    $context->forgetFunctionCallsDependingOn($root_var_id);
                     $context->releaseKeysBoundToList($root_var_id);
                     $context->removeVarFromConflictingClauses(
                         $root_var_id,
@@ -511,7 +524,8 @@ final class UnsetAnalyzer
     /**
      * The array $root_var_id is once its offset $var is unset, of type $new_type: what it held under its other keys
      * flows into it, not what it held under that key (see ArrayAssignmentAnalyzer::getOverwritePathType()). Only
-     * for a single literal key: the graphs are left as they were for any other.
+     * for a single literal key: for any other, the array keeps the nodes it had, since what it held under each of
+     * the keys may still be there.
      */
     private static function taintUnsetOffset(
         StatementsAnalyzer $statements_analyzer,
@@ -528,7 +542,7 @@ final class UnsetAnalyzer
         } elseif ($key_type->isSingleIntLiteral()) {
             $key = $key_type->getSingleIntLiteral();
         } else {
-            return $new_type;
+            return $new_type->setParentNodes($old_type->parent_nodes);
         }
 
         if ($graph === null || $old_type->parent_nodes === []) {
