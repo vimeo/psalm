@@ -2144,6 +2144,30 @@ final class TemplateStandinTypeReplacer
                     );
                 } elseif ($template_atomic_type instanceof TObject) {
                     $atomic_types[] = new TClassString();
+                } elseif ($template_atomic_type instanceof TTypeVariable) {
+                    // a class-string can't name a type variable: it names the narrowest upper bound of the variable,
+                    // which its values never exceed (the class a `class-string<T>` argument of `new` pinned it to)
+                    $narrowest_upper_bound = null;
+
+                    foreach ($template_atomic_type->bounds->upper_bounds ?? [] as $upper_bound) {
+                        if ($narrowest_upper_bound === null
+                            || UnionTypeComparator::isContainedBy(
+                                $codebase,
+                                $upper_bound->type,
+                                $narrowest_upper_bound,
+                            )
+                        ) {
+                            $narrowest_upper_bound = $upper_bound->type;
+                        }
+                    }
+
+                    $named_object = $narrowest_upper_bound?->isSingleAtomic()
+                        ? $narrowest_upper_bound->getSingleAtomic()
+                        : null;
+
+                    if ($named_object instanceof TNamedObject) {
+                        $atomic_types[] = new TClassString($named_object->value, $named_object);
+                    }
                 } elseif ($template_atomic_type instanceof TTemplateParam) {
                     // bound to a template (`T` on `$this`, the caller's `T` on a `Factory<T>`): the class-string of
                     // that template, as TemplateInferredTypeReplacer gives it

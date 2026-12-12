@@ -2341,6 +2341,33 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'classStringParamOfAnObjectWhoseTypeVariableOnlyValuesBindTakesAWiderClass' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Ref {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {}
+                    }
+
+                    /** @template T of object */
+                    final class Box {
+                        /** @param T $o */
+                        public function __construct(public object $o) {}
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void {}
+                    }
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    $b = new Box(new Sub());
+                    $b->setClass(Foo::class);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertyInitialisedFromTemplatedMethodCallInConstructor' => [
                 // vimeo/psalm#11963: the constructor initialisation pass must see
                 // `$this` as the generic self type, so a class-string<T> property
@@ -4804,6 +4831,33 @@ final class TypeVariableTest extends TestCase
                     . 'expecting string',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'classStringParamOfAnObjectWhoseTypeVariableAClassStringPinnedIsChecked' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Ref {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {}
+                    }
+
+                    /** @template T of object */
+                    final class Box {
+                        /** @param T $o */
+                        public function __construct(public object $o) {}
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void {}
+                    }
+
+                    class Foo {}
+                    final class Sub extends Foo {}
+
+                    $r = new Ref(Sub::class);
+                    $r->set(Foo::class);',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Argument 1 of Ref::set expects class-string<Sub>, but parent type Foo::class provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'itemReadInALoopSeesWhatALaterIterationAdds' => [
                 'code' => '<?php
