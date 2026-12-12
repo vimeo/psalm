@@ -5026,6 +5026,56 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'privatePropertyOfSelfReadOnAChildWithATaintedMagicGetter' => [
+                'code' => '<?php
+                    class P {
+                        private ?string $name = null;
+
+                        public function show(C $c): void {
+                            if (isset($c->name)) {
+                                echo $c->name;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        /**
+                         * @psalm-taint-source input
+                         */
+                        public function __get(string $n): string {
+                            return $n;
+                        }
+                    }',
+            ],
+            'magicGetterWithoutTaintReadBehindIsset' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-no-seal-properties
+                     */
+                    final class R {
+                        public string $real = "";
+
+                        /**
+                         * @param string $key
+                         * @return mixed
+                         */
+                        public function __get($key) {
+                            return $key;
+                        }
+
+                        /** @param string $key */
+                        public function __isset($key): bool {
+                            return $key !== "";
+                        }
+                    }
+
+                    function read(R $r): void {
+                        $r->real = (string) $_GET["a"];
+                        if (isset($r->c)) {
+                            echo (string) $r->c;
+                        }
+                    }',
+            ],
             'taintFlowProxyKeepsCallSitesSeparate' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
@@ -9560,6 +9610,71 @@ final class TaintTest extends TestCase
                         $mapper->find($id);
                     }',
             ],
+            'dontTaintAnOverrideOfTheTraitMethodThroughACallOfItsAlias' => [
+                'code' => '<?php // --taint-analysis
+                    trait Handles {
+                        public function handle(string $s): void {}
+                    }
+
+                    class Handler {
+                        use Handles { handle as run; }
+
+                        public function go(string $s): void {
+                            $this->run($s);
+                        }
+                    }
+
+                    final class EchoHandler extends Handler {
+                        #[Override]
+                        public function handle(string $s): void {
+                            echo $s;
+                        }
+                    }
+
+                    function handle(Handler $handler, string $s): void {
+                        $handler->go($s);
+                    }
+
+                    handle(new EchoHandler(), (string) $_GET["x"]);',
+            ],
+            'dontTaintAnOverrideOfAnAliasOfATraitMethodThroughACallOfTheAliasInAnotherClass' => [
+                'code' => '<?php // --taint-analysis
+                    trait Handles {
+                        public function handle(string $s): void {}
+                    }
+
+                    class EchoingHandler {
+                        use Handles { handle as run; }
+
+                        public function go(string $s): void {
+                            $this->run($s);
+                        }
+                    }
+
+                    final class EchoHandler extends EchoingHandler {
+                        public function run(string $s): void {
+                            echo $s;
+                        }
+                    }
+
+                    class SilentHandler {
+                        use Handles { handle as run; }
+
+                        public function go(string $s): void {
+                            $this->run($s);
+                        }
+                    }
+
+                    final class QuietHandler extends SilentHandler {
+                        public function run(string $s): void {}
+                    }
+
+                    function handle(SilentHandler $handler, string $s): void {
+                        $handler->go($s);
+                    }
+
+                    handle(new QuietHandler(), (string) $_GET["x"]);',
+            ],
             'dontTaintAnOverrideThroughACallOnASiblingOfAnIntermediateClass' => [
                 'code' => '<?php // --taint-analysis
                     abstract class Mapper {
@@ -13809,6 +13924,123 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintSourceOnMagicGetterReadThroughCoalesce' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-no-seal-properties
+                     */
+                    final class R {
+                        /**
+                         * @param string $key
+                         * @return mixed
+                         * @psalm-taint-source input
+                         */
+                        public function __get($key) {
+                            return $key;
+                        }
+
+                        /** @param string $key */
+                        public function __isset($key): bool {
+                            return $key !== "";
+                        }
+                    }
+
+                    function coalesce(R $r): void {
+                        echo (string) ($r->b ?? "");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnMagicGetterReadBehindIsset' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-no-seal-properties
+                     */
+                    final class R {
+                        /**
+                         * @param string $key
+                         * @return mixed
+                         * @psalm-taint-source input
+                         */
+                        public function __get($key) {
+                            return $key;
+                        }
+
+                        /** @param string $key */
+                        public function __isset($key): bool {
+                            return $key !== "";
+                        }
+                    }
+
+                    function issetGuarded(R $r): void {
+                        if (isset($r->c)) {
+                            echo (string) $r->c;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnMagicGetterReadBehindNotEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-no-seal-properties
+                     */
+                    final class R {
+                        /**
+                         * @param string $key
+                         * @return mixed
+                         * @psalm-taint-source input
+                         */
+                        public function __get($key) {
+                            return $key;
+                        }
+
+                        /** @param string $key */
+                        public function __isset($key): bool {
+                            return $key !== "";
+                        }
+                    }
+
+                    function emptyGuarded(R $r): void {
+                        if (!empty($r->d)) {
+                            echo (string) $r->d;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintFlowingThroughMagicGetterReadBehindIsset' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-no-seal-properties
+                     */
+                    final class R {
+                        /** @var array<string, string> */
+                        private array $data = [];
+
+                        /**
+                         * @param string $key
+                         * @return mixed
+                         */
+                        public function __get($key) {
+                            return $this->data[$key] ?? null;
+                        }
+
+                        /** @param string $key */
+                        public function __isset($key): bool {
+                            return isset($this->data[$key]);
+                        }
+
+                        public function fill(): void {
+                            $this->data["a"] = (string) $_GET["a"];
+                        }
+                    }
+
+                    function read(R $r): void {
+                        $r->fill();
+                        if (isset($r->a)) {
+                            echo (string) $r->a;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'nestedItemOfAnArrayAccessPassedByReferenceKeepsWhatOffsetGetReturns' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<mixed, mixed> */
@@ -19294,6 +19526,17 @@ final class TaintTest extends TestCase
 
                     function f(): void {
                         show($_GET);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'superGlobalAssignedOnSomePathsIsTaintedAfterArrayPush' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $_GET = ["a" => "b"];
+                        }
+                        array_push($_GET, "x");
+                        echo (string) $_GET["zz"];
                     }',
                 'error_message' => 'TaintedHtml',
             ],
@@ -28986,6 +29229,57 @@ final class TaintTest extends TestCase
                         $value = "";
                         $reader->read($value);
                         echo $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheOverrideOfAnAliasOfATraitMethodThroughACallOfTheAlias' => [
+                'code' => '<?php // --taint-analysis
+                    trait Handles {
+                        public function handle(string $s): void {}
+                    }
+
+                    class Handler {
+                        use Handles { handle as run; }
+
+                        public function go(string $s): void {
+                            $this->run($s);
+                        }
+                    }
+
+                    class EchoHandler extends Handler {
+                        public function run(string $s): void {
+                            echo $s;
+                        }
+                    }
+
+                    function handle(Handler $handler, string $s): void {
+                        $handler->go($s);
+                    }
+
+                    handle(new EchoHandler(), (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheReturnOfAnOverrideOfAnAliasOfATraitMethodCalledAfterTheMethodItAliases' => [
+                'code' => '<?php // --taint-analysis
+                    trait Reads {
+                        public function read(): string {
+                            return "";
+                        }
+                    }
+
+                    class Reader {
+                        use Reads { read as fetch; }
+                    }
+
+                    final class GetReader extends Reader {
+                        public function fetch(): string {
+                            return (string) $_GET["x"];
+                        }
+                    }
+
+                    function show(Reader $reader): void {
+                        $reader->read();
+                        echo $reader->fetch();
                     }',
                 'error_message' => 'TaintedHtml',
             ],

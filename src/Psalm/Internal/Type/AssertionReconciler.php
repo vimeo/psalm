@@ -611,6 +611,7 @@ final class AssertionReconciler extends Reconciler
                 $suppressed_issues,
                 $failed_reconciliation,
                 $inside_loop,
+                $statements_analyzer->getFilePath(),
             );
 
             if ($simply_reconciled_type) {
@@ -1464,6 +1465,17 @@ final class AssertionReconciler extends Reconciler
                         $kept_types[] = $existing_type_part->replaceAs($as);
                     }
                 }
+
+                continue;
+            }
+
+            if (SimpleAssertionReconciler::canBeLooselyEqualToObject(
+                $statements_analyzer->getCodebase(),
+                $existing_type_part,
+                $new_type_part,
+            )) {
+                $juggled = true;
+                $kept_types[] = $existing_type_part;
 
                 continue;
             }

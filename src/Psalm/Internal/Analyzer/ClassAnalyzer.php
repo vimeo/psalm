@@ -41,6 +41,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedClass;
@@ -410,25 +411,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
 
-        if ($storage->template_types) {
-            foreach ($storage->template_types as $param_name => $_) {
-                $fq_classlike_name = Type::getFQCLNFromString(
-                    $param_name,
-                    $this->getAliases(),
-                );
-
-                if ($codebase->classOrInterfaceExists($fq_classlike_name)) {
-                    IssueBuffer::maybeAdd(
-                        new ReservedWord(
-                            'Cannot use ' . $param_name . ' as template name since the class already exists',
-                            new CodeLocation($this, $this->class),
-                            'resource',
-                        ),
-                        $this->getSuppressedIssues(),
-                    );
-                }
-            }
-        }
+        self::checkTemplateNames($this, $storage, new CodeLocation($this, $this->class), $this->getSuppressedIssues());
 
         self::checkMixins(
             $this,
@@ -2264,10 +2247,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         if ($suggested_type && !$suggested_type->isNull()) {
+            $printed_type = $suggested_type;
+            (new LiteralValueGeneralizer($codebase))->traverse($printed_type);
+
             $message .= ' - consider ' . str_replace(
                 ['<array-key, mixed>', '<never, never>'],
                 '',
-                $suggested_type->getId(false),
+                $printed_type->getId(false),
             );
         }
 
@@ -2497,6 +2483,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 if (!$declaring_method_storage instanceof MethodStorage) {
                     throw new LogicException('This should never happen');
+                }
+
+                // the method is not analysed here, so what its docblock got wrong is reported now, unless another
+                // trait supplies the method (`insteadof`) and this one is not used
+                if ($declaring_method_id
+                    && strtolower($declaring_method_id->fq_class_name) === strtolower($class_context->self)
+                ) {
+                    foreach ($declaring_method_storage->docblock_issues as $docblock_issue) {
+                        IssueBuffer::maybeAdd($docblock_issue);
+                    }
                 }
 
                 if ($declaring_method_id && $declaring_method_storage->abstract) {
