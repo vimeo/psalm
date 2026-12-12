@@ -4378,6 +4378,102 @@ final class FunctionCallTest extends TestCase
                         foo($s);
                     }',
             ],
+            'htmlspecialcharsOfInvalidUtf8WithoutEntSubstituteIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param non-empty-string $input */
+                    function escape(string $input): string {
+                        $escaped = htmlspecialchars($input, ENT_QUOTES);
+                        if ($escaped === '') {
+                            throw new RuntimeException('invalid UTF-8');
+                        }
+                        return $escaped;
+                    }
+
+                    /**
+                     * @param non-empty-string $s
+                     * @param 11|9 $substituting_flags
+                     */
+                    function f(string $s, int $substituting_flags): void {
+                        $default = htmlspecialchars($s);
+                        $substitute = htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE);
+                        $substituting = htmlspecialchars($s, $substituting_flags);
+                        $ignore = htmlspecialchars($s, ENT_QUOTES | ENT_IGNORE);
+                        $named = htmlspecialchars(flags: ENT_QUOTES, string: $s);
+                        $ascii = htmlspecialchars('<a>', ENT_QUOTES);
+                        $single_byte = htmlspecialchars($s, ENT_QUOTES, 'ISO-8859-1');
+                        $named_single_byte = htmlspecialchars($s, ENT_QUOTES, encoding: 'windows-1252');
+                        $utf8 = htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+                        $unsupported = htmlspecialchars($s, ENT_QUOTES, 'latin1');
+
+                        /** @psalm-check-type-exact $default = non-empty-string */
+                        /** @psalm-check-type-exact $substitute = non-empty-string */
+                        /** @psalm-check-type-exact $substituting = non-empty-string */
+                        /** @psalm-check-type-exact $ignore = string */
+                        /** @psalm-check-type-exact $named = string */
+                        /** @psalm-check-type-exact $ascii = non-empty-string */
+                        /** @psalm-check-type-exact $single_byte = non-empty-string */
+                        /** @psalm-check-type-exact $named_single_byte = non-empty-string */
+                        /** @psalm-check-type-exact $utf8 = string */
+                        /** @psalm-check-type-exact $unsupported = string */
+                    }
+
+                    /**
+                     * @param non-empty-string $s
+                     * @param 11|9 $substituting_flags
+                     */
+                    function ignoring(string $s, int $substituting_flags): void {
+                        $ignore_and_substitute = htmlspecialchars($s, ENT_QUOTES | ENT_IGNORE | ENT_SUBSTITUTE);
+
+                        /** @psalm-check-type-exact $ignore_and_substitute = string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'htmlspecialcharsOfAClassStringOrANumericStringIsNonEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param class-string $class
+                     * @param numeric-string $number
+                     * @param non-empty-string|class-string $either
+                     */
+                    function f(object $o, string $class, string $number, string $either): void {
+                        $of_class_of_object = htmlspecialchars($o::class);
+                        $of_class = htmlspecialchars($class);
+                        $of_literal_class = htmlspecialchars(stdClass::class, ENT_QUOTES);
+                        $of_number = htmlspecialchars($number, ENT_QUOTES);
+                        $of_either = htmlspecialchars($either);
+
+                        /** @psalm-check-type-exact $of_class_of_object = non-empty-string */
+                        /** @psalm-check-type-exact $of_class = non-empty-string */
+                        /** @psalm-check-type-exact $of_literal_class = non-empty-string */
+                        /** @psalm-check-type-exact $of_number = non-empty-string */
+                        /** @psalm-check-type-exact $of_either = non-empty-string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'htmlspecialcharsBefore81DoesNotSubstituteByDefault' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param non-empty-string $s */
+                    function f(string $s): void {
+                        $default = htmlspecialchars($s);
+                        $ascii = htmlspecialchars('<a>');
+
+                        /** @psalm-check-type-exact $default = string */
+                        /** @psalm-check-type-exact $ascii = non-empty-string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'preventObjectLeakingFromCallmapReference' => [
                 'code' => '<?php
                     function one(): void
