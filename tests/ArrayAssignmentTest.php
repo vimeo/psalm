@@ -1718,7 +1718,7 @@ final class ArrayAssignmentTest extends TestCase
                     $kept = array_flip([nonDecimalInt()]);',
                 'assertions' => [
                     '$flipped===' => 'non-empty-array<int, 0>',
-                    '$filled===' => 'array<int, 1>',
+                    '$filled===' => 'non-empty-array<int, 1>',
                     '$combined===' => 'false|non-empty-array<int, 1>',
                     '$kept===' => 'non-empty-array<non-decimal-int-string, 0>',
                 ],
