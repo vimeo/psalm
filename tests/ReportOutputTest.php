@@ -29,6 +29,7 @@ use function count;
 use function file_get_contents;
 use function implode;
 use function ini_set;
+use function iterator_to_array;
 use function json_decode;
 use function mb_check_encoding;
 use function ob_end_clean;
@@ -481,7 +482,7 @@ final class ReportOutputTest extends TestCase
             [new ConsoleReport($issues_data, [], $report_options), count($issues_data)],
             [new JsonReport($issues_data, [], $report_options), 1],
         ] as [$report, $part_count]) {
-            $parts = [...$report->createParts()];
+            $parts = iterator_to_array($report->createParts(), false);
 
             $this->assertCount($part_count, $parts);
             $this->assertSame($report->create(), implode('', $parts));
