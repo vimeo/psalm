@@ -4789,6 +4789,33 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'functionsThatNeverReturnAnEmptyString' => [
+                'code' => '<?php
+                    /**
+                     * @var int $n
+                     * @var float $x
+                     * @var mixed $m
+                     */
+                    $a = dechex($n);
+                    $b = decbin($n);
+                    $c = decoct($n);
+                    $d = number_format($x);
+                    $e = serialize($m);
+                    $h = spl_object_hash(new stdClass());
+                    $i = sha1("a");
+                    $j = sha1("a", true);',
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                    '$b===' => 'non-empty-string',
+                    '$c===' => 'non-empty-string',
+                    '$d===' => 'non-empty-string',
+                    '$e===' => 'non-empty-string',
+                    '$h===' => 'non-falsy-string',
+                    '$i===' => 'non-falsy-string',
+                    '$j===' => 'non-falsy-string',
+                ],
+                'ignored_issues' => ['DeprecatedFunction', 'WeakHash'],
+            ],
             'number_formatNamedArgument' => [
                 'code' => '<?php
                     echo number_format(10.363, 1, thousands_separator: " ");
