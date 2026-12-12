@@ -28,6 +28,7 @@ final class GzipSerializer implements Serializer
     {
     }
 
+    /** @psalm-taint-specialize */
     #[Override]
     public function serialize(mixed $data): string
     {
@@ -41,6 +42,7 @@ final class GzipSerializer implements Serializer
         return $data;
     }
 
+    /** @psalm-taint-specialize */
     #[Override]
     public function unserialize(string $data): mixed
     {

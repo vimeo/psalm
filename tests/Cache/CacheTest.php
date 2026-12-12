@@ -385,7 +385,7 @@ final class CacheTest extends TestCase
         $codebase->scanner->addFilesToDeepScan([$file_path => $file_path]);
         $codebase->scanFiles();
 
-        /** @var Cache<mixed> $stmt_cache */
+        /** @var Cache<array> $stmt_cache */
         $stmt_cache = (new ReflectionProperty(ParserCacheProvider::class, 'stmtCache'))->getValue($parser_cache_provider);
         self::assertSame(
             $packed,

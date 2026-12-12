@@ -18,6 +18,7 @@ use function sprintf;
  */
 final class IgbinarySerializer implements Serializer
 {
+    /** @psalm-taint-specialize */
     #[Override]
     public function serialize(mixed $data): string
     {
@@ -39,6 +40,7 @@ final class IgbinarySerializer implements Serializer
         }
     }
 
+    /** @psalm-taint-specialize */
     #[Override]
     public function unserialize(string $data): mixed
     {

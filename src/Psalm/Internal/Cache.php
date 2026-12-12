@@ -546,8 +546,6 @@ final class Cache
     /**
      * Keeps the item in memory only serialized (and compressed, if the cache compresses), until it is read again: it
      * then takes a fraction of the memory. An item that the disk cache holds is read again from there instead.
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function packItem(string $key): void
     {

@@ -33,12 +33,14 @@ final class ZstdSerializer implements Serializer
         return new self($this->serializer, $dictionary);
     }
 
+    /** @psalm-taint-specialize */
     #[Override]
     public function serialize(mixed $data): string
     {
         return $this->compress($this->serializer->serialize($data));
     }
 
+    /** @psalm-taint-specialize */
     #[Override]
     public function unserialize(string $data): mixed
     {
