@@ -92,6 +92,57 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     }
 
     /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideThrowingAutoloaders(): iterable
+    {
+        yield 'a file of the autoloader' => ["<?php\nthrow new RuntimeException('boot failed');\n"];
+        yield 'an autoloader that throws for any class' => [
+            "<?php\nspl_autoload_register(static function (string \$class): void {\n"
+            . "    throw new LogicException('no autoloading of ' . \$class);\n}, true, true);\n"
+            . "throw new RuntimeException('boot failed');\n",
+        ];
+    }
+
+    #[DataProvider('provideThrowingAutoloaders')]
+    public function testAProjectAutoloaderThatThrowsIsReported(string $boot): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndThrowingAutoloader_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir . '/src', 0777, true);
+
+        try {
+            file_put_contents($project_dir . '/composer.json', '{"autoload":{"files":["boot.php"]}}');
+            file_put_contents($project_dir . '/boot.php', $boot);
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm><projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            self::newProcess(['composer', 'dump-autoload', '--no-interaction', '--no-plugins'], $project_dir)
+                ->mustRun();
+
+            $analysis = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress'],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame(1, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
+        $this->assertStringContainsString(
+            'Uncaught RuntimeException: boot failed in ',
+            $analysis->getErrorOutput(),
+            $analysis->getOutput(),
+        );
+    }
+
+    /**
      * @return iterable<string, array{string|null, string}>
      * @psalm-pure
      */
