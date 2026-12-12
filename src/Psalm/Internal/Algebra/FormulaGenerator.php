@@ -2287,8 +2287,8 @@ final class FormulaGenerator
 
             $state = AssertionFinder::getNullsafeReceiverState($receiver, $source);
 
-            // a receiver that cannot be null says nothing, and a variable that may be undefined is checked like
-            // isset() does
+            // a receiver that cannot be null says nothing, and a variable that may be undefined or an item that the
+            // array may not have is checked like isset() does
             if ($state === NullsafeReceiverState::NotNull) {
                 continue;
             }
