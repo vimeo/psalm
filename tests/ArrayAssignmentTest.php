@@ -456,6 +456,68 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedGlobalVariable'],
             ],
+            'itemWrittenToAGlobalVariableATryMayNotHaveUnsetKeepsWhatTheIncludingFilePutInIt' => [
+                'code' => '<?php
+                    try {
+                        random_bytes(3);
+                        unset($list);
+                    } catch (Exception $_e) {
+                    }
+                    $list[] = "a";
+                    if (count($list) > 1) {
+                        echo "many";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedGlobalVariable'],
+            ],
+            'itemWrittenInAFinallyToAGlobalVariableTheTryMayNotHaveUnsetKeepsWhatTheIncludingFilePutInIt' => [
+                'code' => '<?php
+                    try {
+                        random_bytes(3);
+                        unset($list);
+                    } finally {
+                        $list[] = "a";
+                        if (count($list) > 1) {
+                            echo "many";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedGlobalVariable'],
+            ],
+            'itemWrittenToAGlobalVariableUnsetInATryWhoseCatchLeavesCreatesTheArray' => [
+                'code' => '<?php
+                    try {
+                        random_bytes(3);
+                        unset($list);
+                    } catch (Exception $_e) {
+                        exit;
+                    }
+                    $list[] = "a";',
+                'assertions' => [
+                    '$list===' => "list{'a'}",
+                ],
+                'ignored_issues' => ['UndefinedGlobalVariable'],
+            ],
+            'itemWrittenToAGlobalVariableReadFirstKeepsWhatTheIncludingFilePutInIt' => [
+                'code' => '<?php
+                    foreach ($menu as $id => $_data) {
+                        $menu[$id][2] = "new";
+                    }
+                    foreach ($menu as $data) {
+                        echo $data[1];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'UndefinedGlobalVariable',
+                    'PossiblyUndefinedGlobalVariable',
+                    'PossiblyNullIterator',
+                    'MixedAssignment',
+                    'MixedArrayAccess',
+                    'MixedArrayAssignment',
+                    'MixedArrayOffset',
+                    'MixedArgument',
+                ],
+            ],
             'itemWrittenInALoopToAnUnknownGlobalVariableKeepsWhatTheIncludingFilePutInIt' => [
                 'code' => '<?php
                     foreach ([1, 2] as $id) {
@@ -5466,6 +5528,12 @@ final class ArrayAssignmentTest extends TestCase
                         return $payload;
                     }',
                 'error_message' => 'MixedArrayAssignment',
+            ],
+            'nestedItemWrittenUnderAnotherKeyOfAnUnknownGlobalVariableIsWrittenToMixed' => [
+                'code' => '<?php
+                    $config["db"]["host"] = "h";
+                    $config["cache"]["ttl"] = 3;',
+                'error_message' => 'MixedArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21',
             ],
             'nestedItemWrittenToASuperglobalAtFileScopeIsWrittenToMixed' => [
                 'code' => '<?php

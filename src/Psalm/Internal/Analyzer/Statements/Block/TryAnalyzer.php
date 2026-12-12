@@ -182,8 +182,9 @@ final class TryAnalyzer
 
         if (!$all_catches_leave) {
             // the code after the try is also reached from a catch, which an exception thrown anywhere in the body
-            // enters: the clauses of the body hold only where it ended normally
+            // enters: the clauses of the body hold only where it ended normally, and so do its unset()
             $context->clauses = $old_context->clauses;
+            $context->unset_globals = $old_context->unset_globals;
 
             foreach ($newly_assigned_var_ids as $assigned_var_id => $_) {
                 $context->removeVarFromConflictingClauses($assigned_var_id);
@@ -582,6 +583,7 @@ final class TryAnalyzer
                 $finally_context->possibly_assigned_var_ids = [];
 
                 $finally_context->vars_in_scope = $try_context->finally_scope->vars_in_scope;
+                $finally_context->unset_globals = $old_context->unset_globals;
 
                 // the finally may run from anywhere in the body: dropped without marking them changed, the clauses
                 // still hold after the try, which is only reached from the end of the body or of a catch
