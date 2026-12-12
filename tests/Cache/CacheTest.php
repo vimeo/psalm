@@ -33,8 +33,12 @@ use function array_diff;
 use function array_values;
 use function chmod;
 use function explode;
+use function fclose;
 use function file_get_contents;
 use function file_put_contents;
+use function filesize;
+use function fopen;
+use function ftruncate;
 use function function_exists;
 use function glob;
 use function hash;
@@ -803,6 +807,50 @@ final class CacheTest extends TestCase
                 ini_set('memory_limit', (string) (memory_get_usage() + 32 * 1024 * 1024));
                 self::assertNull($cache->getHash(self::KEY));
                 self::assertNull($cache->getItem(self::KEY, null));
+                $status = 0;
+            } finally {
+                exit($status);
+            }
+        }
+
+        pcntl_waitpid($pid, $wait_status);
+        self::assertTrue(pcntl_wifexited($wait_status));
+        self::assertSame(0, pcntl_wexitstatus($wait_status));
+    }
+
+    /** A consolidated data file cut short keeps its index, which gives each record the length it had */
+    public function testConsolidatedDeclaredLengthIsNotAllocatedBeyondTheFile(): void
+    {
+        if (!function_exists('pcntl_fork')) {
+            self::markTestSkipped('pcntl_fork() is unavailable');
+        }
+
+        $hash_length = 40 * 1024 * 1024;
+        $cache = $this->newCache();
+        $cache->saveItem(self::KEY, 'the payload', str_repeat('h', $hash_length));
+        $cache->consolidate();
+        unset($cache);
+
+        $data_files = glob($this->entryDirectory() . '/consolidated-*.data');
+        self::assertNotFalse($data_files);
+        self::assertCount(1, $data_files);
+        // cut inside the hash: the prefix that declares it stays
+        $size = filesize($data_files[0]);
+        self::assertNotFalse($size);
+        $handle = fopen($data_files[0], 'r+');
+        self::assertNotFalse($handle);
+        ftruncate($handle, $size - $hash_length);
+        fclose($handle);
+        $cache = $this->newCache();
+
+        $pid = pcntl_fork();
+        self::assertNotSame(-1, $pid);
+        if ($pid === 0) {
+            // the child must never fall through to PHPUnit
+            $status = 1;
+            try {
+                ini_set('memory_limit', (string) (memory_get_usage() + 32 * 1024 * 1024));
+                self::assertNull($cache->getHash(self::KEY));
                 $status = 0;
             } finally {
                 exit($status);
