@@ -405,6 +405,40 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nestedWriteUnderOneOfSeveralKeysWritesTheItemOfEachKey' => [
+                'code' => '<?php
+                    $k = rand(0, 1) ? "a" : "x";
+
+                    $lists = ["a" => [1]];
+                    $lists[$k][] = 2;
+
+                    $shapes = ["a" => ["z" => 1]];
+                    $shapes[$k]["y"] = 2;
+
+                    $overwritten = ["a" => ["z" => 1]];
+                    $overwritten[$k]["z"] = "s";
+
+                    $i = rand(0, 1) ? 0 : 1;
+                    $indexed = [[1]];
+                    $indexed[$i][] = 2;',
+                'assertions' => [
+                    '$lists===' => 'array{a: list{1|2, ...<2>}, x?: non-empty-list<2>}',
+                    '$shapes===' => 'array{a: array{y?: 2, z: 1}, x?: array{y: 2}}',
+                    '$overwritten===' => "array{a: array{z: 's'|1}, x?: array{z: 's'}}",
+                    '$indexed===' => 'list{0: list{1|2, ...<2>}, 1?: non-empty-list<2>}',
+                ],
+            ],
+            'loopWritingBelowEachLiteralKeyWritesAllOfThem' => [
+                'code' => '<?php
+                    /** @return array{a: array{n: int}, b: array{n: int}} */
+                    function counters(): array {
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            $r[$k]["n"] = 1;
+                        }
+                        return $r;
+                    }',
+            ],
             'nestedWriteToAListOffsetOfAPropertyAfterAssertIsset' => [
                 'code' => '<?php
                     final class Collection {
@@ -2534,6 +2568,144 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [
                     '$a===' => 'array{a: \'x\'|1, b: \'y\'|1, c: null}|array{a: 1|null, b: 1|null}',
                 ],
+            ],
+            'writeUnderOneOfSeveralKeysMayLeaveAKeyTheShapeLacksUnset' => [
+                'code' => '<?php
+                    $k = rand(0, 1) ? "a" : "c";
+                    $a = ["a" => 1, "t" => "t"];
+                    $a[$k] = "x";
+
+                    $l = [[1]];
+                    $i = rand(0, 1) ? 0 : 1;
+                    $l[$i][] = 2;',
+                'assertions' => [
+                    '$a===' => "array{a: 'x'|1, c?: 'x', t: 't'}",
+                    '$l===' => 'list{0: list{1|2, ...<2>}, 1?: non-empty-list<2>}',
+                ],
+            ],
+            'nestedWriteUnderOneOfSeveralKeysWritesTheItemOfTheRestUnderAKeyTheShapeLacks' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: array{z: int}, ...<string, array{z: int}>} $a
+                     * @param "a"|"x" $k
+                     */
+                    function f(array $a, string $k): int {
+                        $a[$k]["y"] = 2;
+                        /** @psalm-check-type-exact $a = array{a: array{y?: 2, z: int}, x?: array{y?: 2, z: int}, ...<string, array{z: int}>} */;
+
+                        if (isset($a["x"]["y"])) {
+                            return $a["x"]["z"];
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'concatenationUnderOneOfSeveralKeysMayLeaveAKeyTheShapeLacksUnset' => [
+                'code' => '<?php
+                    /** @param "a"|"c" $k */
+                    function f(string $k): void {
+                        $a = ["a" => "1", "t" => "t"];
+                        $a[$k] .= "x";
+                        /** @psalm-check-type-exact $a = array{a: non-falsy-string, c?: non-falsy-string, t: \'t\'} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedOperand', 'PossiblyInvalidArrayOffset'],
+            ],
+            'appendOrReferenceUnderOneOfSeveralKeysMayLeaveAKeyTheShapeLacksUnset' => [
+                'code' => '<?php
+                    function addOne(array &$x): void {
+                        $x[] = 1;
+                    }
+
+                    /** @param "a"|"b" $k */
+                    function append(string $k): void {
+                        $a = ["a" => [1]];
+                        $a[$k][] = 2;
+                        /** @psalm-check-type-exact $a = array{a: list{1|2, ...<2>}, b?: non-empty-list<2>} */;
+                    }
+
+                    /** @param "a"|"b" $k */
+                    function reference(string $k): void {
+                        $a = ["a" => [1]];
+                        addOne($a[$k]);
+                        /** @psalm-check-type-exact $a = array{a: array<array-key, mixed>, b?: array<array-key, mixed>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument'],
+            ],
+            'writeUnderOneOfSeveralKeysOfDisjointShapesMayLeaveAKeyAShapeLacksUnset' => [
+                'code' => '<?php
+                    $k = rand(0, 1) ? "a" : "c";
+                    $a = rand(0, 1) ? ["a" => null] : ["a" => "x", "c" => null];
+                    $a[$k] = 1;',
+                'assertions' => [
+                    '$a===' => "array{a: 'x'|1, c: 1|null}|array{a: 1|null, c?: 1}",
+                ],
+            ],
+            'writeUnderOneOfSeveralRestKeysKeepsWhatTheRestHolds' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, ...<string, int>} $l
+                     * @param "c"|"d" $k
+                     */
+                    function f(array $l, string $k): void {
+                        $l[$k] = "x";
+                        /** @psalm-check-type-exact $l = array{a: int, c?: \'x\'|int, d?: \'x\'|int, ...<string, int>} */;
+                    }',
+            ],
+            'loopWritingEachLiteralKeyOfTheRestWritesAllOfThem' => [
+                'code' => '<?php
+                    /** @param array{required: bool, ...<string, mixed>} $values */
+                    function top(array $values): void {
+                        foreach (["label", "description"] as $key) {
+                            $values[$key] = null;
+                        }
+                        /** @psalm-check-type-exact $values = array{description: null, label: null, required: bool, ...<string, mixed>} */;
+                    }
+
+                    /** @param array{required: bool, ...<string, mixed>} $values */
+                    function withAKeyOfTheShape(array $values): void {
+                        foreach (["required", "description"] as $key) {
+                            $values[$key] = null;
+                        }
+                        /** @psalm-check-type-exact $values = array{description: null, required: bool|null, ...<string, mixed>} */;
+                    }
+
+                    /** @param array{required: bool, ...<string, mixed>} $values */
+                    function nested(array $values): void {
+                        foreach (["label", "description"] as $key) {
+                            $values[$key]["n"] = 1;
+                        }
+                        /** @psalm-check-type-exact $values = array{description: array{n: 1}, label: array{n: 1}, required: bool, ...<string, mixed>} */;
+                    }
+
+                    /** @param list{int, ...<int>} $list */
+                    function ofAList(array $list): void {
+                        foreach ([1, 2] as $key) {
+                            $list[$key] = "x";
+                        }
+                        /** @psalm-check-type-exact $list = array{0?: int, 1: \'x\', 2: \'x\', ...<int<0, max>, int>} */;
+                    }',
+            ],
+            'writeUnderOneOfSeveralKeysOfAListKeepsEachKey' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0: int, 1?: int} $l
+                     * @param 1|2 $k
+                     */
+                    function afterAnItemThatMayBeMissing(array $l, int $k): void {
+                        $l[$k] = "x";
+                        /** @psalm-check-type-exact $l = array{0: int, 1?: \'x\'|int, 2?: \'x\'} */;
+                    }
+
+                    /**
+                     * @param list{int, int} $l
+                     * @param 1|2 $k
+                     */
+                    function afterTheLastItem(array $l, int $k): void {
+                        $l[$k] = "x";
+                        /** @psalm-check-type-exact $l = list{0: int, 1: \'x\'|int, 2?: \'x\'} */;
+                    }',
             ],
             'writeUnderAKeyOfTheShapeInALoopKeepsTheOtherItems' => [
                 'code' => '<?php
@@ -5623,6 +5795,17 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'readOfAKeyAWriteUnderOneOfSeveralKeysMayHaveLeftUnset' => [
+                'code' => '<?php
+                    /** @param "a"|"c" $k */
+                    function f(string $k): string {
+                        $a = ["a" => "1", "t" => "t"];
+                        $a[$k] = "x";
+
+                        return $a["c"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
             'nestedWriteToAListOffsetOtherThanTheOneIsset' => [
                 'code' => '<?php
                     /**
