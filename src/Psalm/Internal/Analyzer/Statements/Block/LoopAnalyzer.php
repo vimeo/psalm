@@ -2771,7 +2771,7 @@ final class LoopAnalyzer
      * @param array<string, Union> $vars_at_start
      * @param array<string, Union> $vars_at_end
      * @return array<string, Union>
-     * @psalm-capabilities read-props|write-this-props
+     * @psalm-pure
      */
     private static function getWidenedStrings(array $vars_at_start, array $vars_at_end): array
     {
