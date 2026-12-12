@@ -1183,6 +1183,128 @@ final class AnnotationTest extends TestCase
                         }
                     }',
             ],
+            'parentConstantInReturnDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /** @return parent::KIND */
+                        public function kind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    $k = (new Child())->kind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInParamDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /**
+                         * @param parent::KIND $k
+                         * @return parent::KIND
+                         */
+                        public function takes(string $k): string {
+                            return $k;
+                        }
+                    }
+
+                    $k = (new Child())->takes(Base::KIND);
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInInlineVarDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /** @return parent::KIND */
+                        public function inlineVar(): string {
+                            /** @var parent::KIND $v */
+                            $v = parent::KIND;
+                            return $v;
+                        }
+                    }
+
+                    $v = (new Child())->inlineVar();
+                    echo $v;',
+                'assertions' => [
+                    '$v===' => "'base'",
+                ],
+                'ignored_issues' => ['UnnecessaryVarAnnotation'],
+            ],
+            'parentConstantInReturnDocblockOfNamespacedTrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    trait T {
+                        /** @return parent::KIND */
+                        public function traitKind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        use T;
+                    }
+
+                    $k = (new Child())->traitKind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInReturnDocblockOfNamespacedTraitOnSubclass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    trait T {
+                        /** @return parent::KIND */
+                        public function traitKind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    class Mid extends Base {
+                        use T;
+                    }
+
+                    final class Child extends Mid {
+                    }
+
+                    $k = (new Child())->traitKind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
             'psalmVarOverridesPhpstanVarOnProperty' => [
                 'code' => '<?php
                     class Foo {}
