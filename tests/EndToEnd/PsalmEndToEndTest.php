@@ -912,6 +912,35 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(1, substr_count($process->getErrorOutput(), 'Preloading'));
     }
 
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testClassesArePreloadedWhenTheFilesOfAPluginMakeTheAnalysisFork(): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><pluginClass class="' . ReportableFilePlugin::class . '" /></plugins></psalm>',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        file_put_contents(self::$tmpDir . '/src/f.php', "<?php\n\nfunction f(): void {}\n");
+        mkdir(self::$tmpDir . '/compiled');
+        file_put_contents(self::$tmpDir . '/compiled/view.php', "<?php\n\nfunction view(): void {}\n");
+        file_put_contents(self::$tmpDir . '/compiled/partial.php', "<?php\n\nfunction partial(): void {}\n");
+
+        $process = new Process(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--debug', '--threads=2'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->setTimeout(self::PROCESS_TIMEOUT);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput());
+        $this->assertStringContainsString('Forking analysis', $process->getErrorOutput());
+        $this->assertSame(1, substr_count($process->getErrorOutput(), 'Preloading'));
+    }
+
     /**
      * @psalm-pure
      * @return iterable<string, array{list<string>}>

@@ -568,7 +568,9 @@ final class ProjectAnalyzer
 
                     Perf\Collector::step('stubs.preloaded');
                     $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
+                    Perf\Collector::step('plugins.init');
                     $this->config->initializePlugins($this);
+                    Perf\Collector::step('autoload');
                     $this->visitAutoloadFiles();
 
                     $this->checkDiffFilesWithConfig($this->config, $file_list);
