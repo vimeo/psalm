@@ -51,6 +51,13 @@ final class SwitchScope
     public ?PhpParser\Node\Expr $leftover_case_equality_expr = null;
 
     /**
+     * The literal labels of the cases that fall through to the case being analysed, by type id
+     *
+     * @var array<string, true>
+     */
+    public array $fall_through_labels = [];
+
+    /**
      * @var list<Clause>
      */
     public array $negated_clauses = [];
