@@ -1214,8 +1214,8 @@ final class ArrayAssignmentAnalyzer
         $types = [];
         foreach ($child_stmt_type->getAtomicTypes() as $type) {
             $old_type = $type;
-            if ($type instanceof TNull && $child_stmt_type->hasArray()) {
-                // a null array becomes an array holding only the assigned offset
+            if ($type instanceof TNull) {
+                // null becomes an array holding only the assigned offset
                 $had_null = true;
                 $changed = true;
                 continue;
