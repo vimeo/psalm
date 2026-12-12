@@ -1168,6 +1168,8 @@ final class IssueBuffer
                 fwrite($report_file, $part);
             }
             fclose($report_file);
+            // a report in one part would stay in memory while the next one is built
+            unset($part);
         }
 
         Perf\Collector::step('summary');
