@@ -41,6 +41,17 @@ final class ObjectComparator
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
+        // a template narrowed to a part of its bound is still the template: `T as int` is a `T of U|int`, which
+        // getIntersectionTypes() would reduce to `U`
+        if ($container_type_part instanceof TTemplateParam
+            && $input_type_part instanceof TTemplateParam
+            && !$container_type_part->extra_types
+            && $container_type_part->param_name === $input_type_part->param_name
+            && $container_type_part->defining_class === $input_type_part->defining_class
+        ) {
+            return true;
+        }
+
         if ($container_type_part instanceof TTemplateParam
             && $input_type_part instanceof TTemplateParam
             && $container_type_part->defining_class != $input_type_part->defining_class
