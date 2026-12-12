@@ -44,6 +44,7 @@ use function count;
 use function in_array;
 use function preg_match;
 use function spl_object_id;
+use function str_contains;
 use function str_ends_with;
 
 /**
@@ -154,6 +155,10 @@ final class IfAnalyzer
                         )
                             && !array_key_exists($var_id, $changed_var_ids)
                             && !array_key_exists($var_id, $cond_referenced_var_ids)
+                            // an asserted offset keeps its type, unless the narrowed var is its index or it is mixed
+                            && (!isset($reconcilable_if_types[$var_id])
+                                || str_contains($var_id, '[' . $changed_var_id . ']')
+                                || $if_context->vars_in_scope[$var_id]->isMixed())
                             && !Reconciler::narrowingKeepsDescendant(
                                 $statements_analyzer->getCodebase(),
                                 $types_before[$changed_var_id] ?? null,

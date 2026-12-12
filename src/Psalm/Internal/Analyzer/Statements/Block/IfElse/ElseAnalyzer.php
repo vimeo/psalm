@@ -27,6 +27,7 @@ use function array_keys;
 use function array_merge;
 use function count;
 use function in_array;
+use function str_contains;
 
 /**
  * @internal
@@ -144,6 +145,10 @@ final class ElseAnalyzer
                         $else_context->vars_in_scope,
                     )
                         && !array_key_exists($var_id, $changed_var_ids)
+                        // an asserted offset keeps its type, unless the narrowed var is its index or it is mixed
+                        && (!isset($else_types[$var_id])
+                            || str_contains($var_id, '[' . $changed_var_id . ']')
+                            || $else_context->vars_in_scope[$var_id]->isMixed())
                         && !Reconciler::narrowingKeepsDescendant(
                             $codebase,
                             $original_context->vars_in_scope[$changed_var_id] ?? null,
