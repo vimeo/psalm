@@ -54,6 +54,172 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'closureBeforeTheArgumentBindingItsParamTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param callable(T): U $c
+                     * @param list<T> $a
+                     * @return list<U>
+                     */
+                    function map(callable $c, array $a): array {
+                        return array_map($c, $a);
+                    }
+
+                    /** @var list<array{a: string, b: int}> $input */
+                    $input = [];
+
+                    $names = map(fn($in) => $in["a"], $input);
+                    $named = map(a: $input, c: fn($in) => $in["b"]);',
+                'assertions' => [
+                    '$names===' => 'list<string>',
+                    '$named===' => 'list<int>',
+                ],
+            ],
+            'closuresBeforeTheArgumentsBindingTheirParamTemplatesInAChain' => [
+                'code' => '<?php
+                    /**
+                     * @template T1
+                     * @template T2
+                     * @template T3
+                     * @param Closure(T2):T3 $c2
+                     * @param Closure(T1):T2 $c1
+                     * @param list<T1> $a
+                     * @return list<T3>
+                     */
+                    function maptwice(Closure $c2, Closure $c1, array $a): array {
+                        $res = [];
+                        foreach ($a as $v) {
+                            $res[] = $c2($c1($v));
+                        }
+                        return $res;
+                    }
+
+                    /** @var list<array{a: string, b: int}> $input */
+                    $input = [];
+
+                    $result = maptwice(
+                        fn($in) => $in + 3,
+                        fn($in) => $in["b"],
+                        $input,
+                    );',
+                'assertions' => [
+                    '$result===' => 'list<int>',
+                ],
+            ],
+            'closureBeforeTheArgumentBindingTheMethodTemplateOfItsParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     */
+                    interface Example {
+                        /**
+                         * @template TOther
+                         * @param callable(T|TOther, T|TOther):int $comparator
+                         * @param Example<TOther> $other
+                         * @return Example<T>
+                         */
+                        function intersectUsing(callable $comparator, Example $other): Example;
+                    }
+
+                    /**
+                     * @param Example<array{name: string, value: int}> $first
+                     * @param Example<array{name: string, value: int}> $second
+                     */
+                    function foo(Example $first, Example $second): void {
+                        $first->intersectUsing(
+                            function (array $a, array $b): int {
+                                /** @psalm-check-type-exact $a = array{name: string, value: int} */
+                                return strcmp($a["name"], $b["name"]);
+                            },
+                            $second,
+                        );
+                    }',
+            ],
+            'closureReturningTheTemplateOfItsParamKeepsItWidenedByTheLaterArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template TItem
+                     * @template TCarry
+                     * @param list<TItem> $items
+                     * @param Closure(TCarry, TItem): TCarry $f
+                     * @param TCarry $init
+                     * @return TCarry
+                     */
+                    function reduce(array $items, Closure $f, $init) {
+                        return $init;
+                    }
+
+                    $last = reduce([1, 2], fn($carry, $i) => $i, null);',
+                'assertions' => [
+                    '$last===' => '1|2|null',
+                ],
+            ],
+            'closureWithACarryOfTheInitialValueOrItsReturnIsNotTypedByTheInitialValue' => [
+                'code' => '<?php
+                    /**
+                     * @template TItem
+                     * @template TInitial
+                     * @template TReturn
+                     * @param list<TItem> $items
+                     * @param Closure(TInitial|TReturn, TItem): TReturn $f
+                     * @param TInitial $init
+                     * @return TReturn
+                     */
+                    function reduce(array $items, Closure $f, $init) {
+                        throw new RuntimeException();
+                    }
+
+                    $last = reduce([1, 2], fn($carry, $i) => [$carry], []);',
+                'assertions' => [
+                    '$last===' => 'list{mixed}',
+                ],
+            ],
+            'closureBeforeAnAssigningArgumentIsAnalysedFirst' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param callable(T): U $c
+                     * @param list<T> $a
+                     * @return list<U>
+                     */
+                    function map(callable $c, array $a): array {
+                        return array_map($c, $a);
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    $x = "a";
+
+                    $result = map(fn($i) => $x, array_slice($ints, $x = 1));',
+                'assertions' => [
+                    '$result===' => "list<'a'>",
+                ],
+            ],
+            'closureCapturingByReferenceBeforeTheArgumentBindingItsParamKeepsItsPlace' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param callable(T): U $c
+                     * @param list<T> $a
+                     * @return list<U>
+                     */
+                    function map(callable $c, array $a): array {
+                        return array_map($c, $a);
+                    }
+
+                    /** @return list<int> */
+                    function ints(?int $n): array {
+                        return $n === null ? [] : [$n];
+                    }
+
+                    $r = map(function ($i) use (&$n) { $n = 1; return $i; }, ints($n));',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType', 'MissingClosureReturnType', 'MixedArgument'],
+            ],
             'concatenatingATemplateBoundByStringable' => [
                 'code' => '<?php
                     /**
@@ -6548,6 +6714,25 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'closureBeforeTheArgumentBindingItsParamTemplateIsChecked' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param callable(T): U $c
+                     * @param list<T> $a
+                     * @return list<U>
+                     */
+                    function map(callable $c, array $a): array {
+                        return array_map($c, $a);
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+
+                    map(fn($i) => $i->foo(), $ints);',
+                'error_message' => 'InvalidMethodCall',
+            ],
             'typeCheckOfATemplateBoundedByAUnionWithAnotherTemplateThatCannotHold' => [
                 'code' => '<?php
                     /**
