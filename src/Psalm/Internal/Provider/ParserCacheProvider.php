@@ -77,6 +77,16 @@ class ParserCacheProvider
     }
 
     /**
+     * Does evictStatements() for every file whose statements are in memory and not packed
+     *
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function evictAllStatements(): void
+    {
+        $this->stmtCache->evictAll();
+    }
+
+    /**
      * Keeps the statements of a file in memory only serialized until they are read again (see Cache::packItem())
      */
     public function packStatements(string $file_path): void
