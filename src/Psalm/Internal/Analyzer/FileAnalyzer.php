@@ -15,6 +15,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\Reflection;
+use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
@@ -104,6 +105,11 @@ class FileAnalyzer extends SourceAnalyzer
 
     /** Whether the top-level code of the file, and the closures in it, only run from the command line */
     public bool $cli_only = false;
+
+    /**
+     * The variable-use graph of the code including this file, whose variables the included code reads and writes
+     */
+    public ?VariableUseGraph $includer_variable_use_graph = null;
 
     private int $first_statement_offset = -1;
 

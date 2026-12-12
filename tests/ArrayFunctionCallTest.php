@@ -585,10 +585,10 @@ final class ArrayFunctionCallTest extends TestCase
                         $mapped = array_map(array: $ints, callback: fn($int) => $int . "a");
                         /** @psalm-check-type-exact $combined = array{k: string} */;
                         /** @psalm-check-type-exact $combinedNamed = non-empty-array<string, "x"> */;
-                        /** @psalm-check-type-exact $padded = non-empty-list<string> */;
+                        /** @psalm-check-type-exact $padded = list{"a", string, string} */;
                         /** @psalm-check-type-exact $reversed = list{string, "a"} */;
                         /** @psalm-check-type-exact $imploded = string */;
-                        /** @psalm-check-type-exact $mapped = list<non-empty-lowercase-string> */;
+                        /** @psalm-check-type-exact $mapped = list<lowercase-string&non-falsy-string> */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -1883,7 +1883,73 @@ final class ArrayFunctionCallTest extends TestCase
                      */
                     $a = array_filter($arg, function (int $v, int $k) { return ($v > $k);}, ARRAY_FILTER_USE_BOTH);',
                 'assertions' => [
-                    '$a' => 'array<int<0, max>, int>',
+                    '$a' => 'array<int<0, max>, int<1, max>>',
+                ],
+            ],
+            'arrayFilterUseKeyWithATypeCheckingFunctionNarrowsTheKeysAndTheirValues' => [
+                'code' => '<?php
+                    /** @return array<int, int> */
+                    function foo(): array {
+                        return array_filter([1 => 2, "three" => "four"], "is_int", ARRAY_FILTER_USE_KEY);
+                    }
+
+                    /** @var array<array-key, int> $arg */
+                    $check = "is_string";
+                    $a = array_filter([1 => 2, "three" => "four"], "is_int", ARRAY_FILTER_USE_KEY);
+                    $b = array_filter($arg, $check, ARRAY_FILTER_USE_KEY);
+                    $c = array_filter($arg, fn($k) => is_int($k), ARRAY_FILTER_USE_KEY);',
+                'assertions' => [
+                    '$a===' => 'array<1, 2>',
+                    '$b===' => 'array<string, int>',
+                    '$c===' => 'array<int, int>',
+                ],
+            ],
+            'arrayFilterUseKeyWithANamedCallbackReportsNothingOfItsOwn' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    function isShort(string $s): bool {
+                        return strlen($s) < 3;
+                    }
+
+                    /** @param array<array-key, int> $a */
+                    function widerKeys(array $a): void {
+                        array_filter($a, "strlen", ARRAY_FILTER_USE_KEY);
+                    }
+
+                    /** @param array<string, int> $a */
+                    function stringKeys(array $a): void {
+                        array_filter($a, "is_int", ARRAY_FILTER_USE_KEY);
+                        array_filter($a, "isShort", ARRAY_FILTER_USE_KEY);
+                    }',
+                'assertions' => [],
+            ],
+            'arrayFilterUseKeyWithAFirstClassCallableNarrowsTheKeys' => [
+                'code' => '<?php
+                    /** @var array<array-key, int> $arg */
+                    $a = array_filter($arg, is_string(...), ARRAY_FILTER_USE_KEY);',
+                'assertions' => [
+                    '$a===' => 'array<string, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayFilterUseBothNarrowsTheKeysAndTheValues' => [
+                'code' => '<?php
+                    /** @var array<array-key, int|string> $arg */
+                    $a = array_filter($arg, fn($v, $k) => is_string($v) && is_int($k), ARRAY_FILTER_USE_BOTH);',
+                'assertions' => [
+                    '$a===' => 'array<int, string>',
+                ],
+            ],
+            'arrayFilterUseKeyKeepsTheValuesOfTheShapeKeysItCanKeep' => [
+                'code' => '<?php
+                    /** @var array{a: int, 5: string} $arg */
+                    $a = array_filter($arg, fn($k): bool => rand(0, 1) === 1, ARRAY_FILTER_USE_KEY);
+                    $b = array_filter($arg, fn($k): bool => $k !== "a", ARRAY_FILTER_USE_KEY);',
+                'assertions' => [
+                    '$a===' => 'array<\'a\'|5, int|string>',
+                    '$b===' => 'array<5, string>',
                 ],
             ],
             'arrayKeysNonEmpty' => [
@@ -4808,8 +4874,8 @@ final class ArrayFunctionCallTest extends TestCase
                     $d = array_pad($array, 10, "");',
                 'assertions' => [
                     '$a' => 'non-empty-array<int|string, int>',
-                    '$b' => 'non-empty-list<string>',
-                    '$c' => 'non-empty-list<int>',
+                    '$b' => 'list{string, string, string, string, string, string, string, string, string, string}',
+                    '$c' => 'list{int, int, int, int, int, int, int, int, int, int, ...<int>}',
                     '$d' => 'non-empty-array<int|string, string>',
                 ],
             ],
@@ -4848,8 +4914,8 @@ final class ArrayFunctionCallTest extends TestCase
                     $d = array_pad($array, 5, null);',
                 'assertions' => [
                     '$a' => 'non-empty-array<int|string, false|int|string>',
-                    '$b' => 'non-empty-list<float|int|null|string>',
-                    '$c' => 'non-empty-list<bool|int|string>',
+                    '$b' => 'list{string, int, float, null, null}',
+                    '$c' => 'list{bool|int|string, bool|int|string, bool|int|string, bool|int|string, bool|int|string, ...<bool|string>}',
                     '$d' => 'non-empty-array<int|string, null|string>',
                 ],
             ],
@@ -4865,9 +4931,33 @@ final class ArrayFunctionCallTest extends TestCase
                     $d = array_pad($array, 5, null);',
                 'assertions' => [
                     '$a' => 'non-empty-array<int|string, mixed|null>',
-                    '$b' => 'non-empty-list<mixed|null>',
-                    '$c' => 'non-empty-list<mixed|null>',
+                    '$b' => 'list{mixed, mixed, null, null, null}',
+                    '$c' => 'list{mixed|null, mixed|null, mixed|null, mixed|null, mixed|null, ...<mixed>}',
                     '$d' => 'non-empty-array<array-key, mixed|null>',
+                ],
+            ],
+            'arrayPadListToALiteralLength' => [
+                'code' => '<?php
+                    /** @var string $foo */
+                    $foo = "1:2";
+                    [$a, $b] = array_pad(explode(":", $foo), 2, null);
+                    /** @var list<string> $list */
+                    $list = [];
+                    $prepended = array_pad($list, -2, 0);
+                    /** @var list{0: int, 1?: int} $shape */
+                    $shape = [1];
+                    $padded = array_pad($shape, 3, null);
+                    $prependedShape = array_pad($shape, -3, null);
+                    $prependedLiteral = array_pad(["a", "b"], -3, null);
+                    $unchanged = array_pad(["a", "b"], 2, null);',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'null|string',
+                    '$prepended===' => 'list{0|string, 0|string, ...<string>}',
+                    '$padded===' => 'list{int, int|null, null}',
+                    '$prependedShape===' => 'list{null, int|null, int}',
+                    '$prependedLiteral===' => "list{null, 'a', 'b'}",
+                    '$unchanged===' => "list{'a', 'b'}",
                 ],
             ],
             'arrayPadFallback' => [
