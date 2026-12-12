@@ -130,9 +130,18 @@ final class Scanner
     private array $files_to_scan = [];
 
     /**
+     * Each casing of a class-like name is looked up: Composer's class map and PSR-4 paths are case-sensitive
+     *
      * @var array<string, string>
      */
     private array $classes_to_scan = [];
+
+    /**
+     * The casings of class-like names no file was found for
+     *
+     * @var array<string, true>
+     */
+    private array $class_names_not_found = [];
 
     /**
      * @var array<string, bool>
@@ -344,9 +353,7 @@ final class Scanner
         if (!isset($this->classlike_files[$fq_classlike_name_lc])
             || ($analyze_too && !isset($this->deep_scanned_classlike_files[$fq_classlike_name_lc]))
         ) {
-            if (!isset($this->classes_to_scan[$fq_classlike_name_lc]) || $store_failure) {
-                $this->classes_to_scan[$fq_classlike_name_lc] = $fq_classlike_name;
-            }
+            $this->classes_to_scan[$fq_classlike_name] = $fq_classlike_name;
 
             if ($analyze_too) {
                 $this->classes_to_deep_scan[$fq_classlike_name_lc] = true;
@@ -676,7 +683,10 @@ final class Scanner
                 continue;
             }
 
-            if ($classlikes->isMissingClassLike($fq_classlike_name_lc)) {
+            // a class-like missing under another casing may be found under this one
+            if ($classlikes->isMissingClassLike($fq_classlike_name_lc)
+                && isset($this->class_names_not_found[$fq_classlike_name])
+            ) {
                 continue;
             }
 
@@ -711,6 +721,7 @@ final class Scanner
                     }
                 } elseif ($this->store_scan_failure[$fq_classlike_name]) {
                     $classlikes->registerMissingClassLike($fq_classlike_name_lc);
+                    $this->class_names_not_found[$fq_classlike_name] = true;
                 }
             } elseif (isset($this->classes_to_deep_scan[$fq_classlike_name_lc])
                 && !isset($this->deep_scanned_classlike_files[$fq_classlike_name_lc])
