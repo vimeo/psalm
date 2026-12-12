@@ -3214,6 +3214,14 @@ final class AssertionFinder
             return NullsafeReceiverState::Undefined;
         }
 
+        // an item the array may not have is missing, which is as good as null for the nullsafe link
+        if ($receiver instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $source instanceof StatementsAnalyzer
+            && !AssignmentAnalyzer::isOffsetSet($source, $receiver)
+        ) {
+            return NullsafeReceiverState::Undefined;
+        }
+
         return $type->isNullable() ? NullsafeReceiverState::Nullable : NullsafeReceiverState::NotNull;
     }
 
@@ -3268,7 +3276,12 @@ final class AssertionFinder
             $receiver_id = self::getNullsafeChainVarId($receiver, $this_class_name, $source);
 
             if ($receiver_id !== null) {
-                $if_types[$receiver_id] = [[new IsNotType(new TNull())]];
+                $if_types[$receiver_id] = [[
+                    $receiver instanceof PhpParser\Node\Expr\ArrayDimFetch
+                    && self::getNullsafeReceiverState($receiver, $source) === NullsafeReceiverState::Undefined
+                        ? new IsIsset
+                        : new IsNotType(new TNull()),
+                ]];
             }
         }
 
