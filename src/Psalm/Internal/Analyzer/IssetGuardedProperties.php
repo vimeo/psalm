@@ -98,7 +98,8 @@ final class IssetGuardedProperties
             return;
         }
 
-        if ($node instanceof AssignOp\Coalesce) {
+        // `$this->p->q ??= 1` fetches `$this->p` to write into it, so it reads it as usual
+        if ($node instanceof AssignOp\Coalesce && self::getThisProperty($node->var) !== null) {
             $this->walkCheckedOperand($node->var, $guarded);
             $this->walk($node->expr, $guarded);
 
@@ -227,8 +228,9 @@ final class IssetGuardedProperties
     }
 
     /**
-     * An operand of `isset()`, `empty()`, `??` or `??=`: only the fetches along it (`$this->p`,
-     * `$this->p->q`, `$this->p['k']`) are checked, whatever else it is made of (an index, a call) is read as usual
+     * An operand of `isset()`, `empty()` or `??`, or the target of `$this->p ??=`: only the fetches along it
+     * (`$this->p`, `$this->p->q`, `$this->p['k']`) are checked, whatever else it is made of (an index, a call) is
+     * read as usual
      *
      * @param array<string, true> $guarded
      */
