@@ -119,8 +119,13 @@ final class MissingMethodCallHandler
     }
 
     /**
-     * @param array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null $mixin
-     *     the mixin, bound for the receiver, whose `@method` the call goes to
+     * @param array{
+     *     type: TNamedObject,
+     *     storage: ClassLikeStorage,
+     *     declared: TNamedObject|TTemplateParam,
+     *     returned: TNamedObject,
+     *     through: list<string>,
+     * }|null $mixin the mixin, bound for the receiver, whose `@method` the call goes to
      * @param bool $return_type_provider_asked whether the return type provider of the class was asked already, for
      *     $provided_return_type
      */
@@ -340,6 +345,17 @@ final class MissingMethodCallHandler
                     count($stmt->getArgs()),
                     $codebase,
                 );
+
+                // `$this` and static of a mixin's `@method` are the class the call goes through, with its own type
+                // arguments
+                if ($mixin_type !== null && $lhs_type_part instanceof Atomic\TNamedObject) {
+                    $return_type_candidate = MethodCallReturnTypeFetcher::expandHandedBack(
+                        $codebase,
+                        $return_type_candidate,
+                        $lhs_type_part,
+                        null,
+                    );
+                }
 
                 $return_type_candidate = TypeExpander::expandUnion(
                     $codebase,

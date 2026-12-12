@@ -436,9 +436,10 @@ final class AtomicStaticCallAnalyzer
             )
             : null;
 
-        // a `@method static` of the class or of its interfaces, or a return type a provider of the class gives the
-        // call through __callStatic(), wins over its mixins
+        // a `@method static` of the class or of its interfaces, a method an existence provider adds to the class, or a
+        // return type a provider of the class gives the call through __callStatic(), wins over its mixins
         if ((!$naive_method_exists || $hidden_by_magic_call)
+            && !$fake_method_exists
             && self::findPseudoMethodAndClassStorages($codebase, $class_storage, $method_name_lc, $method_id, false)
                 === null
             && $provided_return_type === null
@@ -477,46 +478,100 @@ final class AtomicStaticCallAnalyzer
                 }
             }
 
-            // the call goes to the mixin; through a generic mixin it is analysed as the instance call on the class,
-            // which binds the mixin's type arguments (`Builder<static>`) for the class and asks the providers of the
-            // class and of the mixin, through the mixin found here
-            if ($mixin !== null && $mixin['declared'] instanceof TGenericObject) {
-                $mixin_context = clone $context;
-                $mixin_context->vars_in_scope['$__tmp_mixin_var__'] = new Union([
-                    $receiver instanceof TNamedObject ? $receiver : new TNamedObject($fq_class_name),
-                ]);
-
-                return self::forwardCallToInstanceMethod(
-                    $statements_analyzer,
-                    $stmt,
-                    $stmt_name,
-                    $mixin_context,
-                    '__tmp_mixin_var__',
-                    true,
-                    [CallAnalyzer::STATIC_MIXIN_ATTRIBUTE => ['class' => $fq_class_name, 'mixin' => $mixin]],
-                );
-            }
-
+            // the call goes to the mixin: it is analysed as the instance call on the class, which binds the mixin's
+            // type arguments (`Builder<static>`) for the class and asks the providers of the class and of the mixin,
+            // through the mixin found here
             if ($mixin !== null) {
-                $mixin_context = clone $context;
-                $mixin_context->vars_in_scope['$__tmp_mixin_var__'] = new Union([$mixin['type']]);
+                // PHP calls the __call() of `$this` when `$this` is an object of the class called, else its
+                // __callStatic(). A class name, `$this::` or a literal class-string of the class of `$this` or of one
+                // of its parents proves the former; otherwise either may run when `$this` may be an object of the
+                // class. The call depends on that class having a __call()
+                $this_class = !$statements_analyzer->isStatic() ? $context->self : null;
+                $this_is_called = $this_class !== null
+                    && (strtolower($this_class) === strtolower($class_storage->name)
+                        || $codebase->classExtends($this_class, $class_storage->name));
+                $calls_this = $this_class !== null
+                    && ($this_is_called || $codebase->classExtends($class_storage->name, $this_class))
+                    && $codebase->methodExists(
+                        new MethodIdentifier($class_storage->name, '__call'),
+                        $context->calling_method_id,
+                        null,
+                        !$context->collect_initializations ? $statements_analyzer : null,
+                        $statements_analyzer->getFilePath(),
+                        false,
+                    );
+                $calls_static = !$calls_this
+                    || !$this_is_called
+                    || !($stmt->class instanceof PhpParser\Node\Name
+                        || ($stmt->class instanceof PhpParser\Node\Expr\Variable && $stmt->class->name === 'this')
+                        || $lhs_type_part instanceof TLiteralClassString);
+                $this_var_type = $this_class !== null ? $context->vars_in_scope['$this'] ?? null : null;
+                $this_type = $this_var_type?->isSingleAtomic() ? $this_var_type->getSingleAtomic() : null;
+                $this_type = $this_type instanceof TNamedObject ? $this_type : null;
 
-                return self::forwardCallToInstanceMethod(
-                    $statements_analyzer,
-                    $stmt,
-                    $stmt_name,
-                    $mixin_context,
-                    '__tmp_mixin_var__',
-                    true,
-                    // as for an instance call, a provider of the class types the call before the mixin does
-                    !$return_type_provider_asked && $codebase->methods->return_type_provider->has($fq_class_name)
-                        ? [
-                            CallAnalyzer::STATIC_MIXIN_HOST_ATTRIBUTE => $type_params !== null
-                                ? new TGenericObject($fq_class_name, $type_params)
-                                : new TNamedObject($fq_class_name),
-                        ]
-                        : [],
-                );
+                // the object a class that hands back itself hands back through __callStatic(), which the receiver of
+                // the instance call doesn't hold: `T` of a `class-string<T>`, the class of a class-string with its
+                // intersection, or the late static class of `$this` or of the caller for a forwarding `self::`,
+                // `parent::` or `static::`
+                if ($lhs_type_part instanceof TTemplateParamClass) {
+                    $static_receiver = ExistingAtomicStaticCallAnalyzer::getTemplateParamOfClass($lhs_type_part);
+                } elseif ($lhs_type_part instanceof TClassString
+                    && $lhs_type_part->as_type !== null
+                    && $lhs_type_part->as_type->extra_types !== []
+                    && strtolower($lhs_type_part->as_type->value) === strtolower($fq_class_name)
+                ) {
+                    $static_receiver = $lhs_type_part->as_type;
+                } elseif ($context->self !== null
+                    && $stmt->class instanceof PhpParser\Node\Name
+                    && in_array(strtolower($stmt->class->toString()), ['self', 'parent', 'static'], true)
+                ) {
+                    $self_storage = $codebase->classlike_storage_provider->get($context->self);
+                    $static_receiver = $this_type
+                        ?? ClassAnalyzer::getThisObjectType($self_storage, $context->self)
+                            ->setIsStatic(!$self_storage->final);
+                } else {
+                    $static_receiver = null;
+                }
+
+                $dispatches = [];
+
+                if ($calls_static) {
+                    $dispatches[] = [new MethodIdentifier($class_storage->name, '__callstatic'), $static_receiver];
+                }
+
+                if ($calls_this) {
+                    $dispatches[] = [new MethodIdentifier($this_class, '__call'), $this_type];
+                }
+
+                // the call has the types of each magic method that may run
+                foreach ($dispatches as [$magic_method_id, $handed_back_receiver]) {
+                    $mixin_context = clone $context;
+                    // the instance call looks the class up by the name of its storage, which an alias isn't
+                    $mixin_context->vars_in_scope['$__tmp_mixin_var__'] = new Union([
+                        $receiver instanceof TNamedObject
+                            ? $receiver->setValue($codebase->classlikes->getUnAliasedName($receiver->value))
+                            : new TNamedObject($class_storage->name),
+                    ]);
+
+                    if (!self::forwardCallToInstanceMethod(
+                        $statements_analyzer,
+                        $stmt,
+                        $stmt_name,
+                        $mixin_context,
+                        '__tmp_mixin_var__',
+                        true,
+                        [CallAnalyzer::STATIC_MIXIN_ATTRIBUTE => [
+                            'class' => $class_storage->name,
+                            'mixin' => $mixin,
+                            'magic' => $magic_method_id,
+                            'receiver' => $handed_back_receiver,
+                        ]],
+                    )) {
+                        return false;
+                    }
+                }
+
+                return true;
             }
         }
 

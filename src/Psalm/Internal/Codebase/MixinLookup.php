@@ -8,6 +8,7 @@ use Closure;
 use InvalidArgumentException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\StarProjection;
@@ -69,9 +70,17 @@ final class MixinLookup
      * @param bool $self_call whether the receiver is `$this`, whose templates stay unbound
      * @param ?Atomic $unbound_receiver the receiver without the template params a `@mixin T` is looked up through
      *     when the receiver binds `T` to what doesn't have the member, as `class-string<Host<A|B>>` does
-     * @return array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null
-     *     the mixin with the member, bound for the receiver, its storage, and the mixin, as declared, of the class
-     *     or of its traits or parent classes the member was reached through
+     * @return array{
+     *     type: TNamedObject,
+     *     storage: ClassLikeStorage,
+     *     declared: TNamedObject|TTemplateParam,
+     *     returned: TNamedObject,
+     *     through: list<string>,
+     * }|null the mixin with the member, bound for the receiver, its storage, the mixin, as declared, of the class
+     *     or of its traits or parent classes the member was reached through, the object a call of the member
+     *     hands back when the class forwards it: that mixin, or the mixin it was reached through that hands back
+     *     itself (see handsBackItself()), and the mixins between, outermost first, whose `__call()` decides that
+     *     object
      */
     public static function findMember(
         Codebase $codebase,
@@ -94,6 +103,44 @@ final class MixinLookup
             $seen_scopes,
             $unbound_receiver,
         );
+    }
+
+    /**
+     * Whether the class hands back itself for a call it forwards to a mixin: the magic method PHP runs for the call is
+     * declared to return `static` or `$this`, or the class is an interface, which leaves the call to the object
+     * implementing it. Otherwise the class hands back what the mixin's method returned.
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function handsBackItself(Codebase $codebase, MethodIdentifier $magic_method_id): bool
+    {
+        $storage = $codebase->classlike_storage_provider->get($magic_method_id->fq_class_name);
+
+        if ($storage->is_interface) {
+            return true;
+        }
+
+        $declaring_method_id = $storage->declaring_method_ids[$magic_method_id->method_name] ?? null;
+
+        if ($declaring_method_id === null || !$codebase->methods->hasStorage($declaring_method_id)) {
+            return false;
+        }
+
+        $magic_method_storage = $codebase->methods->getStorage($declaring_method_id);
+
+        $return_type = $magic_method_storage->return_type;
+
+        if ($return_type === null) {
+            return false;
+        }
+
+        foreach ($return_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject && ($atomic_type->is_static || $atomic_type->value === 'static')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -133,7 +180,13 @@ final class MixinLookup
      * @param Closure(ClassLikeStorage): bool $has_member
      * @param array<lowercase-string, true> $visited
      * @param array<lowercase-string, true> $seen_scopes
-     * @return array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null
+     * @return array{
+     *     type: TNamedObject,
+     *     storage: ClassLikeStorage,
+     *     declared: TNamedObject|TTemplateParam,
+     *     returned: TNamedObject,
+     *     through: list<string>,
+     * }|null
      */
     private static function find(
         Codebase $codebase,
@@ -209,7 +262,13 @@ final class MixinLookup
                     }
 
                     if ($has_member($mixin_storage)) {
-                        return ['type' => $bound_mixin, 'storage' => $mixin_storage, 'declared' => $mixin];
+                        return [
+                            'type' => $bound_mixin,
+                            'storage' => $mixin_storage,
+                            'declared' => $mixin,
+                            'returned' => $bound_mixin,
+                            'through' => [],
+                        ];
                     }
 
                     $found = self::find(
@@ -223,6 +282,13 @@ final class MixinLookup
                     );
 
                     if ($found !== null) {
+                        // the mixin forwards the call to its own mixin: it hands back what that returned, or itself
+                        if (self::handsBackItself($codebase, new MethodIdentifier($mixin_storage->name, '__call'))) {
+                            $found['returned'] = $bound_mixin;
+                        }
+
+                        $found['through'] = [$mixin_storage->name, ...$found['through']];
+
                         return ['declared' => $mixin] + $found;
                     }
                 }

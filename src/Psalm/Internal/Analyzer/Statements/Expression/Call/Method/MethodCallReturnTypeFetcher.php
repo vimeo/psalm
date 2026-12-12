@@ -99,6 +99,8 @@ final class MethodCallReturnTypeFetcher
      * @param  TNamedObject|TTemplateParam|null  $static_type
      * @param list<PhpParser\Node\Arg> $args
      * @param ?non-empty-list<Union> $premixin_type_params the template params of the class of `$premixin_method_id`
+     * @param  TNamedObject|TTemplateParam|null $handed_back_type what `static` and `$this` returned are, when not the
+     *                                                           mixin the method runs on (see expandHandedBack())
      */
     public static function fetch(
         StatementsAnalyzer $statements_analyzer,
@@ -116,6 +118,7 @@ final class MethodCallReturnTypeFetcher
         TemplateResult $template_result,
         ?FunctionLikeStorage $overload = null,
         ?array $premixin_type_params = null,
+        ?Atomic $handed_back_type = null,
     ): Union {
         $call_map_id = $declaring_method_id ?? $method_id;
 
@@ -127,42 +130,20 @@ final class MethodCallReturnTypeFetcher
         $final_receiver = self::bindsStaticToReceiverClass($codebase, $static_type);
 
         if ($stmt->isFirstClassCallable()) {
-            if ($method_storage) {
-                [$closure, $method_template_types] = self::getInheritedClosure(
-                    $codebase,
-                    $method_id,
-                    $method_storage,
+            return $method_storage
+                ? self::getMethodClosureType(
                     $statements_analyzer,
-                );
-
-                $closure_type = self::getFirstClassCallableType(
                     $codebase,
                     $stmt,
-                    $closure,
+                    $context,
+                    $method_id,
+                    $method_storage,
+                    $class_storage,
                     $template_result,
-                    $method_template_types,
-                    $fq_class_name,
                     $static_type,
-                    $class_storage->parent_class,
-                    $final_receiver,
-                    true,
-                );
-
-                // the closure holds the object, whose `$this` its call takes
-                // (see FunctionCallReturnTypeFetcher::taintCallableReceiver())
-                if ($method_storage->specialize_call
-                    && !$method_storage->is_static
-                    && $statements_analyzer->getTaintFlowGraphWithSuppressed()
-                ) {
-                    $closure_type = $closure_type->setParentNodes(
-                        self::getReceiverParentNodes($statements_analyzer, $stmt->var, $context),
-                    );
-                }
-
-                return $closure_type;
-            }
-
-            return Type::getClosure();
+                    $handed_back_type,
+                )
+                : Type::getClosure();
         }
 
         if ($codebase->methods->return_type_provider->has($premixin_method_id->fq_class_name)) {
@@ -263,7 +244,7 @@ final class MethodCallReturnTypeFetcher
 
             $return_type_candidate = TypeExpander::expandUnion(
                 $codebase,
-                $return_type_candidate,
+                self::expandHandedBack($codebase, $return_type_candidate, $handed_back_type, $fq_class_name),
                 $fq_class_name,
                 $static_type,
                 $class_storage->parent_class,
@@ -311,7 +292,7 @@ final class MethodCallReturnTypeFetcher
 
                 $return_type_candidate = TypeExpander::expandUnion(
                     $codebase,
-                    $return_type_candidate,
+                    self::expandHandedBack($codebase, $return_type_candidate, $handed_back_type, $fq_class_name),
                     $self_fq_class_name,
                     $static_type,
                     $class_storage->parent_class,
@@ -352,6 +333,60 @@ final class MethodCallReturnTypeFetcher
             $template_result,
             $return_type_candidate,
         );
+    }
+
+    /**
+     * The closure a first-class callable of the method is
+     *
+     * @param TNamedObject|TTemplateParam|null $static_type
+     * @param TNamedObject|TTemplateParam|null $handed_back_type
+     */
+    private static function getMethodClosureType(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        TemplateResult $template_result,
+        ?Atomic $static_type,
+        ?Atomic $handed_back_type,
+    ): Union {
+        [$closure, $method_template_types] = self::getInheritedClosure(
+            $codebase,
+            $method_id,
+            $method_storage,
+            $statements_analyzer,
+        );
+
+        $closure_type = self::getFirstClassCallableType(
+            $codebase,
+            $stmt,
+            $closure,
+            $template_result,
+            $method_template_types,
+            $method_id->fq_class_name,
+            $static_type,
+            $class_storage->parent_class,
+            self::bindsStaticToReceiverClass($codebase, $static_type),
+            true,
+            false,
+            $handed_back_type,
+        );
+
+        // the closure holds the object, whose `$this` its call takes
+        // (see FunctionCallReturnTypeFetcher::taintCallableReceiver())
+        if ($method_storage->specialize_call
+            && !$method_storage->is_static
+            && $statements_analyzer->getTaintFlowGraphWithSuppressed()
+        ) {
+            $closure_type = $closure_type->setParentNodes(
+                self::getReceiverParentNodes($statements_analyzer, $stmt->var, $context),
+            );
+        }
+
+        return $closure_type;
     }
 
     /**
@@ -1455,6 +1490,8 @@ final class MethodCallReturnTypeFetcher
      * stand for their bounds, as a function's do in its closure, unless the call it is an argument of may bind them.
      *
      * @param array<string, non-empty-array<string, Union>> $method_template_types
+     * @param TNamedObject|TTemplateParam|null $handed_back_type what `static` and `$this` returned by the closure are
+     *                                                          (see expandHandedBack())
      */
     public static function getFirstClassCallableType(
         Codebase $codebase,
@@ -1468,6 +1505,7 @@ final class MethodCallReturnTypeFetcher
         bool $final,
         bool $expand_generic = false,
         bool $keep_method_templates = false,
+        ?Atomic $handed_back_type = null,
     ): Union {
         $keep_method_templates = $keep_method_templates
             || $stmt?->getAttribute(self::CALL_ARGUMENT_ATTRIBUTE) === true;
@@ -1515,6 +1553,26 @@ final class MethodCallReturnTypeFetcher
             }
         }
 
+        if ($handed_back_type !== null) {
+            $closures = [];
+
+            foreach ($closure_type->getAtomicTypes() as $atomic_type) {
+                $closures[] = $atomic_type instanceof TClosure && $atomic_type->return_type !== null
+                    ? $atomic_type->replace(
+                        $atomic_type->params,
+                        self::expandHandedBack(
+                            $codebase,
+                            $atomic_type->return_type,
+                            $handed_back_type,
+                            $self_class,
+                        ),
+                    )
+                    : $atomic_type;
+            }
+
+            $closure_type = $closure_type->setTypes($closures);
+        }
+
         return TypeExpander::expandUnion(
             $codebase,
             $closure_type,
@@ -1526,6 +1584,84 @@ final class MethodCallReturnTypeFetcher
             $final,
             $expand_generic,
         );
+    }
+
+    /**
+     * `static` and `$this` at the top of the return type of a method reached through a mixin, expanded to the object
+     * the call hands back instead of the mixin the method runs on: alone, as the object needn't have the types `static`
+     * is intersected with, and with its own type arguments, as those of `static<...>` are written for the method's
+     * class.
+     *
+     * @param TNamedObject|TTemplateParam|null $handed_back_type
+     * @param ?string $self_class the class of a real method, whose native and intersected `static` are handed back
+     *     too; null for a mixin's `@method`, whose `static` keeps the types it is intersected with
+     */
+    public static function expandHandedBack(
+        Codebase $codebase,
+        Union $type,
+        ?Atomic $handed_back_type,
+        ?string $self_class,
+    ): Union {
+        if ($handed_back_type === null) {
+            return $type;
+        }
+
+        $builder = null;
+        $final = self::bindsStaticToReceiverClass($codebase, $handed_back_type);
+
+        foreach ($type->getAtomicTypes() as $key => $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject) {
+                continue;
+            }
+
+            $static_part = null;
+
+            // a native `static` is the class with a late static binding, as `static&Marker` is `Marker`
+            foreach ($self_class !== null ? [$atomic_type, ...$atomic_type->extra_types] : [$atomic_type] as $part) {
+                if ($part instanceof TNamedObject
+                    && ($part->value === 'static'
+                        || $part->value === '$this'
+                        || ($self_class !== null
+                            && $part->is_static
+                            && !$part->is_static_resolved
+                            && (strtolower($part->value) === strtolower($self_class)
+                                || $codebase->classExtendsOrImplements($self_class, $part->value))))
+                ) {
+                    $static_part = $part;
+                    break;
+                }
+            }
+
+            if ($static_part === null) {
+                continue;
+            }
+
+            $builder ??= $type->getBuilder();
+            $builder->removeType($key);
+
+            $handed_back = TypeExpander::expandUnion(
+                $codebase,
+                new Union([new TNamedObject(
+                    'static',
+                    $static_part->value === 'static' && $static_part->is_static,
+                    false,
+                    $self_class !== null ? [] : $static_part->extra_types,
+                    $static_part->from_docblock,
+                )]),
+                null,
+                $handed_back_type,
+                null,
+                true,
+                false,
+                $final,
+            );
+
+            foreach ($handed_back->getAtomicTypes() as $handed_back_atomic_type) {
+                $builder->addType($handed_back_atomic_type);
+            }
+        }
+
+        return $builder?->freeze() ?? $type;
     }
 
     /**

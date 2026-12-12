@@ -123,14 +123,8 @@ abstract class CallAnalyzer
     public const FORWARDED_STATIC_CALL_ATTRIBUTE = 'psalmForwardedStaticCall';
 
     /**
-     * Set on the instance call a static call through a `@mixin` is analysed as, to the class using the mixin (with its
-     * template params), whose return type provider types the call first
-     */
-    public const STATIC_MIXIN_HOST_ATTRIBUTE = 'psalmStaticMixinHost';
-
-    /**
-     * Set on the instance call a static call through a generic `@mixin` is analysed as, to the class the static call
-     * names and the mixin it found the method on
+     * Set on the instance call a static call through a `@mixin` is analysed as, to the class the static call names,
+     * the mixin it found the method on, and the magic method PHP calls for it
      */
     public const STATIC_MIXIN_ATTRIBUTE = 'psalmStaticMixin';
 

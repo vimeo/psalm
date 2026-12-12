@@ -43,6 +43,8 @@ use Psalm\Issue\UndefinedThisPropertyAssignment;
 use Psalm\Issue\UndefinedThisPropertyFetch;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualFuncCall;
+use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\VirtualNode;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
@@ -72,6 +74,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  list<MethodIdentifier> $intersection_method_ids the method as the other members of an intersection
      *                                                         receiver declare it
      * @param  ?non-empty-list<Union> $mixin_user_type_params the template params of `$mixin_user_class` on the receiver
+     * @param  ?MethodIdentifier $mixin_magic_method_id the magic method PHP runs for a call through `$mixin_user_class`
+     * @param  TNamedObject|TTemplateParam|null $handed_back_type what `static` and `$this` returned by the method are,
+     *                                                           when not the mixin it runs on
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -90,7 +95,11 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         ?string $mixin_user_class = null,
         array $intersection_method_ids = [],
         ?array $mixin_user_type_params = null,
+        ?MethodIdentifier $mixin_magic_method_id = null,
+        ?Atomic $handed_back_type = null,
     ): Union {
+        // a method of a mixin runs on an object no variable holds
+        $receiver_var_id = $mixin_user_class !== null ? null : $lhs_var_id;
         $fq_class_name = $lhs_type_part->value;
 
         if ($fq_class_name === 'static') {
@@ -347,17 +356,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         // the template params of that class
         $premixin_method_id = $method_id;
         $premixin_type_params = $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null;
-        /** @var TNamedObject|null $static_mixin_host set by AtomicStaticCallAnalyzer */
-        $static_mixin_host = $stmt->getAttribute(self::STATIC_MIXIN_HOST_ATTRIBUTE);
 
         if ($mixin_user_class !== null) {
             $premixin_method_id = new MethodIdentifier($mixin_user_class, $method_name_lc);
             $premixin_type_params = $mixin_user_type_params;
-        } elseif ($static_mixin_host !== null && $method_name_lc === strtolower($stmt_name->name)) {
-            $premixin_method_id = new MethodIdentifier($static_mixin_host->value, $method_name_lc);
-            $premixin_type_params = $static_mixin_host instanceof TGenericObject
-                ? $static_mixin_host->type_params
-                : null;
         }
 
         $return_type_candidate = MethodCallReturnTypeFetcher::fetch(
@@ -376,12 +378,53 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $template_result,
             $overload,
             $premixin_type_params,
+            $handed_back_type,
         );
 
-        if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {
+        // whether the call returns the object the class hands back for a returned `static`, which isn't fresh
+        $returns_handed_back = false;
+
+        if ($handed_back_type !== null) {
+            foreach ($return_type_candidate->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type->getKey(false) === $handed_back_type->getKey(false)) {
+                    $returns_handed_back = true;
+                    break;
+                }
+            }
+        }
+
+        if (($method_storage?->has_yield || ($method_storage?->returns_fresh && !$returns_handed_back))
+            && !$is_first_class_callable
+        ) {
             // a generator method always returns a new generator, and `@psalm-return-fresh` a new object: nothing
             // else holds it
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
+        }
+
+        // a closure of a method of a mixin calls the magic method of the class, as a call does
+        $magic_method_id = $mixin_magic_method_id !== null
+            ? $codebase->methods->getDeclaringMethodId($mixin_magic_method_id)
+            : null;
+
+        if ($is_first_class_callable && $magic_method_id !== null && $mixin_magic_method_id !== null) {
+            // the closure writes the properties of the receiver, the caller's `$this` only for a static call in an
+            // object context or a call on `$this`
+            $magic_capabilities = MethodCallPurityAnalyzer::getCapabilitiesForReceiver(
+                $codebase->methods->getStorage($magic_method_id)->capabilities,
+                MethodCallPurityAnalyzer::isReceiverThis($stmt->var)
+                    || ($mixin_magic_method_id->method_name === '__call'
+                        && $stmt->getAttribute(self::STATIC_MIXIN_ATTRIBUTE) !== null),
+                MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $stmt->var),
+            );
+            $closures = [];
+
+            foreach ($return_type_candidate->getAtomicTypes() as $atomic_type) {
+                $closures[] = $atomic_type instanceof TClosure
+                    ? $atomic_type->setPurity($magic_capabilities)
+                    : $atomic_type;
+            }
+
+            $return_type_candidate = $return_type_candidate->setTypes($closures);
         }
 
         $in_call_map = InternalCallMapHandler::inCallMap((string) ($declaring_method_id ?? $method_id));
@@ -456,7 +499,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($method_storage->self_out_type && ($lhs_var_id !== null || $method_storage->returns_this)) {
+            // the object a method of a mixin changed is returned only when the call hands back the mixin
+            $returns_self_out = $method_storage->returns_this && $handed_back_type === null;
+
+            if ($method_storage->self_out_type && ($receiver_var_id !== null || $returns_self_out)) {
                 $self_out_candidate = $method_storage->self_out_type;
 
                 if ($template_result->lower_bounds) {
@@ -493,36 +539,48 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     true,
                 );
 
-                if ($lhs_var_id !== null) {
-                    $context->vars_in_scope[$lhs_var_id] = $self_out_candidate;
+                if ($receiver_var_id !== null) {
+                    $context->vars_in_scope[$receiver_var_id] = $self_out_candidate;
                 }
 
                 // the object returned is the one the method changed
-                if ($method_storage->returns_this) {
+                if ($returns_self_out) {
                     $return_type_candidate = $self_out_candidate->setParentNodes($return_type_candidate->parent_nodes);
                 }
             }
 
             if (!$context->collect_initializations) {
-                // a method of a mixin runs through the __call() of the class using the mixin
-                $magic_method_id = $mixin_user_class !== null
-                    ? $codebase->methods->getDeclaringMethodId(new MethodIdentifier($mixin_user_class, '__call'))
-                    : null;
+                // a method of a mixin runs through the magic method of the class using the mixin
                 $purity_method_storage = $method_storage;
                 $purity_class_storage = $class_storage;
+                $purity_stmt = $stmt;
 
-                if ($magic_method_id !== null && $mixin_user_class !== null) {
+                if ($magic_method_id !== null && $mixin_magic_method_id !== null) {
                     $purity_method_storage = clone $codebase->methods->getStorage($magic_method_id);
                     $purity_method_storage->setParams($method_storage->params);
                     $purity_method_storage->purity_from_templates = $method_storage->purity_from_templates;
-                    $purity_class_storage = $codebase->classlike_storage_provider->get($mixin_user_class);
+                    $purity_class_storage = $codebase->classlike_storage_provider->get(
+                        $mixin_magic_method_id->fq_class_name,
+                    );
+
+                    // a static call in an object context runs the __call() of `$this`
+                    if ($mixin_magic_method_id->method_name === '__call'
+                        && $stmt->getAttribute(self::STATIC_MIXIN_ATTRIBUTE) !== null
+                    ) {
+                        $purity_stmt = new VirtualMethodCall(
+                            new VirtualVariable('this', $stmt->var->getAttributes()),
+                            $stmt->name,
+                            $stmt->args,
+                            $stmt->getAttributes(),
+                        );
+                    }
                 }
 
                 MethodCallPurityAnalyzer::analyze(
                     $statements_analyzer,
                     $codebase,
-                    $stmt,
-                    $lhs_var_id,
+                    $purity_stmt,
+                    $purity_stmt === $stmt ? $lhs_var_id : '$this',
                     $cased_method_id,
                     $method_id,
                     $purity_method_storage,
@@ -568,7 +626,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
             // `static` in the called method: the caller's on `$this` or on an object of type `static`, the class of the
             // object when it has no subclass
-            $assertion_static_class = $lhs_var_id === '$this'
+            $assertion_static_class = $receiver_var_id === '$this'
                 || ($lhs_type_part->is_static && $lhs_type_part->value === $context->self)
                 ? 'static'
                 : ($class_storage->final || $class_storage->is_enum ? $fq_class_name : null);
@@ -598,8 +656,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $template_result,
                 $context,
                 $fq_class_name,
-                $lhs_var_id,
-                ExpressionIdentifier::getExtendedVarId($stmt->var, null, $statements_analyzer),
+                $receiver_var_id,
+                $mixin_user_class !== null
+                    ? null
+                    : ExpressionIdentifier::getExtendedVarId($stmt->var, null, $statements_analyzer),
                 $assertion_static_class,
                 $assertion_static_type,
                 $assertion_static_type ?? $fq_class_name,
