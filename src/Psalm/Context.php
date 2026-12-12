@@ -25,9 +25,9 @@ use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
-use Psalm\Type;
 use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
@@ -50,11 +50,13 @@ use function array_unique;
 use function array_values;
 use function assert;
 use function count;
+use function explode;
 use function implode;
 use function in_array;
 use function is_array;
 use function is_int;
 use function is_string;
+use function min;
 use function preg_match;
 use function preg_quote;
 use function serialize;
@@ -580,6 +582,16 @@ final class Context
      */
     public array $list_key_bound_lists = [];
 
+    /**
+     * The type an array had before the first write under a computed key, by the written item (`$a[$k]`), with the id
+     * of the type the last such write gave the array. A later write under the key combines with it while the item
+     * stays known and the array keeps that type.
+     *
+     * @internal
+     * @var array<string, array{Union, string}>
+     */
+    public array $arrays_before_item_writes = [];
+
     private static int $clause_removal_count = 0;
 
     /**
@@ -920,6 +932,38 @@ final class Context
                     new CodeLocation($statements_analyzer, $rebinding);
             }
         }
+    }
+
+    /**
+     * What is known of the variable is forgotten, but it is still bound where the code goes on: the references to or
+     * from it become possibly bound
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetKeepingReferencesPossiblyBound(string $var_id): void
+    {
+        foreach ($this->references_in_scope as $reference_id => $referenced_id) {
+            if ($reference_id !== $var_id && $referenced_id !== $var_id) {
+                continue;
+            }
+
+            if (isset($this->referenced_counts[$referenced_id])) {
+                $this->decrementReferenceCount($reference_id);
+            }
+
+            unset($this->references_in_scope[$reference_id]);
+            $this->references_possibly_bound_to[$reference_id][$referenced_id] = true;
+            $this->references_possibly_bound_to[$referenced_id][$reference_id] = true;
+
+            if (isset($this->vars_in_scope[$reference_id])) {
+                // the entry is a PHP reference to the one of the variable it was bound to
+                $type = $this->vars_in_scope[$reference_id];
+                unset($this->vars_in_scope[$reference_id]);
+                $this->vars_in_scope[$reference_id] = $type;
+            }
+        }
+
+        unset($this->vars_in_scope[$var_id], $this->referenced_counts[$var_id]);
     }
 
     /**
@@ -1493,6 +1537,84 @@ final class Context
         }
 
         return $clauses;
+    }
+
+    /**
+     * The stamp of the latest change of a variable in any scope: what is recorded with it holds as long as
+     * $parent_remove_vars has no later stamp for a variable it depends on
+     *
+     * @psalm-capabilities read-globals
+     */
+    public static function getLatestRemovalStamp(): int
+    {
+        return self::$clause_removal_count;
+    }
+
+    /**
+     * Whether an isset() or a property_exists() that holds here found the undeclared property (see
+     * ExpressionIdentifier::getFoundPropertyId()), and neither its object nor the variable that names it changed
+     * since, nor was the property unset: here or, as $parent_remove_vars tells, in a scope nested in this one
+     *
+     * @psalm-mutation-free
+     */
+    public function hasFoundProperty(string $property_var_id): bool
+    {
+        $found_id = ExpressionIdentifier::getFoundPropertyId($property_var_id);
+
+        if (!isset($this->vars_in_scope[$found_id])) {
+            return false;
+        }
+
+        // the stamp of the check, the oldest one when the branches that reach here each made their own
+        $found_at = null;
+
+        foreach ($this->vars_in_scope[$found_id]->getAtomicTypes() as $stamp) {
+            if (!$stamp instanceof TLiteralInt) {
+                return false;
+            }
+
+            $found_at = $found_at === null ? $stamp->value : min($found_at, $stamp->value);
+        }
+
+        // an unset() of the property, or of one of the same object when the name of either is in a variable
+        // (`$o->{$p}`): it may have been this one
+        $divider = (int) strrpos($property_var_id, '->');
+        $unset_prefix = '#unset ' . substr($property_var_id, 0, $divider + 2);
+        $name = substr($property_var_id, $divider + 2);
+
+        foreach ($this->parent_remove_vars as $changed_var_id => $changed_at) {
+            if ($changed_at <= $found_at) {
+                continue;
+            }
+
+            if ($changed_var_id === '#unset *') {
+                return false;
+            }
+
+            if (str_starts_with($changed_var_id, $unset_prefix)) {
+                $unset_name = substr($changed_var_id, strlen($unset_prefix));
+
+                if ($unset_name === $name || $unset_name[0] === '{' || $name[0] === '{') {
+                    return false;
+                }
+            } elseif (ExpressionIdentifier::dependsOnVar($found_id, $changed_var_id)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The property was unset: `#unset <property id>` is a stamp in $parent_remove_vars, which the scopes around
+     * this one get as they get the stamps of the variables it changed, so that hasFoundProperty() no longer holds
+     * in them either
+     */
+    public function forgetFoundProperty(string $property_var_id): void
+    {
+        if (str_contains($property_var_id, '->')) {
+            $this->parent_remove_vars['#unset ' . $property_var_id] = ++self::$clause_removal_count;
+        }
     }
 
     /**
@@ -2139,6 +2261,12 @@ final class Context
             return;
         }
 
+        if ($forget_properties) {
+            // what isset() or property_exists() found is the result of a call too: the callee may unset the property
+            $this->parent_remove_vars['#unset ' . ($object_var_id === null ? '*' : $object_var_id . '->{}')]
+                = ++self::$clause_removal_count;
+        }
+
         $property_prefix = $object_var_id === null ? null : $object_var_id . '->';
 
         $vars_to_remove = [];
@@ -2229,6 +2357,10 @@ final class Context
      */
     public function forgetFunctionCallsDependingOn(string $var_id): void
     {
+        if (!$this->hasFunctionCallResults()) {
+            return;
+        }
+
         $written_var_ids = [
             $var_id,
             ...$this->getVarsBoundTo($var_id),
@@ -2243,6 +2375,31 @@ final class Context
                     && ExpressionIdentifier::dependsOnVar($id, $root_var_id),
             );
         }
+    }
+
+    /**
+     * Whether a call is remembered at all: most scopes have none, which spares looking for the ones to forget at
+     * every write
+     *
+     * @psalm-capabilities read-props
+     */
+    private function hasFunctionCallResults(): bool
+    {
+        foreach ($this->vars_in_scope as $var_id => $_) {
+            if (str_contains($var_id, '(') && ExpressionIdentifier::isFunctionCallId($var_id)) {
+                return true;
+            }
+        }
+
+        foreach ($this->clauses as $clause) {
+            foreach ($clause->possibilities as $key => $_) {
+                if (str_contains($key, '(') && ExpressionIdentifier::isFunctionCallId($key)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2373,11 +2530,19 @@ final class Context
     }
 
     /**
+     * Whether the id is in a superglobal or uses one as an offset (`$a[$_GET['k']]`)
+     *
      * @psalm-pure
      */
     private static function isInSuperGlobal(string $var_id): bool
     {
-        return VariableFetchAnalyzer::isSuperGlobal(substr($var_id, 0, strcspn($var_id, '[-', 1) + 1));
+        foreach (explode('[$', substr($var_id, 1)) as $path) {
+            if (VariableFetchAnalyzer::isSuperGlobal('$' . substr($path, 0, strcspn($path, '[-]')))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

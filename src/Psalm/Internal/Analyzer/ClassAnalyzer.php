@@ -410,25 +410,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
 
-        if ($storage->template_types) {
-            foreach ($storage->template_types as $param_name => $_) {
-                $fq_classlike_name = Type::getFQCLNFromString(
-                    $param_name,
-                    $this->getAliases(),
-                );
-
-                if ($codebase->classOrInterfaceExists($fq_classlike_name)) {
-                    IssueBuffer::maybeAdd(
-                        new ReservedWord(
-                            'Cannot use ' . $param_name . ' as template name since the class already exists',
-                            new CodeLocation($this, $this->class),
-                            'resource',
-                        ),
-                        $this->getSuppressedIssues(),
-                    );
-                }
-            }
-        }
+        self::checkTemplateNames($this, $storage, new CodeLocation($this, $this->class), $this->getSuppressedIssues());
 
         self::checkMixins(
             $this,
@@ -1635,14 +1617,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 ];
 
                 $fake_call_attributes = $fake_constructor_attributes
-                    + [
-                        self::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE => true,
-                        'comments' => [new PhpParser\Comment\Doc(
-                            '/** @psalm-suppress InaccessibleMethod */',
-                            $class->extends->getLine(),
-                            (int) $class->extends->getAttribute('startFilePos'),
-                        )],
-                    ];
+                    + [self::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE => true];
 
                 // The declaring class can be a trait, which isn't an ancestor of this class.
                 $fake_constructor_stmts = [

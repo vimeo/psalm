@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -320,6 +321,7 @@ final class TypeComparatorTest extends TestCase
 
         foreach ([[$input_member_1, $input_member_2], [$input_member_2, $input_member_1]] as $members) {
             $result = new TypeComparisonResult();
+            $result->mismatch_reasons = [];
 
             UnionTypeComparator::isContainedBy(
                 $this->project_analyzer->getCodebase(),
@@ -337,7 +339,7 @@ final class TypeComparatorTest extends TestCase
                 $result->type_coerced_from_as_mixed,
                 $result->type_coerced_from_scalar,
                 $result->to_string_cast,
-                $result->missing_shape_fields,
+                MismatchReasonPrinter::print($result->mismatch_reasons),
             ];
         }
 
@@ -368,6 +370,84 @@ final class TypeComparatorTest extends TestCase
             'array{a: int, b: string}',
             'array{a: int}',
             'array{b: string}',
+        ];
+    }
+
+    #[DataProvider('getComparisonsToExplain')]
+    public function testExplainingAMismatchDoesNotChangeTheComparison(
+        string $container_type_string,
+        string $input_type_string,
+    ): void {
+        $outcomes = [];
+
+        foreach ([null, []] as $mismatch_reasons) {
+            $result = new TypeComparisonResult();
+            $result->mismatch_reasons = $mismatch_reasons;
+
+            $contained = UnionTypeComparator::isContainedBy(
+                $this->project_analyzer->getCodebase(),
+                Type::parseString($input_type_string),
+                Type::parseString($container_type_string),
+                false,
+                false,
+                $result,
+            );
+
+            // everything but the reasons: the flags, the bounds and the replacement types
+            $result->mismatch_reasons = null;
+            $outcomes[] = [$contained, $result];
+        }
+
+        $this->assertEquals($outcomes[0], $outcomes[1]);
+    }
+
+    /**
+     * @return iterable<string, list{string, string}>
+     * @psalm-pure
+     */
+    public static function getComparisonsToExplain(): iterable
+    {
+        foreach (self::getSuccessfulComparisons() as $name => [$container, $input]) {
+            yield 'contained: ' . $name => [$container, $input];
+        }
+
+        foreach (self::getUnsuccessfulComparisons() as $name => $comparison) {
+            yield 'not contained: ' . $name => $comparison;
+        }
+
+        foreach (self::getCoercibleComparisons() as $name => $comparison) {
+            yield 'coercible: ' . $name => $comparison;
+        }
+
+        yield 'shape with each kind of failing key' => [
+            'array{a: int, b: int, c?: int, d: array{e: int}}',
+            'array{a?: int, c: string, d: array{e: string, f: int}, g: int}',
+        ];
+        yield 'shape into shapes that each reject it' => [
+            'array{kind: "a", a: int, n: int}|array{kind: "b", n: int}',
+            'array{kind: "b", a?: int, n: string, extra: int}',
+        ];
+        yield 'nested extra key named like a key of the shape' => [
+            'array{a: array{x: int}, y: int}|array{b: int}',
+            'array{a: array{x: int, y?: int}, y: int}',
+        ];
+        yield 'callable returning a shape' => ['callable(): array{a: int}', 'Closure(): array{a: string}'];
+        yield 'shape into an iterable or a shape' => [
+            'iterable<string, int>|array{id: int, name: string}',
+            'array{id: 1, name: 2, extra: null}',
+        ];
+        yield 'unsealed shape whose fallback rules out a key' => ['array{a: int}', 'array{b: int, ...<int, int>}'];
+        yield 'shapes of which one fits a shape' => [
+            'array{t: string, a: int, b: int}',
+            'array{t: "x", a: int, b: int}|array{t: "y", a: int}',
+        ];
+        yield 'shapes of which one fits a shape once split' => [
+            'array{b: int}',
+            'array{t: "x", b: string}|array{b?: int}',
+        ];
+        yield 'shape with an extra key and a value of the wrong type' => [
+            'array{id: int, ...<int, int>}',
+            'array{id: int, typo: string}',
         ];
     }
 
