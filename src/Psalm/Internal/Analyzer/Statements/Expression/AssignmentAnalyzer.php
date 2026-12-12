@@ -2526,6 +2526,11 @@ final class AssignmentAnalyzer
 
                     $is_set = false;
                 } elseif ($atomic_type->properties[$key]->possibly_undefined) {
+                    // a list keeps its shape, its optional items are those of its type
+                    if ($atomic_type->fallback_params !== null && $atomic_type->is_list) {
+                        return null;
+                    }
+
                     $is_set = false;
                 }
             }
