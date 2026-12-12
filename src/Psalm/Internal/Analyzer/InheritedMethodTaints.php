@@ -238,7 +238,7 @@ final class InheritedMethodTaints
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {

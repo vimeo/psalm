@@ -970,7 +970,7 @@ final class InternalCallMapHandler
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
