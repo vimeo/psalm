@@ -158,16 +158,17 @@ final class ElseIfAnalyzer
             $entry_clauses[] = $c;
         }
 
-        // the clauses the condition's own assignments added are about the new value. With several operands,
-        // $elseif_context still has the clauses from before the assignments
-        $entry_clauses = [
-            ...$entry_clauses,
-            ...IfConditionalAnalyzer::getClausesAddedByCondition(
-                $elseif->cond,
-                $pre_conditional_context->clauses,
-                $post_if_context->clauses,
-            ),
-        ];
+        // the clauses the condition's own assignments added are about the new value
+        if ($if_conditional_scope->if_context_follows_cond) {
+            $entry_clauses = [
+                ...$entry_clauses,
+                ...IfConditionalAnalyzer::getClausesAddedByCondition(
+                    $elseif->cond,
+                    $pre_conditional_context->clauses,
+                    $elseif_context->clauses,
+                ),
+            ];
+        }
 
         // this will see whether any of the clauses in set A conflict with the clauses in set B
         AlgebraAnalyzer::checkForParadox(

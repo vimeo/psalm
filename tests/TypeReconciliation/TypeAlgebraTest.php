@@ -1895,6 +1895,41 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'anElseifAssigningAConditionOnAVariableALaterOperandReassignsDoesNotNarrowIt' => [
+                'code' => '<?php
+                    function get(): ?int {
+                        return rand(0, 1) ? 1 : null;
+                    }
+
+                    function f(?int $min, bool $b, bool $c): void {
+                        if ($b) {
+                            echo 1;
+                        } elseif (($was = $min === null) !== $c && ($min = get()) !== 5) {
+                            if (!$was) {
+                                /** @psalm-check-type-exact $min = int|null */
+                                echo (int) $min;
+                            }
+                        }
+                    }',
+            ],
+            'anElseifAssigningAConditionOnAVariableALaterOperandWritesByReferenceDoesNotNarrowIt' => [
+                'code' => '<?php
+                    function set(?int &$x): bool {
+                        $x = rand(0, 1) ? 1 : null;
+                        return true;
+                    }
+
+                    function f(?int $min, bool $b, bool $c): void {
+                        if ($b) {
+                            echo 1;
+                        } elseif (($is_set = $min !== null) !== $c && set($min)) {
+                            if ($is_set) {
+                                /** @psalm-check-type-exact $min = int|null */
+                                echo (int) $min;
+                            }
+                        }
+                    }',
+            ],
             'anElseifAssigningAConditionBeforeAnAndKeepsTheNarrowingOfItsOperand' => [
                 'code' => '<?php
                     function f(?int $min, int $w, bool $b): void {
