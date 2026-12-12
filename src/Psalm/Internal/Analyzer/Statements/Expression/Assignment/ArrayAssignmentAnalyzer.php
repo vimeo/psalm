@@ -2395,22 +2395,9 @@ final class ArrayAssignmentAnalyzer
             $offset_type = null;
 
             if ($child_stmt->dim) {
-                $was_inside_general_use = $context->inside_general_use;
-                $context->inside_general_use = true;
+                $child_stmt_dim_type = self::analyzeDim($statements_analyzer, $child_stmt->dim, $context);
 
-                if (ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $child_stmt->dim,
-                    $context,
-                ) === false) {
-                    $context->inside_general_use = $was_inside_general_use;
-
-                    return;
-                }
-
-                $context->inside_general_use = $was_inside_general_use;
-
-                if (!($child_stmt_dim_type = $statements_analyzer->node_data->getType($child_stmt->dim))) {
+                if (!$child_stmt_dim_type) {
                     return;
                 }
 
@@ -2560,7 +2547,6 @@ final class ArrayAssignmentAnalyzer
             && !$child_stmt_var_type->hasObjectType()
         ) {
             $extended_var_id = $root_var_id . implode('', $var_id_additions);
-            $parent_var_id = $root_var_id . implode('', array_slice($var_id_additions, 0, -1));
 
             if (isset($context->vars_in_scope[$extended_var_id])
                 && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
@@ -2752,6 +2738,22 @@ final class ArrayAssignmentAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * @return Union|null the type of the key, null when it can't be analyzed
+     */
+    private static function analyzeDim(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $dim,
+        Context $context,
+    ): ?Union {
+        $was_inside_general_use = $context->inside_general_use;
+        $context->inside_general_use = true;
+        $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $dim, $context);
+        $context->inside_general_use = $was_inside_general_use;
+
+        return $analyzed ? $statements_analyzer->node_data->getType($dim) : null;
     }
 
     private static function markExternalReferenceAsUsed(
