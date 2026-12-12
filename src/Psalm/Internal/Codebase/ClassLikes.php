@@ -144,6 +144,25 @@ final class ClassLikes
     private const KIND_ENUM = 8;
 
     /**
+     * The issues only consolidateAnalyzedData() reports, which a run of some files skips
+     */
+    public const CONSOLIDATED_DATA_ISSUES = [
+        ClassMustBeFinal::class,
+        MissingImmutableAnnotation::class,
+        MissingInterfaceImmutableAnnotation::class,
+        PossiblyUnusedMethod::class,
+        PossiblyUnusedParam::class,
+        PossiblyUnusedProperty::class,
+        PossiblyUnusedReturnValue::class,
+        UnusedClass::class,
+        UnusedConstructor::class,
+        UnusedMethod::class,
+        UnusedParam::class,
+        UnusedProperty::class,
+        UnusedReturnValue::class,
+    ];
+
+    /**
      * @var array<lowercase-string, bool>
      */
     private array $existing_classlikes_lc = [];
