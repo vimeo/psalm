@@ -98,6 +98,7 @@ use function file_exists;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_int;
 use function is_string;
 use function ltrim;
 use function pathinfo;
@@ -114,6 +115,7 @@ use function strtolower;
 use function substr;
 use function trim;
 use function usort;
+use function var_export;
 
 use const PATHINFO_EXTENSION;
 use const PREG_SPLIT_DELIM_CAPTURE;
@@ -2318,6 +2320,9 @@ final class ClassLikeNodeScanner
             $property_storage->location = new CodeLocation($this->file_scanner, $property->name);
             $property_storage->stmt_location = new CodeLocation($this->file_scanner, $stmt);
             $property_storage->has_default = (bool)$property->default;
+            $property_storage->literal_default = $property->default
+                ? self::getLiteralDefaultId($property->default)
+                : null;
             $property_storage->deprecated = $var_comment ? $var_comment->deprecated : false;
             $property_storage->since_php_version_id = $comment
                 ? $this->parseSincePhpVersionId(DocComment::parsePreservingLength($comment, true))
@@ -3102,5 +3107,80 @@ final class ClassLikeNodeScanner
             $this->class_template_types,
             $this->type_aliases,
         );
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function getLiteralDefaultId(PhpParser\Node\Expr $expr): ?string
+    {
+        if ($expr instanceof PhpParser\Node\Scalar\String_) {
+            return 's' . strlen($expr->value) . ':' . $expr->value;
+        }
+
+        if ($expr instanceof PhpParser\Node\Scalar\Int_) {
+            return 'i:' . $expr->value;
+        }
+
+        if ($expr instanceof PhpParser\Node\Scalar\Float_) {
+            return self::getFloatId($expr->value);
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\UnaryMinus) {
+            if ($expr->expr instanceof PhpParser\Node\Scalar\Int_) {
+                return 'i:' . -$expr->expr->value;
+            }
+
+            if ($expr->expr instanceof PhpParser\Node\Scalar\Float_) {
+                return self::getFloatId(-$expr->expr->value);
+            }
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\ConstFetch) {
+            $name = strtolower($expr->name->toString());
+
+            return $name === 'true' || $name === 'false' || $name === 'null' ? $name : null;
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\Array_) {
+            return null;
+        }
+
+        $items = [];
+
+        foreach ($expr->items as $item) {
+            $value = $item->unpack || $item->byRef ? null : self::getLiteralDefaultId($item->value);
+
+            if ($value === null) {
+                return null;
+            }
+
+            if ($item->key === null) {
+                $items[] = $value;
+            } elseif ($item->key instanceof PhpParser\Node\Scalar\String_
+                || $item->key instanceof PhpParser\Node\Scalar\Int_
+            ) {
+                $items[$item->key->value] = $value;
+            } else {
+                return null;
+            }
+        }
+
+        $id = '[';
+
+        foreach ($items as $key => $value) {
+            $id .= (is_int($key) ? 'i' . $key : 's' . strlen($key) . ':' . $key) . '=>' . $value . ',';
+        }
+
+        return $id . ']';
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getFloatId(float $value): string
+    {
+        // PHP folds -0.0 into 0.0
+        return 'f:' . var_export($value === 0.0 ? 0.0 : $value, true);
     }
 }
