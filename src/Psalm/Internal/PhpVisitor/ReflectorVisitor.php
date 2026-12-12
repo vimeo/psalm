@@ -96,6 +96,13 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private bool $skip_if_descendants = false;
 
     /**
+     * The expression of the statement being visited, with the docblock of the statement
+     *
+     * @var array{PhpParser\Node\Expr, PhpParser\Comment\Doc}|null
+     */
+    private ?array $documented_expression = null;
+
+    /**
      * The node that ends the skipped statements: entering an elseif or else, or leaving an if. Null when they last
      * until the end of the file, after a `return`.
      */
@@ -184,6 +191,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     {
         if (self::mayNotRun($node)) {
             $this->conditional_depth++;
+        }
+
+        if ($node instanceof PhpParser\Node\Stmt\Expression) {
+            $doc_comment = $node->getDocComment();
+            $this->documented_expression = $doc_comment !== null ? [$node->expr, $doc_comment] : null;
         }
 
         if ($node === $this->skip_until && !$node instanceof PhpParser\Node\Stmt\If_) {
@@ -602,6 +614,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 $node,
                 $functionlike_storage,
                 $this->skip_if_descendants,
+                $this->documented_expression !== null && $this->documented_expression[0] === $node
+                    ? $this->documented_expression[1]
+                    : null,
             );
         }
 
