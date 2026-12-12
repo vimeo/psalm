@@ -33,7 +33,6 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\FileScanner;
-use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\TypeAlias;
@@ -538,7 +537,7 @@ final class FunctionLikeNodeScanner
                 );
 
                 if ($stmt instanceof PhpParser\Node\PropertyHook && $stmt->name->toLowerString() === 'get') {
-                    $this->addIgnoredReturnIssuesToProperty($stmt, $docblock_info);
+                    $this->addIgnoredReturnIssuesToProperty($stmt, $storage);
                 }
 
                 if ($stmt instanceof PhpParser\Node\Stmt\Function_
@@ -1316,17 +1315,17 @@ final class FunctionLikeNodeScanner
      */
     private function addIgnoredReturnIssuesToProperty(
         PhpParser\Node\PropertyHook $hook,
-        FunctionDocblockComment $docblock_info,
+        FunctionLikeStorage $storage,
     ): void {
         $property_storage = $this->getHookPropertyStorage($hook);
 
-        if ($property_storage?->type === null) {
+        if ($property_storage?->type === null || $storage->return_type === null) {
             return;
         }
 
         $property_type = $property_storage->type->setProperties([
-            'ignore_nullable_issues' => $docblock_info->ignore_nullable_return,
-            'ignore_falsable_issues' => $docblock_info->ignore_falsable_return,
+            'ignore_nullable_issues' => $storage->return_type->ignore_nullable_issues,
+            'ignore_falsable_issues' => $storage->return_type->ignore_falsable_issues,
         ]);
 
         // the same instance tells that no docblock declares the type of the property

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -1103,5 +1105,32 @@ final class Php84Test extends TestCase
                 'php_version' => '8.4',
             ],
         ];
+    }
+
+    public function testTheGetHookOfAnInternalStubIgnoresFalseOnlyIfTheConfigSaysSo(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $config = $this->project_analyzer->getCodebase()->config;
+        $config->internal_stubs = ['somefile.php'];
+        $config->ignore_internal_falsable_issues = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Name {
+                    public string|false $value = "" {
+                        /** @psalm-ignore-falsable-return */
+                        get => $this->value;
+                    }
+                }
+
+                echo strlen((new Name())->value);',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyFalseArgument');
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 }
