@@ -105,6 +105,10 @@ foreach (get_defined_functions() as $sub) {
 
 foreach (get_declared_classes() as $class) {
     $refl = new ReflectionClass($class);
+    // what an anonymous class of the PHP library of an extension (swoole) declares can't be called by name
+    if ($refl->isAnonymous()) {
+        continue;
+    }
 
     foreach ($refl->getMethods() as $method) {
         $args = paramsToEntries($method, $method->getName() === '__construct' ? 'void' : 'mixed');
