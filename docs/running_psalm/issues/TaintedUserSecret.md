@@ -18,7 +18,7 @@ class User {
      * @psalm-taint-source user_secret
      */
     public function getPassword() : string {
-        return "$omePa$$word";
+        return '$omePa$$word';
     }
 }
 
