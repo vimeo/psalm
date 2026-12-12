@@ -680,7 +680,10 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam && $atomic_type->as->isNullable()) {
+            if ($atomic_type instanceof TTemplateParam
+                && !$atomic_type->extra_types
+                && $atomic_type->as->isNullable()
+            ) {
                 $as = $atomic_type->as->getBuilder();
                 $as->removeType('null');
 
