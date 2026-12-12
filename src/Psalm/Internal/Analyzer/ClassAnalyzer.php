@@ -2499,6 +2499,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     throw new LogicException('This should never happen');
                 }
 
+                // the method is not analysed here, so what its docblock got wrong is reported now
+                foreach ($declaring_method_storage->docblock_issues as $docblock_issue) {
+                    IssueBuffer::maybeAdd($docblock_issue);
+                }
+
                 if ($declaring_method_id && $declaring_method_storage->abstract) {
                     $implementer_method_storage = $codebase->methods->getStorage($declaring_method_id);
                     $declaring_storage = $codebase->classlike_storage_provider->get(
