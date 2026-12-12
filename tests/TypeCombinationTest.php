@@ -658,6 +658,36 @@ final class TypeCombinationTest extends TestCase
                     '$x===' => "list{0?: 'TEXT', ...<non-empty-string>}",
                 ],
             ],
+            'literalCombinedWithAStringOffset' => [
+                'code' => '<?php
+                    function after(string $s, bool $c): string {
+                        $x = $c ? $s[0] : "abc";
+                        return $x[1];
+                    }
+
+                    function before(string $s, bool $c): string {
+                        $x = $c ? "abc" : $s[0];
+                        return $x[1];
+                    }',
+            ],
+            'literalNamingAFunctionCombinedWithACallableStringIsCallable' => [
+                'code' => '<?php
+                    /**
+                     * @param callable-string $f
+                     * @return callable-string
+                     */
+                    function after(bool $c, string $f): string {
+                        return $c ? $f : "strlen";
+                    }
+
+                    /**
+                     * @param callable-string $f
+                     * @return callable-string
+                     */
+                    function before(bool $c, string $f): string {
+                        return $c ? "strlen" : $f;
+                    }',
+            ],
             'nonemptyliteralstring' => [
                 'code' => '<?php
                     /** @var non-empty-literal-string */
@@ -683,6 +713,41 @@ final class TypeCombinationTest extends TestCase
     public static function providerTestValidTypeCombination(): iterable
     {
         return [
+            'nonEmptyLowercaseStringAndNonLowercaseLiteral' => [
+                'non-empty-string',
+                [
+                    'non-empty-lowercase-string',
+                    '"N/A"',
+                ],
+            ],
+            'nonEmptyLowercaseStringAndLowercaseLiteral' => [
+                'non-empty-lowercase-string',
+                [
+                    'non-empty-lowercase-string',
+                    '"abc"',
+                ],
+            ],
+            'nonEmptyLiteralStringAndEmptyLiteral' => [
+                'literal-string',
+                [
+                    'non-empty-literal-string',
+                    '""',
+                ],
+            ],
+            'callableStringAndLiteral' => [
+                "'no_such_function'|callable-string",
+                [
+                    'callable-string',
+                    '"no_such_function"',
+                ],
+            ],
+            'literalAndCallableString' => [
+                "'no_such_function'|callable-string",
+                [
+                    '"no_such_function"',
+                    'callable-string',
+                ],
+            ],
             'shapeAndNonEmptyArrayOfLiteralKeys' => [
                 'non-empty-array{a?: int|string, b?: int}',
                 [
