@@ -89,6 +89,32 @@ final class ReferenceTest extends TestCase
                     '$arr===' => 'array{x: int, ...<string, int>}',
                 ],
             ],
+            'referenceToAnOptionalKeyAnUnsealedShapeNamesCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{x?: int, ...<string, int>} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr["x"];',
+                'assertions' => [
+                    '$arr===' => 'array{x: int|null, ...<string, int>}',
+                ],
+            ],
+            'referenceToAnOptionalIntKeyAListShapeNamesCreatesItInTheShape' => [
+                'code' => '<?php
+                    /** @return array{0?: int, ...<int, int>} */
+                    function getArr(): array {
+                        return [];
+                    }
+
+                    $arr = getArr();
+                    $b = &$arr[0];',
+                'assertions' => [
+                    '$arr===' => 'array{0: int|null, ...<int, int>}',
+                ],
+            ],
             'referenceToADefinedOffsetKeepsTheShape' => [
                 'code' => '<?php
                     /** @return array{x: int} */
