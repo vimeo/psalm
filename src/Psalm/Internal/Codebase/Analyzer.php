@@ -327,10 +327,10 @@ final class Analyzer
         $this->doAnalysis($project_analyzer, $pool_size, $in_copy);
 
         // analysisWorker() evicted the statements of each file it analysed, but the analyses of other files read some
-        // of them again afterwards. The memo of the statements for mutations would keep the objects of those it holds.
+        // of them again afterwards, which the memo of the statements for mutations holds too
         $project_analyzer->clearStatementsForMutations();
         if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
-            $codebase->statements_provider->packAllStatements();
+            $codebase->statements_provider->evictAllStatements();
         }
 
         $scanned_files = $codebase->scanner->getScannedFiles();

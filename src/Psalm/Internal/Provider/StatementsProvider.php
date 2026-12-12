@@ -115,14 +115,17 @@ final class StatementsProvider
         $this->parser_cache_provider?->evictStatements($file_path);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function evictAllStatements(): void
+    {
+        $this->parser_cache_provider?->evictAllStatements();
+    }
+
     public function packStatements(string $file_path): void
     {
         $this->parser_cache_provider?->packStatements($file_path);
-    }
-
-    public function packAllStatements(): void
-    {
-        $this->parser_cache_provider?->packAllStatements();
     }
 
     public function unpackStatements(string $file_path): void

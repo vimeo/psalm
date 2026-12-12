@@ -91,7 +91,7 @@ final class FakeParserCacheProvider extends ParserCacheProvider
      * @psalm-mutation-free
      */
     #[Override]
-    public function packAllStatements(): void
+    public function evictAllStatements(): void
     {
     }
 

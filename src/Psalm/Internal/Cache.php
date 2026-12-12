@@ -547,6 +547,16 @@ final class Cache
     }
 
     /**
+     * Drops every item of the array, as evictItem() does; packed items stay packed
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function evictAll(): void
+    {
+        $this->cache = [];
+    }
+
+    /**
      * Keeps the item in memory only serialized (and compressed, if the cache compresses), until unpackItem(): it then
      * takes a fraction of the memory, and each read meanwhile unserializes a copy of its own. An item that the disk
      * cache holds is read again from there instead.
@@ -571,16 +581,6 @@ final class Cache
         $payload = $this->serializer->serialize($item);
         $this->packed[$key] = $payload;
         $this->packed_hashes[$key] = $hash;
-    }
-
-    /**
-     * Does packItem() for every item of the array
-     */
-    public function packAll(): void
-    {
-        foreach ($this->cache as $key => $_) {
-            $this->packItem($key);
-        }
     }
 
     /**

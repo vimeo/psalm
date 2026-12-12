@@ -112,26 +112,11 @@ final class StatementsAfterAnalysisTest extends TestCase
     {
         [$parser_cache, $issues] = $this->analyze();
 
-        self::assertNull($parser_cache->loadStatementsFromCache($this->src_dir . 'b.php', self::CHILD_CALLING_SET_UP));
-        self::assertNull($parser_cache->loadStatementsFromCache($this->src_dir . 'c.php', self::CHILD_NOT_CALLING_SET_UP));
-        // B::__construct() initializes A::$x through A::setUp(), analysed from the statements of a.php parsed again,
-        // which are kept from then on
-        self::assertNotNull($parser_cache->loadStatementsFromCache($this->src_dir . 'a.php', self::PARENT_CLASS));
-        self::assertSame(self::ISSUES, $issues);
-    }
-
-    public function testStatementsReadAfterTheirAnalysisAreKeptSerialized(): void
-    {
-        [$parser_cache, $issues] = $this->analyze();
-
-        $first = $parser_cache->loadStatementsFromCache($this->src_dir . 'a.php', self::PARENT_CLASS);
-        $second = $parser_cache->loadStatementsFromCache($this->src_dir . 'a.php', self::PARENT_CLASS);
-
-        self::assertNotNull($first);
-        self::assertNotNull($second);
-        // each read unserializes a copy of its own
-        self::assertNotSame($first[0][0], $second[0][0]);
-        self::assertEquals($first, $second);
+        // B::__construct() initializes A::$x through A::setUp(), analysed from the statements of a.php parsed again
+        // after the analysis of a.php, which are dropped too once the analysis of the files is over
+        foreach (self::FILES as $name => $contents) {
+            self::assertNull($parser_cache->loadStatementsFromCache($this->src_dir . $name, $contents), $name);
+        }
         self::assertSame(self::ISSUES, $issues);
     }
 
