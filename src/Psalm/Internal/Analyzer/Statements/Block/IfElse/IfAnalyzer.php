@@ -154,7 +154,7 @@ final class IfAnalyzer
                         )
                             && !array_key_exists($var_id, $changed_var_ids)
                             && !array_key_exists($var_id, $cond_referenced_var_ids)
-                            && !Reconciler::narrowingKeepsProperty(
+                            && !Reconciler::narrowingKeepsDescendant(
                                 $statements_analyzer->getCodebase(),
                                 $types_before[$changed_var_id] ?? null,
                                 $if_context->vars_in_scope[$changed_var_id] ?? null,

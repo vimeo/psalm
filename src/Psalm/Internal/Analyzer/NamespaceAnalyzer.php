@@ -13,7 +13,6 @@ use Psalm\Context;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Type;
 use Psalm\Type\Union;
-use ReflectionProperty;
 use UnexpectedValueException;
 
 use function assert;
@@ -62,8 +61,6 @@ final class NamespaceAnalyzer extends SourceAnalyzer
             self::$public_namespace_constants[strtolower($this->namespace_name)] = [];
         }
 
-        $codebase = $this->getCodebase();
-
         foreach ($this->namespace->stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
                 $leftover_stmts[] = $stmt;
@@ -95,27 +92,20 @@ final class NamespaceAnalyzer extends SourceAnalyzer
             } else {
                 // so that FileAnalyzer::getMethodMutations() finds the methods of a class declared in an `if`, e.g. a
                 // parent constructor, as for an `if` outside a namespace (see FileAnalyzer::populateCheckers())
-                if ($stmt instanceof PhpParser\Node\Stmt\If_) {
-                    $branches = [$stmt, ...$stmt->elseifs];
-
-                    if ($stmt->else) {
-                        $branches[] = $stmt->else;
-                    }
-
-                    foreach ($branches as $branch) {
-                        foreach ($branch->stmts as $if_stmt) {
-                            if (($if_stmt instanceof PhpParser\Node\Stmt\Class_
-                                    || $if_stmt instanceof PhpParser\Node\Stmt\Enum_)
-                                && $if_stmt->name
-                                && $this->isScannedDeclaration($if_stmt)
-                            ) {
-                                $fq_class_name = Type::getFQCLNFromString($if_stmt->name->name, $this->getAliases());
-                                $this->source->addConditionalClassAnalyzer(
-                                    $fq_class_name,
-                                    new ClassAnalyzer($if_stmt, $this, $fq_class_name),
-                                );
-                            }
-                        }
+                foreach (FileAnalyzer::getClassLikesDeclaredInBlocks($stmt) as $conditional_stmt) {
+                    if (($conditional_stmt instanceof PhpParser\Node\Stmt\Class_
+                            || $conditional_stmt instanceof PhpParser\Node\Stmt\Enum_)
+                        && $conditional_stmt->name
+                        && $this->isScannedDeclaration($conditional_stmt)
+                    ) {
+                        $fq_class_name = Type::getFQCLNFromString(
+                            $conditional_stmt->name->name,
+                            $this->getAliases(),
+                        );
+                        $this->source->addConditionalClassAnalyzer(
+                            $fq_class_name,
+                            new ClassAnalyzer($conditional_stmt, $this, $fq_class_name),
+                        );
                     }
                 }
 
@@ -124,6 +114,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         }
 
         if ($leftover_stmts && $analyze_statements) {
+            $codebase = $this->getCodebase();
             $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
             $file_context = $this->source->context;
 
@@ -207,7 +198,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
      * @return array<string, Union>
      * @psalm-external-mutation-free
      */
-    public static function getConstantsForNamespace(string $namespace_name, int $visibility): array
+    public static function getConstantsForNamespace(string $namespace_name): array
     {
         // @todo this does not allow for loading in namespace constants not already defined in the current sweep
         // namespace names are case-insensitive
@@ -217,11 +208,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
             self::$public_namespace_constants[$namespace_name] = [];
         }
 
-        if ($visibility === ReflectionProperty::IS_PUBLIC) {
-            return self::$public_namespace_constants[$namespace_name];
-        }
-
-        throw new InvalidArgumentException('Given $visibility not supported');
+        return self::$public_namespace_constants[$namespace_name];
     }
 
     /**
@@ -309,17 +296,17 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @return ($lowercase is true ? lowercase-string : string)
+     * @return lowercase-string
      * @psalm-pure
      */
-    public static function normalizeIdentifier(string $identifier, bool $lowercase = true): string
+    public static function normalizeIdentifier(string $identifier): string
     {
         if ($identifier === "") {
             return "";
         }
 
         $identifier = $identifier[0] === "\\" ? substr($identifier, 1) : $identifier;
-        return $lowercase ? strtolower($identifier) : $identifier;
+        return strtolower($identifier);
     }
 
     /**

@@ -344,6 +344,98 @@ final class CommentAnalyzerTest extends BaseTestCase
                 'doc_line' => 'int | the count',
                 'expected' => ['int | the', 'count'],
             ],
+            'genericWithSpaceBeforeArguments' => [
+                'doc_line' => 'Foo <int> $x',
+                'expected' => ['Foo <int>', '$x'],
+            ],
+            'genericWithSpaceBeforeNestedArguments' => [
+                'doc_line' => 'array <K, Foo <V>> the x',
+                'expected' => ['array', '<K,', 'Foo', '<V>>', 'the', 'x'],
+            ],
+            'genericWithSpaceBeforeNestedArgumentsAndParameter' => [
+                'doc_line' => 'array <K, Foo <V>> $x the x',
+                'expected' => ['array <K, Foo <V>>', '$x', 'the', 'x'],
+            ],
+            'genericWithSpaceEndingTheLine' => [
+                'doc_line' => 'array <string, B>',
+                'expected' => ['array <string, B>'],
+            ],
+            'genericFollowedByUnion' => [
+                'doc_line' => 'Foo <int> | null',
+                'expected' => ['Foo <int> | null'],
+            ],
+            'genericFollowedByVariadicParameter' => [
+                'doc_line' => 'Foo <int> ...$x',
+                'expected' => ['Foo <int>', '...$x'],
+            ],
+            'genericFollowedByReferenceParameter' => [
+                'doc_line' => 'Foo <int> &$x',
+                'expected' => ['Foo <int>', '&$x'],
+            ],
+            'emptyBracketsWithSpace' => [
+                'doc_line' => 'int [] $list',
+                'expected' => ['int []', '$list'],
+            ],
+            'emptyBracketsWithSpaceInside' => [
+                'doc_line' => 'int [ ]',
+                'expected' => ['int [ ]'],
+            ],
+            'emptyBracketsFollowedByIntersection' => [
+                'doc_line' => 'int [] & Countable',
+                'expected' => ['int [] & Countable'],
+            ],
+            'descriptionStartingWithGenericLikeArguments' => [
+                'doc_line' => 'Foo <int> the foo',
+                'expected' => ['Foo', '<int>', 'the', 'foo'],
+            ],
+            'descriptionStartingWithEmptyBrackets' => [
+                'doc_line' => 'array [] if nothing was found',
+                'expected' => ['array', '[]', 'if', 'nothing', 'was', 'found'],
+            ],
+            'descriptionStartingWithHtmlTag' => [
+                'doc_line' => 'string <b>bold</b>',
+                'expected' => ['string', '<b>bold</b>'],
+            ],
+            'descriptionStartingWithHtmlTagAndVariable' => [
+                'doc_line' => 'string <code>$value</code> as text',
+                'expected' => ['string', '<code>$value</code>', 'as', 'text'],
+            ],
+            'descriptionStartingWithLink' => [
+                'doc_line' => 'string <https://example.org>',
+                'expected' => ['string', '<https://example.org>'],
+            ],
+            'descriptionInBracketsAfterType' => [
+                'doc_line' => 'int [optional] the count',
+                'expected' => ['int', '[optional]', 'the', 'count'],
+            ],
+            'descriptionInUpperCaseBrackets' => [
+                'doc_line' => 'int [MB] the size',
+                'expected' => ['int', '[MB]', 'the', 'size'],
+            ],
+            'descriptionInCapitalizedBrackets' => [
+                'doc_line' => 'int [Optional]',
+                'expected' => ['int', '[Optional]'],
+            ],
+            'descriptionInBracketsAfterVariable' => [
+                'doc_line' => 'int $a [optional]',
+                'expected' => ['int', '$a', '[optional]'],
+            ],
+            'descriptionStartingWithComparison' => [
+                'doc_line' => 'int < 5 means low',
+                'expected' => ['int', '<', '5', 'means', 'low'],
+            ],
+            'descriptionInParenthesesAfterCallable' => [
+                'doc_line' => 'callable (PHP 8 only): converts the response',
+                'expected' => ['callable', '(PHP', '8', 'only):', 'converts', 'the', 'response'],
+            ],
+            'callableWithSpaceBeforeParametersStaysDescription' => [
+                'doc_line' => 'callable (int):  void $cb',
+                'expected' => ['callable', '(int):', 'void', '$cb'],
+            ],
+            'descriptionStartingWithDoubleColon' => [
+                'doc_line' => 'string  ::1 on IPv6 loopback',
+                'expected' => ['string', '::1', 'on', 'IPv6', 'loopback'],
+            ],
             'pipeInDescriptionAfterSpacedUnion' => [
                 'doc_line' => 'A |null description | more',
                 'expected' => ['A |null', 'description', '|', 'more'],

@@ -134,6 +134,15 @@ final class InstancePropertyAssignmentAnalyzer
                 // do nothing
             }
 
+            // the default is a value of an untyped property, which the scanner could only infer without other classes
+            $source = $statements_analyzer->getSource();
+            if (!$class_property_type && $source instanceof ClassAnalyzer) {
+                $source->inferred_property_types[$prop_name] = Type::combineUnionTypes(
+                    $assignment_value_type,
+                    $source->inferred_property_types[$prop_name] ?? null,
+                );
+            }
+
             if ($class_property_type) {
                 $class_storage = $codebase->classlike_storage_provider->get($context->self);
 
@@ -651,10 +660,7 @@ final class InstancePropertyAssignmentAnalyzer
     ): bool {
         $codebase = $statements_analyzer->getCodebase();
 
-        $appearing_property_class = $codebase->properties->getAppearingClassForProperty(
-            $property_id,
-            true,
-        );
+        $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
         $can_set_readonly_property = true;
         if ($appearing_property_class) {
@@ -782,11 +788,11 @@ final class InstancePropertyAssignmentAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-
-        $data_flow_graph = $statements_analyzer->data_flow_graph;
-
         if ($class_storage->specialize_instance) {
+            $codebase = $statements_analyzer->getCodebase();
+
+            $data_flow_graph = $statements_analyzer->data_flow_graph;
+
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $stmt->var,
                 null,
@@ -1554,9 +1560,10 @@ final class InstancePropertyAssignmentAnalyzer
                             $lhs_type_part,
                             $prop_name,
                         )
-                        && isset($context->vars_in_scope[$var_id])
-                        && !$context->vars_in_scope[$var_id]->isNull()
-                        && !$context->vars_in_scope[$var_id]->possibly_undefined
+                        && ((isset($context->vars_in_scope[$var_id])
+                                && !$context->vars_in_scope[$var_id]->isNull()
+                                && !$context->vars_in_scope[$var_id]->possibly_undefined)
+                            || $context->hasFoundProperty($var_id))
                     ) {
                         return null;
                     }
@@ -1865,6 +1872,13 @@ final class InstancePropertyAssignmentAnalyzer
             && $codebase->properties->getStorage($property_id)->is_static
         )
         ) {
+            // a property that isset() or property_exists() found is there, declared or not
+            $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
+            if ($property_var_id !== null && $context->hasFoundProperty($property_var_id)) {
+                return null;
+            }
+
             PropertyAccessAnalyzer::reportUndefinedProperty(
                 $statements_analyzer,
                 $stmt,
@@ -2154,15 +2168,10 @@ final class InstancePropertyAssignmentAnalyzer
             true,
         );
 
-        $template_result = new TemplateResult(
-            $class_template_params ?: [],
-            [],
-        );
-
         if ($class_template_params) {
             $fleshed_out_type = TemplateStandinTypeReplacer::replace(
                 $fleshed_out_type,
-                $template_result,
+                new TemplateResult($class_template_params, []),
                 $codebase,
                 null,
                 null,

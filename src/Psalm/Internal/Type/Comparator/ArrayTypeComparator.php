@@ -12,7 +12,6 @@ use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
@@ -37,13 +36,10 @@ final class ArrayTypeComparator
     ): bool {
         $all_types_contain = true;
 
-        $is_empty_array = $input_type_part->equals(
-            new TArray([
-                new Union([new TNever()]),
-                new Union([new TNever()]),
-            ]),
-            false,
-        );
+        // an array whose values can't exist is empty, whatever its keys
+        $is_empty_array = $input_type_part instanceof TArray
+            && !$input_type_part instanceof TNonEmptyArray
+            && $input_type_part->type_params[1]->isNever();
 
         if ($is_empty_array
             && (($container_type_part instanceof TArray
@@ -57,6 +53,7 @@ final class ArrayTypeComparator
 
         if ($container_type_part instanceof TKeyedArray
             && $input_type_part instanceof TArray
+            && !$input_type_part->type_params[1]->isNever()
         ) {
             $all_string_int_literals = true;
 
@@ -73,12 +70,12 @@ final class ArrayTypeComparator
             }
 
             if ($all_string_int_literals && $properties) {
-                $input_type_part = TKeyedArray::make($properties);
-                assert($input_type_part instanceof TKeyedArray);
+                $shape = TKeyedArray::make($properties);
+                assert($shape instanceof TKeyedArray);
 
                 return KeyedArrayComparator::isContainedBy(
                     $codebase,
-                    $input_type_part,
+                    $input_type_part instanceof TNonEmptyArray ? $shape->setNonEmpty() : $shape,
                     $container_type_part,
                     $allow_interface_equality,
                     $atomic_comparison_result,
@@ -213,7 +210,7 @@ final class ArrayTypeComparator
     /**
      * @psalm-pure
      */
-    private static function containsDisjointShapes(Union $type): bool
+    public static function containsDisjointShapes(Union $type): bool
     {
         $visitor = new ContainsDisjointShapesVisitor();
         $visitor->traverseArray($type->getAtomicTypes());

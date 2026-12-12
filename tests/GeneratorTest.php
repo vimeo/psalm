@@ -5,8 +5,16 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_filter;
+use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -14,6 +22,92 @@ final class GeneratorTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideYieldFromAnUndefinedClass(): iterable
+    {
+        yield 'of a call' => [
+            '<?php
+                namespace P1293;
+
+                function inner(): Generator {
+                    yield 1;
+                }
+
+                function outer(): Generator {
+                    yield from inner();
+                }',
+            [
+                'UndefinedClass 4:35',
+                'UndefinedClass 8:35',
+                'UndefinedClass 9:32',
+            ],
+        ];
+        yield 'whose result is used' => [
+            '<?php
+                namespace P1293;
+
+                function inner(): Generator {
+                    yield 1;
+                }
+
+                function outer(): \Generator {
+                    $r = yield from inner();
+                    return $r;
+                }',
+            [
+                'UndefinedClass 4:35',
+                'UndefinedClass 9:37',
+            ],
+        ];
+        yield 'in a function returning iterable' => [
+            '<?php
+                namespace P1293;
+
+                function inner(): Missing {
+                    return new Missing();
+                }
+
+                /**
+                 * @return iterable<int>
+                 */
+                function outer(): iterable {
+                    yield from inner();
+                }',
+            [
+                'UndefinedClass 4:35',
+                'UndefinedClass 5:32',
+                'UndefinedClass 12:32',
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('provideYieldFromAnUndefinedClass')]
+    public function testYieldFromAnUndefinedClassReportsIt(string $code, array $expected_issues): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            $expected_issues,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'UndefinedClass',
+                )),
+            ),
+        );
+    }
 
     /**
      * @psalm-pure
@@ -662,6 +756,40 @@ final class GeneratorTest extends TestCase
                       /** @var int */
                       $value = yield from other_generator();
                       var_export($value);
+                    }',
+            ],
+            'yieldOfANestedClosureDoesNotMakeTheOuterOneAGenerator' => [
+                'code' => '<?php
+                    $outer = function () {
+                        $inner = function () {
+                            yield 1;
+                        };
+                        return 5;
+                    };
+                    $r = $outer();
+
+                    $arrow = fn() => yield 1;
+                    $g = $arrow();',
+                'assertions' => [
+                    '$r===' => '5',
+                    '$g===' => 'Generator[pure]<int, 1, mixed, 1>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'generatorMethodOfATrait' => [
+                'code' => '<?php
+                    trait T {
+                        /** @return Generator<int, int|bool, mixed, void> */
+                        public function gen(bool $b): Generator {
+                            if (rand(0, 1)) {
+                                yield 1;
+                            } elseif (yield $b) {
+                                return;
+                            }
+                        }
+                    }
+                    final class A {
+                        use T;
                     }',
             ],
             'generatorVoidReturn' => [
