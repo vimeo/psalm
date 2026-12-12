@@ -1460,8 +1460,19 @@ final class ArrayAssignmentTest extends TestCase
                     $a = ["k" => rand(0, 1) ? "abc" : null];
                     $a["k"][0] = "x";
 
-                    function f(?string $s): string {
+                    /**
+                     * @template T of string
+                     * @param T|null $s
+                     * @return T|"x"
+                     */
+                    function f($s) {
                         $s[0] = "x";
+                        return is_array($s) ? $s[0] : $s;
+                    }
+
+                    /** @param decimal-int-string|null $s */
+                    function g($s): string {
+                        $s[0] = "1";
                         return is_array($s) ? $s[0] : $s;
                     }',
                 'assertions' => [
