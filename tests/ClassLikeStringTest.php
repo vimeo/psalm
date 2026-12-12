@@ -1852,6 +1852,74 @@ final class ClassLikeStringTest extends TestCase
                     '$name===' => 'interface-string',
                 ],
             ],
+            'literalNameOfAnExistingClassPassesClassExists' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    final class Bar {}
+
+                    $name = "Foo\\\\Bar";
+                    $result = class_exists($name) ? $name : null;',
+                'assertions' => [
+                    '$result===' => 'Foo\\Bar::class|null',
+                ],
+            ],
+            'literalNameOfAnExistingInterfaceWithALeadingBackslashPassesInterfaceExists' => [
+                'code' => '<?php
+                    $name = "\\\\Countable";
+                    $result = interface_exists($name) ? $name : null;',
+                'assertions' => [
+                    '$result===' => 'interface-string<Countable>|null',
+                ],
+            ],
+            'literalNameOfAnEnumPassesClassExists' => [
+                'code' => '<?php
+                    enum Suit {}
+
+                    $name = "Suit";
+                    $result = class_exists($name) ? $name : null;',
+                'assertions' => [
+                    '$result===' => 'Suit::class|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'literalNamesOfWhichOneIsAnExistingInterfaceKeepItInInterfaceExists' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        $name = $b ? "Countable" : "nope";
+                        if (interface_exists($name)) {
+                            /** @psalm-check-type-exact $name = Countable::class */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'literalNameWithALeadingBackslashIsAClassStringAfterClassExists' => [
+                'code' => '<?php
+                    namespace NsA;
+
+                    final class Bar {}
+
+                    interface Baz {}
+
+                    function a(): ?\ReflectionClass {
+                        $fqcn = "\\\\NsA\\\\" . "Bar";
+                        return class_exists($fqcn) ? new \ReflectionClass($fqcn) : null;
+                    }
+
+                    function b(): ?\ReflectionClass {
+                        $fqcn = "\\\\NsA\\\\" . "Baz";
+                        return interface_exists($fqcn) ? new \ReflectionClass($fqcn) : null;
+                    }
+
+                    $name = "\\\\NsA\\\\" . "Bar";
+                    if (class_exists($name)) {
+                        $found = $name;
+                    }',
+                'assertions' => [
+                    '$found===' => 'class-string<NsA\Bar>',
+                ],
+            ],
             'enumStringStaysWhenEnumExistsNegated' => [
                 'code' => '<?php
                     /** @return enum-string */
@@ -2534,6 +2602,28 @@ final class ClassLikeStringTest extends TestCase
 
                     (new Foo)->object(new Foo);',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39 - Argument 1 of Foo::object expects Foo&static, but parent type Foo provided',
+            ],
+            'literalNameOfATraitNeverPassesClassExists' => [
+                'code' => '<?php
+                    trait T {}
+
+                    $name = "T";
+                    if (class_exists($name)) {}',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'literalNameOfAnInterfaceNeverPassesClassExists' => [
+                'code' => '<?php
+                    $name = "Countable";
+                    if (class_exists($name)) {}',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'literalNameOfAClassNeverPassesInterfaceExists' => [
+                'code' => '<?php
+                    final class C {}
+
+                    $name = "C";
+                    if (interface_exists($name)) {}',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'classLiteralForInterfaceString' => [
                 'code' => <<<'PHP'
