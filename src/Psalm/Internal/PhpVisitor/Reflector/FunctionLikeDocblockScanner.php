@@ -1580,7 +1580,7 @@ final class FunctionLikeDocblockScanner
             $ignored_issues['ignore_falsable_issues'] = true;
         }
 
-        // not changed in place: other declarations may share it, as those of a stubbed method or of a property hook do
+        // a copy: a stubbed method or a property hook may share this instance with other declarations
         $return_type = $storage->return_type->setProperties($ignored_issues);
 
         // the same instance tells that no docblock declares the return type

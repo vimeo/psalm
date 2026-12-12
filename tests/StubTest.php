@@ -2158,6 +2158,7 @@ final class StubTest extends DeferredAnalyzerTestCase
 
     /**
      * @return iterable<string, array{string, ?string}>
+     * @psalm-pure
      */
     public static function providerStubIgnoringPartOfAReturnType(): iterable
     {

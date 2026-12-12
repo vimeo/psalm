@@ -536,6 +536,14 @@ final class FunctionLikeNodeScanner
                     $cased_function_id,
                 );
 
+                if ($stmt instanceof PhpParser\Node\PropertyHook
+                    && $stmt->name->toLowerString() === 'get'
+                    && ($property_storage = $this->getHookPropertyStorage($stmt)) !== null
+                ) {
+                    $property_storage->hook_get_ignores_null = $docblock_info->ignore_nullable_return;
+                    $property_storage->hook_get_ignores_false = $docblock_info->ignore_falsable_return;
+                }
+
                 if ($stmt instanceof PhpParser\Node\Stmt\Function_
                     || ($stmt instanceof PhpParser\Node\Stmt\ClassMethod && !$fake_method)
                 ) {

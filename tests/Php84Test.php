@@ -280,6 +280,25 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'propertyHookIgnoringFalseAndNullInTheReadValue' => [
+                'code' => '<?php
+                    final class Name {
+                        public string|false $first = "" {
+                            /** @psalm-ignore-falsable-return */
+                            get => $this->first;
+                        }
+
+                        public ?string $last = null {
+                            /** @psalm-ignore-nullable-return */
+                            get => $this->last;
+                        }
+                    }
+
+                    echo strlen((new Name())->first) + strlen((new Name())->last);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'virtualSetOnlyPropertyIsWritable' => [
                 'code' => '<?php
                     final class Box {
@@ -854,6 +873,35 @@ final class Php84Test extends TestCase
                         public function __construct() { $this->name = "a"; }
                     }',
                 'error_message' => 'InvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookIgnoringFalseInTheReadValueKeepsNull' => [
+                'code' => '<?php
+                    final class Name {
+                        public string|false|null $value = "" {
+                            /** @psalm-ignore-falsable-return */
+                            get => $this->value;
+                        }
+                    }
+
+                    echo strlen((new Name())->value);',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookIgnoringFalseInTheReadValueKeepsItInTheBackingValue' => [
+                'code' => '<?php
+                    final class Name {
+                        public string|false $value = "" {
+                            /** @psalm-ignore-falsable-return */
+                            get {
+                                echo strlen($this->value);
+                                return $this->value;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
