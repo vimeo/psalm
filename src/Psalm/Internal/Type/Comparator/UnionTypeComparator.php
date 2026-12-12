@@ -35,6 +35,7 @@ use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -128,12 +129,17 @@ final class UnionTypeComparator
             }
         }
 
+        // the caller reports a null or false of the input union itself, but not one only a part of it stands for
+        // (`value-of<T>`, `T[K]`), so that one is compared
+        $skip_null = $ignore_null && !$has_type_variable_part && $input_type->isNullable();
+        $skip_false = $ignore_false && !$has_type_variable_part && $input_type->isFalsable();
+
         foreach ($input_atomic_types as $input_type_part) {
-            if ($input_type_part instanceof TNull && $ignore_null && !$has_type_variable_part) {
+            if ($input_type_part instanceof TNull && $skip_null) {
                 continue;
             }
 
-            if ($input_type_part instanceof TFalse && $ignore_false && !$has_type_variable_part) {
+            if ($input_type_part instanceof TFalse && $skip_false) {
                 continue;
             }
 
@@ -561,8 +567,8 @@ final class UnionTypeComparator
     }
 
     /**
-     * The parts of the input to compare: key-of<T> and value-of<T> are within their bound, but only key-of<T> and
-     * value-of<T> are within them, and against a container without templates a template stands for its `as`
+     * The parts of the input to compare: key-of<T>, value-of<T> and T[K] are within their bound, but only such types
+     * are within them, and against a container without templates a template stands for its `as`
      *
      * @param list<Atomic> $container_parts
      * @return list<Atomic>
@@ -580,7 +586,7 @@ final class UnionTypeComparator
 
         $input_parts = self::withDependentGetClassesOfUnionsSplit(self::withConditionalsSplit(
             $codebase,
-            self::getTypeParts($codebase, $input_type, !self::hasTemplateKeyOrValueOf($container_type)),
+            self::getTypeParts($codebase, $input_type, !self::hasTemplateProjection($container_type)),
         ));
 
         if ($container_type->hasTemplateOrStatic()) {
@@ -637,6 +643,7 @@ final class UnionTypeComparator
                 || $part instanceof TDependentGetClass
                 || $part instanceof TTemplateKeyOf
                 || $part instanceof TTemplateValueOf
+                || $part instanceof TTemplateIndexedAccess
                 || $part instanceof TTypeAlias
                 || $part instanceof TClassConstant
             ) {
@@ -1277,6 +1284,24 @@ final class UnionTypeComparator
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function hasTemplateProjection(Union $type): bool
+    {
+        if (self::hasTemplateKeyOrValueOf($type)) {
+            return true;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateIndexedAccess) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a value of the atomic type is of the type a conditional checks, as the conditional resolves it: an object
      * only castable to a string is not of a string condition, and an int is never of a float one
      */
@@ -1375,22 +1400,29 @@ final class UnionTypeComparator
     }
 
     /**
-     * @param bool $expand_template_key_or_value_of whether key-of<T> and value-of<T> stand for their bound
+     * @param bool $expand_template_projections whether key-of<T>, value-of<T> and T[K] stand for their bound
      * @return list<Atomic>
      */
     private static function getTypeParts(
         Codebase $codebase,
         Union $union_type,
-        bool $expand_template_key_or_value_of = false,
+        bool $expand_template_projections = false,
     ): array {
         $atomic_types = [];
         foreach ($union_type->getAtomicTypes() as $atomic_type) {
-            if ($expand_template_key_or_value_of
-                && ($atomic_type instanceof TTemplateKeyOf || $atomic_type instanceof TTemplateValueOf)
+            if ($expand_template_projections
+                && ($atomic_type instanceof TTemplateKeyOf
+                    || $atomic_type instanceof TTemplateValueOf
+                    || $atomic_type instanceof TTemplateIndexedAccess)
             ) {
-                $bound = $atomic_type instanceof TTemplateKeyOf
-                    ? TKeyOf::getArrayKeyType($atomic_type->as)
-                    : TValueOf::getValueType($atomic_type->as, $codebase);
+                if ($atomic_type instanceof TTemplateKeyOf) {
+                    $bound = TKeyOf::getArrayKeyType($atomic_type->as);
+                } elseif ($atomic_type instanceof TTemplateValueOf) {
+                    $bound = TValueOf::getValueType($atomic_type->as, $codebase);
+                } else {
+                    $value_of = $atomic_type->getValueOf();
+                    $bound = $value_of ? TValueOf::getValueType($value_of->as, $codebase) : null;
+                }
 
                 if ($bound !== null) {
                     array_push($atomic_types, ...self::getTypeParts($codebase, $bound, true));

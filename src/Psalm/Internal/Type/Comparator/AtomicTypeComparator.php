@@ -47,6 +47,7 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -691,6 +692,21 @@ final class AtomicTypeComparator
             }
 
             return true;
+        }
+
+        // T[K] is one of the values of T, but only a T[K] is within T[K]
+        if ($input_type_part instanceof TTemplateIndexedAccess
+            && !$container_type_part instanceof TTemplateIndexedAccess
+            && ($value_of = $input_type_part->getValueOf()) !== null
+        ) {
+            return self::isContainedBy(
+                $codebase,
+                $value_of,
+                $container_type_part,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result,
+            );
         }
 
         if ($container_type_part instanceof TTemplateValueOf) {

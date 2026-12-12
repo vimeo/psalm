@@ -87,6 +87,87 @@ final class KeyOfTemplateTest extends TestCase
                     }
                 ',
             ],
+            'itemOfATemplateAtATemplateKeyOfItIsWithinTheValuesOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string|int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function scalarReturn(array $t, string $k): string|int {
+                        return $t[$k];
+                    }
+
+                    /**
+                     * @template T of array{a: int, b: string}
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function shapeReturn(array $t, string $k): int|string {
+                        return $t[$k];
+                    }
+
+                    /**
+                     * @template T of list<string>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function listReturn(array $t, int $k): string {
+                        return $t[$k];
+                    }
+
+                    /**
+                     * @template T of array<string, string|int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @return value-of<T>
+                     */
+                    function valueOfReturn(array $t, string $k) {
+                        return $t[$k];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'itemOfATemplateAtATemplateKeyOfItIsNarrowedAsAValueOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string|int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function localUse(array $t, string $k): int {
+                        $x = $t[$k];
+                        return is_string($x) ? strlen($x) : $x + 1;
+                    }
+
+                    /**
+                     * @template T of array<string, string|int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function cast(array $t, string $k): string {
+                        return "x" . (string) $t[$k];
+                    }',
+            ],
+            'offsetOfAnItemOfATemplateAtATemplateKeyOfIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, array{x: int}>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function nested(array $t, string $k): int {
+                        return $t[$k]["x"];
+                    }',
+            ],
             'assertionOfKeyOfAnArrayTemplateWithSeveralKeyTypesNarrowsTheirUnion' => [
                 'code' => '<?php
                     /** @template T of array<int|string, mixed> */
@@ -876,6 +957,21 @@ final class KeyOfTemplateTest extends TestCase
                     }
                 ',
                 'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:41',
+            ],
+            'itemOfATemplateAtATemplateKeyOfItIsNoTypeOutsideTheValuesOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string|int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function f(array $t, string $k): string {
+                        $x = $t[$k];
+                        return $x;
+                    }
+                ',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
             ],
             'keyOfTemplateIdenticalToImpossibleLiteral' => [
                 'code' => '<?php
