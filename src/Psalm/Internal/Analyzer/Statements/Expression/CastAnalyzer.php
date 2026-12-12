@@ -1389,7 +1389,6 @@ final class CastAnalyzer
         PhpParser\Node\Expr\Cast $stmt,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
-        $project_analyzer = $statements_analyzer->getProjectAnalyzer();
 
         $cast = match (true) {
             $stmt instanceof PhpParser\Node\Expr\Cast\Int_ => 'int',
@@ -1422,9 +1421,11 @@ final class CastAnalyzer
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
 
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['RedundantCastGivenDocblockType'])
-            ) {
+            if ($codebase->shouldFixIssueType(
+                'RedundantCastGivenDocblockType',
+                $statements_analyzer->getFilePath(),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
                 $file_manipulation = new FileManipulation(
                     $cast_start,
                     $cast_end,
@@ -1437,9 +1438,11 @@ final class CastAnalyzer
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
 
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['RedundantCast'])
-            ) {
+            if ($codebase->shouldFixIssueType(
+                'RedundantCast',
+                $statements_analyzer->getFilePath(),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
                 $file_manipulation = new FileManipulation(
                     $cast_start,
                     $cast_end,
