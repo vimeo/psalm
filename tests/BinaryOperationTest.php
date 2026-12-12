@@ -4606,6 +4606,28 @@ final class BinaryOperationTest extends TestCase
                     $a = "hi" + (new stdClass);',
                 'error_message' => 'InvalidOperand',
             ],
+            'arrayKeyOperandIsOnlyPossiblyInvalid' => [
+                'code' => '<?php
+                    final class H {
+                        private int $logged = 0;
+
+                        /** @param array-key $k */
+                        public function direct($k): void {
+                            $this->logged |= $k;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:46 - Cannot perform a numeric operation with a non-numeric type string',
+            ],
+            'arrayKeyOperandOfAnArithmeticOperatorIsOnlyPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param array-key $k */
+                    function f($k): void {
+                        echo 1 + $k;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:34 - Cannot perform a numeric operation with a non-numeric type string',
+            ],
             'possiblyInvalidOperand' => [
                 'code' => '<?php
                     $b = rand(0, 1) ? [] : 4;
