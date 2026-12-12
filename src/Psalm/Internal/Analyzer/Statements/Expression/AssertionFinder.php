@@ -56,6 +56,7 @@ use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
+use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\ArrayKeyExists;
@@ -1134,7 +1135,7 @@ final class AssertionFinder
                 );
                 if ($first_var_name_in_array_argument) {
                     $if_types[$first_var_name_in_array_argument] = [
-                        [new HasMethod($first_arg->value->items[1]->value->value)],
+                        [new HasMethod($first_arg->value->items[1]->value->value, true)],
                     ];
                 }
             }
@@ -1170,6 +1171,22 @@ final class AssertionFinder
         ) {
             if ($first_var_name) {
                 $if_types[$first_var_name] = [[new HasMethod($args[1]->value->value)]];
+            }
+        } elseif ($function_id === 'property_exists'
+            && isset($args[1])
+            && $first_arg !== null
+            && $first_var_type?->isObjectType()
+            && $source instanceof StatementsAnalyzer
+        ) {
+            $property_var_id = self::getUndeclaredPropertyId(
+                new VirtualPropertyFetch($first_arg->value, $args[1]->value),
+                $this_class_name,
+                $source,
+            );
+
+            // says nothing about the type of the property, only that the object has it
+            if ($property_var_id !== null) {
+                $if_types[ExpressionIdentifier::getFoundPropertyId($property_var_id)] = [[new Any()]];
             }
         } elseif ($function_id === 'in_array'
             && $source instanceof StatementsAnalyzer
@@ -1223,6 +1240,54 @@ final class AssertionFinder
         $if_types += self::getGuardAssertions($args, $function_id, $source, $codebase, $first_var_type);
 
         return $if_types ? [$if_types] : [];
+    }
+
+    /**
+     * The id of a property that property_exists() checks, if a class the object can be of doesn't declare
+     * it: a declared property needs no check to be there, and what is known about it is what its class says
+     */
+    private static function getUndeclaredPropertyId(
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        ?string $this_class_name,
+        StatementsAnalyzer $source,
+    ): ?string {
+        $object_type = $source->node_data->getType($stmt->var);
+
+        if ($object_type === null) {
+            return null;
+        }
+
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            $names = [$stmt->name->name];
+        } else {
+            $name_type = $source->node_data->getType($stmt->name);
+            $names = $name_type !== null ? ExpressionIdentifier::getLiteralPropertyNames($name_type) : [];
+        }
+
+        if ($names === []) {
+            return null;
+        }
+
+        $codebase = $source->getCodebase();
+        $is_declared = true;
+
+        foreach ($object_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject
+                || $atomic_type->extra_types
+                || !$codebase->classExists($atomic_type->value)
+            ) {
+                $is_declared = false;
+                break;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
+
+            foreach ($names as $name) {
+                $is_declared = $is_declared && isset($storage->declaring_property_ids[$name]);
+            }
+        }
+
+        return $is_declared ? null : ExpressionIdentifier::getExtendedVarId($stmt, $this_class_name, $source);
     }
 
     /**
@@ -2124,12 +2189,16 @@ final class AssertionFinder
 
             if ($stmt_class_type) {
                 $literal_class_strings = [];
+                $names_one_class = $stmt_class_type->isSingleAtomic();
 
                 foreach ($stmt_class_type->getAtomicTypes() as $atomic_type) {
                     // a class-string only bounds the class: the object may be of any subclass of it, so the
-                    // check isn't redundant, and its negation tells nothing
+                    // check isn't redundant, and its negation tells nothing; the same for one class of several
                     if ($atomic_type instanceof TLiteralClassString) {
-                        $literal_class_strings[] = new IsType(new TNamedObject($atomic_type->value));
+                        $named_object = new TNamedObject($atomic_type->value);
+                        $literal_class_strings[] = $names_one_class
+                            ? new IsType($named_object)
+                            : new IsIdentical($named_object);
                     } elseif ($atomic_type instanceof TTemplateParamClass) {
                         $literal_class_strings[] = new IsIdentical(
                             new TTemplateParam(

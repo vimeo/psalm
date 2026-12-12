@@ -1386,6 +1386,141 @@ final class EmptyTest extends TestCase
                         }
                     }',
             ],
+            'issetOfAnOffsetUnderAKeyThatIsAnArrayItemDefinesArrayInLoop' => [
+                'code' => '<?php
+                    /** @param list<array{string, string}> $menu */
+                    function f(array $menu): void {
+                        foreach ($menu as $data) {
+                            if (!isset($submenu[$data[0]])) {
+                                continue;
+                            }
+                            $parent = $data[1];
+                            foreach ($submenu[$parent] as $index => $_) {
+                                $submenu[$parent][$index] = 1;
+                            }
+                        }
+                    }',
+            ],
+            'issetOfAnOffsetUnderAVariableKeyDefinesArrayInLoop' => [
+                'code' => '<?php
+                    /** @param list<array{string, string}> $menu */
+                    function f(array $menu): void {
+                        foreach ($menu as $data) {
+                            $key = $data[0];
+                            if (!isset($submenu[$key])) {
+                                continue;
+                            }
+                            $parent = $data[1];
+                            foreach ($submenu[$parent] as $index => $_) {
+                                $submenu[$parent][$index] = 1;
+                            }
+                        }
+                    }',
+            ],
+            'emptyStringOffsetUnderAVariableKeyDefinesArrayInLoop' => [
+                'code' => '<?php
+                    /** @param list<array{string}> $rows */
+                    function f(array $rows): void {
+                        foreach ($rows as $row) {
+                            $key = $row[0];
+                            if (empty($counts[$key]["x"])) {
+                                $counts[$key] = ["x" => 1];
+                                continue;
+                            }
+                            $counts[$key]["x"]++;
+                            echo $counts[$key]["x"];
+                        }
+                    }',
+            ],
+            'emptyStringOffsetUnderAKeyThatIsAnArrayItemDefinesArrayInLoop' => [
+                'code' => '<?php
+                    /** @param list<array{string}> $rows */
+                    function f(array $rows): void {
+                        foreach ($rows as $row) {
+                            if (empty($counts[$row[0]]["x"])) {
+                                $counts[$row[0]] = ["x" => 1];
+                                continue;
+                            }
+                            $counts[$row[0]]["x"]++;
+                            echo $counts[$row[0]]["x"];
+                        }
+                    }',
+            ],
+            'literalOffsetUnsetInLoopKeepsArray' => [
+                'code' => '<?php
+                    /** @param list<string> $values */
+                    function f(array $values): void {
+                        foreach ($values as $value) {
+                            if (isset($last["k"])) {
+                                unset($last["k"]);
+                            }
+                            $last["k"] = $value;
+                        }
+                    }',
+            ],
+            'offsetsUpdatedInElseOfIssetInLoopKeepTheOtherOnes' => [
+                'code' => '<?php
+                    /** @param list<array{string, bool}> $rows */
+                    function f(array $rows): int {
+                        $counts = [];
+                        foreach ($rows as $row) {
+                            $key = $row[0];
+                            if (!isset($counts[$key])) {
+                                $counts[$key] = ["x" => 1, "y" => 0];
+                            } elseif ($row[1]) {
+                                $counts[$key]["x"]++;
+                            } else {
+                                $counts[$key]["y"]++;
+                            }
+                        }
+                        $total = 0;
+                        foreach ($counts as $count) {
+                            $total += $count["x"] + $count["y"];
+                        }
+                        return $total;
+                    }',
+            ],
+            'offsetsUnderAnArrayItemUpdatedInElseOfIssetInLoopKeepTheOtherOnes' => [
+                'code' => '<?php
+                    /** @param list<array{string, bool}> $rows */
+                    function f(array $rows): int {
+                        $counts = [];
+                        foreach ($rows as $row) {
+                            $key = $row[0];
+                            if (!isset($counts[$row[0]])) {
+                                $counts[$row[0]] = ["x" => 1, "y" => 0];
+                            } elseif ($row[1]) {
+                                $counts[$row[0]]["x"]++;
+                            } else {
+                                $counts[$row[0]]["y"]++;
+                            }
+                        }
+                        $total = 0;
+                        foreach ($counts as $count) {
+                            $total += $count["x"] + $count["y"];
+                        }
+                        return $total;
+                    }',
+            ],
+            'issetOfAStringOffsetThatIsAnArrayItemKeepsTheString' => [
+                'code' => '<?php
+                    /** @param array{i: int} $d */
+                    function f(string $s, array $d): string {
+                        return isset($s[$d["i"]]) ? $s[$d["i"]] : "";
+                    }',
+            ],
+            'notEmptyOffsetUnderAComputedKeyDefinesArray' => [
+                'code' => '<?php
+                    function f(string $k): int {
+                        if (rand(0, 1)) {
+                            $a = [$k => [1]];
+                        }
+                        if (!empty($a[strrev($k)])) {
+                            return count($a);
+                        }
+                        return 0;
+                    }',
+            ],
             'emptyOffsetWithoutIdThenReturnDefinesArray' => [
                 'code' => '<?php
                     /** @param array{string, string} $d */
