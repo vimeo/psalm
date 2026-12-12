@@ -4081,6 +4081,7 @@ class Reconciler
 
         return $atomic_types;
     }
+
     /**
      * @psalm-pure
      */

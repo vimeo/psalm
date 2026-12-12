@@ -120,11 +120,8 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        if ($lhs_type_part instanceof TObjectWithProperties) {
-            if (!isset($lhs_type_part->properties[$prop_name])) {
-                return;
-            }
-
+        // an object shape is not sealed: a property it doesn't name reads as on `object`
+        if ($lhs_type_part instanceof TObjectWithProperties && isset($lhs_type_part->properties[$prop_name])) {
             $has_valid_fetch_type = true;
 
             $stmt_type = $statements_analyzer->node_data->getType($stmt);

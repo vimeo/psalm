@@ -1895,20 +1895,6 @@ final class TypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
-            'narrowedPropertyOfAPlainObjectIsNotAnotherType' => [
-                'code' => '<?php
-                    /** @param object{const: int} $something */
-                    function takeSpecial(object $something): void {
-                        echo $something->const;
-                    }
-
-                    function takeObject(object $something): void {
-                        if (isset($something->const) && is_string($something->const)) {
-                            takeSpecial($something);
-                        }
-                    }',
-                'error_message' => 'InvalidArgument',
-            ],
         ];
     }
 
@@ -2502,6 +2488,45 @@ final class TypeTest extends TestCase
                 'error_message' => 'StringIncrement',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'narrowedPropertyOfAPlainObjectIsNotAnotherType' => [
+                'code' => '<?php
+                    /** @param object{const: int} $something */
+                    function takeSpecial(object $something): void {
+                        echo $something->const;
+                    }
+
+                    function takeObject(object $something): void {
+                        if (isset($something->const) && is_string($something->const)) {
+                            takeSpecial($something);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'otherPropertyOfAPlainObjectNarrowedByAPropertyIsStillMixed' => [
+                'code' => '<?php
+                    function f(object $node): void {
+                        if ("container" !== $node->type) {
+                            return;
+                        }
+
+                        echo "x" . $node->id;
+                    }',
+                'error_message' => 'MixedOperand',
+            ],
+            'propertyAnObjectShapeDoesNotNameIsFetchedFromItsObjectPart' => [
+                'code' => '<?php
+                    /** @param array|false|object{response: "upgrade"} $update */
+                    function f(array|false|object $update): void {
+                        if ($update === false) {
+                            return;
+                        }
+
+                        echo $update->version;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
         ];
     }
