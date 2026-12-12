@@ -213,6 +213,10 @@ final class UnsetAnalyzer
                     );
                 }
             }
+
+            if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                ArrayAssignmentAnalyzer::removeAliasedOffsetsOfUnset($statements_analyzer, $context, $var);
+            }
         }
 
         $context->inside_unset = false;

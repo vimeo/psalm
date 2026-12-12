@@ -2942,6 +2942,65 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * Forgets the offsets that unsetting $var may remove, as a write to $var would forget them: `unset($a[$z])`
+     * removes `$a[$k]` when $z may be $k
+     */
+    public static function removeAliasedOffsetsOfUnset(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $var,
+    ): void {
+        $chain = [];
+        $root = $var;
+
+        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $chain[] = $root;
+            $root = $root->var;
+        }
+
+        $root_var_id = ExpressionIdentifier::getExtendedVarId(
+            $root,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($root_var_id === null) {
+            return;
+        }
+
+        $var_id_additions = [];
+        $written_offsets = [];
+
+        foreach (array_reverse($chain) as $child_stmt) {
+            $child_stmt_dim = $child_stmt->dim;
+
+            if ($child_stmt_dim === null) {
+                return;
+            }
+
+            $child_stmt_dim_type = $statements_analyzer->node_data->getType($child_stmt_dim);
+
+            if ($child_stmt_dim_type === null) {
+                return;
+            }
+
+            [, $var_id_addition] = self::getArrayAssignmentOffsetType(
+                $statements_analyzer,
+                $child_stmt,
+                $child_stmt_dim_type,
+            );
+
+            $var_id_additions[] = $var_id_addition;
+            $written_offsets[] = [$var_id_addition, self::getArrayKeysOfOffsetType($child_stmt_dim_type)];
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets);
+        self::removeOffsetsOfBoundArrays($codebase, $context, $root_var_id, $var_id_additions, $written_offsets);
+    }
+
+    /**
      * Whether a write under $written_offsets (see removeAliasedOffsets()) may change the item whose keys start at
      * $position in $var_id
      *
