@@ -964,6 +964,33 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'valueOfAnEnumInterfaceIsKnownWhenAnyPartOfItsIntersectionIsBacked' => [
+                'code' => '<?php
+                    interface Label extends UnitEnum {}
+                    interface Plain {}
+                    interface Pure extends UnitEnum {}
+                    interface Coded extends BackedEnum {}
+
+                    function backedExtraType(Label&BackedEnum $l): void {
+                        $value = $l->value;
+                        /** @psalm-check-type-exact $value = int|string */
+                    }
+
+                    function backedLast(Plain&Pure&Coded $e): void {
+                        $value = $e->value;
+                        /** @psalm-check-type-exact $value = int|string */
+                    }
+
+                    function narrowedToBoth(Plain $p): void {
+                        if ($p instanceof Pure && $p instanceof Coded) {
+                            $value = $p->value;
+                            /** @psalm-check-type-exact $value = int|string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'EnumCollapsing' => [
                 'code' => '<?php
                     enum Code: int
@@ -1194,6 +1221,46 @@ final class EnumTest extends TestCase
                         case Foo = \UPLOAD_ERR_OK;
                     }
                 ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertiesOfWhatAnEnumInterfaceIsIntersectedWith' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    /**
+                     * @property-read string $label
+                     */
+                    interface Magic {
+                        public function __get(string $name): mixed;
+                    }
+
+                    /**
+                     * @param HasLabel&object{foo: int} $l
+                     */
+                    function viaShape(object $l): int {
+                        return $l->foo;
+                    }
+
+                    /**
+                     * @param HasLabel&object{value: int} $l
+                     */
+                    function valueViaShape(object $l): int {
+                        return $l->value;
+                    }
+
+                    function viaMagic(HasLabel&Magic $l): mixed {
+                        return $l->label;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param HasLabel&T $l
+                     */
+                    function viaTemplate(object $l): mixed {
+                        return $l->anything;
+                    }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1632,6 +1699,81 @@ final class EnumTest extends TestCase
 
                     if (Suit::Hearts->value === "a") {}',
                 'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnInterfaceExtendingOnlyUnitEnum' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    enum Pure implements HasLabel {
+                        case A;
+                    }
+
+                    function viaInterface(HasLabel $l): int|string {
+                        return $l->value;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Instance property HasLabel::$value is not defined',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumInterfaceIntersectedWithAnInterfaceWithoutIt' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    interface Labelled {}
+
+                    function viaIntersection(HasLabel&Labelled $l): int|string {
+                        return $l->value;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Instance property HasLabel::$value is not defined',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfUnitEnum' => [
+                'code' => '<?php
+                    function f(UnitEnum $u): mixed {
+                        return $u->value;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'otherPropertyOfAnEnumInterface' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    function f(HasLabel $l): mixed {
+                        return $l->label;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumInterfaceIntersectedWithAnInterfaceWithoutItListedFirst' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    interface Labelled {}
+
+                    function viaIntersection(Labelled&HasLabel $l): int|string {
+                        return $l->value;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Instance property HasLabel::$value is not defined',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumInterfaceIntersectedWithACallable' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    /**
+                     * @param HasLabel&callable():void $l
+                     */
+                    function viaCallable(object $l): mixed {
+                        return $l->value;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - Instance property HasLabel::$value is not defined',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
