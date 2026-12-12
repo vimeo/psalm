@@ -42,6 +42,7 @@ use function array_values;
 use function count;
 use function extension_loaded;
 use function gc_collect_cycles;
+use function implode;
 use function in_array;
 use function strlen;
 
@@ -448,14 +449,18 @@ final class Pool
     private static function receive(Execution $execution): string
     {
         $channel = $execution->getChannel();
-        $serialized = '';
+        // joined once at the end: appending each chunk to a string of tens of MB copies it again and again
+        $chunks = [];
         try {
             while (true) {
-                $serialized .= $channel->receive();
+                $chunks[] = $channel->receive();
             }
         } catch (ChannelException) {
             // the task has ended, and its failure is thrown below
         }
+
+        $serialized = implode('', $chunks);
+        unset($chunks);
 
         if ($execution->await() !== strlen($serialized)) {
             throw new RuntimeException('The result of a worker was cut short');
