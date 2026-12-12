@@ -41,6 +41,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedClass;
@@ -2246,10 +2247,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         if ($suggested_type && !$suggested_type->isNull()) {
+            $printed_type = $suggested_type;
+            (new LiteralValueGeneralizer($codebase))->traverse($printed_type);
+
             $message .= ' - consider ' . str_replace(
                 ['<array-key, mixed>', '<never, never>'],
                 '',
-                $suggested_type->getId(false),
+                $printed_type->getId(false),
             );
         }
 
