@@ -2354,7 +2354,7 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @param array<string, array<string, int>> $b */
                     function f(array $b): void {
                         $r = array_replace_recursive(["x" => ["a" => "s"]], $b);
-                        /** @psalm-check-type-exact $r = non-empty-array<string, array<string, \'s\'|int>> */
+                        /** @psalm-check-type-exact $r = array{x: array{a: \'s\'|int, ...<string, int>}, ...<string, array<string, int>>} */
                     }',
             ],
             'arrayReplaceRecursiveKeepsListsMergedByTheirIndexes' => [

@@ -1992,7 +1992,7 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $a = non-empty-array<int, 1> */
                         $b = ["x" => 1];
                         $b[$f] = 2;
-                        /** @psalm-check-type-exact $b = non-empty-array<"x"|int, 1|2> */
+                        /** @psalm-check-type-exact $b = array{x: 1, ...<int, 2>} */
                         $c = [];
                         $c[$f]["y"] = 1;
                         /** @psalm-check-type-exact $c = non-empty-array<int, array{y: 1}> */
@@ -5413,7 +5413,7 @@ final class ArrayAssignmentTest extends TestCase
                         foreach ($extra as $class => $tag) {
                             $mapping[$class] = $tag;
                         }
-                        /** @psalm-check-type-exact $mapping = non-empty-array<'Visitor'|class-string, string> */
+                        /** @psalm-check-type-exact $mapping = array{Visitor: string, ...<class-string, string>} */
                         return $mapping;
                     }
                 PHP,

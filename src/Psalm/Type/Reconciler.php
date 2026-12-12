@@ -275,6 +275,7 @@ class Reconciler
             $has_inverted_key_exists = false;
             $has_truthy_or_falsy_or_empty = false;
             $has_empty = false;
+            $has_truthy = false;
             $has_count_check = false;
             // a negated isset() or array_key_exists() that holds on its own, not as one alternative of a clause
             $is_surely_not_set = false;
@@ -301,6 +302,10 @@ class Reconciler
                         || $new_type_part_part instanceof HasStringArrayAccess;
 
                     $has_empty = $has_empty || $new_type_part_part instanceof Empty_;
+
+                    $has_truthy = $has_truthy
+                        || $new_type_part_part instanceof NonEmpty
+                        || $new_type_part_part instanceof Truthy;
 
                     $has_truthy_or_falsy_or_empty = $has_truthy_or_falsy_or_empty
                         || $new_type_part_part instanceof NonEmpty
@@ -851,7 +856,9 @@ class Reconciler
                 || $result_type->different
                 || $before_adjustment->different
                 // isset() decided what the type could not (a magic property), like it removes null from a nullable one
-                || $result_type->ignore_isset !== $before_adjustment->ignore_isset;
+                || $result_type->ignore_isset !== $before_adjustment->ignore_isset
+                // a truthy offset the array was not known to have exists
+                || ($has_truthy && !$did_type_exist && str_ends_with($key, ']'));
 
             $key_parts = self::breakUpPathIntoParts($key);
             $offset_possibly_unset = false;
