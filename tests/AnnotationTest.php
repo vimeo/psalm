@@ -3451,6 +3451,15 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
             ],
+            'varTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    class A {
+                        /** @var array{a: int, */
+                        public $v = [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:25 - array{a: int, is not a valid type',
+            ],
             'paramTypeEndingInACommaInsideABracketIsUnterminated' => [
                 'code' => '<?php
                     /** @param array{a: int, $x */
