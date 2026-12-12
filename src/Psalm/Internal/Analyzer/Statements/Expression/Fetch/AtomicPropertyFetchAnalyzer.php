@@ -1465,14 +1465,17 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        PropertyAccessAnalyzer::reportUndefinedProperty(
-            $statements_analyzer,
-            $stmt,
-            $property_id,
-            false,
-            $stmt_var_id === '$this',
-            $has_magic_getter,
-        );
+        // a property that isset() or property_exists() found is there, declared or not
+        if ($var_id === null || !$context->hasFoundProperty($var_id)) {
+            PropertyAccessAnalyzer::reportUndefinedProperty(
+                $statements_analyzer,
+                $stmt,
+                $property_id,
+                false,
+                $stmt_var_id === '$this',
+                $has_magic_getter,
+            );
+        }
 
         // what the property of an earlier part of the type of the object holds flows on, and so does what a call of
         // __get() returns (see propertyFetchCanBeAnalyzed())
