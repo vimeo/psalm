@@ -115,6 +115,16 @@ final class StatementsProvider
         $this->parser_cache_provider?->evictStatements($file_path);
     }
 
+    public function packStatements(string $file_path): void
+    {
+        $this->parser_cache_provider?->packStatements($file_path);
+    }
+
+    public function unpackStatements(string $file_path): void
+    {
+        $this->parser_cache_provider?->unpackStatements($file_path);
+    }
+
     /**
      * @return list<Stmt>
      */
