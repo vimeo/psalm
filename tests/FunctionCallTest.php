@@ -5216,7 +5216,7 @@ final class FunctionCallTest extends TestCase
                     $e = HASH("crc32", "data");',
                 'assertions' => [
                     '$b===' => 'non-empty-string',
-                    '$c===' => 'string',
+                    '$c===' => 'non-empty-string',
                     '$d===' => 'non-empty-string',
                     '$e===' => 'non-empty-string',
                 ],
@@ -5273,7 +5273,7 @@ final class FunctionCallTest extends TestCase
                     $c = hash_pbkdf2("sha256", "password", "salt", 1000, 32);',
                 'assertions' => [
                     '$b===' => 'non-empty-string',
-                    '$c===' => 'string',
+                    '$c===' => 'non-empty-string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '7.4',
