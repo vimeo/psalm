@@ -180,6 +180,11 @@ final class TryAnalyzer
         $assigned_before_a_return = self::getVarsOnlyAssignedBeforeAReturn($stmt->stmts);
         $newly_assigned_var_ids = array_diff_key($newly_assigned_var_ids, $assigned_before_a_return);
 
+        // a variable the body assigns and then unsets may still be set where an exception leaves the body
+        foreach ($newly_assigned_var_ids as $var_id => $_) {
+            $try_context->vars_possibly_in_scope[$var_id] = true;
+        }
+
         if (!$all_catches_leave) {
             // the code after the try is also reached from a catch, which an exception thrown anywhere in the body
             // enters: the clauses of the body hold only where it ended normally
@@ -236,6 +241,8 @@ final class TryAnalyzer
             'TypeDoesNotContainNull',
             'TypeDoesNotContainType',
         ];
+
+        $finally_vars_possibly_in_scope = $try_context->vars_possibly_in_scope;
 
         $definitely_newly_assigned_var_ids = $newly_assigned_var_ids;
         $has_continuing_catch = false;
@@ -536,12 +543,8 @@ final class TryAnalyzer
                 // what a catch that goes on assigns is possibly assigned after the try
                 $context->possibly_assigned_var_ids += $catch_context->possibly_assigned_var_ids;
             } else {
-                if ($stmt->finally) {
-                    $context->vars_possibly_in_scope = array_merge(
-                        $catch_context->vars_possibly_in_scope,
-                        $context->vars_possibly_in_scope,
-                    );
-                }
+                // a catch that leaves still runs the finally block, but the code after the try is not reached from it
+                $finally_vars_possibly_in_scope += $catch_context->vars_possibly_in_scope;
             }
 
             if ($try_context->finally_scope) {
@@ -577,6 +580,7 @@ final class TryAnalyzer
             if ($try_context->finally_scope) {
                 $finally_context = clone $context;
                 $finally_context->inside_finally = true;
+                $finally_context->vars_possibly_in_scope += $finally_vars_possibly_in_scope;
 
                 $finally_context->assigned_var_ids = [];
                 $finally_context->possibly_assigned_var_ids = [];

@@ -430,6 +430,16 @@ final class ArgTest extends TestCase
                         takesIntFloatOrNonEmptyString($n);
                     }',
             ],
+            'iterablePartOfAUnionForItsArrayAndTraversableForms' => [
+                'code' => '<?php
+                    /** @param string|array<int>|Traversable<int> $x */
+                    function takes($x): void { echo count([$x]); }
+
+                    /** @param string|iterable<int> $a */
+                    function f($a): void {
+                        takes($a);
+                    }',
+            ],
             'arrayOfTheScalarsOfAnIterableIsAccepted' => [
                 'code' => '<?php
                     /** @param iterable<int, positive-int> $ids */
@@ -1334,6 +1344,39 @@ final class ArgTest extends TestCase
                     /** @param numeric $n */
                     function f($n): void {
                         takes($n);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'coercibleIterablePartDoesNotHideAStringNoPartAccepts' => [
+                'code' => '<?php
+                    /** @param list<int>|Traversable<int> $x */
+                    function takes($x): void { echo count([$x]); }
+
+                    /** @param string|iterable<int> $a */
+                    function f($a): void {
+                        takes($a);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'coercibleIterablePartBeforeAStringNoPartAccepts' => [
+                'code' => '<?php
+                    /** @param list<int>|Traversable<int> $x */
+                    function takes($x): void { echo count([$x]); }
+
+                    /** @param iterable<int>|string $a */
+                    function f($a): void {
+                        takes($a);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'coercibleIterableAloneIsACoercion' => [
+                'code' => '<?php
+                    /** @param list<int>|Traversable<int> $x */
+                    function takes($x): void { echo count([$x]); }
+
+                    /** @param iterable<int> $a */
+                    function f($a): void {
+                        takes($a);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
             ],
