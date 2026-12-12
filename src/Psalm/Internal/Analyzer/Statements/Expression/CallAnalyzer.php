@@ -80,6 +80,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -105,6 +106,8 @@ use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
+use function max;
+use function min;
 use function preg_match;
 use function preg_replace;
 use function spl_object_id;
@@ -1229,6 +1232,62 @@ abstract class CallAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+    }
+
+    /**
+     * The number of arguments a call passes, what `func_num_args()` returns in the called function: an unpacked
+     * argument passes as many as its array has
+     */
+    public static function getArgCountType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\CallLike $stmt,
+    ): Union {
+        $min_count = 0;
+        $max_count = 0;
+
+        foreach ($stmt->isFirstClassCallable() ? [] : $stmt->getArgs() as $arg) {
+            if (!$arg->unpack) {
+                $min_count++;
+
+                if ($max_count !== null) {
+                    $max_count++;
+                }
+
+                continue;
+            }
+
+            $arg_type = $statements_analyzer->node_data->getType($arg->value);
+            $arg_min_count = null;
+            $arg_max_count = 0;
+
+            foreach ($arg_type?->getAtomicTypes() ?? [] as $atomic_type) {
+                if ($atomic_type instanceof TKeyedArray) {
+                    $atomic_min_count = $atomic_type->getMinCount();
+                    $atomic_max_count = $atomic_type->getMaxCount();
+                } elseif ($atomic_type instanceof TArray && $atomic_type->isEmptyArray()) {
+                    $atomic_min_count = 0;
+                    $atomic_max_count = 0;
+                } elseif ($atomic_type instanceof TNonEmptyArray) {
+                    $atomic_min_count = $atomic_type->min_count ?? 1;
+                    $atomic_max_count = null;
+                } else {
+                    $atomic_min_count = 0;
+                    $atomic_max_count = null;
+                }
+
+                $arg_min_count = $arg_min_count === null ? $atomic_min_count : min($arg_min_count, $atomic_min_count);
+                $arg_max_count = $arg_max_count === null || $atomic_max_count === null
+                    ? null
+                    : max($arg_max_count, $atomic_max_count);
+            }
+
+            $min_count += $arg_min_count ?? 0;
+            $max_count = $max_count === null || $arg_min_count === null || $arg_max_count === null
+                ? null
+                : $max_count + $arg_max_count;
+        }
+
+        return $min_count === $max_count ? Type::getInt(false, $min_count) : Type::getIntRange($min_count, $max_count);
     }
 
     /**

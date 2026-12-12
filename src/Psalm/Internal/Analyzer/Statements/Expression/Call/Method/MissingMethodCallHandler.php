@@ -39,7 +39,6 @@ use Psalm\Type\Union;
 
 use function array_map;
 use function array_merge;
-use function count;
 
 /**
  * @internal
@@ -337,7 +336,7 @@ final class MissingMethodCallHandler
                     $pseudo_method_storage->return_type,
                     $template_result,
                     $method_id,
-                    count($stmt->getArgs()),
+                    CallAnalyzer::getArgCountType($statements_analyzer, $stmt),
                     $codebase,
                 );
 
@@ -807,7 +806,7 @@ final class MissingMethodCallHandler
                     $pseudo_method_storage->return_type,
                     $template_result,
                     $method_id,
-                    count($stmt->getArgs()),
+                    CallAnalyzer::getArgCountType($statements_analyzer, $stmt),
                     $codebase,
                 );
 

@@ -477,7 +477,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $self_out_candidate,
                     $template_result,
                     $method_id,
-                    count($args),
+                    CallAnalyzer::getArgCountType($statements_analyzer, $stmt),
                     $codebase,
                 );
 
