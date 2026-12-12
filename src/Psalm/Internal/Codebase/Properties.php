@@ -281,14 +281,6 @@ final class Properties
                 ) {
                     return $setter_param_type;
                 }
-            } elseif (($storage->hook_get_ignores_null || $storage->hook_get_ignores_false)
-                // inside the hooks, it is the backing value that is read
-                && !self::isInHookOf($source, $declaring_class_storage->name, $property_name)
-            ) {
-                return $storage->type->setProperties([
-                    'ignore_nullable_issues' => $storage->hook_get_ignores_null,
-                    'ignore_falsable_issues' => $storage->hook_get_ignores_false,
-                ]);
             }
 
             return $storage->type;

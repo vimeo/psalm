@@ -146,16 +146,6 @@ final class PropertyStorage implements HasAttributesInterface
     public ?PropertyHookStorage $hook_set = null;
 
     /**
-     * Whether its `get` hook is `@psalm-ignore-nullable-return`
-     */
-    public bool $hook_get_ignores_null = false;
-
-    /**
-     * Whether its `get` hook is `@psalm-ignore-falsable-return`
-     */
-    public bool $hook_get_ignores_false = false;
-
-    /**
      * A hooked property with no value of its own: none of its hooks reads or writes it
      */
     public bool $is_virtual = false;

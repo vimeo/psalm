@@ -292,6 +292,10 @@ final class Php84Test extends TestCase
                             /** @psalm-ignore-nullable-return */
                             get => $this->last;
                         }
+
+                        public function length(): int {
+                            return strlen($this->first) + strlen($this->last);
+                        }
                     }
 
                     echo strlen((new Name())->first) + strlen((new Name())->last);',
@@ -890,15 +894,35 @@ final class Php84Test extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
-            'propertyHookIgnoringFalseInTheReadValueKeepsItInTheBackingValue' => [
+            'propertyHookIgnoringFalseInTheReadValueKeepsItInAPropertyOfTheSameType' => [
                 'code' => '<?php
                     final class Name {
                         public string|false $value = "" {
                             /** @psalm-ignore-falsable-return */
-                            get {
-                                echo strlen($this->value);
-                                return $this->value;
-                            }
+                            get => $this->value;
+                        }
+
+                        public string|false $other = "";
+                    }
+
+                    echo strlen((new Name())->other);',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyHookIgnoringFalseInTheReadValueKeepsItInTheSetValueOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __construct(
+                            public string|false $value {
+                                /** @psalm-ignore-falsable-return */
+                                get => $this->value;
+                                set {
+                                    echo strlen($value);
+                                    $this->value = $value;
+                                }
+                            },
+                        ) {
                         }
                     }',
                 'error_message' => 'PossiblyFalseArgument',

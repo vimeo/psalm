@@ -33,6 +33,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\FileScanner;
+use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\TypeAlias;
@@ -536,12 +537,8 @@ final class FunctionLikeNodeScanner
                     $cased_function_id,
                 );
 
-                if ($stmt instanceof PhpParser\Node\PropertyHook
-                    && $stmt->name->toLowerString() === 'get'
-                    && ($property_storage = $this->getHookPropertyStorage($stmt)) !== null
-                ) {
-                    $property_storage->hook_get_ignores_null = $docblock_info->ignore_nullable_return;
-                    $property_storage->hook_get_ignores_false = $docblock_info->ignore_falsable_return;
+                if ($stmt instanceof PhpParser\Node\PropertyHook && $stmt->name->toLowerString() === 'get') {
+                    $this->addIgnoredReturnIssuesToProperty($stmt, $docblock_info);
                 }
 
                 if ($stmt instanceof PhpParser\Node\Stmt\Function_
@@ -1287,10 +1284,16 @@ final class FunctionLikeNodeScanner
 
         $storage->return_type = Type::getVoid();
 
+        // what the `get` hook ignores is only for who reads the property
+        $value_type = $property_storage?->type?->setProperties([
+            'ignore_nullable_issues' => false,
+            'ignore_falsable_issues' => false,
+        ]);
+
         $value_param = $storage->params[0] ?? null;
 
-        if ($value_param !== null && $value_param->type === null && $property_storage?->type !== null) {
-            $storage->setParams([$value_param->setType($property_storage->type)]);
+        if ($value_param !== null && $value_param->type === null && $value_type !== null) {
+            $storage->setParams([$value_param->setType($value_type)]);
         }
 
         if (!$hook->params) {
@@ -1298,7 +1301,7 @@ final class FunctionLikeNodeScanner
                 new FunctionLikeParameter(
                     'value',
                     false,
-                    $property_storage->type ?? Type::getMixed(),
+                    $value_type ?? Type::getMixed(),
                     $property_storage?->signature_type,
                     null,
                     null,
@@ -1306,6 +1309,32 @@ final class FunctionLikeNodeScanner
                 ),
             ]);
         }
+    }
+
+    /**
+     * A read of the property gives what its `get` hook returns, so it ignores the same issues
+     */
+    private function addIgnoredReturnIssuesToProperty(
+        PhpParser\Node\PropertyHook $hook,
+        FunctionDocblockComment $docblock_info,
+    ): void {
+        $property_storage = $this->getHookPropertyStorage($hook);
+
+        if ($property_storage?->type === null) {
+            return;
+        }
+
+        $property_type = $property_storage->type->setProperties([
+            'ignore_nullable_issues' => $docblock_info->ignore_nullable_return,
+            'ignore_falsable_issues' => $docblock_info->ignore_falsable_return,
+        ]);
+
+        // the same instance tells that no docblock declares the type of the property
+        if ($property_storage->signature_type === $property_storage->type) {
+            $property_storage->signature_type = $property_type;
+        }
+
+        $property_storage->type = $property_type;
     }
 
     //phpcs:disable -- Remove this once the phpstan phpdoc parser MR is merged
