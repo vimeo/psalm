@@ -487,7 +487,7 @@ final class LanguageServer extends Dispatcher
             new AfterCodebasePopulatedEvent($this->codebase),
         );
 
-        // PHP keeps the pages of the small values that the scan freed for values of their size: this process lives on
+        // PHP keeps the pages of the small values that the scan freed for values of their size, until the process ends
         gc_mem_caches();
 
         if ($session !== null) {
@@ -1023,6 +1023,8 @@ final class LanguageServer extends Dispatcher
             $this->logError((string) $e);
         } finally {
             $this->analyzedFiles = [];
+            // the pages of the small values that the analysis freed, see initialize()
+            gc_mem_caches();
         }
     }
 
