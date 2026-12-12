@@ -370,6 +370,42 @@ final class AssertionReconciler extends Reconciler
             );
         }
 
+        // `is_a($v, A::class, true)` narrows the objects and the class strings of `$v` each as it would on their own
+        if ($assertion instanceof IsAClass
+            && $assertion->allow_string
+            && $existing_var_type !== null
+            && ($parts = self::splitObjectsAndStrings($existing_var_type)) !== null
+        ) {
+            $reconciled_parts = [];
+            $part_failed_reconciliation = Reconciler::RECONCILIATION_OK;
+
+            // a part on its own may be redundant or impossible, the check as a whole is not: nothing is reported
+            foreach ($parts as $part) {
+                $reconciled_part = self::reconcileUnion(
+                    $assertion,
+                    $part,
+                    $key,
+                    $statements_analyzer,
+                    $inside_loop,
+                    $template_type_map,
+                    null,
+                    $suppressed_issues,
+                    $part_failed_reconciliation,
+                    $negated,
+                );
+
+                if (!$reconciled_part->isNever()) {
+                    $reconciled_parts[] = $reconciled_part;
+                }
+            }
+
+            if ($reconciled_parts !== []) {
+                $failed_reconciliation = Reconciler::RECONCILIATION_OK;
+
+                return Type::combineUnionTypeArray($reconciled_parts, $statements_analyzer->getCodebase());
+            }
+        }
+
         return self::reconcileUnion(
             $assertion,
             $existing_var_type,
@@ -382,6 +418,33 @@ final class AssertionReconciler extends Reconciler
             $failed_reconciliation,
             $negated,
         );
+    }
+
+    /**
+     * The objects and the strings of a type holding both, apart. Its other types, which `is_a()` is never true for,
+     * are left out.
+     *
+     * @return array{Union, Union}|null
+     * @psalm-pure
+     */
+    private static function splitObjectsAndStrings(Union $type): ?array
+    {
+        $objects = [];
+        $strings = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic->isObjectType()) {
+                $objects[] = $atomic;
+            } elseif ($atomic instanceof TString) {
+                $strings[] = $atomic;
+            } elseif ($atomic instanceof TMixed || $atomic instanceof TTemplateParam) {
+                return null;
+            }
+        }
+
+        return $objects && $strings
+            ? [$type->setTypes($objects), $type->setTypes($strings)]
+            : null;
     }
 
     /**
