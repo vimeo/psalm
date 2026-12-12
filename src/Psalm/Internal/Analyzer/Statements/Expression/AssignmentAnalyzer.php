@@ -1461,6 +1461,30 @@ final class AssignmentAnalyzer
         }
 
         $context->vars_in_scope[$var_id] = $var_comment_type->setParentNodes($existing_var_type->parent_nodes ?? []);
+
+        if ($var_id === '$this') {
+            self::scopeToDocblockThis($statements_analyzer, $var_comment_type, $context);
+        }
+    }
+
+    /**
+     * A @var of $this makes the code that of its class; outside a class, it scopes the code to the class as
+     * `@psalm-scope-this` does: the code runs bound to an object of it, which may access its protected and private
+     * members
+     */
+    public static function scopeToDocblockThis(
+        StatementsAnalyzer $statements_analyzer,
+        Union $this_type,
+        Context $context,
+    ): void {
+        $this_type = $this_type->isSingleAtomic() ? $this_type->getSingleAtomic() : null;
+
+        if ($this_type instanceof TNamedObject
+            && $statements_analyzer->getCodebase()->classExists($this_type->value, null, $context)
+        ) {
+            $statements_analyzer->setFQCLN($this_type->value);
+            $context->self ??= $this_type->value;
+        }
     }
 
     /**

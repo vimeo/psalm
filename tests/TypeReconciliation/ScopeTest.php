@@ -606,6 +606,63 @@ final class ScopeTest extends TestCase
                     }
                     PHP,
             ],
+            'psalmVarThisAccessesProtectedAndPrivateMembers' => [
+                'code' => '<?php
+                    class Foo {
+                        protected int $bar = 1;
+                        private int $secret = 2;
+
+                        protected function baz(): int {
+                            return 3;
+                        }
+                    }
+
+                    /** @var Foo $this */
+                    echo $this->bar + $this->secret + $this->baz();',
+            ],
+            'psalmVarThisOnAnAssignmentScopesTheCodeAfterIt' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $bar = "bar";
+
+                        protected function getBar(): string {
+                            return $this->bar;
+                        }
+                    }
+
+                    /** @var Foo $this */
+                    $this->bar = "baz";
+                    echo $this->getBar();',
+            ],
+            'psalmVarThisOnAReturnOfAClosure' => [
+                'code' => '<?php
+                    class Foo {
+                        protected int $bar = 1;
+                    }
+
+                    $returns = function (): int {
+                        /** @var Foo $this */
+                        return $this->bar;
+                    };',
+            ],
+            'psalmVarThisOnAForeachOfAClosure' => [
+                'code' => '<?php
+                    class Foo {
+                        protected int $bar = 1;
+
+                        /** @return list<int> */
+                        protected function items(): array {
+                            return [1];
+                        }
+                    }
+
+                    $loops = function (): void {
+                        /** @var Foo $this */
+                        foreach ($this->items() as $i) {
+                            echo $i + $this->bar;
+                        }
+                    };',
+            ],
             'globalStatementInOtherFunctionKeepsLocalType' => [
                 'code' => '<?php
                     function function1(): void {
@@ -661,6 +718,22 @@ final class ScopeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'psalmVarThisInAnotherClassDoesNotAccessItsProtectedMembers' => [
+                'code' => '<?php
+                    class Foo {
+                        protected function baz(): int {
+                            return 3;
+                        }
+                    }
+
+                    class Other {
+                        public function m(): void {
+                            /** @var Foo $this */
+                            echo $this->baz();
+                        }
+                    }',
+                'error_message' => 'InaccessibleMethod',
+            ],
             'variableAssignedInEveryBranchOfAnElseifChainMatchingEveryValueOfADocblockTypeIsPossiblyUndefined' => [
                 'code' => '<?php
                     /** @param \'a\'|\'b\' $s */
