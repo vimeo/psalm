@@ -607,8 +607,13 @@ final class TypeTokenizer
                 continue;
             }
 
-            if ($string_type_token[0] === 'parent' && $parent_fqcln) {
-                $type_tokens[$i][0] = $parent_fqcln;
+            // `parent` is not a class name. Leave it unqualified when the parent
+            // is unknown so TypeExpander can resolve it; qualifying it yields `App\parent`.
+            if ($string_type_token[0] === 'parent') {
+                if ($parent_fqcln) {
+                    $type_tokens[$i][0] = $parent_fqcln;
+                }
+
                 continue;
             }
 
