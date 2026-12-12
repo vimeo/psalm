@@ -366,16 +366,19 @@ final class AssertionFinder
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
         ) {
-            return self::scrapeComparisonAssertions(
-                $conditional,
-                $this_class_name,
-                $source,
-                $codebase,
-                $cache,
-                $inside_conditional,
-                $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
-                    || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual,
-            );
+            return [
+                ...self::scrapeComparisonAssertions(
+                    $conditional,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $cache,
+                    $inside_conditional,
+                    $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+                        || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual,
+                ),
+                ...self::getNonEmptyCountAssertions($conditional, $this_class_name, $source),
+            ];
         }
 
         //A nullsafe method call basically adds an assertion !null for the checked variable
@@ -423,11 +426,10 @@ final class AssertionFinder
                     : [];
             }
 
-            return self::getOrderComparisonAssertions(
-                $conditional,
-                $source,
-                $this_class_name,
-            );
+            return [
+                ...self::getOrderComparisonAssertions($conditional, $source, $this_class_name),
+                ...self::getNonEmptyCountAssertions($conditional, $this_class_name, $source),
+            ];
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\FuncCall && !$conditional->isFirstClassCallable()) {
@@ -2805,6 +2807,73 @@ final class AssertionFinder
         }
 
         return null;
+    }
+
+    /**
+     * A count that equals or exceeds a value that is not a literal but is known to be positive is not zero. Nothing
+     * follows from the comparison not holding.
+     *
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getNonEmptyCountAssertions(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+    ): array {
+        if (!$source instanceof StatementsAnalyzer) {
+            return [];
+        }
+
+        $is_equality = $conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal;
+
+        if (self::isFunctionCallToOneOf($conditional->left, $source, ['count', 'sizeof'], 1)
+            && ($is_equality
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Greater
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual)
+        ) {
+            $count_expr = $conditional->left;
+            $compared_expr = $conditional->right;
+        } elseif (self::isFunctionCallToOneOf($conditional->right, $source, ['count', 'sizeof'], 1)
+            && ($is_equality
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Smaller
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual)
+        ) {
+            $count_expr = $conditional->right;
+            $compared_expr = $conditional->left;
+        } else {
+            return [];
+        }
+
+        $compared_type = $source->node_data->getType($compared_expr);
+
+        // a literal gives the count itself
+        if (!$compared_type || self::getIntLiteralValue($source, $compared_expr) !== null) {
+            return [];
+        }
+
+        $is_strict_order = $conditional instanceof PhpParser\Node\Expr\BinaryOp\Greater
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Smaller;
+
+        foreach ($compared_type->getAtomicTypes() as $compared_atomic) {
+            $minimum = match (true) {
+                $compared_atomic instanceof TLiteralInt => $compared_atomic->value,
+                $compared_atomic instanceof TIntRange => $compared_atomic->min_bound,
+                default => null,
+            };
+
+            if ($minimum === null || $minimum < ($is_strict_order ? 0 : 1)) {
+                return [];
+            }
+        }
+
+        /** @var PhpParser\Node\Expr\FuncCall $count_expr */
+        $counted_arg = $count_expr->getArgs()[0] ?? null;
+        $var_name = $counted_arg
+            ? ExpressionIdentifier::getExtendedVarId($counted_arg->value, $this_class_name, $source)
+            : null;
+
+        return $var_name !== null ? [[$var_name => [[new NonEmptyCountable(false)]]]] : [];
     }
 
     /**
