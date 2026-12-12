@@ -430,6 +430,8 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
 
             $mapping_assertions = [];
 
+            // the call only provides the assertions, the issues of the real call are reported by array_filter itself
+            IssueBuffer::startRecording();
             ArrayMapReturnTypeProvider::getReturnTypeFromMappingIds(
                 $statements_source,
                 $mapping_function_ids,
@@ -444,6 +446,8 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                 $mapping_assertions,
                 $fake_var_discriminator,
             );
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
 
             $assertions = $mapping_assertions[
                 '$' . $fake_array_var_name . "[\$__fake_{$fake_var_discriminator}_offset_var__]"
