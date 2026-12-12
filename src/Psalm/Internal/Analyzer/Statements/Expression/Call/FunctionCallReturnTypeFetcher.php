@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -166,10 +167,15 @@ final class FunctionCallReturnTypeFetcher
             && $function_storage
             && !$context->isSuppressingExceptions($statements_analyzer)
         ) {
-            $context->mergeFunctionExceptions(
+            $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+            $context->mergeFunctionExceptions($function_storage, $code_location, $codebase);
+            CallAnalyzer::bindThrownTemplates(
+                $statements_analyzer,
+                $context,
                 $function_storage,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
-                $statements_analyzer->getCodebase(),
+                $code_location,
+                $template_result,
+                $codebase,
             );
         }
 

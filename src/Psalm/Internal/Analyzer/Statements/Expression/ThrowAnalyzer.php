@@ -17,9 +17,12 @@ use Psalm\Issue\InvalidThrow;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_pop;
+use function array_values;
 use function strtolower;
 
 /**
@@ -124,8 +127,21 @@ final class ThrowAnalyzer
                 } elseif (!$context->isSuppressingExceptions($statements_analyzer)) {
                     $codelocation = new CodeLocation($file_analyzer, $stmt);
                     $hash = $codelocation->getHash();
-                    foreach ($throw_type->getAtomicTypes() as $throw_atomic_type) {
-                        if ($throw_atomic_type instanceof TNamedObject) {
+                    $throw_atomic_types = $throw_type->getAtomicTypes();
+
+                    // a value of a template type is thrown as what its bound is
+                    while (($throw_atomic_type = array_pop($throw_atomic_types)) !== null) {
+                        if ($throw_atomic_type instanceof TTemplateParam) {
+                            $statements_analyzer->markThrownAsTemplate(
+                                $hash,
+                                $throw_atomic_type->param_name,
+                                $throw_atomic_type->defining_class,
+                            );
+                            $throw_atomic_types = [
+                                ...$throw_atomic_types,
+                                ...array_values($throw_atomic_type->as->getAtomicTypes()),
+                            ];
+                        } elseif ($throw_atomic_type instanceof TNamedObject) {
                             $context->possibly_thrown_exceptions[$throw_atomic_type->value][$hash] = $codelocation;
                         }
                     }

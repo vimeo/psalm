@@ -8,11 +8,16 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Union;
 use RuntimeException;
 use Throwable;
+
+use function array_filter;
+use function array_map;
+use function array_values;
 
 final class ThrowsAnnotationTest extends TestCase
 {
@@ -730,6 +735,362 @@ final class ThrowsAnnotationTest extends TestCase
         $context = new Context();
 
         $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testTemplateAsThrows(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function foo(Exception $e): void {
+                    throw $e;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testCallThatBindsTheThrownTemplateThrowsWhatItBindsItTo(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 12: InvalidArgumentException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrow(Exception $e): void {
+                    throw $e;
+                }
+
+                function undeclared(): void {
+                    rethrow(new InvalidArgumentException());
+                }
+
+                /** @throws LogicException */
+                function declared(): void {
+                    rethrow(new InvalidArgumentException());
+                }
+
+                function caught(): void {
+                    try {
+                        rethrow(new InvalidArgumentException());
+                    } catch (LogicException $_) {}
+                }'),
+        );
+    }
+
+    public function testCallThatCannotBindTheThrownTemplateThrowsItsBound(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 13: Exception' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrow(Exception $e): void {
+                    throw $e;
+                }
+
+                /** @param list<Exception> $es */
+                function unknown(array $es): void {
+                    rethrow($es[0]);
+                }'),
+        );
+    }
+
+    public function testCallThatBindsTheThrownTemplateToATemplateOfTheCallerThrowsItAsThatTemplate(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 25: RuntimeException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrow(Exception $e): void {
+                    throw $e;
+                }
+
+                /**
+                 * @template E2 of RuntimeException
+                 * @param E2 $e
+                 * @throws E2
+                 */
+                function forward(RuntimeException $e): void {
+                    rethrow($e);
+                }
+
+                /**
+                 * @template E3 of RuntimeException
+                 * @param E3 $e
+                 */
+                function undeclaredForward(RuntimeException $e): void {
+                    rethrow($e);
+                }'),
+        );
+    }
+
+    public function testThrowOfATemplateNotDeclaredAsThrownReportsItsBound(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 8: RuntimeException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /**
+                 * @template E3 of RuntimeException
+                 * @param E3 $e
+                 */
+                function undeclaredThrowOfATemplate(RuntimeException $e): void {
+                    throw $e;
+                }'),
+        );
+    }
+
+    public function testMethodsThatThrowATemplateOfTheirClassOrTheirOwn(): void
+    {
+        self::assertSame(
+            [],
+            $this->analyzeThrows('<?php
+
+                /**
+                 * @template T of Exception
+                 */
+                final class Thrower {
+                    /** @param T $e */
+                    public function __construct(private Exception $e) {}
+
+                    /** @throws T */
+                    public function throwIt(): void {
+                        throw $this->e;
+                    }
+
+                    /**
+                     * @template E4 of Exception
+                     * @param E4 $e
+                     * @throws E4
+                     */
+                    public static function throwStatic(Exception $e): void {
+                        throw $e;
+                    }
+                }
+
+                /** @throws LogicException */
+                function throwers(): void {
+                    (new Thrower(new InvalidArgumentException()))->throwIt();
+                    Thrower::throwStatic(new DomainException());
+                }'),
+        );
+    }
+
+    public function testTemplateDeclaredBesideAClassIsThrownAsBoth(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 14: LogicException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /**
+                 * @template E5 of Exception
+                 * @param E5 $e
+                 * @throws E5|LogicException
+                 */
+                function withAClass(Exception $e): void {
+                    throw $e;
+                }
+
+                /** @throws InvalidArgumentException */
+                function partlyDeclared(): void {
+                    withAClass(new InvalidArgumentException());
+                }'),
+        );
+    }
+
+    public function testConstructorThatThrowsATemplateOfItsClass(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 17: InvalidArgumentException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /**
+                 * @template E6 of Exception
+                 */
+                final class ThrowingConstructor {
+                    /**
+                     * @param E6 $e
+                     * @throws E6
+                     */
+                    public function __construct(Exception $e) {
+                        throw $e;
+                    }
+                }
+
+                function constructed(): void {
+                    new ThrowingConstructor(new InvalidArgumentException());
+                }'),
+        );
+    }
+
+    public function testThrowOfAnotherClassOfTheBoundIsNotCoveredByTheTemplate(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 10: RuntimeException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrowOrOther(Exception $e, bool $b): void {
+                    if ($b) {
+                        throw new RuntimeException();
+                    }
+                    throw $e;
+                }'),
+        );
+    }
+
+    public function testCallThrowingAnotherClassOfTheBoundIsNotCoveredByTheTemplate(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 15: RuntimeException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /** @throws RuntimeException */
+                function fails(): void {
+                    throw new RuntimeException();
+                }
+
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrowOrCall(Exception $e, bool $b): void {
+                    if ($b) {
+                        fails();
+                    }
+                    throw $e;
+                }'),
+        );
+    }
+
+    public function testCallBindsTheThrownTemplateOfAnImplementationWithoutADocblock(): void
+    {
+        self::assertSame(
+            [],
+            $this->analyzeThrows('<?php
+
+                interface RethrowerI {
+                    /**
+                     * @template E of Exception
+                     * @param E $e
+                     * @throws E
+                     */
+                    public function rethrow(Exception $e): void;
+                }
+
+                final class Rethrower implements RethrowerI {
+                    public function rethrow(Exception $e): void {
+                        throw $e;
+                    }
+                }
+
+                /** @throws LogicException */
+                function f(Rethrower $r): void {
+                    $r->rethrow(new InvalidArgumentException());
+                }'),
+        );
+    }
+
+    public function testCallBindsTheThrownClassTemplateOfAnInheritedMethod(): void
+    {
+        self::assertSame(
+            [],
+            $this->analyzeThrows('<?php
+
+                /** @template T of Exception */
+                abstract class BaseThrower {
+                    /** @throws T */
+                    abstract public function throwIt(): void;
+                }
+
+                /** @extends BaseThrower<InvalidArgumentException> */
+                final class ChildThrower extends BaseThrower {
+                    public function throwIt(): void {
+                        throw new InvalidArgumentException();
+                    }
+                }
+
+                /** @throws LogicException */
+                function g(ChildThrower $t): void {
+                    $t->throwIt();
+                }'),
+        );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function analyzeThrows(string $code): array
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile('somefile.php', $code);
+        $this->analyzeFile('somefile.php', new Context());
+
+        return array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ': ' . $issue->message,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile('somefile.php'),
+                static fn(IssueData $issue): bool => $issue->type !== 'MissingOverrideAttribute',
+            )),
+        );
     }
 
     public function testDocumentedThrowUnionWithSpacesAroundPipe(): void

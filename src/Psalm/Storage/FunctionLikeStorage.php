@@ -189,6 +189,22 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $throw_intersections = [];
 
     /**
+     * The templates declared as thrown (`@throws E`), by the class of their bound each stands for in $throws (only
+     * those not also declared on their own): a call throws what it binds them to
+     *
+     * @var array<string, non-empty-list<array{string, string}>> the template's name and defining entity
+     */
+    public array $throw_templates = [];
+
+    /**
+     * Like $throw_templates, of the method this one implements or overrides without a docblock of its own: a call
+     * binds them, but the body is not checked against them
+     *
+     * @var array<string, non-empty-list<array{string, string}>>
+     */
+    public array $inherited_throw_templates = [];
+
+    /**
      * The thrown classes that are also declared on their own (`@throws A` beside `@throws A&B`)
      *
      * @var array<string, true>

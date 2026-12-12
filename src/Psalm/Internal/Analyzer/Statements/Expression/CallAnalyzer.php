@@ -725,7 +725,109 @@ abstract class CallAnalyzer
             );
         }
 
+        if ($method_storage !== null) {
+            self::bindThrownTemplates(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $code_location,
+                $template_result,
+                $codebase,
+            );
+        }
+
         return true;
+    }
+
+    /**
+     * A call throws what it binds the templates its callee declares as thrown to (`@throws E`), not their bound
+     */
+    public static function bindThrownTemplates(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        FunctionLikeStorage $storage,
+        CodeLocation $code_location,
+        TemplateResult $template_result,
+        Codebase $codebase,
+    ): void {
+        $hash = $code_location->getHash();
+
+        $throw_templates = $storage->throw_templates;
+
+        foreach ($storage->inherited_throw_templates as $bound_class => $templates) {
+            $throw_templates[$bound_class] = [...($throw_templates[$bound_class] ?? []), ...$templates];
+        }
+
+        foreach ($throw_templates as $bound_class => $templates) {
+            if (!isset($context->possibly_thrown_exceptions[$bound_class][$hash])) {
+                continue;
+            }
+
+            $thrown_classes = [];
+            $thrown_templates = [];
+
+            foreach ($templates as [$template_name, $defining_entity]) {
+                $lower_bounds = $template_result->lower_bounds[$template_name][$defining_entity] ?? null;
+                $template_classes = $lower_bounds !== null
+                    ? self::getThrownClasses(
+                        TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($lower_bounds, $codebase),
+                    )
+                    : null;
+
+                if ($template_classes === null) {
+                    continue 2;
+                }
+
+                $thrown_classes = [...$thrown_classes, ...$template_classes[0]];
+                $thrown_templates = [...$thrown_templates, ...$template_classes[1]];
+            }
+
+            unset($context->possibly_thrown_exceptions[$bound_class][$hash]);
+
+            if ($context->possibly_thrown_exceptions[$bound_class] === []) {
+                unset($context->possibly_thrown_exceptions[$bound_class]);
+            }
+
+            foreach ($thrown_classes as $thrown_class) {
+                $context->possibly_thrown_exceptions[$thrown_class][$hash] = $code_location;
+            }
+
+            foreach ($thrown_templates as [$template_name, $defining_entity]) {
+                $statements_analyzer->markThrownAsTemplate($hash, $template_name, $defining_entity);
+            }
+        }
+    }
+
+    /**
+     * The classes of the exceptions of the given type, those of the bound of a template included, and the templates
+     * met on the way; null when it isn't only objects of classes
+     *
+     * @return array{list<string>, list<array{string, string}>}|null
+     * @psalm-pure
+     */
+    private static function getThrownClasses(Union $type): ?array
+    {
+        $classes = [];
+        $templates = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TTemplateParam) {
+                $bound = self::getThrownClasses($atomic->as);
+
+                if ($bound === null) {
+                    return null;
+                }
+
+                $classes = [...$classes, ...$bound[0]];
+                $templates = [...$templates, [$atomic->param_name, $atomic->defining_class], ...$bound[1]];
+            } elseif ($atomic instanceof TNamedObject) {
+                $classes[] = $atomic->value;
+            } else {
+                return null;
+            }
+        }
+
+        return [$classes, $templates];
     }
 
     /**
