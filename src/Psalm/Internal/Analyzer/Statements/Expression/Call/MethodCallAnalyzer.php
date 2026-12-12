@@ -39,6 +39,7 @@ use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
@@ -625,7 +626,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $method_names = $literal_method_names !== null
                 && ($lhs_type_part instanceof TNamedObject
                     || $lhs_type_part instanceof TTemplateParam
-                    || $lhs_type_part instanceof TObjectWithProperties)
+                    || $lhs_type_part instanceof TObjectWithProperties
+                    || $lhs_type_part instanceof TCallableObject)
                 ? $literal_method_names
                 : [$name];
 

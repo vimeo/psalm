@@ -155,14 +155,11 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $source = $statements_analyzer->getSource();
 
-        if ($lhs_type_part instanceof TCallableObject) {
-            // a part of an intersection: it says nothing of its other methods, the other parts decide
-            if ($is_intersection
-                && !($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->toLowerString() === '__invoke')
-            ) {
-                return;
-            }
-
+        // only __invoke() is the callable: other methods of a callable object are unknown, as those of an object
+        if ($lhs_type_part instanceof TCallableObject
+            && $stmt->name instanceof PhpParser\Node\Identifier
+            && strtolower($stmt->name->name) === '__invoke'
+        ) {
             self::handleCallableObject(
                 $statements_analyzer,
                 $stmt,
@@ -172,6 +169,16 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $inferred_template_result,
             );
             return;
+        }
+
+        // the other parts of `callable-object&Foo` have its other methods
+        if ($lhs_type_part instanceof TCallableObject && $lhs_type_part->extra_types) {
+            $extra_types = $lhs_type_part->extra_types;
+            $first_part = array_shift($extra_types);
+
+            $lhs_type_part = $extra_types
+                ? $first_part->setIntersectionTypes([...$first_part->getIntersectionTypes(), ...$extra_types])
+                : $first_part;
         }
 
         // a named member resolves the method: `object{a: int}&Foo` is called as `Foo&object{a: int}` is
@@ -803,12 +810,14 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         AtomicMethodCallAnalysisResult $result,
     ): void {
         if ($is_intersection
-            && $lhs_type_part instanceof TObjectWithProperties
-            && !isset($lhs_type_part->methods['__call'])
-            && !($stmt->name instanceof PhpParser\Node\Identifier
-                && isset($lhs_type_part->methods[strtolower($stmt->name->name)]))
+            && (($lhs_type_part instanceof TObjectWithProperties
+                    && !isset($lhs_type_part->methods['__call'])
+                    && !($stmt->name instanceof PhpParser\Node\Identifier
+                        && isset($lhs_type_part->methods[strtolower($stmt->name->name)])))
+                || $lhs_type_part instanceof TCallableObject)
         ) {
-            // a shape that declares neither the method nor __call() says nothing about it; the other parts decide
+            // a shape that declares neither the method nor __call(), or a callable object (it only declares
+            // __invoke()), says nothing about it; the other parts decide
             return;
         }
 
@@ -825,6 +834,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             case TNonEmptyMixed::class:
             case TObject::class:
             case TObjectWithProperties::class:
+            case TCallableObject::class:
                 $statements_analyzer->countMixed($context, true);
 
                 $result->has_mixed_method_call = true;
@@ -1037,18 +1047,20 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $result->existent_method_ids[$method_id] = true;
         $result->has_valid_method_call_type = true;
 
-        if ($lhs_type_part_callable !== null && !$stmt->isFirstClassCallable()) {
-            $result->return_type = $lhs_type_part_callable->return_type ?? Type::getMixed();
-            $callableArgumentCount = count($lhs_type_part_callable->params ?? []);
-            $providedArgumentsCount = count($stmt->getArgs());
+        if ($stmt->isFirstClassCallable()) {
+            return;
+        }
 
-            if ($callableArgumentCount > $providedArgumentsCount) {
-                $result->too_few_arguments = true;
-                $result->too_few_arguments_method_ids[] = new MethodIdentifier('callable-object', '__invoke');
-            } elseif ($providedArgumentsCount > $callableArgumentCount) {
-                $result->too_many_arguments = true;
-                $result->too_many_arguments_method_ids[] = new MethodIdentifier('callable-object', '__invoke');
-            }
+        if ($lhs_type_part_callable === null) {
+            ArgumentsAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                null,
+                null,
+                $context,
+            );
+        } else {
+            $result->return_type = $lhs_type_part_callable->return_type ?? Type::getMixed();
 
             $template_result = $inferred_template_result ?? new TemplateResult([], []);
 
@@ -1069,13 +1081,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 null,
                 null,
                 $template_result,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                // `$c()` is a virtual call of __invoke(): only its name has a location
+                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
                 $context,
             );
-        }
-
-        if ($stmt->isFirstClassCallable()) {
-            return;
         }
 
         // the call costs what a call of its callable type would; without one, the object may do anything
