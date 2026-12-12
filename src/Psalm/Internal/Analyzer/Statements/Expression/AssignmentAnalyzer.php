@@ -4088,6 +4088,18 @@ final class AssignmentAnalyzer
                 if (($graph = $statements_analyzer->data_flow_graph)
                     && $assign_value_type->parent_nodes
                 ) {
+                    // a closure capturing the variable by reference reads what is assigned to it later
+                    if ($statements_analyzer->isReadThroughReference($var_id)) {
+                        $graph->addPath(
+                            DataFlowNode::getForAssignment(
+                                $var_id,
+                                new CodeLocation($statements_analyzer, $assign_var),
+                            ),
+                            DataFlowNode::getForVariableUse(),
+                            'variable-use',
+                        );
+                    }
+
                     if (isset($context->references_to_external_scope[$var_id])
                         || isset($context->references_in_scope[$var_id])
                         || isset($context->referenced_counts[$var_id]) && $context->referenced_counts[$var_id] > 0
