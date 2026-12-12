@@ -276,31 +276,86 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * @param   list<PhpParser\Node\Arg>          $args
-     * @param   array<int, FunctionLikeParameter>|null  $function_params
-     * @return  false|null
+     * @return bool|null false when the analysis failed, true when the argument is analysed, null when it is a value
+     *                   that is not a variable and is analysed as any argument
      */
-    private static function analyzeArguments(
+    private static function analyzeByRefArgument(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $method_id,
+        int $argument_offset,
+        PhpParser\Node\Arg $arg,
+        Context $context,
+    ): ?bool {
+        AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $arg->value);
+        self::checkGlobalsByReference($statements_analyzer, $arg->value, $argument_offset, $method_id);
+
+        if (self::isNeverPassedByReference($arg->value)) {
+            return null;
+        }
+
+        return self::handleByRefFunctionArg(
+            $statements_analyzer,
+            $method_id,
+            $argument_offset,
+            $arg,
+            $context,
+        ) !== false;
+    }
+
+    private static function markArgumentExpression(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $method_id,
+        int $argument_offset,
+        Context $context,
+        ?TemplateResult $template_result,
+        PhpParser\Node\Arg $arg,
+        ?FunctionLikeParameter $param,
+    ): void {
+        if ($arg->value instanceof PhpParser\Node\Expr\Closure
+            || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
+        ) {
+            if ($param && $param->closure_this_type) {
+                self::applyParamClosureThisHint(
+                    $statements_analyzer,
+                    $method_id,
+                    $context,
+                    $template_result ?? new TemplateResult([], []),
+                    $arg,
+                    $param,
+                );
+            }
+
+            if ($param
+                && $param->name === 'initializer'
+                && isset(self::LAZY_GHOST_METHODS[strtolower((string) $method_id)])
+            ) {
+                $arg->value->setAttribute(ClosureAnalyzer::LAZY_GHOST_INITIALIZER_ATTRIBUTE, true);
+            }
+        }
+
+        if (($arg->value instanceof PhpParser\Node\Expr\MethodCall
+                || $arg->value instanceof PhpParser\Node\Expr\StaticCall)
+            && $arg->value->isFirstClassCallable()
+            && $method_id === 'array_map'
+            && $argument_offset === 0
+        ) {
+            $arg->value->setAttribute(MethodCallReturnTypeFetcher::CALL_ARGUMENT_ATTRIBUTE, true);
+        }
+    }
+
+    /**
+     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter>|null $function_params
+     * @return bool|null false when the analysis failed, null when it is done, true when the function is not one that
+     *                   modifies an array by what the further arguments hold
+     */
+    private static function analyzeArrayModifyingFunction(
         StatementsAnalyzer $statements_analyzer,
         array $args,
         ?array $function_params,
         ?string $method_id,
         Context $context,
-        ?TemplateResult $template_result = null,
     ): ?bool {
-        $last_param = $function_params
-            ? $function_params[count($function_params) - 1]
-            : null;
-
-        foreach ($args as $arg) {
-            // PhpParser attaches the docblock in front of an argument to the argument, the expression is analysed
-            $arg_docblock = $arg->getDocComment();
-
-            if ($arg_docblock !== null) {
-                $arg->value->setAttribute(ExpressionAnalyzer::ARGUMENT_DOCBLOCK_ATTRIBUTE, $arg_docblock);
-            }
-        }
-
         // if this modifies the array type based on further args
         if (in_array($method_id, ['array_push', 'array_unshift'], true)
             && $function_params
@@ -332,6 +387,78 @@ final class ArgumentsAnalyzer
             }
 
             return null;
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether the argument is an expression that is not a variable, so that it is not passed by reference
+     *
+     * @psalm-pure
+     */
+    private static function isNeverPassedByReference(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\Closure
+            || $expr instanceof PhpParser\Node\Expr\ConstFetch
+            || $expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            || $expr instanceof PhpParser\Node\Expr\FuncCall
+            || $expr instanceof PhpParser\Node\Expr\MethodCall
+            || $expr instanceof PhpParser\Node\Expr\StaticCall
+            || $expr instanceof PhpParser\Node\Expr\New_
+            || $expr instanceof PhpParser\Node\Expr\Assign
+            || $expr instanceof PhpParser\Node\Expr\Array_
+            || $expr instanceof PhpParser\Node\Expr\Ternary
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp
+            || $expr instanceof VirtualPipeValue;
+    }
+
+    /**
+     * PhpParser attaches the docblock in front of an argument to the argument, the expression is analysed
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    private static function passArgumentDocblocksToTheirExpressions(array $args): void
+    {
+        foreach ($args as $arg) {
+            $arg_docblock = $arg->getDocComment();
+
+            if ($arg_docblock !== null) {
+                $arg->value->setAttribute(ExpressionAnalyzer::ARGUMENT_DOCBLOCK_ATTRIBUTE, $arg_docblock);
+            }
+        }
+    }
+
+    /**
+     * @param   list<PhpParser\Node\Arg>          $args
+     * @param   array<int, FunctionLikeParameter>|null  $function_params
+     * @return  false|null
+     */
+    private static function analyzeArguments(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        ?array $function_params,
+        ?string $method_id,
+        Context $context,
+        ?TemplateResult $template_result = null,
+    ): ?bool {
+        $last_param = $function_params
+            ? $function_params[count($function_params) - 1]
+            : null;
+
+        self::passArgumentDocblocksToTheirExpressions($args);
+
+        // false when the analysis failed, null when an array modifying function is analysed, else true
+        $analyzed_as_array_modifier = self::analyzeArrayModifyingFunction(
+            $statements_analyzer,
+            $args,
+            $function_params,
+            $method_id,
+            $context,
+        );
+
+        if ($analyzed_as_array_modifier !== true) {
+            return $analyzed_as_array_modifier;
         }
 
         if ($method_id === 'array_map') {
@@ -388,44 +515,22 @@ final class ArgumentsAnalyzer
                 );
             }
 
-            $by_ref = $param && $param->by_ref;
-
-            $by_ref_type = null;
-
-            if ($by_ref) {
-                $by_ref_type = $param->type ?: Type::getMixed();
-
-                AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $arg->value);
-                self::checkGlobalsByReference($statements_analyzer, $arg->value, $argument_offset, $method_id);
-            }
-
-            if ($by_ref
-                && $by_ref_type
-                && !($arg->value instanceof PhpParser\Node\Expr\Closure
-                    || $arg->value instanceof PhpParser\Node\Expr\ConstFetch
-                    || $arg->value instanceof PhpParser\Node\Expr\ClassConstFetch
-                    || $arg->value instanceof PhpParser\Node\Expr\FuncCall
-                    || $arg->value instanceof PhpParser\Node\Expr\MethodCall
-                    || $arg->value instanceof PhpParser\Node\Expr\StaticCall
-                    || $arg->value instanceof PhpParser\Node\Expr\New_
-                    || $arg->value instanceof PhpParser\Node\Expr\Assign
-                    || $arg->value instanceof PhpParser\Node\Expr\Array_
-                    || $arg->value instanceof PhpParser\Node\Expr\Ternary
-                    || $arg->value instanceof PhpParser\Node\Expr\BinaryOp
-                    || $arg->value instanceof VirtualPipeValue
-                )
-            ) {
-                if (self::handleByRefFunctionArg(
+            if ($param && $param->by_ref) {
+                $by_ref_result = self::analyzeByRefArgument(
                     $statements_analyzer,
                     $method_id,
                     $argument_offset,
                     $arg,
                     $context,
-                ) === false) {
+                );
+
+                if ($by_ref_result === false) {
                     return false;
                 }
 
-                continue;
+                if ($by_ref_result === true) {
+                    continue;
+                }
             }
 
             $toggled_class_exists = false;
@@ -476,36 +581,15 @@ final class ArgumentsAnalyzer
                 );
             }
 
-            if ($arg->value instanceof PhpParser\Node\Expr\Closure
-                || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
-            ) {
-                if ($param && $param->closure_this_type) {
-                    self::applyParamClosureThisHint(
-                        $statements_analyzer,
-                        $method_id,
-                        $context,
-                        $template_result ?? new TemplateResult([], []),
-                        $arg,
-                        $param,
-                    );
-                }
-
-                if ($param
-                    && $param->name === 'initializer'
-                    && isset(self::LAZY_GHOST_METHODS[strtolower((string) $method_id)])
-                ) {
-                    $arg->value->setAttribute(ClosureAnalyzer::LAZY_GHOST_INITIALIZER_ATTRIBUTE, true);
-                }
-            }
-
-            if (($arg->value instanceof PhpParser\Node\Expr\MethodCall
-                    || $arg->value instanceof PhpParser\Node\Expr\StaticCall)
-                && $arg->value->isFirstClassCallable()
-                && $method_id === 'array_map'
-                && $argument_offset === 0
-            ) {
-                $arg->value->setAttribute(MethodCallReturnTypeFetcher::CALL_ARGUMENT_ATTRIBUTE, true);
-            }
+            self::markArgumentExpression(
+                $statements_analyzer,
+                $method_id,
+                $argument_offset,
+                $context,
+                $template_result,
+                $arg,
+                $param,
+            );
 
             $was_inside_call = $context->inside_call;
             $context->inside_call = true;
