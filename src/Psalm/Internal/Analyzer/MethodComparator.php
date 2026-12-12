@@ -9,7 +9,9 @@ use PhpParser\NodeTraverser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
+use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\ParamReplacementVisitor;
@@ -48,6 +50,8 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
+use ReflectionClass;
+use ReflectionException;
 
 use function array_any;
 use function array_diff_key;
@@ -56,9 +60,12 @@ use function array_find;
 use function array_key_last;
 use function array_map;
 use function array_values;
+use function class_exists;
 use function count;
 use function implode;
 use function in_array;
+use function interface_exists;
+use function preg_match;
 use function preg_replace;
 use function reset;
 use function serialize;
@@ -301,6 +308,7 @@ final class MethodComparator
                         $guide_param,
                         $implementer_params[$variadic_index],
                         $variadic_index,
+                        $i,
                         $cased_guide_method_id,
                         $cased_implementer_method_id,
                         $prevent_method_signature_mismatch,
@@ -348,6 +356,7 @@ final class MethodComparator
                     $i,
                 ),
                 $implementer_params[$i],
+                $i,
                 $i,
                 $cased_guide_method_id,
                 $cased_implementer_method_id,
@@ -1060,6 +1069,7 @@ final class MethodComparator
         FunctionLikeParameter $guide_param,
         FunctionLikeParameter $implementer_param,
         int $i,
+        int $guide_offset,
         string $cased_guide_method_id,
         string $cased_implementer_method_id,
         bool $prevent_method_signature_mismatch,
@@ -1242,6 +1252,40 @@ final class MethodComparator
             }
         }
 
+        if ($prevent_method_signature_mismatch
+            && $implementer_classlike_storage->user_defined
+            && !$guide_classlike_storage->user_defined
+            && $implementer_param->signature_type
+            && ($native_guide_param_type = self::getNativeParamType(
+                $codebase,
+                $guide_classlike_storage->name,
+                (string) $guide_method_storage->cased_name,
+                $guide_offset,
+            )) !== null
+            && !UnionTypeComparator::isContainedBy(
+                $codebase,
+                $native_guide_param_type,
+                $implementer_param->signature_type,
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new MethodSignatureMismatch(
+                    'Argument ' . ($i + 1) . ' of '
+                        . $cased_implementer_method_id . ' has wrong type \''
+                        . $implementer_param->signature_type->getId() . '\', expecting \''
+                        . $native_guide_param_type->getId() . '\' as defined by '
+                        . $cased_guide_method_id,
+                    $implementer_param->location
+                        && $config->isInProjectDirs($implementer_param->location->file_path)
+                        ? $implementer_param->location
+                        : $code_location,
+                ),
+                $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
+            );
+
+            return;
+        }
+
         if ($implementer_param->type
             && $guide_param->type
             && $implementer_param->type->getId() !== $guide_param->type->getId()
@@ -1302,6 +1346,58 @@ final class MethodComparator
                 ),
                 $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
             );
+        }
+    }
+
+    /**
+     * The native type of a parameter of a builtin method, which an overriding method may only widen: PHP reports a
+     * fatal error for a narrower one. It is the type of the PHP that runs Psalm, so it is only read when the analysed
+     * PHP is 8.0 or newer, where the builtin methods are typed alike.
+     */
+    private static function getNativeParamType(
+        Codebase $codebase,
+        string $class_name,
+        string $method_name,
+        int $param_offset,
+    ): ?Union {
+        // an internal class is always loaded: don't autoload (and so run) project code
+        if ($codebase->analysis_php_version_id < 8_00_00
+            || (!class_exists($class_name, false) && !interface_exists($class_name, false))
+        ) {
+            return null;
+        }
+
+        try {
+            $class = new ReflectionClass($class_name);
+
+            if (!$class->isInternal()) {
+                return null;
+            }
+
+            $params = $class->getMethod($method_name)->getParameters();
+        } catch (ReflectionException) {
+            return null;
+        }
+
+        if (!isset($params[$param_offset])) {
+            return null;
+        }
+
+        $native_type = $params[$param_offset]->getType();
+
+        // an untyped parameter takes anything
+        if ($native_type === null) {
+            return Type::getMixed();
+        }
+
+        if (preg_match('/\b(self|static|parent)\b/i', (string) $native_type)) {
+            return null;
+        }
+
+        try {
+            return Reflection::getPsalmTypeFromReflectionType($native_type);
+        } catch (TypeParseTreeException) {
+            return null;
         }
     }
 
