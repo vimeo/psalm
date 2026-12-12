@@ -22,6 +22,7 @@ use Psalm\Internal\Provider\FunctionReturnTypeProvider;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use UnexpectedValueException;
@@ -179,11 +180,53 @@ final class Functions
     }
 
     /**
+     * Whether a string names a native function, a stubbed one or one declared in code the file can see
+     */
+    public function isNameOfAFunction(string $name, ?string $file_path): bool
+    {
+        if (InternalCallMapHandler::inCallMap($name)) {
+            return true;
+        }
+
+        $function_id = strtolower($name);
+
+        if ($function_id !== '' && $function_id[0] === '\\') {
+            $function_id = substr($function_id, 1);
+        }
+
+        if (isset(self::$stubbed_functions[$function_id])) {
+            return true;
+        }
+
+        return $file_path !== null
+            && $this->file_storage_provider->has($file_path)
+            && isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id]);
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
         self::$stubbed_functions[strtolower($function_id)] = $storage;
+    }
+
+    /**
+     * The global functions of the storage of a file that was scanned again become those of its new storage
+     *
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function replaceGlobalFunctions(FileStorage $replaced, FileStorage $file_storage): void
+    {
+        foreach ($replaced->functions as $function_id => $storage) {
+            $function_id_lc = strtolower($function_id);
+
+            if (isset($file_storage->functions[$function_id])
+                && (self::$stubbed_functions[$function_id_lc] ?? null) === $storage
+            ) {
+                self::$stubbed_functions[$function_id_lc] = $file_storage->functions[$function_id];
+            }
+        }
     }
 
     /**

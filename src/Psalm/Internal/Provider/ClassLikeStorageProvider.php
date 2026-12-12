@@ -174,6 +174,10 @@ final class ClassLikeStorageProvider
                     }
                 }
             }
+            if ($storage->stmt_location) {
+                $this->cache?->replace($storage, $storage->stmt_location->file_path);
+            }
+
             self::$new_storage[$k] = $storage;
             self::$storage[$k] = $storage;
         }

@@ -146,8 +146,14 @@ final class ArithmeticOpAnalyzer
             $has_valid_right_operand = false;
             $string_increment_message = null;
 
-            $right_type_parts = self::getOperandParts($right_type, $right, $parent, false, $context);
-            $left_type_parts = self::getOperandParts($left_type, $left, $parent, true, $context);
+            [$left_type_parts, $right_type_parts] = self::getOperandsParts(
+                $left_type,
+                $right_type,
+                $left,
+                $right,
+                $parent,
+                $context,
+            );
 
             $config = Config::getInstance();
             $literal_results = [];
@@ -323,6 +329,112 @@ final class ArithmeticOpAnalyzer
         $other_parts[] = new TIntRange($min, $max);
 
         return $other_parts;
+    }
+
+    /**
+     * The atomic types of both operands that are computed one by one with each other. Past the literal limit, the
+     * results of the pairs of literals would widen to a type that says little about them, after computing every pair:
+     * the literals are computed as the ranges they span instead
+     *
+     * @return array{list<Atomic>, list<Atomic>}
+     */
+    private static function getOperandsParts(
+        Union $left_type,
+        Union $right_type,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        PhpParser\Node $parent,
+        ?Context $context,
+    ): array {
+        $right_parts = self::getOperandParts($right_type, $right, $parent, false, $context);
+        $left_parts = self::getOperandParts($left_type, $left, $parent, true, $context);
+
+        if (!self::givesMoreLiteralsThanTheLimit($parent, $left_parts, $right_parts)) {
+            return [$left_parts, $right_parts];
+        }
+
+        Perf\Collector::cap('arithmetic.literal_results');
+
+        return [self::getLiteralIntsAsRange($left_parts), self::getLiteralIntsAsRange($right_parts)];
+    }
+
+    /**
+     * Whether a `+`, `-` or `*` of the literal ints of the operands gives more ints than a union keeps as literals,
+     * none of them past the bounds of an int: the range of the results is then the one the ranges of the literals give
+     *
+     * @param list<Atomic> $left_parts
+     * @param list<Atomic> $right_parts
+     * @psalm-pure
+     */
+    private static function givesMoreLiteralsThanTheLimit(
+        PhpParser\Node $parent,
+        array $left_parts,
+        array $right_parts,
+    ): bool {
+        if (!$parent instanceof PhpParser\Node\Expr\BinaryOp\Plus
+            && !$parent instanceof PhpParser\Node\Expr\BinaryOp\Minus
+            && !$parent instanceof PhpParser\Node\Expr\BinaryOp\Mul
+        ) {
+            return false;
+        }
+
+        $left_values = self::getLiteralIntValues($left_parts);
+        $right_values = self::getLiteralIntValues($right_parts);
+
+        if ($left_values === []
+            || $right_values === []
+            || count($left_values) * count($right_values) <= TypeCombiner::LITERAL_LIMIT
+        ) {
+            return false;
+        }
+
+        $operation = static fn(int $left_value, int $right_value): int|float => match (true) {
+            $parent instanceof PhpParser\Node\Expr\BinaryOp\Plus => $left_value + $right_value,
+            $parent instanceof PhpParser\Node\Expr\BinaryOp\Minus => $left_value - $right_value,
+            default => $left_value * $right_value,
+        };
+
+        // the results of these operations are the furthest at the bounds of the operands: when none of those is
+        // past the bounds of an int (a float), no result is
+        foreach ([min($left_values), max($left_values)] as $left_value) {
+            foreach ([min($right_values), max($right_values)] as $right_value) {
+                if (!is_int($operation($left_value, $right_value))) {
+                    return false;
+                }
+            }
+        }
+
+        $results = [];
+
+        foreach ($left_values as $left_value) {
+            foreach ($right_values as $right_value) {
+                $results[(int) $operation($left_value, $right_value)] = true;
+
+                if (count($results) > TypeCombiner::LITERAL_LIMIT) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<Atomic> $parts
+     * @return list<int>
+     * @psalm-pure
+     */
+    private static function getLiteralIntValues(array $parts): array
+    {
+        $values = [];
+
+        foreach ($parts as $part) {
+            if ($part instanceof TLiteralInt) {
+                $values[] = $part->value;
+            }
+        }
+
+        return $values;
     }
 
     /**

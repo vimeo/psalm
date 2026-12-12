@@ -15,7 +15,6 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
-use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -1365,9 +1364,8 @@ final class ClassConstAnalyzer
             true,
         );
 
-        if ($codebase->alter_code
-            && $stmt_location !== null
-            && isset(ProjectAnalyzer::getInstance()->getIssuesToFix()['MissingOverrideAttribute'])
+        if ($stmt_location !== null
+            && $codebase->shouldFixIssueType('MissingOverrideAttribute', $location->file_path, $suppressed_issues)
         ) {
             $idx = $stmt_location->getSelectionBounds()[0];
             FileManipulationBuffer::add($stmt_location->file_path, [

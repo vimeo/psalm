@@ -1471,6 +1471,18 @@ final class ReferenceTest extends TestCase
                     '$a[\'x\']===' => '\'s\'',
                 ],
             ],
+            'writeThroughAReferenceToTheItemUnderAKeyThatIsAnArrayItemChangesTheItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int|string> $a
+                     * @param array{k: string} $d
+                     */
+                    function f(array $a, array $d): int {
+                        $r = &$a[$d["k"]];
+                        $r = 1;
+                        return $a[$d["k"]];
+                    }',
+            ],
             'dynamicArrayOffsetReferenceCanBeConditionallySet' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3077,15 +3089,26 @@ final class ReferenceTest extends TestCase
                 ',
                 'error_message' => 'ReferenceReusedFromConfusingScope',
             ],
-            'unsupportedReferenceUsageWithReferenceToArrayOffsetOfArrayOffset' => [
+            'keyThatIsAnArrayItemChangedAfterAReferenceToTheItemUnderIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int|string> $a
+                     * @param array{k: string} $d
+                     */
+                    function f(array $a, array $d, string $s): int {
+                        $r = &$a[$d["k"]];
+                        $r = 1;
+                        $d["k"] = $s;
+                        return $a[$d["k"]];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsupportedReferenceUsageWithReferenceToArrayOffsetOfCall' => [
                 'code' => '<?php
                     /** @var array<string, string> */
                     $arr = [];
 
-                    /** @var non-empty-list<string> */
-                    $foo = ["foo"];
-
-                    $bar = &$arr[$foo[0]];
+                    $bar = &$arr[strrev("foo")];
                 ',
                 'error_message' => 'UnsupportedReferenceUsage',
             ],
@@ -3094,11 +3117,8 @@ final class ReferenceTest extends TestCase
                     /** @var array<string, string> */
                     $arr = [];
 
-                    /** @var non-empty-list<string> */
-                    $foo = ["foo"];
-
                     /** @psalm-suppress UnsupportedReferenceUsage */
-                    $bar = &$arr[$foo[0]];
+                    $bar = &$arr[strrev("foo")];
 
                     /** @psalm-trace $bar */;
                 ',

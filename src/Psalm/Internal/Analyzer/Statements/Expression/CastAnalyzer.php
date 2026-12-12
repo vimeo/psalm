@@ -1073,6 +1073,7 @@ final class CastAnalyzer
         $converted_atomics = 0;
         $to_string_atomics = 0;
         $escaping_atomics = 0;
+        $empty_atomics = 0;
         $escaped_taints = null;
 
         $atomic_types = $type->getAtomicTypes();
@@ -1087,6 +1088,13 @@ final class CastAnalyzer
             }
 
             $converted_atomics++;
+
+            // null and false convert to '': nothing of the value can reach the string
+            if ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
+                $empty_atomics++;
+
+                continue;
+            }
 
             $to_string_id = self::getToStringMethodId($codebase, $atomic_type);
 
@@ -1127,7 +1135,7 @@ final class CastAnalyzer
             return $type->parent_nodes;
         }
 
-        if ($to_string_atomics === $converted_atomics) {
+        if ($to_string_atomics + $empty_atomics === $converted_atomics) {
             return self::getToStringConversionParentNodes(
                 $statements_analyzer,
                 $expr,
@@ -1136,7 +1144,9 @@ final class CastAnalyzer
             );
         }
 
-        if ($escaped_taints !== null && $to_string_atomics + $escaping_atomics === $converted_atomics) {
+        if ($escaped_taints !== null
+            && $to_string_atomics + $escaping_atomics + $empty_atomics === $converted_atomics
+        ) {
             return array_merge(
                 $to_string_parent_nodes,
                 self::getEscapedObjectParentNodes($statements_analyzer, $expr, $type->parent_nodes, $escaped_taints),
@@ -1379,7 +1389,6 @@ final class CastAnalyzer
         PhpParser\Node\Expr\Cast $stmt,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
-        $project_analyzer = $statements_analyzer->getProjectAnalyzer();
 
         $cast = match (true) {
             $stmt instanceof PhpParser\Node\Expr\Cast\Int_ => 'int',
@@ -1412,9 +1421,11 @@ final class CastAnalyzer
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
 
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['RedundantCastGivenDocblockType'])
-            ) {
+            if ($codebase->shouldFixIssueType(
+                'RedundantCastGivenDocblockType',
+                $statements_analyzer->getFilePath(),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
                 $file_manipulation = new FileManipulation(
                     $cast_start,
                     $cast_end,
@@ -1427,9 +1438,11 @@ final class CastAnalyzer
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
 
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['RedundantCast'])
-            ) {
+            if ($codebase->shouldFixIssueType(
+                'RedundantCast',
+                $statements_analyzer->getFilePath(),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
                 $file_manipulation = new FileManipulation(
                     $cast_start,
                     $cast_end,

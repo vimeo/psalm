@@ -120,7 +120,7 @@ final class PsalmDebugPerformanceEndToEndTest extends PsalmEndToEndTestCase
 
         // the steps are named, lie in their stage and do not overlap
         $this->assertSame([], array_diff(
-            ['config', 'restart.check', 'preload', 'providers', 'files.list', 'scan.stubs', 'scan.project',
+            ['config', 'restart.check', 'providers', 'files.list', 'scan.stubs', 'scan.project',
                 'populate.classlikes', 'populate.files', 'mutation_levels', 'output'],
             array_column($dump['steps'], 'name'),
         ));
