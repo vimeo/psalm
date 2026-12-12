@@ -8,14 +8,15 @@ use PHPUnit\Framework\Attributes\AfterClass;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\EventDispatcher;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileStorageCacheProvider;
+use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
 
 use function array_filter;
-use function array_intersect;
+use function array_map;
 use function get_object_vars;
 use function is_object;
+use function is_subclass_of;
 use function serialize;
 use function str_replace;
 use function sys_get_temp_dir;
@@ -38,20 +39,19 @@ trait InitializesFilePluginsTrait
         $config = $codebase->config;
         $config->initializePlugins($project_analyzer);
 
-        /** @var list<class-string> $visitors */
-        $visitors = ((array) $config->eventDispatcher)["\0" . EventDispatcher::class . "\0after_visit_classlikes"];
-
         foreach ($config->plugin_paths as $path) {
             $path = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $path);
-            if (array_intersect(ClassLikeAnalyzer::getClassesForFile($codebase, $path), $visitors) !== []) {
-                // the plugin under test has to see the classes as they are scanned
-                return;
+            foreach (ClassLikeAnalyzer::getClassesForFile($codebase, $path) as $class) {
+                if (is_subclass_of($class, AfterClassLikeVisitInterface::class)) {
+                    // the plugin under test has to see the classes as they are scanned
+                    return;
+                }
             }
         }
 
         self::$storage_cache_directory ??= sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-plugin-test-', true);
 
-        // the storages depend on the settings and the plugins that visit classes, not on the issue handlers
+        // the storages depend on the settings and the plugin classes, not on the issue handlers
         $cache_config = clone $config;
         $cache_config->cache_directory = self::$storage_cache_directory;
         $cache_config->compressor = 'off';
@@ -59,7 +59,10 @@ trait InitializesFilePluginsTrait
         $cache_config->hash = '';
         $cache_config->hash = serialize([
             $codebase->analysis_php_version_id,
-            $visitors,
+            array_map(
+                static fn(array $plugin): array => [$plugin['class'], $plugin['config']?->asXML()],
+                $config->getPluginClasses(),
+            ),
             array_filter(get_object_vars($cache_config), static fn(mixed $setting): bool => !is_object($setting)),
         ]);
 
