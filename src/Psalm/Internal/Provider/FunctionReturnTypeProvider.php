@@ -67,6 +67,7 @@ use Psalm\Internal\Provider\ReturnTypeProvider\RoundReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\SprintfReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\StrReplaceReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\StrTrReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\StrlenReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\StrtolowerReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\StrtotimeReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\StrvalReturnTypeProvider;
@@ -130,6 +131,7 @@ final class FunctionReturnTypeProvider
         $this->registerClass(ParseUrlReturnTypeProvider::class);
         $this->registerClass(PropertyExistsReturnTypeProvider::class);
         $this->registerClass(StrReplaceReturnTypeProvider::class);
+        $this->registerClass(StrlenReturnTypeProvider::class);
         $this->registerClass(StrtolowerReturnTypeProvider::class);
         $this->registerClass(StrTrReturnTypeProvider::class);
         $this->registerClass(StrvalReturnTypeProvider::class);
