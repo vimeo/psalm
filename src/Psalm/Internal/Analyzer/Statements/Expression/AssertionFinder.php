@@ -3437,7 +3437,13 @@ final class AssertionFinder
                 ? self::processCustomAssertion($base_conditional, $this_class_name, $source)
                 : [];
 
-            $if_types = $operand_holds ? $base_assertions : self::getNegatedAssertions($base_assertions);
+            // the negation of an assertion that holds for another result is true of `=== false`, except for an equality
+            // (`@psalm-assert-if-true =non-empty-string $haystack`): `strpos($h, $n) === false` doesn't make `$h`
+            // empty, and a clause saying so would turn the negation of the condition into an OR no type can be taken
+            // from
+            $if_types = $operand_holds
+                ? $base_assertions
+                : self::getNegatedAssertions(self::withoutEqualityAssertions($base_assertions));
             $if_types = self::addCallAssertion(
                 $if_types,
                 $has_conditional_assertions ? $call_var_id : null,
@@ -3566,6 +3572,37 @@ final class AssertionFinder
         $if_types[] = [$call_var_id => [[self::withPolarity($assertion, $negated)]]];
 
         return $if_types;
+    }
+
+    /**
+     * The assertions of a function without the equalities, whose negation says nothing: a value that is not equal to a
+     * type can still be another value of it
+     *
+     * @param list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>> $assertions
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     * @psalm-pure
+     */
+    private static function withoutEqualityAssertions(array $assertions): array
+    {
+        $result = [];
+
+        foreach ($assertions as $key => $by_var) {
+            foreach ($by_var as $var_id => $anded) {
+                $kept = array_values(array_filter(
+                    $anded,
+                    static fn(array $orred): bool => !array_any(
+                        $orred,
+                        static fn(Assertion $assertion): bool => $assertion->hasEquality(),
+                    ),
+                ));
+
+                if ($kept !== []) {
+                    $result[$key][$var_id] = $kept;
+                }
+            }
+        }
+
+        return array_values($result);
     }
 
     /**

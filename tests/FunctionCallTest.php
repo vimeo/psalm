@@ -5401,6 +5401,46 @@ final class FunctionCallTest extends TestCase
                         return 0;
                     }',
             ],
+            'builtinCalledWithVariablesRemembersWhatTheConditionToldAfterAnEarlyReturnOnFalse' => [
+                'code' => '<?php
+                    function single(string $haystack, string $needle): int {
+                        if (strpos($haystack, $needle) === false) {
+                            return 0;
+                        }
+
+                        return strpos($haystack, $needle) - 1;
+                    }',
+            ],
+            'identicalToFalseKeepsTheNegationOfWhatTheFunctionAssertsForTrue' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true int $x */
+                    function isInt(int|string $x): int|false {
+                        return is_int($x) ? $x : false;
+                    }
+
+                    function check(int|string $x): void {
+                        if (isInt($x) === false) {
+                            /** @psalm-check-type-exact $x = string */
+                        }
+                    }',
+                'assertions' => [],
+                'php_version' => '8.0',
+            ],
+            'identicalToFalseKeepsWhatTheFunctionAssertsForFalse' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-false null $x */
+                    function notNull(?int $x): int|false {
+                        return $x === null ? false : $x;
+                    }
+
+                    function check(?int $x): void {
+                        if (notNull($x) === false) {
+                            /** @psalm-check-type-exact $x = null */
+                        }
+                    }',
+                'assertions' => [],
+                'php_version' => '8.0',
+            ],
             'builtinCalledWithVariablesInTheConditionOfAnEarlyReturnIsCheckedOnceByAnAssert' => [
                 'code' => '<?php
                     function identical(string $text): void {
@@ -6728,6 +6768,17 @@ final class FunctionCallTest extends TestCase
                         return 1.0;
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
+            'builtinCalledWithVariablesIdenticalToFalseIsFalseInItsBranch' => [
+                'code' => '<?php
+                    function single(string $haystack, string $needle): int {
+                        if (strpos($haystack, $needle) === false) {
+                            return strpos($haystack, $needle) - 1;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'FalseOperand',
             ],
             'rememberedCallIsForgottenWhenAnArgumentIsAssigned' => [
                 'code' => '<?php
