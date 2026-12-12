@@ -807,7 +807,12 @@ final class TemplateInferredTypeReplacer
                             $atomic_type->extra_types,
                             $atomic_template_type->extra_types,
                         ));
-                    } elseif ($atomic_template_type instanceof TObject) {
+                    } elseif ($atomic_template_type instanceof TObject
+                        || TemplateStandinTypeReplacer::canOnlyBeIntersectedWithAnObject(
+                            $atomic_template_type,
+                            $atomic_type->extra_types,
+                        )
+                    ) {
                         $extra_types = $atomic_type->extra_types;
                         $first_atomic_type = array_shift($extra_types);
 
@@ -887,19 +892,12 @@ final class TemplateInferredTypeReplacer
         $template = $template_type->isSingleAtomic() ? $template_type->getSingleAtomic() : null;
 
         if ($template instanceof TTemplateParam && CallableTemplates::isOwner($template->defining_class)) {
-            return $atomic_type instanceof TTemplateKeyOf
-                ? new TTemplateKeyOf(
-                    $template->param_name,
-                    $template->defining_class,
-                    $template->as,
-                    $atomic_type->from_docblock,
-                )
-                : new TTemplateValueOf(
-                    $template->param_name,
-                    $template->defining_class,
-                    $template->as,
-                    $atomic_type->from_docblock,
-                );
+            return TemplateKeyOrValueOf::withTemplate(
+                $atomic_type,
+                $template->param_name,
+                $template->defining_class,
+                $template->as,
+            );
         }
 
         if ($atomic_type instanceof TTemplateKeyOf
