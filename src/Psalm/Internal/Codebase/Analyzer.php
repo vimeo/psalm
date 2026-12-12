@@ -33,6 +33,7 @@ use Psalm\Internal\Fork\TaskCrashedException;
 use Psalm\Internal\LanguageServer\Progress as LanguageServerProgress;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
@@ -208,6 +209,8 @@ final class Analyzer
      */
     public array $mutable_classes = [];
 
+    public bool $analyzed_data_consolidated = false;
+
     /**
      * @psalm-mutation-free
      */
@@ -324,6 +327,13 @@ final class Analyzer
         Perf\Collector::stage('analysis.files');
         $this->doAnalysis($project_analyzer, $pool_size, $in_copy);
 
+        // analysisWorker() evicted the statements of each file it analysed, but the analyses of other files read some
+        // of them again afterwards, which the memo of the statements for mutations holds too
+        $project_analyzer->clearStatementsForMutations();
+        if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
+            $codebase->statements_provider->evictAllStatements();
+        }
+
         $scanned_files = $codebase->scanner->getScannedFiles();
 
         if ($codebase->taint_flow_graph) {
@@ -335,7 +345,6 @@ final class Analyzer
             InternalCallMapHandler::clearCache();
             Reconciler::clearCache();
             InheritedMethodTaints::clearCache();
-            $project_analyzer->clearStatementsForMutations();
 
             $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
         }
@@ -349,6 +358,7 @@ final class Analyzer
         Perf\Collector::step('unused_code');
 
         if ($consolidate_analyzed_data) {
+            $this->analyzed_data_consolidated = true;
             $project_analyzer->consolidateAnalyzedData();
         }
 
@@ -439,6 +449,8 @@ final class Analyzer
             $this->progress->debug('Forking analysis' . "\n");
 
             Perf\Collector::poolStart('analysis', count($this->files_to_analyze));
+            // a plugin may have added files since ProjectAnalyzer counted them
+            Preloader::preload($this->progress);
             await($pool->runAll(new InitAnalyzerTask));
             Perf\Collector::poolStep('init_us');
             $remaining = count($this->files_to_analyze);
@@ -1870,6 +1882,10 @@ final class Analyzer
 
         $perf_start = Perf\Collector::$enabled ? Perf\Collector::fileStart($file_path, $file_name) : null;
 
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        // packed after the scan: the analysis of the file reads them again and again
+        $codebase->statements_provider->unpackStatements($file_path);
+
         try {
             $file_analyzer->analyze();
         } catch (Throwable $e) {
@@ -1880,12 +1896,12 @@ final class Analyzer
         $file_analyzer->clearSourceBeforeDestruction();
         unset($file_analyzer);
 
-        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
-        // the statements of the file are only needed again by the few analyses of other files that look into it, which
-        // fetch them again. A diff run compares the next version of the file with them, and an editor analyses the file
-        // again on each change.
+        // the statements and contents of the file are only needed again by the few analyses of other files that look
+        // into it, and by the issues raised later in the file, which fetch them again. A diff run compares the next
+        // version of the file with them, and an editor analyses the file again on each change.
         if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
             $codebase->statements_provider->evictStatements($file_path);
+            $codebase->file_provider->forgetContents($file_path);
         }
 
         $has_error = false;

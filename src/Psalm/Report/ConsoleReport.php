@@ -26,4 +26,17 @@ final class ConsoleReport extends Report
 
         return $output;
     }
+
+    /**
+     * One issue at a time: the report of a large project takes tens of MB as one string
+     *
+     * @return iterable<string>
+     */
+    #[Override]
+    public function createParts(): iterable
+    {
+        foreach ($this->issues_data as $issue_data) {
+            yield $this->formatIssue($issue_data) . "\n" . "\n";
+        }
+    }
 }

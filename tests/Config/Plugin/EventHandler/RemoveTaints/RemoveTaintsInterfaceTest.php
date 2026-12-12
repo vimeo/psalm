@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Report\ReportOptions;
+use Psalm\Tests\Config\InitializesFilePluginsTrait;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
@@ -25,6 +26,8 @@ use const DIRECTORY_SEPARATOR;
 
 final class RemoveTaintsInterfaceTest extends DeferredAnalyzerTestCase
 {
+    use InitializesFilePluginsTrait;
+
     #[Override]
     public static function setUpBeforeClass(): void
     {
@@ -78,7 +81,7 @@ final class RemoveTaintsInterfaceTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -120,7 +123,7 @@ final class RemoveTaintsInterfaceTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -194,7 +197,7 @@ final class RemoveTaintsInterfaceTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 

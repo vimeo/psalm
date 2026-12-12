@@ -795,51 +795,13 @@ final class AtomicPropertyFetchAnalyzer
                 return false;
             }
 
-            // `__get` is called on this part of the receiver's type only
-            $receiver_type = $statements_analyzer->node_data->getType($stmt->var);
-            $statements_analyzer->node_data->setType(
-                $stmt->var,
-                $receiver_type?->setTypes([$lhs_type_part]) ?? new Union([$lhs_type_part]),
-            );
-
-            $fake_method_call = new VirtualMethodCall(
-                $stmt->var,
-                new VirtualIdentifier('__get', $stmt->name->getAttributes()),
-                [
-                    new VirtualArg(
-                        // the name as written keeps its type (`A::class` is a class-string)
-                        $stmt->name instanceof PhpParser\Node\Expr
-                            ? $stmt->name
-                            : new VirtualString(
-                                $prop_name,
-                                $stmt->name->getAttributes(),
-                            ),
-                    ),
-                ],
-            );
-
-            $suppressed_issues = $statements_analyzer->getSuppressedIssues();
-
-            if (!isset($suppressed_issues['InternalMethod'])) {
-                $statements_analyzer->addSuppressedIssues(['InternalMethod']);
-            }
-
-            MethodCallAnalyzer::analyze(
+            $fake_method_call_type = self::analyzeMagicGetterCall(
                 $statements_analyzer,
-                $fake_method_call,
+                $stmt,
                 $context,
-                false,
+                $lhs_type_part,
+                $prop_name,
             );
-
-            if ($receiver_type !== null) {
-                $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
-            }
-
-            if (!isset($suppressed_issues['InternalMethod'])) {
-                $statements_analyzer->removeSuppressedIssues(['InternalMethod']);
-            }
-
-            $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call);
 
             if ($fake_method_call_type) {
                 $stmt_type = $statements_analyzer->node_data->getType($stmt);
@@ -882,6 +844,63 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * What the `__get()` of $lhs_type_part returns for the property $stmt reads, analysed as a call
+     */
+    public static function analyzeMagicGetterCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Context $context,
+        TNamedObject $lhs_type_part,
+        string $prop_name,
+    ): ?Union {
+        // `__get` is called on this part of the receiver's type only
+        $receiver_type = $statements_analyzer->node_data->getType($stmt->var);
+        $statements_analyzer->node_data->setType(
+            $stmt->var,
+            $receiver_type?->setTypes([$lhs_type_part]) ?? new Union([$lhs_type_part]),
+        );
+
+        $fake_method_call = new VirtualMethodCall(
+            $stmt->var,
+            new VirtualIdentifier('__get', $stmt->name->getAttributes()),
+            [
+                new VirtualArg(
+                    // the name as written keeps its type (`A::class` is a class-string)
+                    $stmt->name instanceof PhpParser\Node\Expr
+                        ? $stmt->name
+                        : new VirtualString(
+                            $prop_name,
+                            $stmt->name->getAttributes(),
+                        ),
+                ),
+            ],
+        );
+
+        $suppressed_issues = $statements_analyzer->getSuppressedIssues();
+
+        if (!isset($suppressed_issues['InternalMethod'])) {
+            $statements_analyzer->addSuppressedIssues(['InternalMethod']);
+        }
+
+        MethodCallAnalyzer::analyze(
+            $statements_analyzer,
+            $fake_method_call,
+            $context,
+            false,
+        );
+
+        if ($receiver_type !== null) {
+            $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
+        }
+
+        if (!isset($suppressed_issues['InternalMethod'])) {
+            $statements_analyzer->removeSuppressedIssues(['InternalMethod']);
+        }
+
+        return $statements_analyzer->node_data->getType($fake_method_call);
     }
 
     /**
