@@ -76,6 +76,23 @@ final class ParamPropertyMutationResolver
     }
 
     /**
+     * The properties of `$this` a method writes, as MethodStorage::$this_property_mutations gives them, with those the
+     * calls it passes `$this` to write; null when it records none
+     *
+     * @return ?array<string, bool>
+     */
+    public static function getThisPropertyMutations(
+        StatementsAnalyzer $statements_analyzer,
+        MethodStorage $storage,
+    ): ?array {
+        $passed_this = self::getParamPropertyMutations($statements_analyzer, $storage)['this'] ?? [];
+
+        return $passed_this === []
+            ? $storage->this_property_mutations
+            : self::mergeWrites($storage->this_property_mutations ?? [], $passed_this);
+    }
+
+    /**
      * The properties of the objects held by the variables a closure captures that its body writes, by variable name,
      * as getParamPropertyMutations() gives them. The class of a captured variable is only known where the closure is
      * called, so the methods called on one are those of what it holds there.
@@ -114,7 +131,7 @@ final class ParamPropertyMutationResolver
                     $param_name = self::getParamName($method_storage, $arg);
 
                     $written = match (true) {
-                        $arg === null => $method_storage->this_property_mutations ?? [],
+                        $arg === null => self::getThisPropertyMutations($statements_analyzer, $method_storage) ?? [],
                         $param_name === null => [],
                         default => self::resolve($statements_analyzer, $method_storage, $resolved)[$param_name] ?? [],
                     };
@@ -206,7 +223,17 @@ final class ParamPropertyMutationResolver
 
                 $written = match (true) {
                     $arg === null => $callee_storage instanceof MethodStorage
-                        ? $callee_storage->this_property_mutations ?? []
+                        ? self::mergeWrites(
+                            $callee_storage->this_property_mutations ?? [],
+                            self::resolveOnce(
+                                $statements_analyzer,
+                                $callee_storage,
+                                $resolved,
+                                $found,
+                                $visited,
+                                $changed,
+                            )['this'] ?? [],
+                        )
                         : [],
                     $callee_param_name === null => [],
                     default => self::resolveOnce(
@@ -250,6 +277,21 @@ final class ParamPropertyMutationResolver
         }
 
         return null;
+    }
+
+    /**
+     * @param array<string, bool> $written
+     * @param array<string, bool> $more
+     * @return array<string, bool>
+     * @psalm-pure
+     */
+    private static function mergeWrites(array $written, array $more): array
+    {
+        foreach ($more as $name => $writes_property) {
+            $written[$name] = $writes_property || ($written[$name] ?? false);
+        }
+
+        return $written;
     }
 
     /**
