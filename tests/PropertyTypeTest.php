@@ -1208,6 +1208,30 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertyOfAnArgumentKeptByACycleOfCallsThatWritesNothing' => [
+                'code' => '<?php
+                    final class Obj {
+                        public ?int $p = null;
+                    }
+
+                    function test(): int {
+                        $o = new Obj();
+                        $o->p = 5;
+                        n($o);
+
+                        return $o->p;
+                    }
+
+                    function n(Obj $a): void {
+                        n2($a);
+                    }
+
+                    function n2(Obj $a): void {
+                        if ($a->p === 100) {
+                            n($a);
+                        }
+                    }',
+            ],
             'objectAnalyzedOnceUnderOneOfSeveralNames' => [
                 'code' => '<?php
                     final class A {
@@ -6949,6 +6973,101 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'propertyOfAnArgumentWrittenThroughACycleOfCallsResolvedFromAnotherMemberFirst' => [
+                'code' => '<?php
+                    final class Obj {
+                        public ?int $p = null;
+                    }
+
+                    function test(): int {
+                        f();
+                        $o = new Obj();
+                        $o->p = 5;
+                        g($o);
+
+                        return $o->p;
+                    }
+
+                    function f(?Obj $a = null): void {
+                        if ($a) {
+                            g($a);
+                            h($a);
+                        }
+                    }
+
+                    function g(Obj $a): void {
+                        f($a);
+                    }
+
+                    function h(Obj $a): void {
+                        $a->p = null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'propertyOfAVariableAClosureCapturesWrittenThroughACycleOfCalls' => [
+                'code' => '<?php
+                    final class Obj {
+                        public ?int $p = null;
+                    }
+
+                    function test(): int {
+                        f();
+                        $o = new Obj();
+                        $o->p = 5;
+                        $c = function () use ($o): void {
+                            g($o);
+                        };
+                        $c();
+
+                        return $o->p;
+                    }
+
+                    function f(?Obj $a = null): void {
+                        if ($a) {
+                            g($a);
+                            h($a);
+                        }
+                    }
+
+                    function g(Obj $a): void {
+                        f($a);
+                    }
+
+                    function h(Obj $a): void {
+                        $a->p = null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'propertyOfAnArgumentWrittenThroughACycleOfCallsThatPassesItAsAnotherParam' => [
+                'code' => '<?php
+                    final class Obj {
+                        public ?int $p = null;
+                    }
+
+                    function test(): int {
+                        $o = new Obj();
+                        $o->p = 5;
+                        f($o, new Obj(), true);
+
+                        return $o->p;
+                    }
+
+                    function f(Obj $a, Obj $b, bool $c): void {
+                        if ($c) {
+                            g($a);
+                        }
+                        k($b);
+                    }
+
+                    function g(Obj $x): void {
+                        f(new Obj(), $x, false);
+                    }
+
+                    function k(Obj $a): void {
+                        $a->p = null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
             'intersectionOfClassConstantsWithNoCommonValueAsAPropertyType' => [
                 'code' => '<?php
                     namespace App;
