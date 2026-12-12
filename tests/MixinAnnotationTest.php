@@ -3173,6 +3173,61 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templatedMixinResolvingToItsOwnClassIsFollowedThroughTheTypeArgument' => [
+                'code' => '<?php
+                    final class Reader
+                    {
+                        public int $count = 1;
+
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template-covariant U of object
+                     * @mixin U
+                     */
+                    final class Wrapper {}
+
+                    /**
+                     * @template-covariant U of object
+                     * @mixin U
+                     */
+                    abstract class Base {}
+
+                    /**
+                     * @template-covariant V of object
+                     * @extends Base<V>
+                     */
+                    final class Child extends Base {}
+
+                    /** @mixin Wrapper<Wrapper<Reader>> */
+                    final class Host {}
+
+                    /**
+                     * @param Wrapper<Wrapper<Reader>> $direct
+                     * @param Wrapper<Wrapper<Wrapper<Reader>>> $deep
+                     * @param Child<Child<Reader>> $child
+                     */
+                    function f(Wrapper $direct, Wrapper $deep, Child $child, Host $host): void
+                    {
+                        $a = $direct->read();
+                        /** @psalm-check-type-exact $a = int */
+                        $b = $deep->read();
+                        /** @psalm-check-type-exact $b = int */
+                        $c = $deep->count;
+                        /** @psalm-check-type-exact $c = int */
+                        $d = $child->read();
+                        /** @psalm-check-type-exact $d = int */
+                        $e = $host->read();
+                        /** @psalm-check-type-exact $e = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallOnAClassStringKeepsTheTemplateParamsOfTheClassForItsGenericMixin' => [
                 'code' => '<?php
                     /** @template M */
@@ -3997,6 +4052,27 @@ final class MixinAnnotationTest extends TestCase
 
                     (new A)->foo = "bar";',
                 'error_message' => 'UndefinedDocblockClass',
+            ],
+            'templatedMixinsOfTheSameClassWithGrowingTypeArgumentsEnd' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant U of object
+                     * @mixin U
+                     */
+                    abstract class Base {}
+
+                    /**
+                     * @template T of object
+                     * @extends Base<Grow<Grow<T>>>
+                     */
+                    final class Grow extends Base {}
+
+                    /** @param Grow<stdClass> $g */
+                    function f(Grow $g): void
+                    {
+                        $g->missing();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29',
             ],
             'undefinedMixinClassWithMethodCall' => [
                 'code' => '<?php

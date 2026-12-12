@@ -23,17 +23,25 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_keys;
+use function count;
 use function strtolower;
 
 /**
  * A member a class lacks is looked up in its `@mixin`s, then in those of its traits, then in those of its parent
  * class, and so on, each class's in declaration order. The mixins of a mixin are looked up right after it. The first
- * mixin with the member wins, and a class reached a second time is skipped.
+ * mixin with the member wins, and a class reached a second time is skipped, unless a `@mixin T` reaches it with other
+ * type arguments (`Wrapper<Wrapper<Reader>>`).
  *
  * @internal
  */
 final class MixinLookup
 {
+    /**
+     * How many times a `@mixin T` may reach a class with other type arguments, which stops a chain whose type
+     * arguments keep growing
+     */
+    private const MAX_REACHED_RECEIVERS = 8;
+
     /**
      * The class, the traits it uses (each followed by the traits that one uses), then the same for each of its parent
      * classes, nearest first.
@@ -83,6 +91,7 @@ final class MixinLookup
     ): ?array {
         $visited = [];
         $seen_scopes = [];
+        $reached_receivers = [];
 
         return self::find(
             $codebase,
@@ -92,6 +101,7 @@ final class MixinLookup
             $self_call,
             $visited,
             $seen_scopes,
+            $reached_receivers,
             $unbound_receiver,
         );
     }
@@ -133,6 +143,8 @@ final class MixinLookup
      * @param Closure(ClassLikeStorage): bool $has_member
      * @param array<lowercase-string, true> $visited
      * @param array<lowercase-string, true> $seen_scopes
+     * @param array<lowercase-string, array<string, true>> $reached_receivers the receivers each class was reached
+     *     with
      * @return array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null
      */
     private static function find(
@@ -143,10 +155,12 @@ final class MixinLookup
         bool $self_call,
         array &$visited,
         array &$seen_scopes,
+        array &$reached_receivers,
         ?Atomic $unbound_receiver = null,
     ): ?array {
         // the members and mixins of the class and of its parent classes are the receiver's already
         $visited[strtolower($storage->name)] = true;
+        $reached_receivers[strtolower($storage->name)][$receiver->getId()] = true;
 
         foreach ($storage->parent_classes as $parent_class_lc => $_) {
             $visited[$parent_class_lc] = true;
@@ -198,7 +212,11 @@ final class MixinLookup
 
                     $mixin_name_lc = strtolower($codebase->classlikes->getUnAliasedName($bound_mixin->value));
 
-                    if (isset($visited[$mixin_name_lc])) {
+                    if (isset($visited[$mixin_name_lc])
+                        && (!$mixin instanceof TTemplateParam
+                            || isset($reached_receivers[$mixin_name_lc][$bound_mixin->getId()])
+                            || count($reached_receivers[$mixin_name_lc] ?? []) >= self::MAX_REACHED_RECEIVERS)
+                    ) {
                         continue;
                     }
 
@@ -220,6 +238,7 @@ final class MixinLookup
                         false,
                         $visited,
                         $seen_scopes,
+                        $reached_receivers,
                     );
 
                     if ($found !== null) {
