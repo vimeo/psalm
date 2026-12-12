@@ -241,6 +241,30 @@ final class ArrayAssignmentTest extends TestCase
         $this->assertSame($expected_types, $actual_types);
     }
 
+    public function testUnpackOfAStringKeyBeforePhp81IsReportedOnlyAsUnsupported(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                $a = [...["x" => 1], "x" => 2];',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $messages[] = $issue->type . ': ' . $issue->message;
+        }
+
+        $this->assertSame(['DuplicateArrayKey: String keys are not supported in unpacked arrays'], $messages);
+    }
+
     /**
      * Where a possibly undefined offset is read, the narrowing also tells whether it is set. Suppressing
      * PossiblyUndefinedArrayOffset makes the read assume the offset is set, so these run with the issues reported.
@@ -4519,6 +4543,81 @@ final class ArrayAssignmentTest extends TestCase
                     $x = [...test(), "a" => "b"];
                 ',
                 'assertions' => ['$x===' => "array{a: 'b', ...<int<0, max>, mixed>}"],
+            ],
+            'unpackOfAnInvalidOperandKeepsItsItems' => [
+                'code' => '<?php
+                    function rows(): iterable { return []; }
+                    function traversable(): Traversable { return new ArrayIterator([]); }
+                    function gen(): Generator { yield 1; }
+                    /** @return mixed */
+                    function anything() { return 1; }
+
+                    $all = [...rows()];
+                    $withSentinel = [...traversable(), "END"];
+                    $fromGenerator = [...gen()];
+                    $fromMixed = [...anything(), "END"];
+                    $overwritten = ["a" => 1, ...anything()];
+                    /** @return list<int>|null */
+                    function maybeRows(): ?array { return null; }
+                    $afterNullable = ["a" => 1, ...maybeRows()];
+                ',
+                'assertions' => [
+                    '$all===' => 'array<array-key, mixed>',
+                    '$withSentinel===' => "non-empty-array<array-key, 'END'|mixed>",
+                    '$fromGenerator===' => 'array<array-key, mixed>',
+                    '$fromMixed===' => "non-empty-array<array-key, 'END'|mixed>",
+                    '$overwritten===' => 'array{a: 1|mixed, ...<array-key, mixed>}',
+                    '$afterNullable===' => 'array{a: 1, ...<array-key, int|mixed>}',
+                ],
+                'ignored_issues' => ['InvalidOperand'],
+                'php_version' => '8.1',
+            ],
+            'unpackOfKeysPhpDoesNotAcceptKeepsTheOthers' => [
+                'code' => '<?php
+                    /** @return iterable<int|false, string> */
+                    function intOrFalseKeys(): iterable { return []; }
+                    /** @return iterable<string|false, string> */
+                    function stringOrFalseKeys(): iterable { return []; }
+                    /** @return iterable<float|null, string> */
+                    function floatOrNullKeys(): iterable { return []; }
+
+                    $intKeys = [...intOrFalseKeys()];
+                    $stringKeys = [...stringOrFalseKeys()];
+                    $noKeys = [1, ...floatOrNullKeys()];
+                ',
+                'assertions' => [
+                    '$intKeys===' => 'list<string>',
+                    '$stringKeys===' => 'array<string, string>',
+                    '$noKeys===' => 'list{1}',
+                ],
+                'ignored_issues' => ['InvalidOperand'],
+                'php_version' => '8.1',
+            ],
+            'unpackOfStringKeysBeforePhp81KeepsOnlyItsIntegerKeys' => [
+                'code' => '<?php
+                    /** @return iterable<array-key, int> */
+                    function ints(): iterable { return []; }
+                    /** @return iterable<string, string> */
+                    function strings(): iterable { return []; }
+                    /** @return iterable<string|false, string> */
+                    function stringOrFalseKeys(): iterable { return []; }
+                    function rows(): iterable { return []; }
+
+                    $keyed = [...["a" => 1, 5 => 2], "c"];
+                    $iterable = ["x" => "ok", ...ints()];
+                    $onlyStrings = ["x" => "ok", ...strings()];
+                    $invalidKeys = ["x" => "ok", ...stringOrFalseKeys()];
+                    $anyKeys = [...rows()];
+                ',
+                'assertions' => [
+                    '$keyed===' => "list{2, 'c'}",
+                    '$iterable===' => "array{x: 'ok', ...<int, int>}",
+                    '$onlyStrings===' => "array{x: 'ok'}",
+                    '$invalidKeys===' => "array{x: 'ok'}",
+                    '$anyKeys===' => 'list<mixed>',
+                ],
+                'ignored_issues' => ['DuplicateArrayKey', 'InvalidOperand'],
+                'php_version' => '8.0',
             ],
             'checkTraversableUnpackTemplatesCorrectly' => [
                 'code' => '<?php

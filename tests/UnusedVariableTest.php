@@ -3303,6 +3303,15 @@ final class UnusedVariableTest extends TestCase
                         return $r;
                     }',
             ],
+            'paramUnpackedAsAnInvalidOperandIsUsed' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidOperand */
+                    function firstRow(iterable $rows): array {
+                        $all = [...$rows];
+                        return $all;
+                    }
+                ',
+            ],
             'funcGetArgs' => [
                 'code' => '<?php
                     function validate(bool $b, bool $c) : void {
