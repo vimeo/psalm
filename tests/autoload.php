@@ -3,9 +3,6 @@
 declare(strict_types=1);
 
 use DG\BypassFinals;
-use PHPUnit\Event\Facade as EventFacade;
-use PHPUnit\Event\Test\Finished;
-use PHPUnit\Event\Test\FinishedSubscriber;
 
 require __DIR__ . '/../vendor/autoload.php';
 
@@ -27,16 +24,6 @@ BypassFinals::allowPaths(array_map(
         'Internal/Provider/FileReferenceCacheProvider',
     ],
 ));
-
-// Psalm's own CLI runs with the cycle collector off. Its runs inside an analysis walk the big live heap of the codebase
-// again and again, so the garbage of a test is collected once, when the test finishes.
-gc_disable();
-EventFacade::instance()->registerSubscriber(new class implements FinishedSubscriber {
-    public function notify(Finished $event): void
-    {
-        gc_collect_cycles();
-    }
-});
 
 // Psalm's config reads the paths to check from the command line (see CliUtils::getPathsToCheck()).
 // The command line of a ParaTest worker holds ParaTest's own options, with paths to files it hasn't
