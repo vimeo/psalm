@@ -1683,6 +1683,7 @@ final class AssertionReconciler extends Reconciler
         if ($type_1_parts === null && $type_2_parts === null) {
             // `instanceof` of an interface on a callable keeps what it did: only `===` makes the object a callable
             $refined_type = ($is_identity ? self::getCallableObject($codebase, $type_1_atomic, $type_2_atomic) : null)
+                ?? self::getClassStringOfLiteralName($codebase, $type_1_atomic, $type_2_atomic)
                 ?? self::getShapedObject($codebase, $type_1_atomic, $type_2_atomic)
                 ?? ($is_identity
                     ? ($type_1_atomic instanceof TKeyedArray && $type_2_atomic instanceof TKeyedArray
@@ -2472,6 +2473,41 @@ final class AssertionReconciler extends Reconciler
         return self::getCallableObject($codebase, $type_1_atomic, $refined_atomic, true) ?? $refined_atomic;
     }
 
+    /**
+     * The name of an existing class passes `class_exists()`, that of an interface only `interface_exists()`; with a
+     * leading backslash it is a `class-string<Foo>`, as no `Foo::class` has one
+     */
+    private static function getClassStringOfLiteralName(
+        Codebase $codebase,
+        Atomic $literal,
+        Atomic $class_string,
+    ): ?Atomic {
+        if ($literal::class !== TLiteralString::class
+            || !$class_string instanceof TClassString
+            || $class_string instanceof TTemplateParamClass
+            || !ClassLikeStringComparator::canLiteralNameBeClassString($codebase, $literal, $class_string, false)
+        ) {
+            return null;
+        }
+
+        $class_name = ltrim($literal->value, '\\');
+        $named_storage = $codebase->classlike_storage_provider->get($class_name);
+
+        if ($named_storage->is_trait || ($named_storage->is_interface && !$class_string->is_interface)) {
+            return null;
+        }
+
+        if ($literal->value[0] !== '\\') {
+            return new TLiteralClassString($literal->value);
+        }
+
+        return new TClassString(
+            $class_name,
+            new TNamedObject($class_name),
+            is_interface: $named_storage->is_interface,
+        );
+    }
+
     private static function filterAtomicWithAnother(
         Atomic &$type_1_atomic,
         Atomic $type_2_atomic,
@@ -2507,29 +2543,6 @@ final class AssertionReconciler extends Reconciler
         ) {
             $any_scalar_type_match_found = true;
             return $type_1_atomic;
-        }
-
-        // the name of an existing class passes `class_exists()`, that of an interface only `interface_exists()`; with
-        // a leading backslash it is a `class-string<Foo>`, as no `Foo::class` has one
-        if ($type_1_atomic::class === TLiteralString::class
-            && $type_2_atomic instanceof TClassString
-            && !$type_2_atomic instanceof TTemplateParamClass
-            && ClassLikeStringComparator::canLiteralNameBeClassString($codebase, $type_1_atomic, $type_2_atomic, false)
-            && ($named_storage = $codebase->classlike_storage_provider->get(ltrim($type_1_atomic->value, '\\')))
-            && !$named_storage->is_trait
-            && ($type_2_atomic->is_interface || !$named_storage->is_interface)
-        ) {
-            if ($type_1_atomic->value[0] !== '\\') {
-                return new TLiteralClassString($type_1_atomic->value);
-            }
-
-            $class_name = ltrim($type_1_atomic->value, '\\');
-
-            return new TClassString(
-                $class_name,
-                new TNamedObject($class_name),
-                is_interface: $named_storage->is_interface,
-            );
         }
 
         $atomic_comparison_results = new TypeComparisonResult();
