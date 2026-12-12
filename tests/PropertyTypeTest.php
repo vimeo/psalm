@@ -1518,6 +1518,49 @@ final class PropertyTypeTest extends TestCase
                         /** @psalm-check-type-exact $box->value = float */;
                     }',
             ],
+            'otherTypesOfATemplateAssignedToAFloatPropertyStayOfTheTemplate' => [
+                'code' => '<?php
+                    final class Box {
+                        public float|DateTime|null $value = null;
+                    }
+
+                    /**
+                     * @template T of int|DateTime
+                     * @param T $v
+                     * @return T|null
+                     */
+                    function f(Box $box, int|DateTime $v): int|DateTime|null {
+                        $box->value = $v;
+
+                        if (is_float($box->value)) {
+                            return null;
+                        }
+
+                        return $box->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'intWrittenToAFloatPropertyPassedByReferenceIsConvertedToFloat' => [
+                'code' => '<?php
+                    final class Box {
+                        public float $value = 0.0;
+                        public static float $sum = 0.0;
+                    }
+
+                    /** @param-out int $x */
+                    function reset_to_one(float &$x): void {
+                        $x = 1;
+                    }
+
+                    function f(Box $box): void {
+                        reset_to_one($box->value);
+                        /** @psalm-check-type-exact $box->value = float */;
+                        reset_to_one(Box::$sum);
+                        /** @psalm-check-type-exact Box::$sum = float */;
+                    }',
+            ],
             'intAssignedToAFloatUnionPropertyIsConvertedToFloat' => [
                 'code' => '<?php
                     final class Box {

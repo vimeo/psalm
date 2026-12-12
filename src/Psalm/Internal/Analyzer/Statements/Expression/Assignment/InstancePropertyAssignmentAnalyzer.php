@@ -2151,45 +2151,53 @@ final class InstancePropertyAssignmentAnalyzer
             return $value_type;
         }
 
-        $stored_types = self::convertIntsToFloats($codebase, $value_type);
+        [$other_types, $floats] = self::splitInts($codebase, $value_type);
 
-        return $stored_types === null
+        return $floats === []
             ? $value_type
             : $value_type->getBuilder()
-                ->setTypes(TypeCombiner::combine($stored_types, $codebase)->getAtomicTypes())
+                ->setTypes(TypeCombiner::combine([...$other_types, ...$floats], $codebase)->getAtomicTypes())
                 ->freeze();
     }
 
     /**
-     * @return non-empty-list<Atomic>|null null if the type has no int
+     * @return array{list<Atomic>, list<Atomic>} the types that aren't ints, and the floats the ints are converted to
      */
-    private static function convertIntsToFloats(Codebase $codebase, Union $type): ?array
+    private static function splitInts(Codebase $codebase, Union $type): array
     {
-        $converted_types = [];
-        $has_int = false;
+        $other_types = [];
+        $floats = [];
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            $floats = match (true) {
-                $atomic_type instanceof TInt =>
-                    CastAnalyzer::castScalarToNumber($codebase, $atomic_type, false) ?: [new TFloat()],
-                $atomic_type instanceof TTemplateParam => self::convertIntsToFloats($codebase, $atomic_type->as),
-                default => null,
-            };
+            if ($atomic_type instanceof TInt) {
+                $numbers = CastAnalyzer::castScalarToNumber($codebase, $atomic_type, false);
 
-            if ($floats === null) {
-                $converted_types[] = $atomic_type;
+                if ($numbers === null || $numbers === []) {
+                    $numbers = [new TFloat()];
+                }
 
-                continue;
-            }
+                foreach ($numbers as $number) {
+                    $floats[] = $number->setFromDocblock($atomic_type->from_docblock);
+                }
+            } elseif ($atomic_type instanceof TTemplateParam) {
+                [$other_bounds, $bound_floats] = self::splitInts($codebase, $atomic_type->as);
 
-            $has_int = true;
+                if ($bound_floats === []) {
+                    $other_types[] = $atomic_type;
+                } else {
+                    $floats = [...$floats, ...$bound_floats];
 
-            foreach ($floats as $float) {
-                $converted_types[] = $float->setFromDocblock($atomic_type->from_docblock);
+                    // a value of the template that isn't an int is stored as it is
+                    if ($other_bounds !== []) {
+                        $other_types[] = $atomic_type->replaceAs(new Union($other_bounds));
+                    }
+                }
+            } else {
+                $other_types[] = $atomic_type;
             }
         }
 
-        return $has_int ? $converted_types : null;
+        return [$other_types, $floats];
     }
 
     public static function getExpandedPropertyType(
