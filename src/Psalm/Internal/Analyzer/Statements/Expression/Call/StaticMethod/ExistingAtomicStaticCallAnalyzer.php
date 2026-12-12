@@ -214,7 +214,6 @@ final class ExistingAtomicStaticCallAnalyzer
             $appearing_method_class_name = $appearing_method_id?->fq_class_name;
 
             if ($appearing_method_id !== null
-                && $appearing_method_class_name !== null
                 && $codebase->classExtends($context->self, $appearing_method_class_name)
             ) {
                 $old_context_include_location = $context->include_location;
@@ -281,6 +280,17 @@ final class ExistingAtomicStaticCallAnalyzer
                 $declaring_method_storage,
                 $args,
             );
+
+            // `parent::method()` and `Ancestor::method()` run an instance method on `$this`, which may unset one
+            // of its properties, unless its body is known to write none
+            if (!$declaring_method_storage->is_static
+                && isset($context->vars_in_scope['$this'])
+                && Capabilities::mayWriteProperties($declaring_method_storage->capabilities)
+                && !($declaring_method_storage->writes_only_this_properties
+                    && ($declaring_method_storage->this_property_mutations ?? []) === [])
+            ) {
+                $context->forgetFoundProperty('$this->{}');
+            }
         }
 
         if ($static_property_mutations !== null

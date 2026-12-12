@@ -14,12 +14,16 @@ const CONTEXT_CHARS = 40;
 const CHANGE_CHARS = 300;
 /** Wall changes within ±this are runner noise; a larger drop counts as an improvement. */
 const WALL_NOISE_PCT = 10.0;
+/** RSS changes within ±this are gray, larger ones orange; they never change the verdict. */
+const RSS_REVIEW_PCT = 5.0;
 const VERDICT_ICONS = ['pass' => '✅', 'warn' => '⚠️', 'fail' => '❌', 'skip' => '💥'];
 /** Table and details order: most severe first. */
 const VERDICT_ORDER = ['fail' => 0, 'warn' => 1, 'skip' => 2, 'pass' => 3];
 const TABLE_LEGEND = "<details><summary>How to read this table</summary>\n\n"
     . "- **Memory**: Psalm's own peak figure, `threads=1`. More than +5 % fails, unless the PR changes "
     . "`composer.json`.\n"
+    . '- **RSS**: peak resident memory of the process as the kernel counts it, so also what PHP allocates outside its '
+    . "own memory manager. Orange past ±5 %, informational: never warns or fails.\n"
     . '- **Wall**: base and head run side by side on the same runner; ±10 % is noise. Above +10 % warns, '
     . "never fails. *re-run*: a second round was taken and the faster run of each side kept.\n"
     . '- **Issues**: head count over all categories, then $\color{red}{\textsf{+added}}$ '
@@ -31,8 +35,6 @@ const TABLE_LEGEND = "<details><summary>How to read this table</summary>\n\n"
     . '- **Taint**: head count of `Tainted*` issues, then $\color{orange}{\textsf{+added}}$ '
     . '$\color{orange}{\textsf{-removed}}$ against base. Both are orange as either direction needs review: more can '
     . "be new detection or false positives, fewer can be fixed false positives or lost detection.\n"
-    . "- **Dead code**: head count of unused-code issues, shown only when a run reported some (`findUnusedCode`). "
-    . "More is red, fewer is green.\n"
     . "- **Total**: sum over the projects compared on both sides. Its wall time warns above +5 % (±5 % is noise); "
     . "the other thresholds apply per project.\n"
     . '- **Profiling**: when both sides support it, the measured runs use `--debug-performance=PATH` for the hot-files '
@@ -101,15 +103,20 @@ function colored(string $text, string $color): string
 }
 
 /**
- * " +7.7%" in red above $worse, green below -$better, gray between; '' when it rounds to zero.
+ * " +7.7%" in $worseColor above $worse, $betterColor below -$better, gray between; '' when it rounds to zero.
  */
-function pctBadge(?float $pct, float $worse, float $better): string
-{
+function pctBadge(
+    ?float $pct,
+    float $worse,
+    float $better,
+    string $worseColor = 'red',
+    string $betterColor = 'green',
+): string {
     if ($pct === null || abs($pct) < 0.05) {
         return '';
     }
 
-    $color = $pct > $worse ? 'red' : ($pct < -$better ? 'green' : 'gray');
+    $color = $pct > $worse ? $worseColor : ($pct < -$better ? $betterColor : 'gray');
 
     return ' ' . colored(sprintf('%+.1f%%', $pct), $color);
 }
@@ -132,28 +139,26 @@ function addedRemovedBadge(int $added, int $removed, string $addedColor = 'red',
 }
 
 /**
- * " +9 -3" for a taint or dead-code move. Taint is orange both ways: more can be a new detection or a false positive,
- * fewer a fixed false positive or a lost detection.
+ * " +9 -3", orange both ways: more can be a new detection or a false positive, fewer a fixed false positive or a lost
+ * detection.
  *
  * @param array{added: int, removed: int} $m
  */
-function categoryBadge(array $m, string $category): string
+function taintBadge(array $m): string
 {
-    return $category === 'taint'
-        ? addedRemovedBadge($m['added'], $m['removed'], 'orange', 'orange')
-        : addedRemovedBadge($m['added'], $m['removed']);
+    return addedRemovedBadge($m['added'], $m['removed'], 'orange', 'orange');
 }
 
 /**
- * Head count of taint or dead-code issues with its +added/−removed badge.
+ * Head count of taint issues with its +added/−removed badge.
  *
  * @param array<string, mixed> $p
  */
-function categoryCell(array $p, string $category): string
+function taintCell(array $p): string
 {
-    $m = $p['issues']['categories'][$category] ?? null;
+    $m = $p['issues']['categories']['taint'] ?? null;
 
-    return $m === null ? '–' : fmtInt($m['head']) . categoryBadge($m, $category);
+    return $m === null ? '–' : fmtInt($m['head']) . taintBadge($m);
 }
 
 /**
@@ -175,28 +180,16 @@ function categoryTotals(array $projects, string $category): array
 }
 
 /**
- * Dead code is only reported when the run finds unused code, so the column needs some unused-code issue on a side.
- *
- * @param array<string, array<string, mixed>> $projects
- */
-function deadCodeShown(array $projects): bool
-{
-    $total = categoryTotals($projects, 'deadcode');
-
-    return $total['base'] + $total['head'] > 0;
-}
-
-/**
  * " · Taint: +132 −0" and " · Dead code: +2 −5", each only when something was added or removed.
  *
  * @param array<string, array<string, mixed>> $projects
  */
-function categoryHeading(array $projects, bool $deadCode): string
+function categoryHeading(array $projects): string
 {
     $heading = '';
     foreach (['taint' => 'Taint', 'deadcode' => 'Dead code'] as $category => $label) {
         $total = categoryTotals($projects, $category);
-        if (($category === 'taint' || $deadCode) && ($total['added'] > 0 || $total['removed'] > 0)) {
+        if ($total['added'] > 0 || $total['removed'] > 0) {
             $heading .= sprintf(' · %s: +%s −%s', $label, fmtInt($total['added']), fmtInt($total['removed']));
         }
     }
@@ -226,6 +219,29 @@ function memoryCell(array $p): string
     $cell = fmtMb((float) $p['head']['psalm_mb']);
 
     return isOkPair($p) ? $cell . pctBadge($p['mb_delta'], MB_FAIL_PCT, MB_FAIL_PCT) : $cell;
+}
+
+/** Badge of a peak RSS change. */
+function rssBadge(float $baseKb, float $headKb): string
+{
+    return pctBadge(pctDelta($baseKb, $headKb), RSS_REVIEW_PCT, RSS_REVIEW_PCT, 'orange', 'orange');
+}
+
+/**
+ * Head peak RSS in MB plus its delta; '–' when it was not measured.
+ *
+ * @param array<string, mixed> $p
+ */
+function rssCell(array $p): string
+{
+    $head = $p['head']['max_rss_kb'] ?? null;
+    if ($p['head']['status'] !== 'ok' || $head === null) {
+        return '–';
+    }
+
+    $base = isOkPair($p) ? $p['base']['max_rss_kb'] ?? null : null;
+
+    return fmtMb($head / 1024) . ($base === null ? '' : rssBadge((float) $base, (float) $head));
 }
 
 /**
@@ -290,9 +306,9 @@ function weightedSummary(array $w): string
  *
  * @param array<string, array<string, mixed>> $projects
  */
-function totalRow(array $projects, bool $deadCode): ?string
+function totalRow(array $projects): ?string
 {
-    $mb = $wall = ['base' => 0.0, 'head' => 0.0];
+    $mb = $rss = $wall = ['base' => 0.0, 'head' => 0.0];
     $issues = ['head' => 0, 'added' => 0, 'removed' => 0];
     $weighted = ['head' => 0, 'delta' => 0];
     $n = 0;
@@ -301,6 +317,12 @@ function totalRow(array $projects, bool $deadCode): ?string
         foreach (['base', 'head'] as $side) {
             $mb[$side] += (float) $p[$side]['psalm_mb'];
             $wall[$side] += (float) $p[$side]['wall'];
+        }
+
+        // A side without RSS leaves the project out of both sums.
+        if (isset($p['base']['max_rss_kb'], $p['head']['max_rss_kb'])) {
+            $rss['base'] += (float) $p['base']['max_rss_kb'];
+            $rss['head'] += (float) $p['head']['max_rss_kb'];
         }
 
         // Same head count as issuesCell(), which falls back to issue_count when the issue lists are unavailable.
@@ -317,21 +339,17 @@ function totalRow(array $projects, bool $deadCode): ?string
         return null;
     }
 
-    $category = static function (string $category) use ($projects): string {
-        $total = categoryTotals($projects, $category);
-
-        return fmtInt($total['head']) . categoryBadge($total, $category);
-    };
+    $taint = categoryTotals($projects, 'taint');
 
     return '| ' . implode(' | ', [
         '**Total**',
         fmtMb($mb['head']) . pctBadge(pctDelta($mb['base'], $mb['head']), MB_FAIL_PCT, MB_FAIL_PCT),
+        $rss['head'] > 0.0 ? fmtMb($rss['head'] / 1024) . rssBadge($rss['base'], $rss['head']) : '–',
         sprintf('%.1f', $wall['head'])
             . pctBadge(pctDelta($wall['base'], $wall['head']), TOTAL_WALL_WARN_PCT, TOTAL_WALL_WARN_PCT),
         fmtInt($issues['head']) . addedRemovedBadge($issues['added'], $issues['removed']),
         fmtInt($weighted['head']) . countBadge($weighted['delta']),
-        $category('taint'),
-        ...($deadCode ? [$category('deadcode')] : []),
+        fmtInt($taint['head']) . taintBadge($taint),
     ]) . " |\n";
 }
 
@@ -652,30 +670,28 @@ function renderReport(array $summary, ?string $runUrl): string
     );
 
     $typesWord = typesWord($projects);
-    $deadCode = deadCodeShown($projects);
     $out = sprintf(
         "## %s Performance: %s%s%s\n\n",
         VERDICT_ICONS[$summary['verdict']],
         performanceWord($projects),
         $typesWord === null ? '' : " · Types: {$typesWord}",
-        categoryHeading($projects, $deadCode),
+        categoryHeading($projects),
     );
-    $header = ['Project', 'Memory (MB)', 'Wall (s)', 'Issues', 'Weighted (types)', 'Taint',
-        ...($deadCode ? ['Dead code'] : [])];
+    $header = ['Project', 'Memory (MB)', 'RSS (MB)', 'Wall (s)', 'Issues', 'Weighted (types)', 'Taint'];
     $out .= '| ' . implode(' | ', $header) . " |\n|:--" . str_repeat('|--:', count($header) - 1) . "|\n";
     foreach ($projects as $name => $p) {
         $out .= '| ' . implode(' | ', [
             VERDICT_ICONS[$p['verdict']] . " {$name}",
             memoryCell($p),
+            rssCell($p),
             wallCell($p),
             issuesCell($p),
             weightedCell($p),
-            categoryCell($p, 'taint'),
-            ...($deadCode ? [categoryCell($p, 'deadcode')] : []),
+            taintCell($p),
         ]) . " |\n";
     }
 
-    $out .= totalRow($projects, $deadCode) ?? '';
+    $out .= totalRow($projects) ?? '';
     $out .= "\n" . TABLE_LEGEND . "\n" . renderHotFiles($summary['hot_files'])
         . renderCaps($summary['hot_files']['caps'] ?? []);
 

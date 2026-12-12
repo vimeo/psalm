@@ -38,6 +38,10 @@
         </exclude>
     </source>
 
+    <extensions>
+        <bootstrap class="Psalm\Tests\CollectCyclesExtension"/>
+    </extensions>
+
     <testsuites>
         <testsuite name="psalm">
             <directory>tests</directory>
