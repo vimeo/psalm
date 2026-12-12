@@ -168,6 +168,33 @@ final class UnusedVariableTest extends TestCase
                         return $c();
                     }',
             ],
+            'assignmentAfterAClosureWhoseNestedClosureReadsTheVariableByReferenceIsUsed' => [
+                'code' => '<?php
+                    function nestedReadsByReference(): int {
+                        $n = 0;
+                        $c = function () use (&$n): int {
+                            $g = function () use (&$n): int {
+                                return $n;
+                            };
+                            return $g();
+                        };
+                        $n = 5;
+                        return $c();
+                    }
+
+                    function nestedReadsByReferenceInAnArrowFunction(): int {
+                        $n = 0;
+                        $c = function () use (&$n): int {
+                            $g = function () use (&$n): int {
+                                $f = fn(): int => $n;
+                                return $f();
+                            };
+                            return $g();
+                        };
+                        $n = 5;
+                        return $c();
+                    }',
+            ],
             'assignmentAfterAClosureReadingTheVariableByReferenceInANestedScopeThatSeesItIsUsed' => [
                 'code' => '<?php
                     function viaArrowFunction(): int {
@@ -4005,6 +4032,21 @@ final class UnusedVariableTest extends TestCase
                         $n = 3;
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'assignmentAfterAClosureWhoseNestedClosureOnlyWritesTheVariableByReferenceIsUnused' => [
+                'code' => '<?php
+                    function f(): void {
+                        $n = 0;
+                        $c = function () use (&$n): void {
+                            $nested = function () use (&$n): void {
+                                $n = 1;
+                            };
+                            $nested();
+                        };
+                        $c();
+                        $n = 3;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25',
             ],
             'assignmentAfterAClosureOnlyDestructuringIntoTheVariableByReferenceIsUnused' => [
                 'code' => '<?php

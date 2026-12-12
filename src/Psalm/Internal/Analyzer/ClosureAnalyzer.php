@@ -1019,8 +1019,16 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     private static function collectReadVariableNames(PhpParser\Node $node, array &$read_names, array &$written): bool
     {
         if ($node instanceof PhpParser\Node\Expr\Closure) {
+            $nested_read_names = self::getReadVariableNames($node);
+
+            if ($nested_read_names === null) {
+                return false;
+            }
+
+            // a variable captured by value is read when the closure is created, one captured by reference only if the
+            // nested closure reads it
             foreach ($node->uses as $use) {
-                if (is_string($use->var->name)) {
+                if (is_string($use->var->name) && (!$use->byRef || isset($nested_read_names[$use->var->name]))) {
                     $read_names[$use->var->name] = true;
                 }
             }
