@@ -4102,6 +4102,68 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument', 'MixedArrayAccess', 'MixedAssignment', 'MixedArrayOffset'],
             ],
+            'looseComparisonWithAnEmptyArrayKeepsEmptyAndZeroStrings' => [
+                'code' => '<?php
+                    function describe2(string|array|null $value): string
+                    {
+                        if ($value == []) {
+                            return "empty";
+                        }
+
+                        return $value === "0" ? "zero string" : "other";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'looseComparisonWithAnEmptyArrayIsOnlyRedundantWhenAlwaysTrue' => [
+                'code' => '<?php
+                    /**
+                     * @param array{}|string $empty_or_string
+                     * @param null|array{}|string $null_empty_or_string
+                     * @param true|string $true_or_string
+                     * @param array|true $array_or_true
+                     */
+                    function f($empty_or_string, $null_empty_or_string, $true_or_string, $array_or_true): void {
+                        if ($empty_or_string == []) {}
+                        if ($null_empty_or_string == []) {}
+                        if ($true_or_string != []) {}
+                        if ($array_or_true != []) {}
+                    }',
+            ],
+            'looseComparisonWithAnEmptyArrayNarrowsToNullFalseOrTheEmptyArray' => [
+                'code' => '<?php
+                    /** @return string|list<string> */
+                    function getValue(): string|array {
+                        return "";
+                    }
+
+                    function getMixed(): mixed {
+                        return null;
+                    }
+
+                    function getString(): ?string {
+                        return null;
+                    }
+
+                    $value = getValue();
+                    $not_empty = $value != [] ? $value : null;
+                    $empty = $value == [] ? $value : null;
+                    $mixed = getMixed();
+                    $empty_mixed = $mixed == [] ? $mixed : 1;
+                    $string = getString();
+                    $not_null = $string != [] ? $string : 1;
+                    $null = [] == $string ? $string : 1;',
+                'assertions' => [
+                    '$not_empty===' => 'non-empty-list<string>|null|string',
+                    '$empty===' => 'array<never, never>|null',
+                    '$empty_mixed===' => '1|array<never, never>|false|null',
+                    '$not_null===' => '1|string',
+                    '$null===' => '1|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'allowNonEmptyArrayComparison' => [
                 'code' => '<?php
                     /**
@@ -10857,6 +10919,34 @@ final class ConditionalTest extends TestCase
                     }
                 ',
                 'error_message' => 'RedundantCondition',
+            ],
+            'looseComparisonOfACallableWithAnEmptyArrayIsImpossible' => [
+                'code' => '<?php
+                    function f(callable $c): void {
+                        if ($c == []) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'looseComparisonOfNonEmptyMixedWithAnEmptyArrayIsImpossible' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $m */
+                    function f($m): void {
+                        if ($m == []) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'looseComparisonOfNullWithAnEmptyArrayIsRedundant' => [
+                'code' => '<?php
+                    $n = null;
+                    if ($n == []) {}',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'looseComparisonOfAStringWithAnEmptyArrayIsImpossible' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        if ($s == []) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Type string for $s is never array',
             ],
             'literalIntGreaterThanComparisonIsImpossible' => [
                 'code' => '<?php

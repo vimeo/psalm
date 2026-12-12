@@ -117,6 +117,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TObject;
@@ -136,6 +137,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_diff;
 use function array_filter;
 use function array_keys;
 use function array_map;
@@ -3676,6 +3678,83 @@ final class AssertionFinder
     }
 
     /**
+     * Only null, false and `[]` are loosely equal to `[]` (not '', '0', 0 or 0.0). The alternatives the type cannot
+     * hold are left out, as they would make the condition look redundant.
+     *
+     * @return array<string, non-empty-list<non-empty-list<Assertion>>>
+     * @psalm-pure
+     */
+    private static function getLooseEmptyArrayComparisonAssertions(
+        string $var_name,
+        ?Union $var_type,
+        bool $negated,
+    ): array {
+        // non-empty-mixed can't be null, false or an empty array
+        $may_be_any = !$var_type
+            || $var_type->hasTemplateOrStatic()
+            || array_any(
+                $var_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TMixed && !$atomic instanceof TNonEmptyMixed,
+            );
+        $alternatives = [];
+
+        if ($may_be_any || $var_type->isNullable()) {
+            $alternatives[] = new TNull();
+        }
+
+        if ($may_be_any || $var_type->isFalsable() || $var_type->hasType('bool') || $var_type->hasScalar()) {
+            $alternatives[] = new TFalse();
+        }
+
+        $may_be_array = $may_be_any || $var_type->hasArray() || $var_type->hasIterable();
+
+        if ($may_be_array) {
+            $alternatives[] = new TArray([Type::getArrayKey(), Type::getMixed()]);
+        }
+
+        if ($negated) {
+            // null and false are falsy, so only an array can be truthy instead
+            $clauses = array_map(
+                static fn(Atomic $alternative): array => $alternative instanceof TArray
+                    ? [new IsNotType($alternative), new Truthy()]
+                    : [new IsNotType($alternative)],
+                $alternatives,
+            );
+
+            return $clauses ? [$var_name => $clauses] : [];
+        }
+
+        if (!$alternatives) {
+            // a value that is always truthy is never loosely equal to []
+            return [$var_name => [[$var_type?->isAlwaysTruthy()
+                ? new Falsy()
+                : new IsType(new TArray([Type::getArrayKey(), Type::getMixed()]))]]];
+        }
+
+        $clauses = [];
+
+        if ($may_be_any || array_diff(array_keys($var_type->getAtomicTypes()), ['null', 'false', 'array'])) {
+            $clauses[] = array_map(static fn(Atomic $alternative): IsType => new IsType($alternative), $alternatives);
+        }
+
+        // the type clause applies first, so this is checked on an array, which is empty when it can't be non-empty
+        if ($may_be_any
+            || $var_type->hasIterable()
+            || array_any(
+                $var_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TArray
+                    ? !$atomic->isEmptyArray()
+                    : $atomic instanceof TKeyedArray || $atomic instanceof TClassStringMap,
+            )
+        ) {
+            $clauses[] = [new Falsy()];
+        }
+
+        // a type that only holds null, false or [] always equals []
+        return [$var_name => $clauses ?: [[new Falsy()]]];
+    }
+
+    /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
@@ -3701,26 +3780,26 @@ final class AssertionFinder
         $var_type = $source instanceof StatementsAnalyzer ? $source->node_data->getType($base_conditional) : null;
 
         if ($var_name) {
-            $if_types[$var_name] = [[self::withPolarity(
-                $strict ? new NotNonEmptyCountable() : new Falsy(),
-                $negated,
-            )]];
+            if ($strict) {
+                $if_types[$var_name] = [[self::withPolarity(new NotNonEmptyCountable(), $negated)]];
 
-            // only an array is identical to `[]`. When no part of the type can be, the comparison is reported as
-            // never identical and the type is left alone
-            if ($strict
-                && $codebase
-                && $var_type
-                && !$var_type->isArray()
-                && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, Type::getEmptyArray(), $var_type)
-            ) {
-                $is_array = new IsType(new Atomic\TArray([Type::getArrayKey(), Type::getMixed()]));
+                // only an array is identical to `[]`. When no part of the type can be, the comparison is reported as
+                // never identical and the type is left alone
+                if ($codebase
+                    && $var_type
+                    && !$var_type->isArray()
+                    && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, Type::getEmptyArray(), $var_type)
+                ) {
+                    $is_array = new IsType(new Atomic\TArray([Type::getArrayKey(), Type::getMixed()]));
 
-                if ($negated) {
-                    array_unshift($if_types[$var_name][0], $is_array->getNegation());
-                } else {
-                    array_unshift($if_types[$var_name], [$is_array]);
+                    if ($negated) {
+                        array_unshift($if_types[$var_name][0], $is_array->getNegation());
+                    } else {
+                        array_unshift($if_types[$var_name], [$is_array]);
+                    }
                 }
+            } else {
+                $if_types = self::getLooseEmptyArrayComparisonAssertions($var_name, $var_type, $negated);
             }
         }
 
