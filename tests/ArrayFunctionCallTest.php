@@ -4984,7 +4984,7 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var mixed[] $arr */
                     $c = array_chunk($arr, 2);',
                 'assertions' => [
-                    '$a' => 'list<non-empty-list<mixed>>',
+                    '$a' => 'non-empty-list<non-empty-list<mixed>>',
                     '$b' => 'list<non-empty-list<mixed>>',
                     '$c' => 'list<non-empty-list<mixed>>',
                 ],
