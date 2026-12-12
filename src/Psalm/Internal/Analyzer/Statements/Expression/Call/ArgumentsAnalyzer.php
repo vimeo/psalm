@@ -1221,15 +1221,14 @@ final class ArgumentsAnalyzer
                 }
             }
 
-            if ($newly_inferred_type
-                && $method_id === 'array_map'
-                && self::takesElementsOfSeveralArrays($args, $closure_param_offset, $param_storage)
-            ) {
-                $newly_inferred_type = self::getElementTypeOfSeveralArrays(
+            if ($newly_inferred_type && $method_id === 'array_map') {
+                $newly_inferred_type = self::getArrayMapElementType(
                     $statements_analyzer,
                     $args,
                     $closure_param_offset,
                     $param_storage,
+                    $newly_inferred_type,
+                    $param_type_inferred,
                 );
             }
 
@@ -4282,5 +4281,42 @@ final class ArgumentsAnalyzer
         $return_type = $return_arg ? $statements_analyzer->node_data->getType($return_arg->value) : null;
 
         return $return_type !== null && $return_type->isTrue();
+    }
+
+    /**
+     * What a parameter of the callback of array_map() takes, given the type inferred for it from the array at its
+     * position
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     */
+    private static function getArrayMapElementType(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        int $param_offset,
+        FunctionLikeParameter $param_storage,
+        Union $element_type,
+        bool $param_type_inferred,
+    ): ?Union {
+        if (self::takesElementsOfSeveralArrays($args, $param_offset, $param_storage)) {
+            $element_type = self::getElementTypeOfSeveralArrays(
+                $statements_analyzer,
+                $args,
+                $param_offset,
+                $param_storage,
+            );
+        }
+
+        // with several arrays (or an unpacked one), array_map() gives null for the elements a shorter array lacks:
+        // a param declared nullable is not narrowed to the elements
+        if ($element_type
+            && (count($args) > 2 || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack))
+            && ($param_storage->signature_type ?? ($param_type_inferred ? null : $param_storage->type))?->isNullable()
+            && !$element_type->isNullable()
+            && !$element_type->hasMixed()
+        ) {
+            return $element_type->getBuilder()->addType(new TNull())->freeze();
+        }
+
+        return $element_type;
     }
 }
