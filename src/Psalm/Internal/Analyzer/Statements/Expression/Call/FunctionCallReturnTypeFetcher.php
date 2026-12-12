@@ -25,6 +25,7 @@ use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\ConditionalTaintSources;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -2575,6 +2576,40 @@ final class FunctionCallReturnTypeFetcher
                 }
             }
 
+            $decoding_path_type = DecodingCalls::getPathType(
+                $statements_analyzer,
+                $function_id,
+                $args,
+                $function_storage->params,
+            );
+            $reencoded_string = DecodingCalls::getReencodedString($statements_analyzer, $function_id, $args);
+
+            $reencoded_type = $reencoded_string !== null
+                ? $statements_analyzer->node_data->getType($reencoded_string)
+                : null;
+
+            if ($reencoded_type !== null) {
+                // what the encoder removed and the decoder gives back is only what the string had
+                $given_back_taints = DataFlowGraph::DECODED_TAINTS[
+                    $decoding_path_type ?? DecodingCalls::getDeclaredPathType($function_id, 'arg')
+                ] ?? TaintKind::ALL;
+
+                foreach ($reencoded_type->parent_nodes as $parent_node) {
+                    $taint_flow_graph->addPath(
+                        $parent_node,
+                        $function_call_node,
+                        'arg',
+                        0,
+                        ~$given_back_taints
+                            | $removed_taints
+                            | $conditionally_removed_taints
+                            | $reencoded_type->getTaintsToRemove($codebase->getInputTaints()),
+                    );
+                }
+
+                $decoding_path_type = 'arg';
+            }
+
             self::taintUsingFlows(
                 $function_storage,
                 $taint_flow_graph,
@@ -2592,7 +2627,7 @@ final class FunctionCallReturnTypeFetcher
                 $function_id === 'implode' || $function_id === 'join'
                     ? self::getImplodedListFlows($statements_analyzer, $args)
                     : [],
-                DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params),
+                $decoding_path_type,
             );
         }
 

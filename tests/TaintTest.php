@@ -2058,6 +2058,90 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * What a decoder decodes from what its encoder just returned is the string the encoder was given: it has the kinds
+     * of that string, not those an escape before the encoder removed.
+     */
+    public function testDecodersOfWhatWasJustEncodedGiveBackOnlyWhatItHad(): void
+    {
+        $html = ['TaintedHtml', 'TaintedTextWithQuotes'];
+        $cases = [
+            'echo normalize($escaped);' => [],
+            'echo normalize($x);' => $html,
+            'echo htmlspecialchars_decode(htmlspecialchars($escaped));' => [],
+            'echo htmlspecialchars_decode(htmlentities($escaped), ENT_NOQUOTES);' => [],
+            'echo html_entity_decode(htmlentities($escaped, ENT_QUOTES), ENT_QUOTES);' => [],
+            'echo html_entity_decode(string: htmlspecialchars(double_encode: true, string: $escaped));' => [],
+            'echo rawurldecode(rawurlencode($escaped));' => [],
+            'echo urldecode(urlencode($escaped));' => [],
+            'echo base64_decode(base64_encode($escaped));' => [],
+            'exec("ls " . stripslashes(addslashes(escapeshellarg($x))));' => [],
+            'exec("ls " . htmlspecialchars_decode(htmlspecialchars(escapeshellarg($x))));' => [],
+            'echo urldecode(urlencode((string) (int) $x));' => [],
+            'echo urldecode(urlencode(secret()));' => ['TaintedSystemSecret'],
+            // the string has them
+            'echo html_entity_decode(htmlentities($x, ENT_QUOTES));' => $html,
+            'echo htmlspecialchars_decode(htmlspecialchars($x, ENT_QUOTES), ENT_NOQUOTES);' => ['TaintedHtml'],
+            'echo rawurldecode(rawurlencode($x));' => $html,
+            'echo base64_decode(base64_encode($x));' => $html,
+            'exec("ls " . stripslashes(addslashes($x)));' => ['TaintedShell'],
+            // the `&lt;` of the string are decoded
+            'echo htmlspecialchars_decode(htmlspecialchars($escaped, ENT_QUOTES, "UTF-8", false));' => $html,
+            'echo htmlspecialchars_decode(htmlspecialchars($escaped, double_encode: $double));' => $html,
+            'echo htmlspecialchars_decode(htmlspecialchars($escaped, ...[ENT_QUOTES, "UTF-8", false]));' => $html,
+            // the encoder doesn't encode what the decoder decodes
+            'echo urldecode(htmlspecialchars($escaped));' => $html,
+            'echo htmlspecialchars_decode(urlencode($escaped) . $escaped);' => $html,
+            'echo htmlspecialchars_decode(\Own\htmlspecialchars($escaped));' => $html,
+        ];
+
+        $this->testConfig->throw_exception = false;
+        $this->addStubFile(
+            'own.phpstub',
+            '<?php
+                namespace Own;
+
+                /** @psalm-flow ($s) -> return */
+                function htmlspecialchars(string $s): string {}',
+        );
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $code = '<?php
+            /** @psalm-taint-source system_secret */
+            function secret(): string { return ""; }
+            function normalize(string $s): string {
+                return htmlspecialchars_decode(htmlspecialchars($s, ENT_QUOTES), ENT_QUOTES);
+            }
+            $double = (bool) rand(0, 1);
+            $x = (string) $_GET["x"];
+            $escaped = htmlspecialchars($x, ENT_QUOTES);';
+        $expected_issues = [];
+
+        foreach ($cases as $case => $types) {
+            $code .= "\n" . $case;
+
+            foreach ($types as $type) {
+                $expected_issues[] = $type . ': ' . $case;
+            }
+        }
+
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = explode("\n", $code);
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ': ' . $lines[$issue->line_from - 1];
+            }
+        }
+
+        self::assertEqualsCanonicalizing($expected_issues, $issues);
+    }
+
+    /**
      * json_encode() escapes every control character, so its output can't split a header, unless it may pretty print.
      */
     public function testJsonEncodeRemovesTheHeaderTaintUnlessItPrettyPrints(): void
