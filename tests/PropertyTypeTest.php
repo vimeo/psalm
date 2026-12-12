@@ -1208,6 +1208,49 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'untypedPropertyBeforePhp74' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var int */
+                        public $foo = 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.3',
+            ],
+            'typedPropertyInPhp74' => [
+                'code' => '<?php
+                    final class A {
+                        public int $foo = 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'propertyOfAnArgumentKeptByACycleOfCallsThatWritesNothing' => [
+                'code' => '<?php
+                    final class Obj {
+                        public ?int $p = null;
+                    }
+
+                    function test(): int {
+                        $o = new Obj();
+                        $o->p = 5;
+                        n($o);
+
+                        return $o->p;
+                    }
+
+                    function n(Obj $a): void {
+                        n2($a);
+                    }
+
+                    function n2(Obj $a): void {
+                        if ($a->p === 100) {
+                            n($a);
+                        }
+                    }',
+            ],
             'objectAnalyzedOnceUnderOneOfSeveralNames' => [
                 'code' => '<?php
                     final class A {
@@ -6949,6 +6992,101 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'propertyOfAnArgumentWrittenThroughACycleOfCallsResolvedFromAnotherMemberFirst' => [
+                'code' => '<?php
+                    final class Obj {
+                        public ?int $p = null;
+                    }
+
+                    function test(): int {
+                        f();
+                        $o = new Obj();
+                        $o->p = 5;
+                        g($o);
+
+                        return $o->p;
+                    }
+
+                    function f(?Obj $a = null): void {
+                        if ($a) {
+                            g($a);
+                            h($a);
+                        }
+                    }
+
+                    function g(Obj $a): void {
+                        f($a);
+                    }
+
+                    function h(Obj $a): void {
+                        $a->p = null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'propertyOfAVariableAClosureCapturesWrittenThroughACycleOfCalls' => [
+                'code' => '<?php
+                    final class Obj {
+                        public ?int $p = null;
+                    }
+
+                    function test(): int {
+                        f();
+                        $o = new Obj();
+                        $o->p = 5;
+                        $c = function () use ($o): void {
+                            g($o);
+                        };
+                        $c();
+
+                        return $o->p;
+                    }
+
+                    function f(?Obj $a = null): void {
+                        if ($a) {
+                            g($a);
+                            h($a);
+                        }
+                    }
+
+                    function g(Obj $a): void {
+                        f($a);
+                    }
+
+                    function h(Obj $a): void {
+                        $a->p = null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'propertyOfAnArgumentWrittenThroughACycleOfCallsThatPassesItAsAnotherParam' => [
+                'code' => '<?php
+                    final class Obj {
+                        public ?int $p = null;
+                    }
+
+                    function test(): int {
+                        $o = new Obj();
+                        $o->p = 5;
+                        f($o, new Obj(), true);
+
+                        return $o->p;
+                    }
+
+                    function f(Obj $a, Obj $b, bool $c): void {
+                        if ($c) {
+                            g($a);
+                        }
+                        k($b);
+                    }
+
+                    function g(Obj $x): void {
+                        f(new Obj(), $x, false);
+                    }
+
+                    function k(Obj $a): void {
+                        $a->p = null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
             'intersectionOfClassConstantsWithNoCommonValueAsAPropertyType' => [
                 'code' => '<?php
                     namespace App;
@@ -8375,6 +8513,48 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Property A::$foo does not have a ' .
                     'declared type - consider int|null',
+            ],
+            'missingPropertyTypeOfALiteralDefaultAndARangeOfItsTypeIsItsType' => [
+                'code' => '<?php
+                    /** @return int<10, max> */
+                    function big(): int {
+                        return 10;
+                    }
+
+                    final class Offset {
+                        private $offset = 0;
+
+                        public function stop(): void {
+                            $this->offset = big();
+                        }
+
+                        public function reset(): void {
+                            $this->offset = null;
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Property Offset::$offset does not have a ' .
+                    'declared type - consider int|null',
+            ],
+            'missingPropertyTypeOfANestedLiteralDefaultAndARangeOfItsTypeIsItsType' => [
+                'code' => '<?php
+                    /** @return int<10, max> */
+                    function big(): int {
+                        return 10;
+                    }
+
+                    final class Offsets {
+                        private $offsets = [0];
+
+                        public function stop(): void {
+                            $this->offsets = [big()];
+                        }
+
+                        public function reset(): void {
+                            $this->offsets = null;
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Property Offsets::$offsets does not have a ' .
+                    'declared type - consider list{int}|null',
             ],
             'missingPropertyTypeOfADefaultThatIsAConstantOfAnotherClass' => [
                 'code' => '<?php
@@ -10328,6 +10508,26 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'InaccessibleProperty',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'typedPropertyBeforePhp74' => [
+                'code' => '<?php
+                    final class A {
+                        public int $foo = 0;
+                    }',
+                'error_message' => 'ParseError - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - '
+                    . 'Typed properties are only available in PHP 7.4 and later, but A::$foo uses one',
+                'error_levels' => [],
+                'php_version' => '7.3',
+            ],
+            'typedStaticPropertyInTraitBeforePhp74' => [
+                'code' => '<?php
+                    trait T {
+                        private static ?string $name = null;
+                    }',
+                'error_message' => 'ParseError - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:40 - '
+                    . 'Typed properties are only available in PHP 7.4 and later, but T::$name uses one',
+                'error_levels' => [],
+                'php_version' => '7.3',
             ],
             'promotedPropertyBeforePhp8' => [
                 'code' => '<?php
