@@ -4999,6 +4999,21 @@ final class ArrayFunctionCallTest extends TestCase
                         );
                     }',
             ],
+            'arrayChangeKeyCaseOfNonEmptyArrayIsNonEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<string, int> $nonEmpty
+                     * @param array<string, int> $any
+                     */
+                    function f(array $nonEmpty, array $any): void {
+                        $a = array_change_key_case($nonEmpty);
+                        $b = array_change_key_case($nonEmpty, CASE_UPPER);
+                        $c = array_change_key_case($any);
+                        /** @psalm-check-type-exact $a = non-empty-array<string, int> */;
+                        /** @psalm-check-type-exact $b = non-empty-array<string, int> */;
+                        /** @psalm-check-type-exact $c = array<string, int> */;
+                    }',
+            ],
             'arrayFillKeys' => [
                 'code' => '<?php
                     /** @var list<int> */
