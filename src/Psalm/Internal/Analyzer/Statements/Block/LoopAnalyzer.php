@@ -2793,7 +2793,7 @@ final class LoopAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props
+     * @psalm-pure
      */
     private static function widenGrowingStrings(Union $start_type, Union $end_type): Union
     {
