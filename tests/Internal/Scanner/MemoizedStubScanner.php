@@ -82,6 +82,10 @@ use const T_VARIABLE;
  *
  * A scan that depends on anything else is not kept. Populating the codebase isn't part of it.
  *
+ * The key misses a class the stub only reaches through the constant of another one: if the code of a test declares
+ * `Parser::MAX = Other::MAX` and the stub names `Parser::MAX` only, the value of `Other::MAX` isn't in it. Such a test,
+ * or one whose result depends on the tests that run before it, sets TestConfig::$memoize_stub_scans to false.
+ *
  * @psalm-type Scan = array{
  *     storages: string,
  *     storage_order: list<string>,
@@ -537,7 +541,7 @@ final class MemoizedStubScanner extends FileScanner
         }
 
         return [
-            'storages' => self::serializeStorages($file_storage, $touched),
+            'storages' => serialize([$file_storage, $touched]),
             'storage_order' => array_keys(array_intersect_key($new_storages, $touched)),
             'kinds' => $this->getKinds($file_storage, $created, $storages),
             'reflected' => array_diff_key($scanner_data[8], $earlier_reflected),
@@ -549,7 +553,7 @@ final class MemoizedStubScanner extends FileScanner
 
     /**
      * @return array<string, list<array{string, string}>>|null
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-props
      */
     private static function takeConstructorArgumentStarts(Codebase $codebase): ?array
     {
@@ -562,12 +566,13 @@ final class MemoizedStubScanner extends FileScanner
     /**
      * What serialize() makes of the storages is safe to unserialize, whatever the stub they come from
      *
-     * @param array<string, ClassLikeStorage> $classlike_storages
+     * @param Scan $scan
+     * @psalm-pure
      * @psalm-taint-escape unserialize
      */
-    private static function serializeStorages(FileStorage $file_storage, array $classlike_storages): string
+    private static function getSerializedStorages(array $scan): string
     {
-        return serialize([$file_storage, $classlike_storages]);
+        return $scan['storages'];
     }
 
     /**
@@ -650,7 +655,7 @@ final class MemoizedStubScanner extends FileScanner
     private function restore(Codebase $codebase, FileStorage $file_storage, array $scan): void
     {
         /** @var array{FileStorage, array<string, ClassLikeStorage>} $storages */
-        $storages = unserialize($scan['storages']);
+        $storages = unserialize(self::getSerializedStorages($scan));
         [$scanned_file_storage, $classlike_storages] = $storages;
         self::copyProperties($scanned_file_storage, $file_storage);
 
