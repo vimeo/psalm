@@ -338,7 +338,7 @@ final class CastTest extends TestCase
                     $five = strval(5);
                     /** @psalm-check-type-exact $five = \'5\' */
                     $concatenated = "id $int";
-                    /** @psalm-check-type-exact $concatenated = non-falsy-string */
+                    /** @psalm-check-type-exact $concatenated = lowercase-string&non-falsy-string */
                 }
             ',
         ];

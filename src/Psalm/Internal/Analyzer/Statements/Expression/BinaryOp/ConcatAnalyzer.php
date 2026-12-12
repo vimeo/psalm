@@ -59,6 +59,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_values;
 use function count;
 use function in_array;
@@ -512,6 +513,14 @@ final class ConcatAnalyzer
      */
     public static function getRefinements(Codebase $codebase, Union $type): int
     {
+        // an array-key may be any string, but is contained by a union of int and any kind of string
+        if (array_any(
+            self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes())),
+            static fn(Atomic $atomic): bool => $atomic instanceof TArrayKey,
+        )) {
+            return 0;
+        }
+
         $numeric_types = [new TNumericString(), new TInt(), new TFloat()];
         $refinements = $type->allLiterals() ? StringRefinement::LITERAL : 0;
 
@@ -601,10 +610,8 @@ final class ConcatAnalyzer
      */
     public static function getTypeFromRefinements(int $refinements): Union
     {
-        if (($refinements & StringRefinement::NUMERIC) !== 0) {
-            $refinements &= ~StringRefinement::LITERAL;
-        } elseif (($refinements & StringRefinement::LITERAL) !== 0) {
-            // Psalm has no type for a literal string that is also non-falsy or lowercase
+        if (($refinements & StringRefinement::LITERAL) !== 0) {
+            // Psalm has no type for a literal string that is also non-falsy, lowercase or numeric
             $refinements &= StringRefinement::LITERAL | StringRefinement::NON_EMPTY;
         }
 

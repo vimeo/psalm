@@ -2377,6 +2377,60 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'interpolationAndConcatenationOfAnArrayKeyMayBeAnyString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array-key
+                     * @param array-key $key
+                     * @param T $template
+                     * @param int<0, max> $digits
+                     */
+                    function f(int|string $key, int|string $template, string $any, int $digits): void {
+                        $key_prefixed_interpolated = "x$key";
+                        $key_prefixed_concatenated = "x" . $key;
+                        /** @psalm-check-type-exact $key_prefixed_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $key_prefixed_concatenated = non-falsy-string */
+
+                        $key_suffixed_interpolated = "$key$any";
+                        $key_suffixed_concatenated = $key . $any;
+                        /** @psalm-check-type-exact $key_suffixed_interpolated = string */
+                        /** @psalm-check-type-exact $key_suffixed_concatenated = string */
+
+                        $key_digits_interpolated = "$key$digits";
+                        $key_digits_concatenated = $key . $digits;
+                        /** @psalm-check-type-exact $key_digits_interpolated = non-empty-string */
+                        /** @psalm-check-type-exact $key_digits_concatenated = non-empty-string */
+
+                        $template_prefixed_interpolated = "x$template";
+                        $template_prefixed_concatenated = "x" . $template;
+                        /** @psalm-check-type-exact $template_prefixed_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $template_prefixed_concatenated = non-falsy-string */
+
+                        $template_suffixed_interpolated = "$template$any";
+                        $template_suffixed_concatenated = $template . $any;
+                        /** @psalm-check-type-exact $template_suffixed_interpolated = string */
+                        /** @psalm-check-type-exact $template_suffixed_concatenated = string */
+
+                        $template_digits_interpolated = "$template$digits";
+                        $template_digits_concatenated = $template . $digits;
+                        /** @psalm-check-type-exact $template_digits_interpolated = non-empty-string */
+                        /** @psalm-check-type-exact $template_digits_concatenated = non-empty-string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interpolationOfManyLiteralDigitsIsALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @param int<0, 9> $a
+                     * @param int<0, 9> $b
+                     */
+                    function f(int $a, int $b): void {
+                        $digits = "$a$b";
+                        /** @psalm-check-type-exact $digits = non-empty-literal-string */
+                    }',
+            ],
             'interpolationWithAnIntIsALowercaseString' => [
                 'code' => '<?php
                     /** @param lowercase-string $s */
@@ -3754,7 +3808,7 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedOperand'],
             ],
-            'concatMixedWithAnInt' => [
+            'concatMixedWithAnIntOrAnArrayKey' => [
                 'code' => '<?php
                     /** @var mixed $m */
                     $m = 1;
@@ -3762,14 +3816,18 @@ final class BinaryOperationTest extends TestCase
                     $p = 1;
                     /** @var int $i */
                     $i = 1;
+                    /** @var array-key $k */
+                    $k = 1;
 
                     $a = $m . $p;
                     $b = $m . $i;
-                    $c = $m . $m;',
+                    $c = $m . $m;
+                    $d = $m . $k;',
                 'assertions' => [
                     '$a===' => 'non-falsy-string',
                     '$b===' => 'non-empty-string',
                     '$c===' => 'string',
+                    '$d===' => 'string',
                 ],
                 'ignored_issues' => ['MixedOperand'],
             ],
