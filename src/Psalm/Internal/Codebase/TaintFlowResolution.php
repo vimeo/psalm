@@ -139,6 +139,12 @@ final class TaintFlowResolution
     private const SERIALIZATION_CLASS = 'serialization';
 
     /**
+     * The class of the open assignment of a value that holds no object (see DataFlowGraph::NON_OBJECT_PATH_TYPE): no
+     * fetch of a property takes it.
+     */
+    private const NON_OBJECT_CLASS = 'non-object';
+
+    /**
      * How many of its innermost open assignments of each expression type a flow outside of any context keeps
      * at most: a loop can wrap a value further every time. Past those, a fetch of an open assignment the
      * flow forgot isn't ignored (see getNextOpenAssignments()): the flow may take taints it doesn't have
@@ -1892,6 +1898,10 @@ final class TaintFlowResolution
             return [-1, null, -1, self::ARRAY_FAMILY, null, false];
         }
 
+        if ($path_type === DataFlowGraph::NON_OBJECT_PATH_TYPE) {
+            return [-1, null, -1, self::PROPERTY_FAMILY, null, false];
+        }
+
         if ($path_type === 'arraykey-fetch') {
             // it fetches the key '' (see classPassesFetch()): not the key of a value assigned under a known key
             return [self::ARRAY_FAMILY, '', self::ARRAY_FAMILY, -1, null, false];
@@ -2228,6 +2238,22 @@ final class TaintFlowResolution
                     // one of the call entering the context, by its depth there
                     $slot = $this->getSlot($foreach_marker, -$closed[$closed_family]);
                 }
+            }
+        }
+
+        if ($this->path_types[$path_type] === DataFlowGraph::UNSERIALIZATION_PATH_TYPE
+            || $this->path_types[$path_type] === DataFlowGraph::TEXT_UNSERIALIZATION_PATH_TYPE
+        ) {
+            // what is decoded from a string may be an object, whatever the string was given to a function as (see
+            // DataFlowGraph::NON_OBJECT_PATH_TYPE), also as the argument of the call entering the context
+            $made[self::PROPERTY_FAMILY] = array_values(array_filter(
+                $made[self::PROPERTY_FAMILY],
+                fn(int $assignment): bool => $assignment < 0
+                    || $this->path_types[$assignment] !== DataFlowGraph::NON_OBJECT_PATH_TYPE,
+            ));
+
+            if ($closed[self::PROPERTY_FAMILY] !== self::NO_CALL) {
+                $closed[self::PROPERTY_FAMILY] = self::FORGOTTEN;
             }
         }
 
@@ -4370,6 +4396,10 @@ final class TaintFlowResolution
             return self::SERIALIZATION_CLASS;
         }
 
+        if ($assignment_type === DataFlowGraph::NON_OBJECT_PATH_TYPE) {
+            return self::NON_OBJECT_CLASS;
+        }
+
         if ($family === self::ARRAY_FAMILY && $assignment_type === 'arrayvalue-assignment') {
             return self::UNKEYED_VALUE_CLASS;
         }
@@ -4450,6 +4480,10 @@ final class TaintFlowResolution
         if ($class === self::UNKEYED_VALUE_CLASS) {
             // a value assigned under any key: the keys of the array don't hold it
             return $fetched_key !== '';
+        }
+
+        if ($class === self::NON_OBJECT_CLASS) {
+            return false;
         }
 
         if ($class === '' || $class === self::SERIALIZATION_CLASS) {

@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -57,6 +58,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TCallable;
@@ -70,7 +72,9 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
@@ -2363,6 +2367,76 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * The type of the path from an argument of type $input_type into the node of the parameter $param of the function
+     * of $storage (see DataFlowGraph::NON_OBJECT_PATH_TYPE)
+     *
+     * @psalm-mutation-free
+     */
+    public static function getArgumentPathType(
+        Union $input_type,
+        FunctionLikeParameter $param,
+        ?FunctionLikeStorage $storage,
+    ): string {
+        if ($storage === null
+            || ($param->type !== null && $param->type->holdsNoObject())
+            || !self::takesNoObject($input_type, $param->type)
+        ) {
+            return 'arg';
+        }
+
+        foreach ($storage->params as $i => $candidate) {
+            if ($candidate->name === $param->name && isset($storage->return_source_params[$i])) {
+                // the value a declared flow returns may be an object holding the argument
+                return 'arg';
+            }
+        }
+
+        return DataFlowGraph::NON_OBJECT_PATH_TYPE;
+    }
+
+    /**
+     * Whether a parameter of type $param_type takes no object from an argument of type $input_type: the argument is
+     * no object, and holds none, or the parameter holds objects only as its whole value
+     *
+     * @psalm-pure
+     */
+    private static function takesNoObject(Union $input_type, ?Union $param_type): bool
+    {
+        if ($input_type->isFromTypeVariable()) {
+            return false;
+        }
+
+        foreach ($input_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof Scalar
+                && !$atomic_type instanceof TNull
+                && !$atomic_type instanceof TArray
+                && !$atomic_type instanceof TKeyedArray
+            ) {
+                return false;
+            }
+        }
+
+        if ($input_type->holdsNoObject()) {
+            return true;
+        }
+
+        if ($param_type === null) {
+            return false;
+        }
+
+        foreach ($param_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject
+                && !$atomic_type instanceof TObject
+                && !(new Union([$atomic_type]))->holdsNoObject()
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * @psalm-pure
      */
     private static function hasStringableObject(Union $type): bool
@@ -2870,6 +2944,21 @@ final class ArgumentAnalyzer
             $removed_taints,
         );
 
+        $argument_path_type = $taint_flow_graph
+            ? self::getArgumentPathType($input_type, $function_param, $function_storage)
+            : 'arg';
+
+        if ($taint_flow_graph && $argument_path_type !== 'arg') {
+            // replaces the path above: the parameter may also be given objects, which this argument is none of
+            $taint_flow_graph->addPath(
+                $argument_value_node,
+                $method_node,
+                $argument_path_type,
+                $added_taints,
+                $removed_taints,
+            );
+        }
+
         if ($taint_flow_graph) {
             self::addArgumentArraySinks(
                 $codebase,
@@ -2901,10 +2990,11 @@ final class ArgumentAnalyzer
         if ($taint_flow_graph) {
             foreach ($dispatch_routes as [$dispatch_node, $element_type]) {
                 if ($element_type === null) {
+                    // the parameter of an override may hold the arrays of the argument
                     $taint_flow_graph->addPath(
                         $argument_value_node,
                         $dispatch_node,
-                        'arg',
+                        $input_type->holdsNoObject() ? $argument_path_type : 'arg',
                         $added_taints,
                         $removed_taints,
                     );
