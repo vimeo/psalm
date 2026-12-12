@@ -226,6 +226,157 @@ final class ClassTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'parentConstructorOfAClassDeclaredInANestedBlockSetsItsProperties' => [
+                'code' => '<?php
+                    
+                    if (function_exists("foo_x")) {
+                        try {
+                            abstract class InTry {
+                                protected int $x;
+                                public function __construct() { $this->x = 1; }
+                            }
+                        } finally {
+                        }
+
+                        if (function_exists("foo_y")) {
+                            abstract class InNestedIf {
+                                protected int $y;
+                                public function __construct() { $this->y = 1; }
+                            }
+                        }
+                    }
+
+                    final class ChildOfInTry extends InTry {
+                        public function __construct() { parent::__construct(); }
+                    }
+
+                    final class ChildOfInNestedIf extends InNestedIf {
+                        public function __construct() { parent::__construct(); }
+                    }',
+            ],
+            'parentConstructorOfAClassDeclaredInAnyBlockSetsItsProperties' => [
+                'code' => '<?php
+                    try {
+                        echo 1;
+                    } catch (Exception $e) {
+                        abstract class InCatch {
+                            protected int $x;
+                            public function __construct() { $this->x = 1; }
+                        }
+                    }
+
+                    final class ChildOfCatch extends InCatch {
+                        public function __construct() { parent::__construct(); }
+                    }
+
+                    switch (rand(0, 1)) {
+                        case 1:
+                        abstract class InSwitch {
+                            protected int $x;
+                            public function __construct() { $this->x = 1; }
+                        }
+                            break;
+                    }
+
+                    final class ChildOfSwitch extends InSwitch {
+                        public function __construct() { parent::__construct(); }
+                    }
+
+                    while (rand(0, 1)) {
+                        abstract class InWhile {
+                            protected int $x;
+                            public function __construct() { $this->x = 1; }
+                        }
+                        break;
+                    }
+
+                    final class ChildOfWhile extends InWhile {
+                        public function __construct() { parent::__construct(); }
+                    }
+
+                    do {
+                        abstract class InDo {
+                            protected int $x;
+                            public function __construct() { $this->x = 1; }
+                        }
+                    } while (false);
+
+                    final class ChildOfDo extends InDo {
+                        public function __construct() { parent::__construct(); }
+                    }
+
+                    for ($i = 0; $i < 1; $i++) {
+                        abstract class InFor {
+                            protected int $x;
+                            public function __construct() { $this->x = 1; }
+                        }
+                    }
+
+                    final class ChildOfFor extends InFor {
+                        public function __construct() { parent::__construct(); }
+                    }
+
+                    foreach ([1] as $_) {
+                        abstract class InForeach {
+                            protected int $x;
+                            public function __construct() { $this->x = 1; }
+                        }
+                    }
+
+                    final class ChildOfForeach extends InForeach {
+                        public function __construct() { parent::__construct(); }
+                    }
+
+                    {
+                        abstract class InBlock {
+                            protected int $x;
+                            public function __construct() { $this->x = 1; }
+                        }
+                    }
+
+                    final class ChildOfBlock extends InBlock {
+                        public function __construct() { parent::__construct(); }
+                    }
+
+                    declare(ticks=1) {
+                        abstract class InDeclare {
+                            protected int $x;
+                            public function __construct() { $this->x = 1; }
+                        }
+                    }
+
+                    final class ChildOfDeclare extends InDeclare {
+                        public function __construct() { parent::__construct(); }
+                    }',
+            ],
+            'parentConstructorOfAClassDeclaredInANestedBlockOfANamespaceSetsItsProperties' => [
+                'code' => '<?php
+                    namespace Foo;
+                    if (function_exists("foo_x")) {
+                        try {
+                            abstract class InTry {
+                                protected int $x;
+                                public function __construct() { $this->x = 1; }
+                            }
+                        } finally {
+                        }
+
+                        if (function_exists("foo_y")) {
+                            abstract class InNestedIf {
+                                protected int $y;
+                                public function __construct() { $this->y = 1; }
+                            }
+                        }
+                    }
+
+                    final class ChildOfInTry extends InTry {
+                        public function __construct() { parent::__construct(); }
+                    }
+
+                    final class ChildOfInNestedIf extends InNestedIf {
+                        public function __construct() { parent::__construct(); }
+                    }',
+            ],
             'parentConstructorOfAClassDeclaredInAnIfInANamespaceSetsTheProperty' => [
                 'code' => '<?php
                     namespace Foo;
