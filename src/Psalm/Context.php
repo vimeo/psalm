@@ -579,6 +579,16 @@ final class Context
      */
     public array $list_key_bound_lists = [];
 
+    /**
+     * The type an array had before the first write under a computed key, by the written item (`$a[$k]`), with the id
+     * of the type the last such write gave the array. A later write under the key combines with it while the item
+     * stays known and the array keeps that type.
+     *
+     * @internal
+     * @var array<string, array{Union, string}>
+     */
+    public array $arrays_before_item_writes = [];
+
     private static int $clause_removal_count = 0;
 
     /**
@@ -2260,6 +2270,10 @@ final class Context
      */
     public function forgetFunctionCallsDependingOn(string $var_id): void
     {
+        if (!$this->hasFunctionCallResults()) {
+            return;
+        }
+
         $written_var_ids = [
             $var_id,
             ...$this->getVarsBoundTo($var_id),
@@ -2274,6 +2288,31 @@ final class Context
                     && ExpressionIdentifier::dependsOnVar($id, $root_var_id),
             );
         }
+    }
+
+    /**
+     * Whether a call is remembered at all: most scopes have none, which spares looking for the ones to forget at
+     * every write
+     *
+     * @psalm-capabilities read-props
+     */
+    private function hasFunctionCallResults(): bool
+    {
+        foreach ($this->vars_in_scope as $var_id => $_) {
+            if (str_contains($var_id, '(') && ExpressionIdentifier::isFunctionCallId($var_id)) {
+                return true;
+            }
+        }
+
+        foreach ($this->clauses as $clause) {
+            foreach ($clause->possibilities as $key => $_) {
+                if (str_contains($key, '(') && ExpressionIdentifier::isFunctionCallId($key)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
