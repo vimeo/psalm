@@ -81,6 +81,7 @@ use function array_all;
 use function array_filter;
 use function count;
 use function in_array;
+use function is_string;
 use function ltrim;
 use function preg_match;
 use function strpos;
@@ -295,8 +296,21 @@ final class ExpressionAnalyzer
         Type\Union $type,
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
+        Context $context,
     ): void {
-        if ($type->ignore_nullable_issues && $type->isNullable() && !$type->isNull()) {
+        $operand = $stmt instanceof PhpParser\Node\Expr\BooleanNot || $stmt instanceof PhpParser\Node\Expr\Empty_
+            ? $stmt->expr
+            : $stmt;
+
+        // the null of a reference bound to an offset of unknown key is there only for a check of whether the binding
+        // created the item
+        if ($type->ignore_nullable_issues
+            && $type->isNullable()
+            && !$type->isNull()
+            && $operand instanceof PhpParser\Node\Expr\Variable
+            && is_string($operand->name)
+            && isset($context->references_in_scope['$' . $operand->name])
+        ) {
             $type = $type->getBuilder();
             $type->removeType('null');
             $type = $type->freeze();

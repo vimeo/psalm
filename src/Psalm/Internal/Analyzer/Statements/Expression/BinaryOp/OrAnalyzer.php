@@ -140,7 +140,7 @@ final class OrAnalyzer
 
             $context->removeClausesOfVarsChangedIn($left_context);
 
-            IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left);
+            IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left, $left_context);
 
             self::applyVarsOfLeftOperand($context, $left_context, $codebase);
 
@@ -315,7 +315,7 @@ final class OrAnalyzer
             return false;
         }
 
-        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right);
+        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right, $right_context);
 
         $context->phantom_classes = array_merge($context->phantom_classes, $right_context->phantom_classes);
 

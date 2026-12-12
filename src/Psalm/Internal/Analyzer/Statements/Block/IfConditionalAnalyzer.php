@@ -332,7 +332,7 @@ final class IfConditionalAnalyzer
             $newish_var_ids[$name] = true;
         }
 
-        self::handleParadoxicalCondition($statements_analyzer, $cond, true);
+        self::handleParadoxicalCondition($statements_analyzer, $cond, $if_conditional_context, true);
 
         // get all the var ids that were referenced in the conditional, but not assigned in it
         $cond_referenced_var_ids = array_diff_key($cond_referenced_var_ids, $assigned_in_conditional_var_ids);
@@ -683,6 +683,7 @@ final class IfConditionalAnalyzer
     public static function handleParadoxicalCondition(
         StatementsAnalyzer  $statements_analyzer,
         PhpParser\Node\Expr $stmt,
+        Context $context,
         bool $emit_redundant_with_assignation = false,
     ): void {
         $compared_stmt = $stmt;
@@ -742,7 +743,7 @@ final class IfConditionalAnalyzer
                     );
                 }
             } elseif (!$stmt instanceof PhpParser\Node\Expr\BooleanNot) {
-                ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt);
+                ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt, $context);
             }
         }
     }
