@@ -47,10 +47,13 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
+use function array_diff;
 use function count;
 use function in_array;
 use function is_string;
 use function preg_match;
+use function preg_match_all;
+use function preg_replace;
 use function spl_object_id;
 use function str_starts_with;
 use function strcspn;
@@ -659,6 +662,27 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
+     * Whether the id has a variable in an offset that the closure doesn't capture (`$a[$k]` with `use ($a)`): a
+     * variable of that name in the closure is another one
+     *
+     * @param array<PhpParser\Node\ClosureUse> $uses
+     */
+    private static function usesUncapturedVar(string $var_id, array $uses): bool
+    {
+        // a quoted key (`$a['$k']`) has no variable, and `A::$k` is a static property
+        $unquoted_var_id = (string) preg_replace("/'(?:[^'\\\\]|\\\\.)*'/s", '', $var_id);
+        preg_match_all('/(?<!:)\$(\w+)/', $unquoted_var_id, $matches);
+
+        $captured_names = ['this'];
+
+        foreach ($uses as $use) {
+            $captured_names[] = $use->var->name;
+        }
+
+        return array_diff($matches[1], $captured_names) !== [];
+    }
+
+    /**
      * The type of a variable captured by a closure, as seen in its body. The value is shared with
      * the enclosing scope, so an object the enclosing scope created is not fresh in the closure:
      * the closure may be called more than once, and writing that object writes state that outlives
@@ -802,7 +826,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 $use_context->vars_possibly_in_scope[$use_var_id] = true;
 
                 foreach ($context->vars_in_scope as $var_id => $type) {
-                    if (preg_match('/^\$' . $use->var->name . '[\[\-]/', $var_id)) {
+                    if (preg_match('/^\$' . $use->var->name . '[\[\-]/', $var_id)
+                        && !self::usesUncapturedVar($var_id, $stmt->uses)
+                    ) {
                         // the enclosing scope can change what a variable captured by reference holds after the
                         // closure is created, so can it its offsets and properties: their literals are widened too
                         $captured_type = self::getCapturedType($type);

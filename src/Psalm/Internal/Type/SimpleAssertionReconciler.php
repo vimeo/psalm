@@ -2731,6 +2731,18 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
+     * Whether the type only stands for what a later iteration of the loop assigns, which the next pass knows
+     *
+     * @psalm-mutation-free
+     */
+    private static function isLoopPlaceholder(Union $type): bool
+    {
+        return $type->isSingleAtomic()
+            && ($mixed = $type->getSingleAtomic()) instanceof TMixed
+            && $mixed->from_loop_isset;
+    }
+
+    /**
      * @param   string[]  $suppressed_issues
      * @param Reconciler::RECONCILIATION_* $failed_reconciliation
      */
@@ -2745,6 +2757,10 @@ final class SimpleAssertionReconciler extends Reconciler
         int &$failed_reconciliation,
         bool $inside_loop,
     ): Union {
+        if ($inside_loop && self::isLoopPlaceholder($existing_var_type)) {
+            return $existing_var_type;
+        }
+
         $old_var_type_string = $existing_var_type->getId();
 
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
@@ -2829,6 +2845,10 @@ final class SimpleAssertionReconciler extends Reconciler
         $old_var_type_string = $existing_var_type->getId();
 
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
+
+        if ($inside_loop && self::isLoopPlaceholder($existing_var_type)) {
+            return $existing_var_type;
+        }
 
         if ($existing_var_type->hasMixed()) {
             return Type::getMixed();

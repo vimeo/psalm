@@ -2443,11 +2443,25 @@ final class Context
     }
 
     /**
+     * Whether the id is in a superglobal or uses one as an offset (`$a[$_GET['k']]`)
+     *
      * @psalm-pure
      */
     private static function isInSuperGlobal(string $var_id): bool
     {
-        return VariableFetchAnalyzer::isSuperGlobal(substr($var_id, 0, strcspn($var_id, '[-', 1) + 1));
+        $position = 0;
+
+        do {
+            $root_id = substr($var_id, $position, strcspn($var_id, '[-]', $position + 1) + 1);
+
+            if (VariableFetchAnalyzer::isSuperGlobal($root_id)) {
+                return true;
+            }
+
+            $position = strpos($var_id, '[$', $position);
+        } while ($position !== false && ++$position);
+
+        return false;
     }
 
     /**

@@ -6,7 +6,9 @@ namespace Psalm\Tests;
 
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Config;
 use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -40,6 +42,37 @@ final class ArrayAssignmentTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
 
         $this->assertFalse(isset($context->vars_in_scope['$foo[\'a\']']));
+    }
+
+    public function testCallForgetsTheItemUnderAKeyTakenFromASuperglobal(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            <<<'PHP'
+                <?php
+                function setKey(): void {
+                    $_SESSION['k'] = 'other';
+                }
+
+                /**
+                 * @param array<array-key, string> $a
+                 * @return non-empty-string
+                 * @psalm-suppress MixedArrayOffset
+                 */
+                function f(array $a): string {
+                    $a[$_SESSION['k']] = 'x';
+                    setKey();
+                    return $a[$_SESSION['k']];
+                }
+                PHP,
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('LessSpecificReturnStatement');
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     /**
@@ -2247,6 +2280,22 @@ final class ArrayAssignmentTest extends TestCase
                         $hooks[$def['theme']] = ['file' => 'f', 'path' => 'd'];
                         $def['other'] = $s;
                         return $hooks[$def['theme']]['path'];
+                    }
+                    PHP,
+            ],
+            'closureCapturingTheArrayOfAKeyKeepsTheItemUnderIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, string> $a
+                     * @param array{k: string} $d
+                     */
+                    function f(array $a, array $d): void {
+                        $a[$d['k']] = 'x';
+                        /** @return non-empty-string */
+                        $_f = function () use ($a, $d): string {
+                            return $a[$d['k']];
+                        };
                     }
                     PHP,
             ],
@@ -5994,6 +6043,26 @@ final class ArrayAssignmentTest extends TestCase
                         return $a[$k]["x"];
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'closureParamIsNotTheVariableOfTheSameNameInAKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, string> $a
+                     * @param array{k: string} $d
+                     */
+                    function f(array $a, array $d): void {
+                        $a[$d['k']] = 'x';
+                        /**
+                         * @param array{k: string} $d
+                         * @return non-empty-string
+                         */
+                        $_f = function (array $d) use ($a): string {
+                            return $a[$d['k']];
+                        };
+                    }
+                    PHP,
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:16',
             ],
             'twoKeysThatAreArrayItemsMayDiffer' => [
                 'code' => <<<'PHP'
