@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Psalm\Internal;
 
+use Psalm\CodeLocation;
+use Psalm\Internal\Analyzer\IssueData;
 use ReflectionClass;
 use ReflectionProperty;
 
 use function is_array;
 use function is_float;
+use function is_string;
 
 /**
  * What UnserializeMemoryUsageSuppressionTrait needs to know about the properties of a class: the keys
@@ -34,6 +37,60 @@ final class SerializedProperties
      * @var array<string, array<string, mixed>>
      */
     public static array $defaults = [];
+
+    /**
+     * The class using UnserializeMemoryUsageSuppressionTrait => the keys of its properties the unserialized objects
+     * share the strings of (see findSharedStringKeys()), most often none
+     *
+     * @var array<string, list<string>>
+     */
+    public static array $shared_string_keys = [];
+
+    /**
+     * A string => the copy of it the unserialized objects share
+     *
+     * @var array<string, string>
+     */
+    public static array $shared_strings = [];
+
+    /**
+     * $properties with the strings $keys hold replaced by the copies other unserialized objects hold
+     *
+     * unserialize() makes a new copy of each string (igbinary shares them only within one payload): without this,
+     * each location the workers send, or a cache gives back, holds its own copy of its file's path. The copies are
+     * kept for the whole run.
+     *
+     * @param array<string, mixed> $properties
+     * @param list<string> $keys
+     * @return array<string, mixed>
+     * @psalm-mutation-free
+     */
+    public static function shareStrings(array $properties, array $keys): array
+    {
+        foreach ($keys as $key) {
+            if (isset($properties[$key]) && is_string($properties[$key])) {
+                /** @psalm-suppress ImpureStaticProperty Used for caching */
+                $properties[$key] = self::$shared_strings[$properties[$key]] ??= $properties[$key];
+            }
+        }
+
+        return $properties;
+    }
+
+    /**
+     * The keys of the properties of $class that hold few distinct strings, held by many objects
+     *
+     * @return list<string>
+     * @psalm-pure
+     */
+    public static function findSharedStringKeys(string $class): array
+    {
+        return match ($class) {
+            CodeLocation::class => ['file_path', 'file_name'],
+            IssueData::class => ['file_path', 'file_name', 'type', 'link', 'severity'],
+            default => [],
+        };
+    }
 
     /**
      * Key in `(array) $object` => the name of the property when $scope can write it, else the property
