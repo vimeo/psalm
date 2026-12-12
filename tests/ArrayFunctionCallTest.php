@@ -2232,7 +2232,7 @@ final class ArrayFunctionCallTest extends TestCase
                     }
                     $sixth = $acc[6] ?? null;',
                 'assertions' => [
-                    '$sixth===' => '1|float|null',
+                    '$sixth===' => 'float|null',
                 ],
             ],
             'arrayMergeOfAShapeWithStringAndIntKeysWithItselfKeepsIt' => [
@@ -2241,7 +2241,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $x = $GLOBALS["x"];
                     $doubled = array_merge($x, $x);',
                 'assertions' => [
-                    '$doubled===' => 'array{0: string, 10: string, 11: string, 12: string, 13: string, 14: string, 15: string, 1: string, 2: string, 3: string, 4: string, 5: string, 6: string, 7: string, 8: string, 9: string, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int}',
+                    '$doubled===' => 'array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, ...<int, string>}',
                 ],
             ],
             'arrayReplaceRecursiveGenericArrays' => [
@@ -3599,6 +3599,40 @@ final class ArrayFunctionCallTest extends TestCase
                     '$e===' => 'non-falsy-string',
                 ],
             ],
+            'implodeOfAShapeThatIsNotAListIsNotOneLiteral' => [
+                'code' => '<?php
+                    $name = rand(0, 1)
+                        ? ["last" => "Doe", "first" => "John"]
+                        : ["first" => "John", "last" => "Doe"];
+                    $full_name = implode(" ", $name);
+
+                    $params = ["page" => "2", "filter" => "new"];
+                    ksort($params);
+                    $key = implode("-", $params);',
+                'assertions' => [
+                    '$full_name===' => 'non-empty-literal-string',
+                    '$key===' => 'non-empty-literal-string',
+                ],
+            ],
+            'implodeOfAShapeWrittenInTheCallIsOneLiteral' => [
+                'code' => '<?php
+                    $shape = implode(",", ["a" => "x", "b" => "y"]);
+                    $unordered_keys = implode(",", [1 => "a", 0 => "b"]);
+                    $mixed_keys = implode(",", ["x", "a" => "y", 5 => "z", "w"]);
+                    $unpacked = implode(",", ["k" => "x", ...["p" => "q", "r" => "s"]]);
+
+                    $variable = ["a" => "x", "b" => "y"];
+                    $of_variable = implode(",", $variable);',
+                'assertions' => [
+                    '$shape===' => "'x,y'",
+                    '$unordered_keys===' => "'a,b'",
+                    '$mixed_keys===' => "'x,y,z,w'",
+                    '$unpacked===' => 'non-empty-literal-string',
+                    '$of_variable===' => 'non-empty-literal-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'implodeNonFalsyPieceOrSeparator' => [
                 'code' => '<?php
                     /** @return non-falsy-string */
@@ -4203,6 +4237,30 @@ final class ArrayFunctionCallTest extends TestCase
                     '$j===' => "array{0: array{k: 0, v: 'a'}, 1?: array{k: 1, v: 'b'}, 2: array{k: 2, v: 'c'}}",
                     '$k===' => "list{0: array{k: 0, v: 'a'}, 1: array{k: 1, v: 'b'}, 2?: array{k: 2, v: 'c'}}",
                     '$l===' => "list{'a', 'b'}",
+                ],
+            ],
+            'arrayColumnOfShapeRowsWithAnOptionalIndexColumn' => [
+                'code' => '<?php
+                    /** @var list<array{k?: string, v: string}> $rows */
+                    $rows = [];
+                    $a = array_column($rows, "v", "k");
+
+                    /** @var array{array{k?: "x", v: string}} $sealed */
+                    $sealed = [];
+                    $b = array_column($sealed, "v", "k");
+
+                    /** @var list<array{k: string, v: string}> $required */
+                    $required = [];
+                    $c = array_column($required, "v", "k");
+
+                    /** @var array{array{k: "x", v: string}} $sealed_required */
+                    $sealed_required = [];
+                    $d = array_column($sealed_required, "v", "k");',
+                'assertions' => [
+                    '$a===' => 'array<int|string, string>',
+                    '$b===' => "non-empty-array<'x'|int, string>",
+                    '$c===' => 'array<string, string>',
+                    '$d===' => 'array{x: string}',
                 ],
             ],
             'arrayColumnOfShapeRowsWithAnOptionalValueColumn' => [
@@ -5661,6 +5719,64 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $b = list{0: 1|string, 1?: 1|string, ...<1|string>} */
                     }',
             ],
+            'arrayPushLeavesAPossiblyUndefinedVariableDefined' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        if ($b) {
+                            $arr = [2];
+                        }
+                        try {
+                            $tried = [random_int(3, 4)];
+                        } catch (Exception $_e) {
+                        }
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        array_push($arr, 1);
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        array_push($tried, 1);
+                        /** @psalm-check-type-exact $arr = list{2, 1} */
+                        /** @psalm-check-type-exact $tried = list{int<3, 4>, 1} */
+                        return count($arr) + count($tried);
+                    }',
+            ],
+            'arrayPushOnASuperglobalAssignedOnSomePathsKeepsItsDefaultType' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $_SESSION = ["a" => 1];
+                        }
+                        array_push($_SESSION, 5);
+                        /** @psalm-check-type-exact $_SESSION = non-empty-array<int<0, max>|non-empty-string, mixed> */
+                    }',
+            ],
+            'arrayPushOnAVariableExtractMayDefineKeepsItMixed' => [
+                'code' => '<?php
+                    function f(array $values, bool $b): void {
+                        extract($values);
+                        if ($b) {
+                            $arr = [2];
+                        }
+                        array_push($arr, 1);
+                        /** @psalm-check-type-exact $arr = mixed|non-empty-list<1> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedArgument'],
+            ],
+            'arrayPushOnDefinedVariablesIsNotReported' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $arr = [];
+                        }
+                        if (isset($arr)) {
+                            array_push($arr, 1);
+                        }
+                        $items[] = 1;
+                        array_push($items, 2);
+                        $groups = [[]];
+                        array_push($groups[0], 1);
+                    }
+                    array_push($_SESSION, 1);',
+            ],
             'arrayUnshiftOfMixedOnAListKeepsAList' => [
                 'code' => '<?php
                     function unshift(callable $get): void {
@@ -6620,6 +6736,93 @@ final class ArrayFunctionCallTest extends TestCase
                     function f(array $optional): void {
                         $merged = array_merge($optional, [1]);
                         /** @psalm-check-type-exact $merged = non-empty-list<1|string> */
+                    }',
+            ],
+            'arrayMergeAfterAnOptionalIntKeyPutsTheNextIntKeysOfTheShapeInTheRest' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0?: string, 1: int} $first
+                     * @param array{0: int, 1?: string, 2: bool} $middle
+                     * @param array{0?: string, b: int, 1: bool} $before_string_key
+                     */
+                    function f(array $first, array $middle, array $before_string_key): void {
+                        $after_first = array_merge(["a" => 1], $first);
+                        $after_middle = array_merge(["a" => 1], $middle);
+                        $after_string_key = array_merge(["a" => 1], $before_string_key);
+                        $before_list = array_merge($first, [true]);
+                        $after_list = array_merge([1.5], $first);
+                        /** @psalm-check-type-exact $after_first = array{a: 1, ...<int, int|string>} */
+                        /** @psalm-check-type-exact $after_middle = array{a: 1, ...<int, bool|int|string>} */
+                        /** @psalm-check-type-exact $after_string_key = array{a: 1, b: int, ...<int, bool|string>} */
+                        /** @psalm-check-type-exact $before_list = non-empty-list<int|string|true> */
+                        /** @psalm-check-type-exact $after_list = list{1.5, ...<int|string>} */
+                    }',
+            ],
+            'arrayMergeOfAShapeThatIsNotAListPutsItsSeveralIntKeysInTheRest' => [
+                'code' => '<?php
+                    /**
+                     * @param array{1: int, 0?: string} $optional_last
+                     * @param array{5: int, 3: string} $sealed
+                     * @param array{0: int, 1: string} $in_order
+                     */
+                    function f(array $optional_last, array $sealed, array $in_order): void {
+                        $after_optional_last = array_merge(["a" => 1], $optional_last);
+                        $after_sealed = array_merge(["a" => 1], $sealed);
+                        $after_in_order = array_merge(["a" => 1], $in_order);
+                        $before_list = array_merge($sealed, [true]);
+                        $after_list = array_merge([1.5], $sealed);
+                        /** @psalm-check-type-exact $after_optional_last = array{a: 1, ...<int, int|string>} */
+                        /** @psalm-check-type-exact $after_sealed = array{a: 1, ...<int, int|string>} */
+                        /** @psalm-check-type-exact $after_in_order = array{a: 1, ...<int, int|string>} */
+                        /** @psalm-check-type-exact $before_list = non-empty-list<int|string|true> */
+                        /** @psalm-check-type-exact $after_list = list{1.5, ...<int|string>} */
+                    }',
+            ],
+            'arrayMergeOfAShapeWithUnknownIntKeysPutsItsIntKeysInTheRest' => [
+                'code' => '<?php
+                    /**
+                     * @param array{9: int, ...<int, string>} $int_rest
+                     * @param array{9: int, ...<array-key, string>} $any_rest
+                     */
+                    function f(array $int_rest, array $any_rest): void {
+                        $after_int = array_merge(["a" => 1], $int_rest);
+                        $after_any = array_merge(["a" => 1], $any_rest);
+                        $alone = array_merge($int_rest);
+                        /** @psalm-check-type-exact $after_int = array{a: 1, ...<int, int|string>} */
+                        /** @psalm-check-type-exact $after_any = array{a: 1|string, ...<array-key, int|string>} */
+                        /** @psalm-check-type-exact $alone = non-empty-list<int|string> */
+                    }',
+            ],
+            'arrayMergeKeepsTheOffsetsOfTheIntKeysNoOtherIntKeyCanPrecede' => [
+                'code' => '<?php
+                    /**
+                     * @param list{int, ...<string>} $list_rest
+                     * @param array{9: int, ...<string, string>} $string_rest
+                     * @param array{7: int} $single
+                     * @param array{b?: string, 1: int} $optional_string_key
+                     * @param list{0: int, 1?: string} $optional_last
+                     * @param array{0?: string, 1: int} $replaced
+                     */
+                    function f(
+                        array $list_rest,
+                        array $string_rest,
+                        array $single,
+                        array $optional_string_key,
+                        array $optional_last,
+                        array $replaced
+                    ): void {
+                        $after_list_rest = array_merge(["a" => 1], $list_rest);
+                        $after_string_rest = array_merge(["a" => 1], $string_rest);
+                        $after_single = array_merge(["a" => 1], $single);
+                        $after_optional_string_key = array_merge(["a" => 1], $optional_string_key);
+                        $after_optional_last = array_merge($optional_last, [true]);
+                        $after_replace = array_replace(["a" => 1], $replaced);
+                        /** @psalm-check-type-exact $after_list_rest = array{0: int, a: 1, ...<int<0, max>, string>} */
+                        /** @psalm-check-type-exact $after_string_rest = array{0: int, a: 1|string, ...<string, string>} */
+                        /** @psalm-check-type-exact $after_single = array{0: int, a: 1} */
+                        /** @psalm-check-type-exact $after_optional_string_key = array{0: int, a: 1, b?: string} */
+                        /** @psalm-check-type-exact $after_optional_last = list{int, ...<string|true>} */
+                        /** @psalm-check-type-exact $after_replace = array{0?: string, 1: int, a: 1} */
                     }',
             ],
             'arrayMapOnATemplateBoundedByAListKeepsTheList' => [
@@ -7683,6 +7886,69 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'error_message' => 'UndefinedVariable',
             ],
+            'arrayPushUndefinedVariable' => [
+                'code' => '<?php
+                    function f(): void {
+                        array_push($arr, 1);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Cannot find'
+                    . ' referenced variable $arr',
+            ],
+            'arrayPushUndefinedGlobalVariable' => [
+                'code' => '<?php
+                    array_push($arr, 1);',
+                'error_message' => 'UndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - Cannot find'
+                    . ' referenced variable $arr in global scope',
+            ],
+            'arrayPushPossiblyUndefinedVariable' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ($b) {
+                            $arr = [];
+                        }
+                        array_push($arr, 1);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - Possibly'
+                    . ' undefined variable $arr, first seen on line 4',
+            ],
+            'arrayPushVariableDefinedInTry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            $arr = [random_int(0, 1)];
+                        } catch (Exception $_e) {
+                        }
+                        array_push($arr, 1);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Possibly'
+                    . ' undefined variable $arr defined in try block',
+            ],
+            'arrayPushItemOfUndefinedVariable' => [
+                'code' => '<?php
+                    function f(): void {
+                        array_push($arr["k"], 1);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Cannot find'
+                    . ' referenced variable $arr',
+            ],
+            'arrayPushUndefinedVariableInLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (rand(0, 1)) {
+                            array_push($arr, 1);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:40 - Possibly'
+                    . ' undefined variable $arr, first seen on line 4',
+            ],
+            'arrayPushUndefinedVariableReadByThePushedValue' => [
+                'code' => '<?php
+                    function f(): void {
+                        array_push($arr, count($arr));
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Cannot find'
+                    . ' referenced variable $arr',
+            ],
             'arrayFilterTKeyedArray' => [
                 'code' => '<?php
                     /** @param list<int> $ints */
@@ -7723,6 +7989,24 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_merge($a, $b);
                     }',
                 'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - The type \'array{A: int|string, ...<string, string>}\' is more general',
+            ],
+            'arrayMergeAfterAnOptionalIntKeyDoesNotKeepTheOffsetOfTheNextIntKey' => [
+                'code' => '<?php
+                    /** @param array{0?: string, 1: int} $n */
+                    function f(array $n): int {
+                        $r = array_merge(["a" => 1], $n);
+                        return $r[0];
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - The inferred type \'int|string\' does not match',
+            ],
+            'arrayMergeOfAShapeWithUnknownIntKeysDoesNotKeepTheOffsetOfItsIntKey' => [
+                'code' => '<?php
+                    /** @param array{9: int, ...<int, string>} $n */
+                    function g(array $n): int {
+                        $r = array_merge(["a" => 1], $n);
+                        return $r[0];
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - The inferred type \'int|string\' does not match',
             ],
             'arrayReplaceKeepFirstKeysButNotType' => [
                 'code' => '<?php

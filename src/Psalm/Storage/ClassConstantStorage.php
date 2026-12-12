@@ -115,7 +115,6 @@ final class ClassConstantStorage implements HasAttributesInterface
             $types = $this->type->getAtomicTypes();
             $type = array_values($types)[0];
             if (property_exists($type, 'value')) {
-                /** @psalm-suppress UndefinedPropertyFetch */
                 $value = " = {$type->value};";
             }
         }
