@@ -3207,14 +3207,11 @@ final class MixinAnnotationTest extends TestCase
                     final class Host {}
 
                     /**
-                     * @param Wrapper<Wrapper<Reader>> $direct
-                     * @param Wrapper<Wrapper<Wrapper<Reader>>> $deep
+                     * @param Wrapper<Wrapper<Wrapper<Wrapper<Wrapper<Wrapper<Wrapper<Wrapper<Wrapper<Reader>>>>>>>>> $deep
                      * @param Child<Child<Reader>> $child
                      */
-                    function f(Wrapper $direct, Wrapper $deep, Child $child, Host $host): void
+                    function f(Wrapper $deep, Child $child, Host $host): void
                     {
-                        $a = $direct->read();
-                        /** @psalm-check-type-exact $a = int */
                         $b = $deep->read();
                         /** @psalm-check-type-exact $b = int */
                         $c = $deep->count;
@@ -3223,6 +3220,79 @@ final class MixinAnnotationTest extends TestCase
                         /** @psalm-check-type-exact $d = int */
                         $e = $host->read();
                         /** @psalm-check-type-exact $e = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'namedGenericMixinIsFollowedAfterATemplatedMixinReachedItsClassWithOtherTypeArguments' => [
+                'code' => '<?php
+                    final class Reader
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template-covariant U of object
+                     * @mixin U
+                     */
+                    final class Box {}
+
+                    /**
+                     * @template-covariant T of object
+                     * @mixin T
+                     * @mixin Box<Reader>
+                     */
+                    final class Wrapper {}
+
+                    /** @param Wrapper<Wrapper<Box<stdClass>>> $w */
+                    function f(Wrapper $w): int
+                    {
+                        return $w->read();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templatedMixinBoundToAnAncestorOfTheReceiverIsSkipped' => [
+                'code' => '<?php
+                    class Ancestor
+                    {
+                        protected function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    final class Delegate
+                    {
+                        public function read(): string
+                        {
+                            return "";
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @mixin T
+                     * @mixin Delegate
+                     */
+                    final class Child extends Ancestor
+                    {
+                        /** @param list<mixed> $a */
+                        public function __call(string $n, array $a): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @param Child<Ancestor> $c */
+                    function f(Child $c): string
+                    {
+                        return $c->read();
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

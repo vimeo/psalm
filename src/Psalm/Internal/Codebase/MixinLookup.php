@@ -23,25 +23,19 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_keys;
-use function count;
 use function strtolower;
 
 /**
  * A member a class lacks is looked up in its `@mixin`s, then in those of its traits, then in those of its parent
  * class, and so on, each class's in declaration order. The mixins of a mixin are looked up right after it. The first
- * mixin with the member wins, and a class reached a second time is skipped, unless a `@mixin T` reaches it with other
- * type arguments (`Wrapper<Wrapper<Reader>>`).
+ * mixin with the member wins. A mixin bound to a type looked up before, or to an ancestor of a class looked up, is
+ * skipped, and so is one bound to a class the lookup came through, unless it unwraps a type argument of that class
+ * (`@mixin T` of `Wrapper<Wrapper<Reader>>`).
  *
  * @internal
  */
 final class MixinLookup
 {
-    /**
-     * How many times a `@mixin T` may reach a class with other type arguments, which stops a chain whose type
-     * arguments keep growing
-     */
-    private const MAX_REACHED_RECEIVERS = 8;
-
     /**
      * The class, the traits it uses (each followed by the traits that one uses), then the same for each of its parent
      * classes, nearest first.
@@ -89,9 +83,9 @@ final class MixinLookup
         bool $self_call = false,
         ?Atomic $unbound_receiver = null,
     ): ?array {
-        $visited = [];
+        $ancestors = [];
         $seen_scopes = [];
-        $reached_receivers = [];
+        $looked_up = [];
 
         return self::find(
             $codebase,
@@ -99,9 +93,10 @@ final class MixinLookup
             $receiver,
             $has_member,
             $self_call,
-            $visited,
+            $ancestors,
             $seen_scopes,
-            $reached_receivers,
+            $looked_up,
+            [],
             $unbound_receiver,
         );
     }
@@ -141,10 +136,10 @@ final class MixinLookup
 
     /**
      * @param Closure(ClassLikeStorage): bool $has_member
-     * @param array<lowercase-string, true> $visited
+     * @param array<lowercase-string, true> $ancestors the parent classes of the classes looked up
      * @param array<lowercase-string, true> $seen_scopes
-     * @param array<lowercase-string, array<string, true>> $reached_receivers the receivers each class was reached
-     *     with
+     * @param array<string, true> $looked_up the ids of the types looked up
+     * @param array<lowercase-string, list<Atomic>> $path the types the lookup came through, by class
      * @return array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null
      */
     private static function find(
@@ -153,17 +148,18 @@ final class MixinLookup
         Atomic $receiver,
         Closure $has_member,
         bool $self_call,
-        array &$visited,
+        array &$ancestors,
         array &$seen_scopes,
-        array &$reached_receivers,
+        array &$looked_up,
+        array $path,
         ?Atomic $unbound_receiver = null,
     ): ?array {
-        // the members and mixins of the class and of its parent classes are the receiver's already
-        $visited[strtolower($storage->name)] = true;
-        $reached_receivers[strtolower($storage->name)][$receiver->getId()] = true;
+        $looked_up[$receiver->getId()] = true;
+        $path[strtolower($storage->name)][] = $receiver;
 
+        // the members and mixins of the parent classes are the receiver's already
         foreach ($storage->parent_classes as $parent_class_lc => $_) {
-            $visited[$parent_class_lc] = true;
+            $ancestors[$parent_class_lc] = true;
         }
 
         $scopes = [];
@@ -182,12 +178,9 @@ final class MixinLookup
 
         foreach ($scopes as [$scope, $self_storage, $seen_scope]) {
             foreach ($scope->getMixins() as $mixin) {
-                if ($mixin instanceof TNamedObject
-                    // the named mixins of a class or trait shared with a class looked up before stay bound to that
-                    // class, while a `@mixin T` is bound to the type the receiver gives T
-                    && ($seen_scope
-                        || isset($visited[strtolower($codebase->classlikes->getUnAliasedName($mixin->value))]))
-                ) {
+                // the named mixins of a class or trait shared with a class looked up before stay bound to that class,
+                // while a `@mixin T` is bound to the type the receiver gives T
+                if ($mixin instanceof TNamedObject && $seen_scope) {
                     continue;
                 }
 
@@ -212,13 +205,15 @@ final class MixinLookup
 
                     $mixin_name_lc = strtolower($codebase->classlikes->getUnAliasedName($bound_mixin->value));
 
-                    if (isset($visited[$mixin_name_lc])
-                        && (!$mixin instanceof TTemplateParam
-                            || isset($reached_receivers[$mixin_name_lc][$bound_mixin->getId()])
-                            || count($reached_receivers[$mixin_name_lc] ?? []) >= self::MAX_REACHED_RECEIVERS)
+                    if (isset($ancestors[$mixin_name_lc])
+                        || isset($looked_up[$bound_mixin->getId()])
+                        // a chain whose type arguments keep growing ends there
+                        || (isset($path[$mixin_name_lc]) && !self::unwrapsAll($bound_mixin, $path[$mixin_name_lc]))
                     ) {
                         continue;
                     }
+
+                    $looked_up[$bound_mixin->getId()] = true;
 
                     try {
                         $mixin_storage = $codebase->classlike_storage_provider->get($mixin_name_lc);
@@ -236,9 +231,10 @@ final class MixinLookup
                         $bound_mixin,
                         $has_member,
                         false,
-                        $visited,
+                        $ancestors,
                         $seen_scopes,
-                        $reached_receivers,
+                        $looked_up,
+                        $path,
                     );
 
                     if ($found !== null) {
@@ -249,6 +245,46 @@ final class MixinLookup
         }
 
         return null;
+    }
+
+    /**
+     * Whether $type is a type argument of each of $receivers, or of one of their type arguments
+     *
+     * @param list<Atomic> $receivers
+     *
+     * @psalm-pure
+     */
+    private static function unwrapsAll(TNamedObject $type, array $receivers): bool
+    {
+        $id = $type->getId();
+
+        foreach ($receivers as $receiver) {
+            if (!self::isTypeArgumentOf($id, $receiver)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isTypeArgumentOf(string $id, Atomic $type): bool
+    {
+        if (!$type instanceof TGenericObject) {
+            return false;
+        }
+
+        foreach ($type->type_params as $type_param) {
+            foreach ($type_param->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type->getId() === $id || self::isTypeArgumentOf($id, $atomic_type)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
