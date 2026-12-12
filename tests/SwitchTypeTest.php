@@ -257,6 +257,90 @@ final class SwitchTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableOnlySomeCasesDefineKeepsItsType' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $s = "a";
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\' */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'variableSomeCasesDefineKeepsTheTypesOfEveryCase' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $s = "a";
+                                break;
+                            case 2:
+                                $s = 1;
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\'|1 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'variableDefinedByALastCaseWithoutBreakKeepsItsType' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $s = "a";
+                                break;
+                            case 2:
+                                $s = 1;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\'|1 */;
+                        if (isset($s) && $s === 1) {}
+                    }',
+            ],
+            'variablePossiblyDefinedWithNoTypeBeforeTheSwitchStaysUntyped' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        try {
+                            echo $n;
+                        } catch (Exception $e) {
+                            $x = 1;
+                        }
+
+                        switch ($n) {
+                            case 1:
+                                $x = "s";
+                                break;
+                        }
+
+                        if (isset($x) && $x === 1) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'variableACaseDefinesInANestedIfKeepsItsType' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                if (rand(0, 1)) {
+                                    $s = "a";
+                                    break;
+                                }
+                                $s = 1;
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\'|1 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
             'gettypeOfTheSameVariableOnBothBranchesNarrowsIt' => [
                 'code' => '<?php
                     function takesString(string $s): void {}
@@ -2808,7 +2892,7 @@ final class SwitchTypeTest extends TestCase
                                 break;
                         }
                         if (isset($rec)) {
-                            echo $rec === 1 ? "one" : "other";
+                            echo $rec;
                         }
                     }',
             ],
@@ -3060,6 +3144,56 @@ final class SwitchTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'variableACaseOnlyReadsStaysUndefinedAfterTheSwitch' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                /** @psalm-suppress UndefinedVariable */
+                                echo $s;
+                                break;
+                        }
+
+                        echo $s;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'variableACasePassesToAnUnknownFunctionStaysUndefinedAfterTheSwitch' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                /** @psalm-suppress UndefinedFunction, PossiblyUndefinedVariable */
+                                undefined_fn($s);
+                                break;
+                        }
+
+                        echo $s;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'issetOfVarFromLaterCaseEndingInConditionalThrowKnowsItsValue' => [
+                'code' => '<?php
+                    function f(string $s, bool $flag): void {
+                        switch ($s) {
+                            case "D":
+                                echo "d";
+                                break;
+                            case "A":
+                                $rec = 1;
+                                if ($flag) {
+                                    throw new RuntimeException("x");
+                                }
+                                break;
+                        }
+                        if (isset($rec)) {
+                            echo $rec === 1 ? "one" : "other";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
             'gettypeOfTwoVariablesNarrowsNeitherOfThem' => [
                 'code' => '<?php
                     function takesString(string $s): void {}

@@ -295,6 +295,19 @@ final class SwitchAnalyzer
             ...$switch_scope->new_vars_possibly_in_scope,
         ];
 
+        // a variable only some cases define keeps the type they give it, possibly undefined,
+        // unless it was possibly defined, with no type, before the switch
+        foreach ($switch_scope->partial_new_vars as $var_id => $type) {
+            if (!isset($context->vars_in_scope[$var_id])
+                && !isset($original_context->vars_possibly_in_scope[$var_id])
+                && !str_contains($var_id, '[')
+                && !str_contains($var_id, '->')
+                && !str_contains($var_id, '::')
+            ) {
+                $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
+            }
+        }
+
         if ($temporary_switch_var_id !== null) {
             unset($context->vars_in_scope[$temporary_switch_var_id]);
         }
