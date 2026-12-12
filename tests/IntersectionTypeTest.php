@@ -727,6 +727,51 @@ final class IntersectionTypeTest extends TestCase
                         }
                     }',
             ],
+            'invokeOfACallableObjectByAVariableNameResolvesTheName' => [
+                'code' => '<?php
+                    /** @param callable(int):string $c */
+                    function f(callable $c): string {
+                        if (is_object($c)) {
+                            $name = "__invoke";
+                            return $c->$name(1);
+                        }
+
+                        return "";
+                    }',
+            ],
+            'argumentsOfAnInvokeCallAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Inv {
+                        public function __invoke(int $x): int {
+                            return $x;
+                        }
+                    }
+
+                    function invokable(Inv $o): void {
+                        $i = 0;
+                        $o($i++);
+                        /** @psalm-check-type-exact $i = 1 */
+                    }
+
+                    /** @param callable-object $c */
+                    function unsigned(object $c): void {
+                        $i = 0;
+                        $c($i++);
+                        $j = 0;
+                        $c->__invoke($j++);
+                        /** @psalm-check-type-exact $i = 1 */
+                        /** @psalm-check-type-exact $j = 1 */
+                    }
+
+                    /** @param callable(int):string $c */
+                    function signed(callable $c): void {
+                        if (is_object($c)) {
+                            $i = 0;
+                            $c($i++);
+                            /** @psalm-check-type-exact $i = 1 */
+                        }
+                    }',
+            ],
             'methodOfAnInterfaceIntersectedWithACallable' => [
                 'code' => '<?php
                     interface Tag {
