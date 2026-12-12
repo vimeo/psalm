@@ -27,6 +27,147 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'filterVarOfAnArrayKeyATemplateOrAStringableObject' => [
+                'code' => '<?php
+                    /** @param array<array-key, string> $hosts */
+                    function firstIp(array $hosts): ?string {
+                        foreach ($hosts as $ip => $_) {
+                            $valid = filter_var($ip, FILTER_VALIDATE_IP);
+                            /** @psalm-check-type-exact $valid = false|non-falsy-string */;
+                            $default = filter_var($ip);
+                            /** @psalm-check-type-exact $default = string */;
+                            $float = filter_var($ip, FILTER_VALIDATE_FLOAT);
+                            /** @psalm-check-type-exact $float = false|float */;
+                            if ($valid !== false) {
+                                return $valid;
+                            }
+                        }
+
+                        return null;
+                    }
+
+                    function isValidUrl(Stringable $uri): bool {
+                        $valid = filter_var($uri, FILTER_VALIDATE_URL);
+                        /** @psalm-check-type-exact $valid = false|non-falsy-string */;
+
+                        return $valid !== false;
+                    }
+
+                    final class NotAString {}
+
+                    function ofAnObject(NotAString $o): void {
+                        $valid = filter_var($o, FILTER_VALIDATE_URL);
+                        /** @psalm-check-type-exact $valid = false */;
+                    }
+
+                    /**
+                     * @template T of string|int
+                     * @param T $value
+                     */
+                    function toInt($value): int {
+                        $int = filter_var($value, FILTER_VALIDATE_INT);
+                        if ($int === false) {
+                            throw new InvalidArgumentException("not an int");
+                        }
+
+                        return $int;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filterVarOfAnArrayKeepsItsOptionalKeysAndItsListShape' => [
+                'code' => '<?php
+                    /** @param array{a?: array-key, b: array-key} $arr */
+                    function shaped(array $arr): void {
+                        $r = filter_var($arr, FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);
+                        /** @psalm-check-type-exact $r = array{a?: false|int, b: false|int}|false */;
+                    }
+
+                    /** @param list<array-key> $keys */
+                    function listed(array $keys): void {
+                        $r = filter_var($keys, FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY);
+                        /** @psalm-check-type-exact $r = list<false|int> */;
+                    }
+
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    function ofAnEnum(Suit $s): void {
+                        $valid = filter_var($s, FILTER_VALIDATE_URL);
+                        /** @psalm-check-type-exact $valid = false */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'filterVarOfATemplateIntersectedWithAStringableType' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /**
+                     * @template T of Foo
+                     * @param T&Stringable $x
+                     */
+                    function ofATemplate(Foo $x): void {
+                        $default = filter_var($x);
+                        /** @psalm-check-type-exact $default = string */;
+                        $valid = filter_var($x, FILTER_VALIDATE_URL);
+                        /** @psalm-check-type-exact $valid = false|non-falsy-string */;
+                    }
+
+                    final class Bar {}
+
+                    /**
+                     * @template T of Bar
+                     * @param T $x
+                     */
+                    function ofATemplateWithoutIt(Bar $x): void {
+                        $default = filter_var($x);
+                        /** @psalm-check-type-exact $default = false */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'filterVarOfAnObjectThatMayHaveToStringMayBeAString' => [
+                'code' => '<?php
+                    interface HasName {}
+
+                    class Plain {}
+
+                    final class FinalPlain {}
+
+                    /** @param object{a: int} $shape */
+                    function filter(
+                        object $o,
+                        HasName&Stringable $stringable_name,
+                        Plain $plain,
+                        HasName $name,
+                        object $shape,
+                        FinalPlain $final,
+                        Closure $closure
+                    ): void {
+                        $object = filter_var($o);
+                        /** @psalm-check-type-exact $object = false|string */;
+                        $stringable_intersection = filter_var($stringable_name);
+                        /** @psalm-check-type-exact $stringable_intersection = string */;
+                        $non_final_class = filter_var($plain);
+                        /** @psalm-check-type-exact $non_final_class = false|string */;
+                        $interface = filter_var($name, FILTER_VALIDATE_INT);
+                        /** @psalm-check-type-exact $interface = false|int */;
+                        $object_shape = filter_var($shape);
+                        /** @psalm-check-type-exact $object_shape = false|string */;
+                        $final_class = filter_var($final);
+                        /** @psalm-check-type-exact $final_class = false */;
+                        $closure_object = filter_var($closure);
+                        /** @psalm-check-type-exact $closure_object = false */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
             'filterVarRegexpAppliesTheArrayFlags' => [
                 'code' => '<?php
                     /** @return array<string> */

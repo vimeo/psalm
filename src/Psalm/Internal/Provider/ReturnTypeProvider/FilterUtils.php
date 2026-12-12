@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
@@ -30,6 +31,7 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
@@ -37,8 +39,11 @@ use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -756,6 +761,92 @@ final class FilterUtils
     }
 
     /**
+     * The input as the scalars the filters know: an array-key is an int or a string, a template is what its bound
+     * allows, and an object with __toString() is converted to a string, as an object that may have it may be
+     */
+    private static function getFilteredInputType(Union $input_type, Codebase $codebase): Union
+    {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($input_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TArrayKey) {
+                $atomic_types[] = new TInt($atomic_type->from_docblock);
+                $atomic_types[] = new TString($atomic_type->from_docblock);
+            } elseif ($atomic_type instanceof TTemplateParam) {
+                foreach ($atomic_type->extra_types as $extra_type) {
+                    if ($extra_type instanceof TNamedObject && self::isStringable($extra_type, $codebase) === true) {
+                        $atomic_types[] = new TString($atomic_type->from_docblock);
+                        $changed = true;
+                        continue 2;
+                    }
+                }
+
+                foreach (self::getFilteredInputType($atomic_type->as, $codebase)->getAtomicTypes() as $bound_type) {
+                    $atomic_types[] = $bound_type;
+                }
+            } elseif ($atomic_type instanceof TNamedObject || $atomic_type instanceof TObject) {
+                $stringable = self::isStringable($atomic_type, $codebase);
+
+                if ($stringable === false) {
+                    $atomic_types[] = $atomic_type;
+                    continue;
+                }
+
+                $atomic_types[] = new TString($atomic_type->from_docblock);
+
+                if ($stringable === null) {
+                    $atomic_types[] = $atomic_type;
+                }
+            } else {
+                $atomic_types[] = $atomic_type;
+                continue;
+            }
+
+            $changed = true;
+        }
+
+        return $changed
+            ? $input_type->setTypes(TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes())
+            : $input_type;
+    }
+
+    /**
+     * Whether the object has __toString(): true when it has, null when it may have (an object of another class, or a
+     * subclass), false when it can't have
+     */
+    private static function isStringable(TNamedObject|TObject $atomic_type, Codebase $codebase): ?bool
+    {
+        if (!$atomic_type instanceof TNamedObject) {
+            return $atomic_type instanceof TObjectWithProperties && isset($atomic_type->methods['__tostring'])
+                ? true
+                : null;
+        }
+
+        $may_be_stringable = false;
+
+        foreach ([$atomic_type, ...$atomic_type->extra_types] as $type) {
+            if (!$type instanceof TNamedObject) {
+                $may_be_stringable = true;
+                continue;
+            }
+
+            if (!$codebase->classOrInterfaceOrEnumExists($type->value)) {
+                $may_be_stringable = true;
+                continue;
+            }
+
+            if ($codebase->methodExists(new MethodIdentifier($type->value, '__tostring'))) {
+                return true;
+            }
+
+            $may_be_stringable = $may_be_stringable || !$codebase->classlike_storage_provider->get($type->value)->final;
+        }
+
+        return $may_be_stringable ? null : false;
+    }
+
+    /**
      * can't split this because the switch is complex since there are too many possibilities
      *
      * @psalm-suppress ComplexMethod
@@ -785,6 +876,8 @@ final class FilterUtils
         if ($in_array_recursion && $input_type->isNever()) {
             return $input_type;
         }
+
+        $input_type = self::getFilteredInputType($input_type, $codebase);
 
         $from_array = [];
         // will only handle arrays correctly if either flag is set, otherwise always error
