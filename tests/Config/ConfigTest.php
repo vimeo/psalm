@@ -27,6 +27,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\ErrorHandler;
+use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Issue\ArgumentIssue;
@@ -500,6 +501,93 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 );
             }
         }
+    }
+
+    public function testASearchOfTheProjectDirectoriesSkipsTheCacheDirectory(): void
+    {
+        $root = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'psalm_cache_in_project_' . uniqid();
+        $paths = self::createDirectoriesWithAFile($root, ['src', 'cache', 'lib']);
+
+        try {
+            $config = Config::loadFromXML(
+                $root,
+                '<?xml version="1.0"?>
+                <psalm cacheDirectory="cache">
+                    <projectFiles>
+                        <directory name="." />
+                    </projectFiles>
+                    <extraFiles>
+                        <directory name="." />
+                    </extraFiles>
+                </psalm>',
+            );
+            $file_provider = new FileProvider();
+
+            $project_files = $file_provider->getFilesInDir($root, ['php'], $config->isInProjectDirs(...));
+            $extra_files = $file_provider->getFilesInDir($root, ['php'], $config->isInExtraDirs(...));
+            sort($project_files);
+            sort($extra_files);
+
+            $this->assertSame([$paths['lib'], $paths['src']], $project_files);
+            $this->assertSame([$paths['lib'], $paths['src']], $extra_files);
+        } finally {
+            self::removeDirectoriesWithAFile($root, $paths);
+        }
+    }
+
+    public function testASearchOfTheProjectDirectoriesInTheCacheDirectoryFindsTheirFiles(): void
+    {
+        $root = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'psalm_project_in_cache_' . uniqid();
+        $paths = self::createDirectoriesWithAFile($root, ['src', 'lib']);
+
+        try {
+            $config = Config::loadFromXML(
+                $root,
+                '<?xml version="1.0"?>
+                <psalm cacheDirectory=".">
+                    <projectFiles>
+                        <directory name="." />
+                    </projectFiles>
+                </psalm>',
+            );
+
+            $project_files = (new FileProvider())->getFilesInDir($root, ['php'], $config->isInProjectDirs(...));
+            sort($project_files);
+
+            $this->assertSame([$paths['lib'], $paths['src']], $project_files);
+        } finally {
+            self::removeDirectoriesWithAFile($root, $paths);
+        }
+    }
+
+    /**
+     * @param list<string> $directories
+     * @return array<string, string> the path of the file in each directory
+     */
+    private static function createDirectoriesWithAFile(string $root, array $directories): array
+    {
+        $paths = [];
+
+        foreach ($directories as $directory) {
+            mkdir($root . DIRECTORY_SEPARATOR . $directory, 0777, true);
+            $paths[$directory] = $root . DIRECTORY_SEPARATOR . $directory . DIRECTORY_SEPARATOR . 'a.php';
+            file_put_contents($paths[$directory], '<?php');
+        }
+
+        return $paths;
+    }
+
+    /**
+     * @param array<string, string> $paths
+     */
+    private static function removeDirectoriesWithAFile(string $root, array $paths): void
+    {
+        foreach ($paths as $directory => $path) {
+            unlink($path);
+            rmdir($root . DIRECTORY_SEPARATOR . $directory);
+        }
+
+        rmdir($root);
     }
 
     #[RequiresOperatingSystem('^(?!WIN)')]

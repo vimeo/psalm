@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
@@ -14,7 +15,6 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Union;
 
 use function array_values;
-use function date;
 use function is_numeric;
 
 /**
@@ -29,7 +29,7 @@ final class DateReturnTypeProvider implements FunctionReturnTypeProviderInterfac
     #[Override]
     public static function getFunctionIds(): array
     {
-        return ['date', 'gmdate'];
+        return ['date', 'gmdate', 'date_format'];
     }
 
     #[Override]
@@ -42,16 +42,24 @@ final class DateReturnTypeProvider implements FunctionReturnTypeProviderInterfac
 
         $call_args = $event->getCallArgs();
 
-        $format_type = Type::getString();
-        if (isset($call_args[0])) {
-            $type = $source->node_data->getType($call_args[0]->value);
-            if ($type !== null
-                && $type->isSingleStringLiteral()
-                && is_numeric(date($type->getSingleStringLiteral()->value))
-            ) {
-                $format_type = Type::getNumericString();
-            }
+        if ($event->getFunctionId() === 'date_format') {
+            return isset($call_args[1])
+                ? DateTimeFormatReturnTypeProvider::getFormattedType(
+                    $source->node_data->getType($call_args[1]->value),
+                    InternalCallMapHandler::getCallablesFromCallMap('date_format')[0]->return_type ?? null,
+                    $source->getCodebase()->analysis_php_version_id,
+                )
+                : null;
         }
+
+        $format_type = isset($call_args[0])
+            ? DateTimeFormatReturnTypeProvider::getFormattedType(
+                $source->node_data->getType($call_args[0]->value),
+                null,
+                $source->getCodebase()->analysis_php_version_id,
+            )
+            : null;
+        $format_type ??= Type::getString();
 
         if (!isset($call_args[1])) {
             return $format_type;
