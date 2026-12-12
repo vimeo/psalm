@@ -15,7 +15,7 @@ final class Preloader
 
     /**
      * Loads the classes before a worker pool forks, so that the workers share them instead of each loading its own
-     * copy. Call it only when a pool is about to fork: otherwise it only loads classes the run may never use.
+     * copy. Call it only when a pool will fork: otherwise it only loads classes the run may never use.
      */
     public static function preload(Progress $progress): void
     {

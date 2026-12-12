@@ -33,7 +33,6 @@ use Psalm\Internal\Fork\TaskCrashedException;
 use Psalm\Internal\LanguageServer\Progress as LanguageServerProgress;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
-use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
@@ -443,7 +442,6 @@ final class Analyzer
             $this->progress->debug('Forking analysis' . "\n");
 
             Perf\Collector::poolStart('analysis', count($this->files_to_analyze));
-            Preloader::preload($this->progress);
             await($pool->runAll(new InitAnalyzerTask));
             Perf\Collector::poolStep('init_us');
             $remaining = count($this->files_to_analyze);
