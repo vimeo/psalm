@@ -10603,20 +10603,8 @@ final class ConditionalTest extends TestCase
                 'code' => '<?php
                     final class A {
                         public int $i = 1;
-                        public ?A $n = null;
                         /** @var array<int, string> */
                         public array $l = [];
-                    }
-
-                    function byRef(?A &$a): int {
-                        $a = null;
-                        return 0;
-                    }
-
-                    /** @return class-string<A> */
-                    function className(?A &$a): string {
-                        $a = null;
-                        return A::class;
                     }
 
                     function f(?A $a): void {
@@ -10632,7 +10620,6 @@ final class ConditionalTest extends TestCase
                 'code' => '<?php
                     final class A {
                         public int $i = 1;
-                        public ?A $n = null;
                         /** @var array<int, string> */
                         public array $l = [];
                     }
@@ -10640,12 +10627,6 @@ final class ConditionalTest extends TestCase
                     function byRef(?A &$a): int {
                         $a = null;
                         return 0;
-                    }
-
-                    /** @return class-string<A> */
-                    function className(?A &$a): string {
-                        $a = null;
-                        return A::class;
                     }
 
                     function f(?A $a): void {
@@ -10662,13 +10643,6 @@ final class ConditionalTest extends TestCase
                     final class A {
                         public int $i = 1;
                         public ?A $n = null;
-                        /** @var array<int, string> */
-                        public array $l = [];
-                    }
-
-                    function byRef(?A &$a): int {
-                        $a = null;
-                        return 0;
                     }
 
                     /** @return class-string<A> */
