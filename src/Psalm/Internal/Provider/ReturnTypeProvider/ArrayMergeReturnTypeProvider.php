@@ -263,6 +263,13 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             }
                         }
 
+                        // a shape that is not a list does not order its int keys: only a single one has a known offset
+                        $shape_offsets_unknown = $offsets_unknown
+                            || (!$unpacked_type_part->is_list
+                                && (self::hasSeveralIntKeys($unpacked_type_part)
+                                    || ($unpacked_type_part->fallback_params !== null
+                                        && self::canHoldAnInt($unpacked_type_part->fallback_params[0]))));
+
                         $added_inner_values = false;
                         foreach ($unpacked_type_part->properties as $key => $type) {
                             if (!$type->possibly_undefined && !$unpacking_possibly_empty) {
@@ -273,7 +280,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             } elseif (!$is_replace) {
                                 if ($unpacking_indefinite_number_of_args
                                     || $type->possibly_undefined
-                                    || $offsets_unknown
+                                    || $shape_offsets_unknown
                                 ) {
                                     $added_inner_values = true;
                                     $inner_value_types = array_merge(
@@ -525,6 +532,27 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
             if ($holds_key) {
                 return true;
             }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasSeveralIntKeys(TKeyedArray $shape): bool
+    {
+        $has_int_key = false;
+        foreach ($shape->properties as $key => $_) {
+            if (is_string($key)) {
+                continue;
+            }
+
+            if ($has_int_key) {
+                return true;
+            }
+
+            $has_int_key = true;
         }
 
         return false;

@@ -20,6 +20,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Exception\UnpopulatedClasslikeException;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
@@ -27,8 +28,10 @@ use Psalm\Issue\InvalidReturnStatement;
 use Psalm\Issue\InvalidReturnType;
 use Psalm\Issue\MissingDependency;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterClassLikeExistenceCheckInterface;
 use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
 use Psalm\Plugin\EventHandler\BeforeAddIssueInterface;
+use Psalm\Plugin\EventHandler\Event\AfterClassLikeExistenceCheckEvent;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeAddIssueEvent;
 use Psalm\PluginRegistrationSocket;
@@ -257,6 +260,192 @@ final class CodebaseTest extends TestCase
             [$ns . 'b', $ns . 'c'],
             array_keys($this->codebase->classlike_storage_provider->get($ns . 'a')->dependent_classlikes),
         );
+    }
+
+    #[Test]
+    public function equalDeclaredTypesShareOneInstance(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+                class A {
+                    public string $p = "";
+                    public function f(string $a, int $i = 0): string { return $a; }
+                    public function o(A $x): void {}
+                }
+                class B {
+                    public string $q = "";
+                    public function g(string $b, int $j = 0): string { return $b; }
+                    /** @param string $c */
+                    public function h($c): void {}
+                    public function o(A $x): void {}
+                }
+                function k(string $d): string { return $d; }
+            ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context);
+
+        $ns = 'psalm\\currenttest\\';
+        $provider = $this->codebase->classlike_storage_provider;
+        $f = $provider->get($ns . 'a')->methods['f'];
+        $g = $provider->get($ns . 'b')->methods['g'];
+        $k = $this->codebase->file_storage_provider->get('somefile.php')->functions[$ns . 'k'];
+
+        self::assertSame($f->params[0]->type, $g->params[0]->type);
+        self::assertSame($f->params[0]->signature_type, $g->params[0]->signature_type);
+        self::assertSame($f->params[1]->default_type, $g->params[1]->default_type);
+        self::assertSame($f->return_type, $g->return_type);
+        self::assertSame($f->signature_return_type, $g->signature_return_type);
+        self::assertSame($f->params[0]->type, $k->params[0]->type);
+        self::assertSame(
+            $provider->get($ns . 'a')->properties['p']->type,
+            $provider->get($ns . 'b')->properties['q']->type,
+        );
+        // a docblock `string` is not the native one
+        self::assertNotSame($f->params[0]->type, $provider->get($ns . 'b')->methods['h']->params[0]->type);
+        // a class name is checked at each place
+        self::assertNotSame(
+            $provider->get($ns . 'a')->methods['o']->params[0]->type,
+            $provider->get($ns . 'b')->methods['o']->params[0]->type,
+        );
+    }
+
+    #[Test]
+    public function aSharedTypeIsCheckedAgainWhereAnIssueWasSuppressed(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class A {
+                    /**
+                     * @param Missing $a
+                     * @psalm-suppress UndefinedDocblockClass
+                     */
+                    public function f($a): void {}
+                }
+                class B {
+                    /** @param Missing $b */
+                    public function g($b): void {}
+                }
+                /** @param Missing $c */
+                function k($c): void {}
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context);
+
+        self::assertEqualsCanonicalizing(
+            [['UndefinedDocblockClass', 10], ['UndefinedDocblockClass', 13]],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    #[Test]
+    public function aSharedDeprecatedClassIsReportedOutsideTheClassItself(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @deprecated */
+                class Foo {
+                    public function f(Foo $x): void {}
+                }
+                class Bar {
+                    public function g(Foo $x): void {}
+                }
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context);
+
+        self::assertSame(
+            [['DeprecatedClass', 7]],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    #[Test]
+    public function aSharedClassNameIsCheckedAgainstTheUseImportsOfEachPlace(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Ns {
+                    class Bar {}
+                }
+                namespace Other {
+                    use Ns\bar;
+                    function f(bar $x): void {}
+                }
+                namespace Ns {
+                    function g(bar $x): void {}
+                }
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context);
+
+        self::assertEqualsCanonicalizing(
+            [['InvalidClass', 6], ['InvalidClass', 10]],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    #[Test]
+    public function aSharedClassNameIsReportedToPluginsAtEachPlace(): void
+    {
+        $hook = new class implements AfterClassLikeExistenceCheckInterface {
+            /** @var list<int> */
+            public static array $lines = [];
+
+            #[Override]
+            public static function afterClassLikeExistenceCheck(AfterClassLikeExistenceCheckEvent $event): void
+            {
+                self::$lines[] = $event->getCodeLocation()->getLineNumber();
+            }
+        };
+        (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
+            ->registerHooksFromClass(get_class($hook));
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class Foo {}
+                class A {
+                    public function f(Foo $x): void {}
+                }
+                class B {
+                    public function g(Foo $x): void {}
+                }
+            ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context);
+
+        self::assertEqualsCanonicalizing([4, 7], $hook::$lines);
     }
 
     #[Test]

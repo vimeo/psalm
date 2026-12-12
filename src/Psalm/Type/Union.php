@@ -25,6 +25,7 @@ use Psalm\Type\Atomic\TLiteralString;
  *      from_static_property?: bool,
  *      from_global_state?: bool,
  *      possibly_filled_by_include?: bool,
+ *      possibly_missing_offset?: bool,
  *      initialized?: bool,
  *      initialized_class?: ?string,
  *      checked?: bool,
@@ -104,6 +105,12 @@ final class Union implements TypeNode
      * it gives a value Psalm doesn't know rather than none
      */
     public bool $possibly_filled_by_include = false;
+
+    /**
+     * Whether this item of an array was derived from the array for an assertion on one of its offsets: it is what a
+     * read of the item gives, which isn't reported possibly undefined, but the array may not have it
+     */
+    public bool $possibly_missing_offset = false;
 
     /**
      * Whether the property that this type has been derived from has been initialized in a constructor
