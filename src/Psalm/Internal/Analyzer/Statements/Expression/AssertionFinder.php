@@ -662,6 +662,13 @@ final class AssertionFinder
             );
         }
 
+        // `($a ?? D) !== D` with a literal `D`: a null or missing `$a` gives `D`, so `$a` is set and not null
+        if ($negated
+            && ($coalesced_var_name = self::getCoalescedLiteralVarId($conditional, $this_class_name, $source)) !== null
+        ) {
+            return [[$coalesced_var_name => [[new IsIsset()]]]];
+        }
+
         $node_data = $source instanceof StatementsAnalyzer ? $source->node_data : null;
         $false_position = self::hasFalseVariable($conditional, $node_data);
 
@@ -3184,6 +3191,36 @@ final class AssertionFinder
         }
 
         return ExpressionIdentifier::getExtendedVarId($expr->left, $this_class_name, $source);
+    }
+
+    /**
+     * The id of `$a` in `($a ?? D) <op> D` with a literal `D` on both sides
+     */
+    private static function getCoalescedLiteralVarId(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+    ): ?string {
+        $operands = [
+            [$conditional->left, $conditional->right],
+            [$conditional->right, $conditional->left],
+        ];
+
+        foreach ($operands as [$coalesce, $literal]) {
+            if ($coalesce instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+                && (
+                    $coalesce->right instanceof PhpParser\Node\Scalar\String_
+                        && $literal instanceof PhpParser\Node\Scalar\String_
+                    || $coalesce->right instanceof PhpParser\Node\Scalar\LNumber
+                        && $literal instanceof PhpParser\Node\Scalar\LNumber
+                )
+                && $coalesce->right->value === $literal->value
+            ) {
+                return ExpressionIdentifier::getExtendedVarId($coalesce->left, $this_class_name, $source);
+            }
+        }
+
+        return null;
     }
 
     /**

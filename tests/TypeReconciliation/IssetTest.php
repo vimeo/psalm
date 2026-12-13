@@ -3668,6 +3668,25 @@ final class IssetTest extends TestCase
                         /** @psalm-check-type-exact $k = array{port: int}|null */;
                     }',
             ],
+            'itemOfListThatMayBeMissingIsSetWhenComparedToItsCoalescedLiteral' => [
+                'code' => '<?php
+                    /** @param list{0: string, 1: string, 2?: string} $m */
+                    function f(array $m): ?int {
+                        return ($m[2] ?? \'\') !== \'\' ? (int) $m[2] : null;
+                    }',
+            ],
+            'coalescedLiteralComparisonKeepsNarrowingOfVariable' => [
+                'code' => '<?php
+                    /** @param non-empty-string|null $a */
+                    function f(?string $a): void {
+                        if (($a ?? \'\') !== \'\') {
+                            /** @psalm-check-type-exact $a = non-empty-string */;
+                        }
+                        if (($a ?? \'\') != \'\') {
+                            /** @psalm-check-type-exact $a = non-empty-string */;
+                        }
+                    }',
+            ],
             'itemOfAnItemThatMayBeMissingMayBeMissing' => [
                 'code' => '<?php
                     /** @param array<string, array{a: array{port: int}}> $a */
