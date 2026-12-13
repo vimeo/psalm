@@ -330,10 +330,6 @@ final class FunctionCallReturnTypeFetcher
         $stmt_type = TypeVariableTracker::resolveTypeVariables($stmt_type, $codebase);
 
         if (!$stmt->isFirstClassCallable()) {
-            if ($function_id === 'explode') {
-                $stmt_type = self::getExplodedType($statements_analyzer, $stmt, $stmt_type, $context);
-            }
-
             self::taintPhpInputSource(
                 $statements_analyzer,
                 $stmt,
@@ -451,7 +447,7 @@ final class FunctionCallReturnTypeFetcher
      * explode() returns at least two parts of a string that was found to contain the separator, unless its limit
      * leaves some out
      */
-    private static function getExplodedType(
+    public static function getExplodedType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
         Union $stmt_type,
