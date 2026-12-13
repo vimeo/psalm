@@ -1107,6 +1107,13 @@ final class ArrayFetchAnalyzer
                 && !$type->as->isMixed()
                 && (!$type->as->isSingleAtomic() || $type->as->hasIterable() || $type->as->getCallableTypes())
             ) {
+                // a bound without offsets is read like the plain type: `T of int` like `int`
+                if (!AtomicParts::boundMayHaveOffsets($codebase, $type, true)) {
+                    $non_array_types[] = $type->as->getId();
+
+                    continue;
+                }
+
                 $bound_type = $type->as;
                 $bound_offset_type = $offset_type->freeze();
                 $bound_has_array_access = false;

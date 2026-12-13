@@ -25,6 +25,7 @@ use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyScalar;
 use Psalm\Type\Atomic\TNonFalsyString;
@@ -199,6 +200,25 @@ final class AtomicParts
             $type->extra_types,
             $from_docblock,
         );
+    }
+
+    /**
+     * Whether an offset of the template can exist: its bound is not made only of types without offsets, as `int`
+     */
+    public static function boundMayHaveOffsets(Codebase $codebase, TTemplateParam $template, bool $int_key): bool
+    {
+        foreach (self::splitIterables($template->as->getAtomicTypes(), $codebase) as $bound) {
+            if ($bound instanceof TMixed
+                || $bound instanceof TTemplateParam
+                || ($int_key
+                    ? $bound->isArrayAccessibleWithIntOrStringKey($codebase)
+                    : $bound->isArrayAccessibleWithStringKey($codebase))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

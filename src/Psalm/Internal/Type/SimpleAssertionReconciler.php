@@ -2836,7 +2836,9 @@ final class SimpleAssertionReconciler extends Reconciler
                 } else {
                     $array_types[] = $type;
                 }
-            } elseif ($type instanceof TTemplateParam) {
+            } elseif ($type instanceof TTemplateParam
+                && AtomicParts::boundMayHaveOffsets($codebase, $type, false)
+            ) {
                 $array_types[] = $type;
             }
         }
@@ -2910,7 +2912,9 @@ final class SimpleAssertionReconciler extends Reconciler
                 } else {
                     $array_types[] = $type;
                 }
-            } elseif ($type instanceof TTemplateParam) {
+            } elseif ($type instanceof TTemplateParam
+                && AtomicParts::boundMayHaveOffsets($codebase, $type, true)
+            ) {
                 $array_types[] = $type;
             }
         }
