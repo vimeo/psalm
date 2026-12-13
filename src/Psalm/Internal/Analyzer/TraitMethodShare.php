@@ -13,6 +13,7 @@ use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Type\Union;
 
 use function array_keys;
 use function file_put_contents;
@@ -172,7 +173,7 @@ final class TraitMethodShare
             return false;
         }
 
-        $key = $actual_id_lc . ' ' . self::fingerprint($class_context, $class_storage, $global_context);
+        $key = $actual_id_lc . ' ' . self::fingerprint($class_context, $class_storage, $global_context, strtolower($stmt->name->name));
         $user = $class_storage->name;
         $method_id = $cased_method_id;
         $recorded = self::$recorded[$key] ?? null;
@@ -241,27 +242,35 @@ final class TraitMethodShare
             self::$stats['verified_us'] = (self::$stats['verified_us'] ?? 0) + (int) ((hrtime(true) - $t0) / 1000);
 
             if ($serialized !== $expected) {
-                self::$stats['mismatch'] = (self::$stats['mismatch'] ?? 0) + 1;
-                $expected_log = (array) unserialize($expected);
-                $diff = [];
+                // the replay may add again what the first analysis built once for every later one (a memo, an
+                // issue already emitted): only what the real analysis did and the replay would not is a mismatch
+                $expected_log = $unshareable ? [] : (array) unserialize($expected);
+                $expected_keys = [];
+
+                foreach ($expected_log as $entry) {
+                    $expected_keys[self::entryKey($entry)] = true;
+                }
+
+                $missing = [];
 
                 foreach ($log as $i => $entry) {
-                    $s = serialize($entry);
+                    if (!isset($expected_keys[self::entryKey($entry)])) {
+                        $missing[] = ['at' => $i, 'actual' => self::describe($entry)];
 
-                    if (!isset($expected_log[$i]) || serialize($expected_log[$i]) !== $s) {
-                        $diff[] = ['at' => $i, 'actual' => self::describe($entry),
-                            'expected' => isset($expected_log[$i]) ? self::describe($expected_log[$i]) : null];
-
-                        if (count($diff) > 5) {
+                        if (count($missing) > 5) {
                             break;
                         }
                     }
                 }
 
-                self::writeLog(['mismatch' => $method_id, 'unshareable' => $unshareable, 'actual_n' => count($log),
-                    'expected_n' => count($expected_log), 'diff' => $diff]);
+                if ($missing !== [] || $unshareable) {
+                    self::$stats['mismatch'] = (self::$stats['mismatch'] ?? 0) + 1;
+                    self::writeLog(['mismatch' => $method_id, 'unshareable' => $unshareable,
+                        'actual_n' => count($log), 'expected_n' => count($expected_log), 'missing' => $missing]);
+                } else {
+                    self::$stats['superset'] = (self::$stats['superset'] ?? 0) + 1;
+                }
             }
-
             return;
         }
 
@@ -291,6 +300,21 @@ final class TraitMethodShare
         if ($serialized === '') {
             self::$stats['recorded_unshareable'] = (self::$stats['recorded_unshareable'] ?? 0) + 1;
         }
+    }
+
+    /** @param array{int, string, list<mixed>} $entry */
+    private static function entryKey(array $entry): string
+    {
+        [$target, $method, $args] = $entry;
+
+        if ($target === self::ISSUES && $args[0] instanceof \Psalm\Issue\CodeIssue) {
+            $issue = $args[0];
+
+            return 'issue ' . $issue::class . ' ' . $issue->getShortLocation() . ':'
+                . $issue->code_location->getColumn() . ' ' . ($issue->dupe_key ?? '') . ' ' . $issue->message;
+        }
+
+        return serialize($entry);
     }
 
     private static function describe(mixed $entry): string
@@ -385,7 +409,16 @@ final class TraitMethodShare
         Context $class_context,
         ClassLikeStorage $class_storage,
         ?Context $global_context,
+        string $method_name_lc,
     ): string {
+        $overridden = [];
+
+        foreach ($class_storage->overridden_method_ids[$method_name_lc] ?? [] as $overridden_id) {
+            $overridden[] = (string) $overridden_id;
+        }
+
+        sort($overridden);
+
         $context_scalars = [];
 
         foreach (get_object_vars($class_context) as $name => $value) {
@@ -414,6 +447,16 @@ final class TraitMethodShare
             $class_storage->specialize_instance,
             $class_storage->suppressed_issues,
             $class_storage->is_enum,
+            $overridden,
+            $class_storage->template_extended_params === null
+                ? null
+                : array_map(
+                    static fn(array $params): array => array_map(
+                        static fn(Union $type): string => $type->getId(),
+                        $params,
+                    ),
+                    $class_storage->template_extended_params,
+                ),
         ]));
     }
 
