@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 /**
  * @psalm-immutable
@@ -84,6 +85,42 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'php_version' => '5.6',
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
+            ],
+            'dontAddMissingPropertyTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    class A {
+                        public $v;
+
+                        public function __construct() {
+                            if (rand(0, 1)) {
+                                $this->v = 4;
+                            } else {
+                                $this->v = "hello";
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public $v;
+
+                        public function __construct() {
+                            if (rand(0, 1)) {
+                                $this->v = 4;
+                            } else {
+                                $this->v = "hello";
+                            }
+                        }
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MissingPropertyType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'addMissingNullableType56' => [
                 'input' => '<?php
@@ -337,6 +374,40 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                         }
                     }',
                 'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addMissingTypeWithAnEnumCaseDefault' => [
+                'input' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    class A {
+                        public $suit = Suit::Hearts;
+
+                        public function change(): void {
+                            $this->suit = Suit::Spades;
+                        }
+                    }',
+                'output' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    class A {
+                        /**
+                         * @var Suit::Hearts|Suit::Spades
+                         */
+                        public Suit $suit = Suit::Hearts;
+
+                        public function change(): void {
+                            $this->suit = Suit::Spades;
+                        }
+                    }',
+                'php_version' => '8.1',
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],

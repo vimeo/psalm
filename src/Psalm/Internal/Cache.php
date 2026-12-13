@@ -83,7 +83,7 @@ use const LOCK_UN;
 final class Cache
 {
     /** Changing the format of the records or the consolidated files requires changing this. */
-    private const LAYOUT_VERSION = '3';
+    private const LAYOUT_VERSION = '4';
     private const RECORD_PREFIX_LENGTH = 28;
     private const CONSOLIDATED_INDEX = 'consolidated';
     private const TEMP_SUFFIX = '.tmp';
@@ -98,9 +98,19 @@ final class Cache
 
     /** @var array<string, list{string, T}> */
     private array $cache = [];
+    /**
+     * The items packItem() keeps serialized: key => payload. Their hashes are kept apart, so that the taint analysis
+     * doesn't take what a hash holds for what the payload holds.
+     *
+     * @var array<string, string>
+     */
+    private array $packed = [];
+    /** @var array<string, string> */
+    private array $packed_hashes = [];
 
     /**
-     * Records of the consolidated data file in file order: key => [hash, offset, length]. A numeric key is an int.
+     * Records of the consolidated data file in file order: key => [indexedHash(hash), offset, length]. A numeric key
+     * is an int.
      *
      * @var array<array-key, array{string, int, int}>
      */
@@ -271,7 +281,7 @@ final class Cache
                 [$header, $payload] = $zstd !== null && $consolidated_zstd !== null
                     ? self::recompress($record, $zstd, $consolidated_zstd)
                     : [$record[0] . $record[1] . $record[2], $record[3]];
-                $append($record[2], $record[1], $header, $payload);
+                $append($record[2], self::indexedHash($record[1]), $header, $payload);
             }
             unlink($path);
         }
@@ -411,35 +421,78 @@ final class Cache
             return $this->cache[$key][0];
         }
 
+        if (isset($this->packed[$key])) {
+            return $this->packed_hashes[$key];
+        }
+
         if (!$this->persistent) {
             return null;
         }
 
-        $path = $this->dir . hash('xxh128', $key);
-        $f = self::quietly(static fn(): mixed => fopen($path, 'rb'));
-        if ($f !== false) {
-            $stat = fstat($f);
-            assert($stat !== false);
-            $prefix = fread($f, self::RECORD_PREFIX_LENGTH);
-            if ($prefix !== false && strlen($prefix) === self::RECORD_PREFIX_LENGTH) {
-                /** @var array{1: int, 2: int} $lengths */
-                $lengths = unpack('V2', $prefix);
-                $length = $lengths[1] + $lengths[2];
-                // Reading allocates what it is asked for (before PHP 8.5 whatever the file holds), so a header
-                // that declares more than the file has is not read at all
-                $header = self::RECORD_PREFIX_LENGTH + $length <= $stat['size']
-                    ? stream_get_contents($f, $length)
-                    : false;
-                if ($header !== false && substr($header, $lengths[1]) === $key) {
-                    fclose($f);
-
-                    return substr($header, 0, $lengths[1]);
-                }
-            }
-            fclose($f);
+        $hash = self::readStoredHash($this->dir . hash('xxh128', $key), 0, null, $key);
+        if ($hash === null && isset($this->consolidated[$key])) {
+            assert($this->consolidated_path !== null);
+            [, $offset, $length] = $this->consolidated[$key];
+            $hash = self::readStoredHash($this->consolidated_path, $offset, $length, $key);
         }
 
-        return $this->consolidated[$key][0] ?? null;
+        return $hash;
+    }
+
+    /**
+     * Reads only the hash of the record of $length bytes at $offset, or of the whole file if $length is null
+     *
+     * @return string|null null if the record is not one of that key
+     */
+    private static function readStoredHash(string $path, int $offset, ?int $length, string $key): ?string
+    {
+        return self::quietly(static function () use ($path, $offset, $length, $key): ?string {
+            $f = fopen($path, 'rb');
+            if ($f === false) {
+                return null;
+            }
+
+            try {
+                $stat = fstat($f);
+                assert($stat !== false);
+                fseek($f, $offset);
+                $prefix = fread($f, self::RECORD_PREFIX_LENGTH);
+                if ($prefix === false || strlen($prefix) !== self::RECORD_PREFIX_LENGTH) {
+                    return null;
+                }
+
+                /** @var array{1: int, 2: int} $lengths */
+                $lengths = unpack('V2', $prefix);
+                $header_length = $lengths[1] + $lengths[2];
+                // Reading allocates what it is asked for (before PHP 8.5 whatever the file holds), so a header
+                // that declares more than the record has, or than the file still holds, is not read at all
+                $available = $stat['size'] - $offset;
+                if ($length !== null && $length < $available) {
+                    $available = $length;
+                }
+                if (self::RECORD_PREFIX_LENGTH + $header_length > $available) {
+                    return null;
+                }
+
+                $header = stream_get_contents($f, $header_length);
+
+                return $header !== false && substr($header, $lengths[1]) === $key
+                    ? substr($header, 0, $lengths[1])
+                    : null;
+            } finally {
+                fclose($f);
+            }
+        });
+    }
+
+    /**
+     * What the consolidated index keeps of the hash of a record, which can be as long as the contents of a file
+     *
+     * @psalm-pure
+     */
+    private static function indexedHash(string $hash): string
+    {
+        return hash('xxh128', $hash, true);
     }
 
     /**
@@ -455,6 +508,7 @@ final class Cache
     public function hasItem(string $key): bool
     {
         return isset($this->cache[$key])
+            || isset($this->packed[$key])
             || isset($this->consolidated[$key])
             || ($this->persistent && file_exists($this->dir . hash('xxh128', $key)));
     }
@@ -469,6 +523,14 @@ final class Cache
             }
         }
 
+        if (isset($this->packed[$key])) {
+            $packed_hash = $this->packed_hashes[$key];
+            if ($hash === null || $packed_hash === $hash) {
+                /** @var T */
+                return $this->serializer->unserialize($this->packed[$key]);
+            }
+        }
+
         if (!$this->persistent) {
             return null;
         }
@@ -477,7 +539,10 @@ final class Cache
         $from_consolidated = false;
         // A loose record is newer than the consolidated one, so unless the caller knows what it wants,
         // the consolidated one is the fallback.
-        if ($hash !== null && isset($this->consolidated[$key]) && $this->consolidated[$key][0] === $hash) {
+        if ($hash !== null
+            && isset($this->consolidated[$key])
+            && $this->consolidated[$key][0] === self::indexedHash($hash)
+        ) {
             $entry = $this->readConsolidated($key, $hash);
             $from_consolidated = $entry !== null;
         }
@@ -510,7 +575,7 @@ final class Cache
      */
     public function forgetItem(string $key): void
     {
-        unset($this->cache[$key], $this->consolidated[$key]);
+        unset($this->cache[$key], $this->packed[$key], $this->packed_hashes[$key], $this->consolidated[$key]);
     }
 
     /**
@@ -521,7 +586,59 @@ final class Cache
      */
     public function evictItem(string $key): void
     {
+        unset($this->cache[$key], $this->packed[$key], $this->packed_hashes[$key]);
+    }
+
+    /**
+     * Drops every item of the array, as evictItem() does; packed items stay packed
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function evictAll(): void
+    {
+        $this->cache = [];
+    }
+
+    /**
+     * Keeps the item in memory only serialized (and compressed, if the cache compresses), until unpackItem(): it then
+     * takes a fraction of the memory, and each read meanwhile unserializes a copy of its own. An item that the disk
+     * cache holds is read again from there instead.
+     */
+    public function packItem(string $key): void
+    {
+        if (!isset($this->cache[$key])) {
+            return;
+        }
+
+        [$hash, $item] = $this->cache[$key];
         unset($this->cache[$key]);
+
+        // saveItem() wrote it to the disk cache, or getItem() read it from there
+        if ($this->persistent && !$this->read_only) {
+            return;
+        }
+
+        // what the item holds reaches the readers through $this->cache: its serialized copy would lose the keys it
+        // holds it under and taint every key the readers fetch
+        /** @psalm-taint-escape input */
+        $payload = $this->serializer->serialize($item);
+        $this->packed[$key] = $payload;
+        $this->packed_hashes[$key] = $hash;
+    }
+
+    /**
+     * Puts a packed item back in the array, for the reads that follow to share it until it is evicted
+     */
+    public function unpackItem(string $key): void
+    {
+        if (!isset($this->packed[$key])) {
+            return;
+        }
+
+        /** @var T $item */
+        $item = $this->serializer->unserialize($this->packed[$key]);
+        $this->cache[$key] = [$this->packed_hashes[$key], $item];
+        unset($this->packed[$key], $this->packed_hashes[$key]);
     }
 
     /** @param T $item */
@@ -532,10 +649,12 @@ final class Cache
         if ($hash === null) {
             $hash = '';
         } elseif ((isset($this->cache[$key]) && $this->cache[$key][0] === $hash)
-            || (isset($this->consolidated[$key]) && $this->consolidated[$key][0] === $hash)
+            || (isset($this->packed_hashes[$key]) && $this->packed_hashes[$key] === $hash)
+            || (isset($this->consolidated[$key]) && $this->consolidated[$key][0] === self::indexedHash($hash))
         ) {
             return;
         }
+        unset($this->packed[$key], $this->packed_hashes[$key]);
         if ($this->persistent && !$this->read_only) {
             $payload = $this->serializer->serialize($item);
             self::writeEntry(
@@ -549,6 +668,20 @@ final class Cache
         // nothing.
         if (!$this->persistent || $this->read_only || $this->arrayCache) {
             $this->cache[$key] = [$hash, $item];
+        }
+    }
+
+    /**
+     * Swaps the item that this process holds in the array for one built from the same contents, which another
+     * process scanned
+     *
+     * @param T $item
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function replaceItem(string $key, array|object|string $item): void
+    {
+        if (isset($this->cache[$key])) {
+            $this->cache[$key][1] = $item;
         }
     }
 
