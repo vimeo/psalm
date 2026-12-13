@@ -10,12 +10,17 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_key_first;
 use function count;
+use function strlen;
 use function strtolower;
+use function substr;
 
 /**
  * The command of proc_open() and Amp\Process\Process::start(): a string is run by the shell, so it is a shell sink
@@ -71,13 +76,19 @@ final class ShellCommandTaints
             TaintKind::INPUT_SHELL => 'shell command of ',
             TaintKind::INPUT_EVAL => 'code run by the command of ',
         ] as $taint => $label) {
-            $sink = DataFlowNode::getForAssignment($label . $cased_function_id, $arg_location)->setTaints($taint);
-
             foreach ($paths as $path => $taints) {
-                if (($taints & $taint) !== 0) {
-                    $graph->addSink($sink);
-                    $graph->addPath($argument_node, $sink, $path);
+                if (($taints & $taint) === 0) {
+                    continue;
                 }
+
+                // a sink for each path: two nodes have only one path between them
+                $element = substr($path, strlen('arrayvalue-fetch-'));
+                $sink = DataFlowNode::getForAssignment(
+                    $label . $cased_function_id . ($element === '' ? '' : '[' . $element . ']'),
+                    $arg_location,
+                )->setTaints($taint);
+                $graph->addSink($sink);
+                $graph->addPath($argument_node, $sink, $path);
             }
         }
     }
@@ -102,7 +113,14 @@ final class ShellCommandTaints
                 }
 
                 // what the flows don't tell apart, the type may: a program pushed first isn't under a known key
-                if ($program === null || $program->possibly_undefined || !$program->allStringLiterals()) {
+                if ($program === null
+                    || $program->possibly_undefined
+                    || !array_all(
+                        $program->getAtomicTypes(),
+                        static fn(Atomic $type): bool => $type instanceof TLiteralString
+                            || ($type instanceof TString && $type->is_php_binary),
+                    )
+                ) {
                     $paths["arrayvalue-fetch-'0'"] = TaintKind::INPUT_SHELL;
                 }
 

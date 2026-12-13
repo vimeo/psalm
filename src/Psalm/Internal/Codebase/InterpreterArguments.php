@@ -5,16 +5,22 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_intersect;
 use function array_map;
 use function array_values;
 use function count;
 use function in_array;
+use function is_int;
+use function max;
 use function preg_match;
 use function preg_replace;
+use function range;
 use function str_split;
 use function str_starts_with;
 use function strtolower;
@@ -24,12 +30,20 @@ use function substr;
  * The arguments of a command list that an interpreter runs: the command of `bash -c`, the code of `php -r`. The
  * interpreter may be any element of the list, as another program may run it (`sudo bash -c`, `docker exec app php -r`).
  *
+ * @psalm-immutable
  * @internal
  */
 final class InterpreterArguments
 {
     /** They run the first operand if -c is among the options; the operands after it are its parameters ($0, $1) */
-    private const SHELLS = ['ash', 'bash', 'csh', 'dash', 'fish', 'ksh', 'mksh', 'sh', 'tcsh', 'zsh'];
+    private const SHELLS = ['ash', 'bash', 'dash', 'ksh', 'mksh', 'sh', 'zsh'];
+
+    /** The shells running what follows the option, like INTERPRETERS */
+    private const OTHER_SHELLS = [
+        'csh' => ['code' => ['c'], 'value' => [], 'script' => []],
+        'fish' => ['code' => ['c', 'C', '--command', '--init-command'], 'value' => [], 'script' => []],
+        'tcsh' => ['code' => ['c'], 'value' => [], 'script' => []],
+    ];
 
     /**
      * The options of the interpreters given code: those followed by code, those followed by something else, and those
@@ -41,7 +55,6 @@ final class InterpreterArguments
             'value' => ['r', '--preload', '--require'],
             'script' => [],
         ],
-        'deno' => ['code' => ['eval'], 'value' => [], 'script' => []],
         'elixir' => ['code' => ['e', '--eval'], 'value' => ['r'], 'script' => []],
         'groovy' => ['code' => ['e'], 'value' => [], 'script' => []],
         'julia' => ['code' => ['e', 'E', '--eval', '--print'], 'value' => ['L', 'p', 't'], 'script' => []],
@@ -71,6 +84,12 @@ final class InterpreterArguments
 
     private const PYTHON = ['code' => ['c'], 'value' => ['W', 'X'], 'script' => ['m']];
 
+    /** The options followed by a value, of the programs running their first operands */
+    private const SHELL_VALUES = '/^([-+][a-zA-Z]*[oO]|--rcfile|--init-file)$/';
+    private const SSH_VALUES = '/^-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOoPpQRSWw]$/';
+    private const DENO_VALUES = '/^(-c|--(cert|conditions|config|ext|import-map|inspect-publish-uid|location'
+        . '|min-dep-age|node-modules-linker|preload|require|seed))$/';
+
     /** The parameters of PowerShell followed by the command, which may be shortened (`-c`) */
     private const POWERSHELL_COMMANDS = ['command', 'ec', 'encodedcommand'];
 
@@ -93,21 +112,35 @@ final class InterpreterArguments
      * sinks of: the shell commands, or the code of other languages, which escapeshellarg() doesn't escape
      *
      * @return array<int, int>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function getSinks(TKeyedArray $list): array
     {
         $sinks = [];
-        for ($offset = 0, $count = count($list->properties); $offset < $count; $offset++) {
-            foreach (self::getLiterals($list, $offset) as $literal) {
-                $name = self::getProgramName($literal);
+        foreach ($list->properties as $offset => $element) {
+            if (!is_int($offset)) {
+                continue;
+            }
+
+            foreach (self::getProgramNames($element) as $name) {
+                $taints = TaintKind::INPUT_SHELL;
 
                 if (in_array($name, self::SHELLS, true)) {
                     $offsets = self::getShellCommand($list, $offset + 1);
-                    $taints = TaintKind::INPUT_SHELL;
+                } elseif (isset(self::OTHER_SHELLS[$name])) {
+                    $offsets = self::getCode($list, $offset + 1, self::OTHER_SHELLS[$name]);
+                } elseif ($name === 'ssh') {
+                    // `rsync -e ssh` runs ssh with arguments of its own
+                    $offsets = array_intersect(self::getLiterals($list, $offset - 1), ['-e', '--rsh']) === []
+                        ? self::getSshCommand($list, $offset + 1)
+                        : [];
+                } elseif ($name === 'su' || $name === 'runuser') {
+                    $offsets = self::getSuCommand($list, $offset + 1);
                 } elseif ($name === 'cmd' || $name === 'powershell' || $name === 'pwsh') {
-                    $offsets = self::getWindowsShellCommand($list, $offset + 1, $name === 'cmd');
-                    $taints = TaintKind::INPUT_SHELL;
+                    $offsets = self::getWindowsShellCommand($list, $offset + 1, $name);
+                } elseif ($name === 'deno') {
+                    $offsets = self::getDenoCode($list, $offset + 1);
+                    $taints = TaintKind::INPUT_EVAL;
                 } elseif (isset(self::INTERPRETERS[$name])) {
                     $offsets = self::getCode($list, $offset + 1, self::INTERPRETERS[$name]);
                     $taints = TaintKind::INPUT_EVAL;
@@ -115,8 +148,10 @@ final class InterpreterArguments
                     continue;
                 }
 
-                foreach ($offsets as $code_offset) {
-                    $sinks[$code_offset] = ($sinks[$code_offset] ?? 0) | $taints;
+                foreach ($offsets as $run_offset) {
+                    if (self::mayBeInput($list, $run_offset)) {
+                        $sinks[$run_offset] = ($sinks[$run_offset] ?? 0) | $taints;
+                    }
                 }
             }
         }
@@ -126,95 +161,153 @@ final class InterpreterArguments
 
     /**
      * @return list<int>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getShellCommand(TKeyedArray $list, int $offset): array
     {
-        $runs_command = false;
+        [$command, $options] = self::skipOptions($list, $offset, self::SHELL_VALUES);
 
-        while (($options = self::getLiterals($list, $offset)) !== []) {
-            if (!array_any($options, static fn(string $option): bool => preg_match('/^[-+]/', $option) === 1)) {
-                // a literal command or script
-                return [];
-            }
-
-            $runs_command = $runs_command || array_any(
-                $options,
-                static fn(string $option): bool => preg_match('/^(-[a-zA-Z]*c[a-zA-Z]*|--command)$/', $option) === 1,
-            );
-            $has_value = array_any(
-                $options,
-                static fn(string $option): bool
-                    => preg_match('/^([-+][a-zA-Z]*[oO]|--rcfile|--init-file)$/', $option) === 1,
-            );
-            $offset += $has_value ? 2 : 1;
-        }
-
-        return $runs_command && self::mayHave($list, $offset) ? [$offset] : [];
+        return self::anyMatches($options, '/^(-[a-zA-Z]*c[a-zA-Z]*|--command)$/') ? [$command] : [];
     }
 
     /**
-     * cmd and PowerShell join all the arguments after the option into the command
+     * The shell of the server runs all the arguments after the destination, joined
      *
      * @return list<int>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
-    private static function getWindowsShellCommand(TKeyedArray $list, int $offset, bool $is_cmd): array
+    private static function getSshCommand(TKeyedArray $list, int $offset): array
     {
-        while (($options = self::getLiterals($list, $offset)) !== []) {
-            $option = strtolower($options[0]);
-            $offset++;
+        [$destination] = self::skipOptions($list, $offset, self::SSH_VALUES);
+        [$command] = self::skipOptions($list, $destination + 1, self::SSH_VALUES);
 
-            if ($is_cmd ? preg_match('~^/[a-z]~', $option) !== 1 : preg_match('~^[-/][a-z]~', $option) !== 1) {
-                return [];
-            }
-
-            $name = substr($option, 1);
-
-            if ($is_cmd
-                ? $name === 'c' || $name === 'k'
-                : self::isPowerShellParameter($name, self::POWERSHELL_COMMANDS)
-            ) {
-                $offsets = [];
-                for ($last = count($list->properties); $offset <= $last; $offset++) {
-                    if (self::getLiterals($list, $offset) === [] && self::mayHave($list, $offset)) {
-                        $offsets[] = $offset;
-                    }
-                }
-
-                return $offsets;
-            }
-
-            if (!$is_cmd) {
-                if (self::isPowerShellParameter($name, ['file'])) {
-                    return [];
-                }
-
-                if (self::isPowerShellParameter($name, self::POWERSHELL_VALUES)) {
-                    $offset++;
-                }
-            }
-        }
-
-        return [];
+        return self::getOffsetsFrom($list, $command);
     }
 
     /**
+     * The option with the command may be before or after the user
+     *
+     * @return list<int>
+     * @psalm-pure
+     */
+    private static function getSuCommand(TKeyedArray $list, int $offset): array
+    {
+        $offsets = [];
+        for ($count = count($list->properties); $offset < $count; $offset++) {
+            if (self::anyMatches(
+                self::getLiterals($list, $offset),
+                '/^(-[a-zA-Z]*c|--command|--session-command)$/',
+            )) {
+                $offsets[] = $offset + 1;
+            }
+        }
+
+        return $offsets;
+    }
+
+    /**
+     * cmd and PowerShell join all the arguments after the option into the command; Windows PowerShell also runs those
+     * after its options without it
+     *
+     * @param 'cmd'|'powershell'|'pwsh' $name
+     * @return list<int>
+     * @psalm-pure
+     */
+    private static function getWindowsShellCommand(TKeyedArray $list, int $offset, string $name): array
+    {
+        while (true) {
+            $options = array_map(strtolower(...), self::getLiterals($list, $offset));
+
+            if (!self::anyMatches($options, $name === 'cmd' ? '~^/[a-z]~' : '~^[-/][a-z]~')) {
+                return $name === 'powershell' ? self::getOffsetsFrom($list, $offset) : [];
+            }
+
+            $offset++;
+
+            if ($name === 'cmd') {
+                if (self::anyMatches($options, '~^/[ck]$~')) {
+                    return self::getOffsetsFrom($list, $offset);
+                }
+
+                continue;
+            }
+
+            if (self::anyIsPowerShellParameter($options, self::POWERSHELL_COMMANDS)) {
+                return self::getOffsetsFrom($list, $offset);
+            }
+
+            if (self::anyIsPowerShellParameter($options, ['file'])) {
+                return [];
+            }
+
+            if (self::anyIsPowerShellParameter($options, self::POWERSHELL_VALUES)) {
+                $offset++;
+            }
+        }
+    }
+
+    /**
+     * @return list<int>
+     * @psalm-pure
+     */
+    private static function getDenoCode(TKeyedArray $list, int $offset): array
+    {
+        [$subcommand] = self::skipOptions($list, $offset, self::DENO_VALUES);
+        [$code] = self::skipOptions($list, $subcommand + 1, self::DENO_VALUES);
+
+        return in_array('eval', self::getLiterals($list, $subcommand), true) ? [$code] : [];
+    }
+
+    /**
+     * The offset of the first element that isn't an option, nor the value of one matching $values, and the options
+     * before it
+     *
+     * @param non-empty-string $values
+     * @return array{int, list<string>}
+     * @psalm-pure
+     */
+    private static function skipOptions(TKeyedArray $list, int $offset, string $values): array
+    {
+        $skipped = [];
+
+        while (self::anyMatches($options = self::getLiterals($list, $offset), '/^[-+]/')) {
+            $skipped = [...$skipped, ...$options];
+            $offset += self::anyMatches($options, $values) ? 2 : 1;
+        }
+
+        return [$offset, $skipped];
+    }
+
+    /**
+     * @param list<string> $options
+     * @param non-empty-string $pattern
+     * @psalm-pure
+     */
+    private static function anyMatches(array $options, string $pattern): bool
+    {
+        return array_any($options, static fn(string $option): bool => preg_match($pattern, $option) === 1);
+    }
+
+    /**
+     * @param list<string> $options
      * @param list<string> $parameters
      * @psalm-pure
      */
-    private static function isPowerShellParameter(string $name, array $parameters): bool
+    private static function anyIsPowerShellParameter(array $options, array $parameters): bool
     {
         return array_any(
-            $parameters,
-            static fn(string $parameter): bool => str_starts_with($parameter, $name),
+            $options,
+            static fn(string $option): bool => array_any(
+                $parameters,
+                static fn(string $parameter): bool => str_starts_with($parameter, substr($option, 1)),
+            ),
         );
     }
 
     /**
      * @param array{code: list<string>, value: list<string>, script: list<string>} $interpreter
      * @return list<int>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getCode(TKeyedArray $list, int $offset, array $interpreter): array
     {
@@ -228,9 +321,7 @@ final class InterpreterArguments
             );
 
             if (in_array('code', $followed_by, true)) {
-                if (self::getLiterals($list, $offset) === [] && self::mayHave($list, $offset)) {
-                    $offsets[] = $offset;
-                }
+                $offsets[] = $offset;
                 $offset++;
             } elseif (in_array('value', $followed_by, true)) {
                 $offset++;
@@ -281,23 +372,51 @@ final class InterpreterArguments
     }
 
     /**
-     * The name of a program without its directory, its version and its extension: `php` of `/usr/bin/php8.4`
+     * The names of the programs the element may be, without their directories, versions and extensions: `php` of
+     * `/usr/bin/php8.4`
      *
+     * @return list<string>
      * @psalm-pure
      */
-    private static function getProgramName(string $program): string
+    private static function getProgramNames(Union $element): array
     {
-        return (string) preg_replace('~^.*[/\\\\]|\.exe$|[-.]?\d+(\.\d+)*(\.exe)?$~', '', strtolower($program));
+        $names = [];
+        foreach ($element->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TLiteralString) {
+                $names[] = (string) preg_replace(
+                    '~^.*[/\\\\]|\.exe$|[-.]?\d+(\.\d+)*(\.exe)?$~',
+                    '',
+                    strtolower($atomic->value),
+                );
+            } elseif ($atomic instanceof TString && $atomic->is_php_binary) {
+                $names[] = 'php';
+            }
+        }
+
+        return $names;
     }
 
     /**
-     * Whether the list may have an element at the offset, one of those it doesn't tell included
+     * Whether the list may have an element at the offset that isn't a literal, one of those it doesn't tell included
      *
      * @psalm-pure
      */
-    private static function mayHave(TKeyedArray $list, int $offset): bool
+    private static function mayBeInput(TKeyedArray $list, int $offset): bool
     {
-        return isset($list->properties[$offset]) || $list->fallback_params !== null;
+        return isset($list->properties[$offset])
+            ? self::getLiterals($list, $offset) === []
+            : $list->fallback_params !== null;
+    }
+
+    /**
+     * The offset and all those after it, up to one standing for the elements the list doesn't tell
+     *
+     * @return list<int>
+     * @psalm-pure
+     */
+    private static function getOffsetsFrom(TKeyedArray $list, int $offset): array
+    {
+        return range($offset, max($offset, count($list->properties)));
     }
 
     /**
