@@ -1043,6 +1043,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayFlipReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayIntersectKeyReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayKeyFirstLastReturnTypeProvider::class,
+        \Psalm\Internal\Provider\ReturnTypeProvider\ArrayKeysValuesReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayMergeReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayPadReturnTypeProvider::class,

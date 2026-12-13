@@ -3386,6 +3386,7 @@ final class TypeCombiner
                 /** @psalm-suppress ArgumentTypeCoercion */
                 $array_type = new TNonEmptyArray(
                     $generic_type_params,
+                    null,
                     $combination->array_min_counts
                         ? min(array_keys($combination->array_min_counts))
                         : null,

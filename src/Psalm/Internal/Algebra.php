@@ -892,7 +892,6 @@ final class Algebra
                 foreach ($possibilities as $var_possibilities) {
                     if (count($var_possibilities) === 2) {
                         $vals = array_values($var_possibilities);
-                        /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
                         if ($vals[0]->isNegationOf($vals[1])) {
                             continue 2;
                         }

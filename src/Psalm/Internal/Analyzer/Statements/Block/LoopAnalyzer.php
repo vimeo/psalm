@@ -35,6 +35,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -3107,7 +3108,8 @@ final class LoopAnalyzer
 
     /**
      * Types that read the same may still differ: closures made from different functions or methods do, and so do
-     * an empty array an unanalyzed include may have filled and what comes from a type variable
+     * an empty array an unanalyzed include may have filled, what comes from a type variable and arrays of different
+     * known sizes
      *
      * @psalm-pure
      */
@@ -3124,6 +3126,18 @@ final class LoopAnalyzer
             || $type->closure_state !== $other_type->closure_state
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== []
-            || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable();
+            || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()
+            || self::getKnownArraySize($type) !== self::getKnownArraySize($other_type);
+    }
+
+    /**
+     * @return array{int|null, int|null} the exact and the minimum number of items
+     * @psalm-pure
+     */
+    private static function getKnownArraySize(Union $type): array
+    {
+        $array = $type->getAtomicTypes()['array'] ?? null;
+
+        return $array instanceof TNonEmptyArray ? [$array->count, $array->min_count] : [null, null];
     }
 }

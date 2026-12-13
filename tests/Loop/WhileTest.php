@@ -1104,6 +1104,25 @@ final class WhileTest extends TestCase
                         return $a;
                     }',
             ],
+            'whileAppendingToACountedArrayForgetsItsCount' => [
+                'code' => '<?php
+                    /** @var array<int, int> */
+                    $a = $_GET["a"];
+                    assert(count($a) === 2);
+
+                    while (rand(0, 1)) {
+                        $count_in_loop = count($a);
+                        $a[] = 3;
+                    }
+
+                    $count = count($a);
+                    $values = array_values($a);',
+                'assertions' => [
+                    '$count_in_loop===' => 'int<1, max>',
+                    '$count===' => 'int<1, max>',
+                    '$values===' => 'non-empty-list<int>',
+                ],
+            ],
             'whileIntRangeAssignedToAnArrayOffsetOnEveryIterationIsNotWidened' => [
                 'code' => '<?php
                     /** @return array{n: int} */
