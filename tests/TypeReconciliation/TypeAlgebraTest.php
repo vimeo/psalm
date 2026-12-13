@@ -2029,6 +2029,54 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'clauseIsKeptWhenAReferenceIsReboundToAnotherVariableAfterAChainOfReferences' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $s = &$r;
+                        $r = &$c;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $c = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+            ],
+            'clauseIsKeptWhenAReferenceIsReboundToAnotherVariableAndTheNewValueIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $s = &$r;
+                        $r = &$c;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $r = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+            ],
             'aVariablePassedByReferenceOnTheRightOfAnAndLosesWhatTheLeftSideTestedOfIt' => [
                 'code' => '<?php
                     function clear(?int &$v): bool {
@@ -8839,7 +8887,7 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],
-            'clauseOnVarIsDroppedWhenAReferenceToAReferenceIsAssigned' => [
+            'clauseOnVarIsDroppedWhenAChainOfReferencesIsAssigned' => [
                 'code' => '<?php
                     function takesInt(int $_i): void {}
 
@@ -8850,12 +8898,13 @@ final class TypeAlgebraTest extends TestCase
                     function f(?int $a, ?int $b): void {
                         $r = &$a;
                         $s = &$r;
+                        $t = &$s;
 
                         if ($a === null && $b === null) {
                             return;
                         }
 
-                        $s = load();
+                        $t = load();
 
                         if ($a === null) {
                             takesInt($b);
