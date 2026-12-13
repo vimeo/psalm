@@ -2651,6 +2651,59 @@ final class AnnotationTest extends TestCase
 
                     takesFlags(FileFlag::MODIFIED | FileFlag::NEW);',
             ],
+            'intMaskOfAUnionOfClassWildcards' => [
+                'code' => '<?php
+                    final class Output {
+                        public const OUTPUT_NORMAL = 1;
+                        public const OUTPUT_RAW = 2;
+                        public const VERBOSITY_QUIET = 16;
+                        public const VERBOSITY_DEBUG = 256;
+                        public const NAME = "output";
+
+                        /** @param int-mask-of<self::OUTPUT_*> $options */
+                        public function oneFamily(int $options): void
+                        {
+                            /** @psalm-check-type-exact $options = 0|1|2|3 */
+                            echo $options;
+                        }
+
+                        /** @param int-mask-of<self::OUTPUT_*|self::VERBOSITY_*> $options */
+                        public function twoFamilies(int $options): void
+                        {
+                            /** @psalm-check-type-exact $options = 0|1|2|3|16|17|18|19|256|257|258|259|272|273|274|275 */
+                            echo $options;
+                        }
+
+                        /** @param int-mask-of<self::OUTPUT_NORMAL|self::VERBOSITY_*> $options */
+                        public function aConstantAndAFamily(int $options): void
+                        {
+                            /** @psalm-check-type-exact $options = 0|1|16|17|256|257|272|273 */
+                            echo $options;
+                        }
+                    }
+
+                    function takes(Output $output): void
+                    {
+                        $output->twoFamilies(Output::OUTPUT_RAW | Output::VERBOSITY_DEBUG);
+                        $output->aConstantAndAFamily(Output::OUTPUT_NORMAL | Output::VERBOSITY_QUIET);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intMaskOfAUnionOfGlobalConstantWildcardAndAConstant' => [
+                'code' => '<?php
+                    /** @param int-mask-of<(FILTER_FLAG_*)|FILTER_NULL_ON_FAILURE> $options */
+                    function takes(int $options): void
+                    {
+                        echo $options;
+                    }
+
+                    takes(FILTER_FLAG_ALLOW_OCTAL | FILTER_NULL_ON_FAILURE);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intMaskOfWithZero' => [
                 'code' => '<?php
                     class FileFlag {
@@ -3670,6 +3723,34 @@ final class AnnotationTest extends TestCase
 
                     FileFlag::a(-2);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'intMaskOfAUnionOfClassWildcardsStillChecksTheArgument' => [
+                'code' => '<?php
+                    final class Output {
+                        public const OUTPUT_NORMAL = 1;
+                        public const VERBOSITY_QUIET = 16;
+                    }
+
+                    /** @param int-mask-of<Output::OUTPUT_*|Output::VERBOSITY_*> $options */
+                    function takes(int $options): void {
+                        echo $options;
+                    }
+
+                    takes(2);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:27 - '
+                    . 'Argument 1 of takes expects 0|1|16|17, but 2 provided',
+            ],
+            'intMaskOfAUnionOfAWildcardAndANonConstantIsStillRejected' => [
+                'code' => '<?php
+                    final class Output {
+                        public const OUTPUT_NORMAL = 1;
+                    }
+
+                    /** @param int-mask-of<Output::OUTPUT_*|string> $options */
+                    function takes(int $options): void {
+                        echo $options;
+                    }',
+                'error_message' => 'InvalidDocblock',
             ],
             'intMaskOfClassWildcardMatchingAStringConstantStillChecksTheArgument' => [
                 'code' => '<?php

@@ -92,6 +92,7 @@ use function array_values;
 use function count;
 use function is_string;
 use function reset;
+use function str_contains;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_BOTH;
@@ -770,6 +771,43 @@ final class TypeExpander
                     $expand_templates,
                     $throw_on_unresolvable_constant,
                 );
+
+                // a wildcard like `self::FLAG_*` expands to every constant it matches
+                $is_wildcard = ($value_type instanceof TClassConstant || $value_type instanceof TGlobalConstant)
+                    && str_contains($value_type->const_name, '*');
+
+                if ($is_wildcard) {
+                    $wildcard_ints = [];
+
+                    foreach ($new_value_type as $matched_type) {
+                        // it may also match constants that are not flags
+                        if ($matched_type instanceof TString
+                            || $matched_type instanceof TFloat
+                            || $matched_type instanceof TBool
+                            || $matched_type instanceof TNull
+                            || $matched_type instanceof TArray
+                            || $matched_type instanceof TKeyedArray
+                            || $matched_type instanceof TNamedObject
+                            || $matched_type instanceof TObject
+                        ) {
+                            continue;
+                        }
+
+                        if (!$matched_type instanceof TLiteralInt) {
+                            return [new TInt()];
+                        }
+
+                        $wildcard_ints[] = $matched_type->value;
+                    }
+
+                    if ($wildcard_ints === []) {
+                        return [new TInt()];
+                    }
+
+                    $potential_ints = [...$potential_ints, ...$wildcard_ints];
+
+                    continue;
+                }
 
                 $new_value_type = reset($new_value_type);
 
