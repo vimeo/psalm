@@ -4637,6 +4637,82 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'unpackTemplateNarrowedToAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return array<mixed>
+                     */
+                    function toArray(mixed $value): array
+                    {
+                        if (is_array($value)) {
+                            return [...$value];
+                        }
+
+                        return [$value];
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackTemplateAsItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template TShape of array{string, int}
+                     * @template TNested of TShape
+                     * @template TTraversable of Traversable<int, string>
+                     * @template TObject of object
+                     * @template TArray of array<int, string>
+                     * @param TShape $shape
+                     * @param TNested $nested
+                     * @param TTraversable $traversable
+                     * @param TObject&Traversable<int, int> $intersection
+                     * @param TArray|array<int, int> $union
+                     * @return array{
+                     *     array{1, string, int},
+                     *     array{string, int},
+                     *     list<string>,
+                     *     list<int>,
+                     *     list<int|string>,
+                     * }
+                     */
+                    function unpack_all(
+                        array $shape,
+                        array $nested,
+                        Traversable $traversable,
+                        object $intersection,
+                        array $union,
+                    ): array {
+                        return [[1, ...$shape], [...$nested], [...$traversable], [...$intersection], [...$union]];
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackTemplateIntoAnArrayFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int, string>
+                     * @param T $values
+                     * @param list<int> $pushed
+                     * @param list<int> $unshifted
+                     * @return array{list<int|string>, array<int, int|string>}
+                     */
+                    function add(array $values, array $pushed, array $unshifted): array
+                    {
+                        array_push($pushed, ...$values);
+                        array_unshift($unshifted, ...$values);
+
+                        return [$pushed, $unshifted];
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
 
             'ArrayOffsetNumericSupPHPINTMAX' => [
                 'code' => '<?php
@@ -6866,6 +6942,19 @@ final class ArrayAssignmentTest extends TestCase
                     class Foo {}
                     $foo = new Foo();
                     $arr = [...$foo];
+                ',
+                'error_message' => 'InvalidOperand',
+            ],
+            'unpackTemplateBoundToANonIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $value
+                     */
+                    function foo(int $value): array
+                    {
+                        return [...$value];
+                    }
                 ',
                 'error_message' => 'InvalidOperand',
             ],
