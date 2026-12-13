@@ -472,7 +472,9 @@ final class IfConditionalAnalyzer
         $negated_referenced_var_ids = [];
 
         $if_scope->negated_types = Algebra::getTruthsFromFormula(
-            $if_scope->addNegatedClauses($context->clauses),
+            $if_scope->addNegatedClauses(
+                $context->getClausesForNextOperand($pre_cond_clauses, $pre_cond_remove_vars),
+            ),
             $cond_object_id,
             $negated_referenced_var_ids,
             $if_scope->active_negated_types,

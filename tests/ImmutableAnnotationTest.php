@@ -105,6 +105,222 @@ final class ImmutableAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingPureAnnotation'],
             ],
+            'memoizedImmutableCallSurvivesInAParentMethodOnlyAConstructorAnalysedSoFar' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class User {
+                        public function __construct(private ?string $name) {}
+
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public string $greeting;
+
+                        public function __construct(User $user) {
+                            $this->greet($user);
+                            $this->greeting = "hi";
+                        }
+                    }
+
+                    class Base {
+                        public function greet(User $user): void {
+                            if ($user->getName() !== null) {
+                                echo strlen($user->getName());
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.1',
+            ],
+            'memoizedImmutableCallSurvivesInATraitMethodOnlyAConstructorAnalysedSoFar' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class User {
+                        public function __construct(private ?string $name) {}
+
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public string $greeting;
+
+                        public function __construct(User $user) {
+                            $this->greet($user);
+                            $this->greeting = "hi";
+                        }
+                    }
+
+                    class Base {
+                        use Greets;
+                    }
+
+                    trait Greets {
+                        public function greet(User $user): void {
+                            if ($user->getName() !== null) {
+                                echo strlen($user->getName());
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.1',
+            ],
+            'constructorForgetsAMemoizedCallAfterAWriteToItsReceiver' => [
+                'code' => '<?php
+                    final class User {
+                        private ?string $name = null;
+
+                        /** @psalm-mutation-free */
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+
+                        public function setName(string $name): void {
+                            $this->name = $name;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public string $greeting;
+
+                        public function __construct(User $user) {
+                            $this->greet($user);
+                            $this->greeting = "hi";
+                        }
+                    }
+
+                    class Base {
+                        public function greet(User $user): void {
+                            if ($user->getName() === null) {
+                                $user->setName("a");
+
+                                if ($user->getName() !== null) {
+                                    echo $user->getName();
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.1',
+            ],
+            'constructorForgetsAMemoizedCallAfterAWriteToItsReceiverInAMethodAnalysedBefore' => [
+                'code' => '<?php
+                    final class User {
+                        private ?string $name = null;
+
+                        /** @psalm-mutation-free */
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+
+                        public function setName(string $name): void {
+                            $this->name = $name;
+                        }
+                    }
+
+                    class Base {
+                        public function greet(User $user): void {
+                            if ($user->getName() === null) {
+                                $user->setName("a");
+
+                                if ($user->getName() !== null) {
+                                    echo $user->getName();
+                                }
+                            }
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public string $greeting;
+
+                        public function __construct(User $user) {
+                            $this->greet($user);
+                            $this->greeting = "hi";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.1',
+            ],
+            'constructorForgetsAMemoizedCallAfterAnotherObjectWritesItsReceiver' => [
+                'code' => '<?php
+                    final class User {
+                        public ?string $name = null;
+
+                        /** @psalm-mutation-free */
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    final class Namer {
+                        public function name(User $user): void {
+                            $user->name = "a";
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public string $greeting;
+
+                        public function __construct(User $user, Namer $namer) {
+                            $this->greet($user, $namer);
+                            $this->greeting = "hi";
+                        }
+                    }
+
+                    class Base {
+                        public function greet(User $user, Namer $namer): void {
+                            if ($user->getName() === null) {
+                                $namer->name($user);
+
+                                if ($user->getName() !== null) {
+                                    echo $user->getName();
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.1',
+            ],
+            'constructorForgetsAMemoizedCallOnThisAfterAMethodItCallsWritesThis' => [
+                'code' => '<?php
+                    final class Greeter {
+                        public string $greeting;
+                        private ?string $name = null;
+
+                        public function __construct() {
+                            if ($this->getName() === null) {
+                                $this->rename();
+
+                                if ($this->getName() !== null) {
+                                    echo $this->getName();
+                                }
+                            }
+
+                            $this->greeting = "hi";
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+
+                        private function rename(): void {
+                            $this->name = "a";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.1',
+            ],
             'memoizedCallStaysNullableAfterAnAssigningCondition' => [
                 'code' => '<?php
                     /** @psalm-immutable */

@@ -67,6 +67,11 @@ return [
     'fscanf' => ['stream'],
     'parse_ini_string' => ['ini_string' => 'unserialization'],
     // standard: variables and serialization
+    // a scalar cast from an array lacks the taints of its elements (see CastAnalyzer::getArrayConversionSuffix())
+    'boolval' => ['value' => 'bool-cast-of-array'],
+    'doubleval' => ['value' => 'float-cast-of-array'],
+    'floatval' => ['value' => 'float-cast-of-array'],
+    'intval' => ['value' => 'int-cast-of-array'],
     'get_object_vars' => ['object'],
     'serialize' => ['value' => 'serialization'],
     'unserialize' => ['data' => 'unserialization'],
