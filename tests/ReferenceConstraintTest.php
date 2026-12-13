@@ -1285,6 +1285,58 @@ final class ReferenceConstraintTest extends TestCase
                         echo $x;
                     }',
             ],
+            'byRefConstraintOfAnIfContainsTheOuterOne' => [
+                'code' => '<?php
+                    function fillObject(object &$data): void { $data = new ArrayObject([1]); }
+                    function fill(array|object &$data): void { $data = [1, 2]; }
+
+                    function submit(mixed &$data, bool $write): void {
+                        if (!is_array($data) && !is_object($data)) {
+                            return;
+                        }
+
+                        if (is_object($data)) {
+                            fillObject($data);
+                        }
+
+                        if ($write) {
+                            fill($data);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintOfAnElseIfContainsTheOuterOne' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    $v = 5;
+                    if (rand(0, 1)) {
+                        fillInt($v);
+                    } elseif (rand(0, 1)) {
+                        fillIntOrString($v);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintOfAnElseContainsTheOuterOne' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    $v = 5;
+                    if (rand(0, 1)) {
+                        fillInt($v);
+                    } else {
+                        fillIntOrString($v);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticVariableThatIsNeverWrittenHasTheTypeOfItsInitializer' => [
                 'code' => '<?php
                     function make(): stdClass {
@@ -2167,6 +2219,68 @@ final class ReferenceConstraintTest extends TestCase
 
                     $v = 8;',
                 'error_message' => 'ConflictingReferenceConstraint',
+            ],
+            'narrowestOfTwoByRefConstraintsIsKeptAfterAnIf' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    $v = 5;
+                    fillInt($v);
+                    if (rand(0, 1)) {
+                        fillIntOrString($v);
+                    }
+                    $v = "b";',
+                'error_message' => 'ReferenceConstraintViolation',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowestOfTwoByRefConstraintsIsKeptAfterAnElseIf' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    $v = 5;
+                    if (rand(0, 1)) {
+                        fillInt($v);
+                    } elseif (rand(0, 1)) {
+                        fillIntOrString($v);
+                    }
+                    $v = "b";',
+                'error_message' => 'ReferenceConstraintViolation',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowestOfTwoByRefConstraintsIsKeptAfterAnElse' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    $v = 5;
+                    if (rand(0, 1)) {
+                        fillInt($v);
+                    } else {
+                        fillIntOrString($v);
+                    }
+                    $v = "b";',
+                'error_message' => 'ReferenceConstraintViolation',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overlappingReferenceConstraintsConflict' => [
+                'code' => '<?php
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+                    function fillIntOrArray(int|array &$i): void { $i = []; }
+
+                    $v = 5;
+                    fillIntOrString($v);
+                    if (rand(0, 1)) {
+                        $v = 5;
+                        fillIntOrArray($v);
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'invalidDocblockForBadAnnotation' => [
                 'code' => '<?php

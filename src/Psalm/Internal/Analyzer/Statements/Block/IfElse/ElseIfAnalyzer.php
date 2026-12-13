@@ -361,13 +361,20 @@ final class ElseIfAnalyzer
                     $outer_constraint_type,
                 )
             ) {
-                IssueBuffer::maybeAdd(
-                    new ConflictingReferenceConstraint(
-                        'There is more than one pass-by-reference constraint on ' . $var_id,
-                        new CodeLocation($statements_analyzer, $elseif, $outer_context->include_location, true),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
+                // when the new type contains the outer one, the outer one, narrower, is kept
+                if (!UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $outer_constraint_type,
+                    $byref_constraint->type,
+                )) {
+                    IssueBuffer::maybeAdd(
+                        new ConflictingReferenceConstraint(
+                            'There is more than one pass-by-reference constraint on ' . $var_id,
+                            new CodeLocation($statements_analyzer, $elseif, $outer_context->include_location, true),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
             } else {
                 $outer_context->byref_constraints[$var_id] = $byref_constraint;
             }
