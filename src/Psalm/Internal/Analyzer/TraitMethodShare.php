@@ -459,8 +459,8 @@ final class TraitMethodShare
                 }
 
                 if ($node instanceof Node\Expr\FuncCall) {
-                    return !$node->name instanceof Node\Name
-                        || in_array(strtolower($node->name->getLast()), self::DEPENDENT_FUNCTIONS, true);
+                    return $node->name instanceof Node\Name
+                        && in_array(strtolower($node->name->getLast()), self::DEPENDENT_FUNCTIONS, true);
                 }
 
                 return false;
