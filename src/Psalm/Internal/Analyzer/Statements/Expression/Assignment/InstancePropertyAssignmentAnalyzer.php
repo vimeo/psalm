@@ -1474,7 +1474,7 @@ final class InstancePropertyAssignmentAnalyzer
                 }
 
                 if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
-                    $context->vars_in_scope[$lhs_var_id] = CallAnalyzer::forgetPropertyInCreationShape(
+                    $context->vars_in_scope[$lhs_var_id] = CallAnalyzer::replacePropertyInCreationShape(
                         $codebase,
                         $context->vars_in_scope[$lhs_var_id],
                         $prop_name,

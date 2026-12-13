@@ -506,7 +506,7 @@ abstract class CallAnalyzer
                     foreach ($held_type->getAtomicTypes() as $atomic) {
                         if ($atomic instanceof TObjectWithProperties) {
                             foreach ($atomic->properties as $held_name => $_) {
-                                $held_type = self::forgetPropertyInCreationShape(
+                                $held_type = self::replacePropertyInCreationShape(
                                     $statements_analyzer->getCodebase(),
                                     $held_type,
                                     (string) $held_name,
@@ -520,7 +520,7 @@ abstract class CallAnalyzer
             }
 
             if (isset($context->vars_in_scope[$var_id])) {
-                $context->vars_in_scope[$var_id] = self::forgetPropertyInCreationShape(
+                $context->vars_in_scope[$var_id] = self::replacePropertyInCreationShape(
                     $statements_analyzer->getCodebase(),
                     $context->vars_in_scope[$var_id],
                     $name,
@@ -542,7 +542,7 @@ abstract class CallAnalyzer
      *
      * @psalm-mutation-free
      */
-    public static function forgetPropertyInCreationShape(
+    public static function replacePropertyInCreationShape(
         Codebase $codebase,
         Union $object_type,
         string $name,
