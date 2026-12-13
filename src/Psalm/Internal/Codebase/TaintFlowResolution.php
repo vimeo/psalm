@@ -14,10 +14,12 @@ use Psalm\Internal\Perf;
 use Psalm\Progress\Progress;
 use Psalm\Type\TaintKind;
 
+use function array_combine;
 use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
 use function array_key_first;
+use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_pop;
@@ -30,10 +32,12 @@ use function implode;
 use function in_array;
 use function intdiv;
 use function is_array;
+use function is_string;
 use function ksort;
 use function max;
 use function min;
 use function pack;
+use function sort;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -294,9 +298,10 @@ final class TaintFlowResolution
     private const LATER_REACH_SIZE = 6;
 
     /**
-     * Node id => the nodes linked to it by a specialization, either way
+     * Node id => the nodes linked to it by a specialization, either way. Most nodes are linked to a single
+     * node, which needs no array.
      *
-     * @var array<string, array<string, true>>
+     * @var array<string, string|non-empty-list<string>>
      */
     private array $specialization_links = [];
 
@@ -411,6 +416,27 @@ final class TaintFlowResolution
     private array $open_assignment_slots = [];
 
     /**
+     * The made open assignments of an expression type of $open_assignments, by their ids joined with commas
+     *
+     * @var array<string, list<int>>
+     */
+    private array $open_assignment_lists = [];
+
+    /**
+     * The made open assignments of $open_assignments, by the keys of their lists in $open_assignment_lists
+     *
+     * @var array<string, array{list<int>, list<int>}>
+     */
+    private array $open_assignment_made_pairs = [];
+
+    /**
+     * The closed counts of $open_assignments, by their values
+     *
+     * @var array<string, array{int, int}>
+     */
+    private array $open_assignment_closed_pairs = [];
+
+    /**
      * Slot id => [the marker of the foreach loop, the open assignment of the element the value fetch of the
      * loop closed, as a path type id]
      *
@@ -430,25 +456,27 @@ final class TaintFlowResolution
     private array $foreach_markers = [];
 
     /**
-     * Open assignments key => path type => the open assignments after taking an edge of that type, IGNORED
-     * or OBSERVES_CALL
+     * Open assignments key and path type, packed (see packKey()) => the open assignments after taking an edge of
+     * that type, IGNORED or OBSERVES_CALL. Like the tables of open assignments below, it holds a few entries per open
+     * assignments key: an array for each took several times the memory.
      *
-     * @var array<int, array<int, int>>
+     * @var array<int, int>
      */
     private array $open_assignment_transitions = [];
 
     /**
-     * Open assignments key of a call => open assignments key of a flow of its body walk => the open
-     * assignments of that flow in the context of the call
+     * Open assignments key of a call and open assignments key of a flow of its body walk, packed (see packKey()) =>
+     * the open assignments of that flow in the context of the call
      *
-     * @var array<int, array<int, int>>
+     * @var array<int, int>
      */
     private array $open_assignment_compositions = [];
 
     /**
-     * Open assignments key => packed observable depths => the open assignments a fetch can observe
+     * Open assignments key and packed observable depths, packed (see packKey()) => the open assignments a fetch can
+     * observe
      *
-     * @var array<int, array<int, int>>
+     * @var array<int, int>
      */
     private array $open_assignment_truncations = [];
 
@@ -1060,11 +1088,19 @@ final class TaintFlowResolution
 
     /**
      * Node => node an edge of it leads to past a chain of pass-through nodes (see contractPassThroughNodes()) => the
-     * first node of the chain
+     * first node of the chain; or the first node of its only chain, whose end is in $skipped_chain_ends: most nodes
+     * skip one chain, and an array for each would take tens of MB
      *
-     * @var array<string, array<string, string>>
+     * @var array<string, string|array<string, string>>
      */
     private array $skipped_chains = [];
+
+    /**
+     * First node of a chain of pass-through nodes in $skipped_chains => the node the chain leads to
+     *
+     * @var array<string, string>
+     */
+    private array $skipped_chain_ends = [];
 
     /**
      * Pass-through node (see isPassThroughNode()) => the node its edge leads to
@@ -1072,6 +1108,20 @@ final class TaintFlowResolution
      * @var array<string, string>
      */
     private array $pass_through_next = [];
+
+    /**
+     * The edges the walk takes (see walkEdges()): node => the node its edge leads to if it has one edge, whose path is
+     * in $single_edge_paths, or else node => node an edge leads to => path. Most nodes have a single edge: an array for
+     * each would take a large part of the memory of the walk.
+     *
+     * @var array<string, string|array<string, Path>>
+     */
+    private array $walk_edges = [];
+
+    /**
+     * @var array<string, Path>
+     */
+    private array $single_edge_paths = [];
 
     /**
      * Pass-through node => the path type id of its edge
@@ -1154,6 +1204,18 @@ final class TaintFlowResolution
 
         $this->contractPassThroughNodes();
 
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            if (count($destinations) === 1) {
+                $to_id = array_key_first($destinations);
+                $this->walk_edges[$from_id] = $to_id;
+                $this->single_edge_paths[$from_id] = $destinations[$to_id];
+            } else {
+                $this->walk_edges[$from_id] = $destinations;
+            }
+        }
+
+        $this->forward_edges = [];
+
         // Each round walks the states reached, or given more taints, in the previous one. The states are
         // finitely many: there is an entry per unspecialized node entered and per convergence, a filter per
         // open assignment and fetched key or class (see getFilter() and dependOnClass()), and finitely many
@@ -1177,7 +1239,8 @@ final class TaintFlowResolution
 
         // the walks back to the origins of the flows (see buildTrace()) only need the states, how they were reached,
         // and the calls entering the entries first or with new taints: the rest goes before they make theirs
-        $this->forward_edges = [];
+        $this->walk_edges = [];
+        $this->single_edge_paths = [];
         $this->observable_depths = [];
         $this->taint_adding_reachable = [];
         $this->state_ids = [];
@@ -1200,6 +1263,9 @@ final class TaintFlowResolution
         $this->entry_caller_contexts = [];
         $this->link_ids = [];
         $this->open_assignments = [];
+        $this->open_assignment_lists = [];
+        $this->open_assignment_made_pairs = [];
+        $this->open_assignment_closed_pairs = [];
         $this->convergence_open_assignments = [];
         $this->call_entries_reaching = [];
         $this->reported_pointers = [];
@@ -1218,9 +1284,10 @@ final class TaintFlowResolution
     {
         /** @var array<string, string|list<string>> $reverse */
         $reverse = [];
+        $links = [];
 
         foreach ($this->forward_edges as $from_id => $destinations) {
-            $this->linkSpecialization($from_id);
+            self::linkSpecialization($links, $from_id);
 
             foreach ($destinations as $to_id => $_) {
                 // A single predecessor needs no array. Promote it only when a second edge arrives.
@@ -1231,19 +1298,35 @@ final class TaintFlowResolution
                 } else {
                     $reverse[$to_id] = [$reverse[$to_id], $from_id];
                 }
-                $this->linkSpecialization($to_id);
+                self::linkSpecialization($links, $to_id);
             }
         }
 
         // Specialization links taken from the unspecialized_id of the nodes, rather than from their ids, as
         // well (see linkSpecialization()). Sinks are registered in $this->nodes too, but sources are not.
         foreach ($this->nodes as $id => $row) {
-            $this->linkSpecializationByField($id, $row);
+            $this->linkSpecializationByField($links, $id, $row);
         }
 
         foreach ($this->sources as $id => $row) {
-            $this->linkSpecializationByField($id, $row);
+            $this->linkSpecializationByField($links, $id, $row);
         }
+
+        // A specialized node holds its own copy of the id of its unspecialized form: link it to the string the
+        // keys of $links hold instead.
+        $ids = array_keys($links);
+        $ids = array_combine($ids, $ids);
+
+        foreach ($links as $id => $linked_ids) {
+            if (count($linked_ids) === 1) {
+                $linked_id = array_key_first($linked_ids);
+                $this->specialization_links[$id] = $ids[$linked_id] ??= $linked_id;
+            } else {
+                $this->specialization_links[$id] = array_keys($linked_ids);
+            }
+        }
+
+        unset($links, $ids);
 
         // The search runs backwards from the sinks over the forward edges, treating specialization links
         // as bidirectional so that a node whose specialized or de-specialized form can reach a sink is
@@ -1266,7 +1349,7 @@ final class TaintFlowResolution
                 }
             }
 
-            foreach ($this->specialization_links[$id] ?? [] as $linked_id => $_) {
+            foreach ((array) ($this->specialization_links[$id] ?? []) as $linked_id) {
                 if (!isset($sink_reachable[$linked_id])) {
                     $sink_reachable[$linked_id] = true;
                     $queue[] = $linked_id;
@@ -1316,9 +1399,11 @@ final class TaintFlowResolution
      * because specialized nodes are not always registered in $this->specializations (e.g. specialized
      * source and sink nodes).
      *
-     * @psalm-external-mutation-free
+     * @param array<string, non-empty-array<string, true>> $links
+     * @param-out array<string, non-empty-array<string, true>> $links
+     * @psalm-capabilities write-refs
      */
-    private function linkSpecialization(string $id): void
+    private static function linkSpecialization(array &$links, string $id): void
     {
         $pos = strpos($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR);
 
@@ -1328,17 +1413,19 @@ final class TaintFlowResolution
 
         $unspecialized_id = substr($id, 0, $pos);
 
-        $this->specialization_links[$id][$unspecialized_id] = true;
-        $this->specialization_links[$unspecialized_id][$id] = true;
+        $links[$id][$unspecialized_id] = true;
+        $links[$unspecialized_id][$id] = true;
     }
 
     /**
      * Like linkSpecialization(), but derives the unspecialized form from the node's unspecialized_id, so
      * the link is recorded even for a specialized node whose id was not built with the separator.
      *
-     * @psalm-external-mutation-free
+     * @param array<string, non-empty-array<string, true>> $links
+     * @param-out array<string, non-empty-array<string, true>> $links
+     * @psalm-capabilities read-props|write-refs
      */
-    private function linkSpecializationByField(string $id, string|DataFlowNode $row): void
+    private function linkSpecializationByField(array &$links, string $id, string|DataFlowNode $row): void
     {
         $unspecialized_id = $this->table->getUnspecializedId($id, $row);
 
@@ -1346,8 +1433,8 @@ final class TaintFlowResolution
             return;
         }
 
-        $this->specialization_links[$id][$unspecialized_id] = true;
-        $this->specialization_links[$unspecialized_id][$id] = true;
+        $links[$id][$unspecialized_id] = true;
+        $links[$unspecialized_id][$id] = true;
     }
 
     /**
@@ -1406,7 +1493,18 @@ final class TaintFlowResolution
 
                 unset($destinations[$to_id]);
                 $destinations[$end_id] = $path;
-                $this->skipped_chains[$from_id][$end_id] = $to_id;
+                $chain = $this->skipped_chains[$from_id] ?? null;
+
+                if ($chain === null) {
+                    $this->skipped_chains[$from_id] = $to_id;
+                } elseif (is_string($chain)) {
+                    $this->skipped_chains[$from_id] = [$this->skipped_chain_ends[$chain] => $chain, $end_id => $to_id];
+                } else {
+                    $chain[$end_id] = $to_id;
+                    $this->skipped_chains[$from_id] = $chain;
+                }
+
+                $this->skipped_chain_ends[$to_id] = $end_id;
                 $changed = true;
             }
 
@@ -1531,14 +1629,30 @@ final class TaintFlowResolution
     }
 
     /**
-     * The open assignments $open_assignments of a flow taking the edge from $from_id to $to_id, scoped to the
-     * element slot of each node of the chain it skips (see scopeSlot())
+     * The first node of the chain of pass-through nodes the edge from $from_id to $to_id skips, if it skips one
+     *
+     * @psalm-mutation-free
+     */
+    private function getSkippedChain(string $from_id, string $to_id): ?string
+    {
+        $chains = $this->skipped_chains[$from_id] ?? null;
+
+        if (is_string($chains)) {
+            return $this->skipped_chain_ends[$chains] === $to_id ? $chains : null;
+        }
+
+        return $chains[$to_id] ?? null;
+    }
+
+    /**
+     * The open assignments $open_assignments of a flow taking an edge to $to_id, scoped to the element slot of each
+     * node of the chain it skips from $first_id (see scopeSlot())
      *
      * @psalm-external-mutation-free
      */
-    private function scopeSlotThroughChain(int $open_assignments, string $from_id, string $to_id): int
+    private function scopeSlotThroughChain(int $open_assignments, string $first_id, string $to_id): int
     {
-        for ($id = $this->skipped_chains[$from_id][$to_id]; $id !== $to_id; $id = $this->pass_through_next[$id]) {
+        for ($id = $first_id; $id !== $to_id; $id = $this->pass_through_next[$id]) {
             $slot = $this->open_assignment_slots[$open_assignments];
 
             // the nodes of the chain have a location: only an element slot can change there
@@ -1608,7 +1722,7 @@ final class TaintFlowResolution
                 }
             }
 
-            foreach ($this->specialization_links[$id] ?? [] as $linked_id => $_) {
+            foreach ((array) ($this->specialization_links[$id] ?? []) as $linked_id) {
                 $this->raiseObservableDepths($queue, $linked_id, $depths);
             }
         }
@@ -1726,7 +1840,7 @@ final class TaintFlowResolution
                 }
             }
 
-            foreach ($this->specialization_links[$id] ?? [] as $linked_id => $_) {
+            foreach ((array) ($this->specialization_links[$id] ?? []) as $linked_id) {
                 if (!isset($this->taint_adding_reachable[$linked_id])) {
                     $this->taint_adding_reachable[$linked_id] = true;
                     $queue[] = $linked_id;
@@ -1863,9 +1977,21 @@ final class TaintFlowResolution
 
         $id = count($this->open_assignments);
         $this->open_assignment_ids[$key] = $id;
+
+        // equal lists and pairs share one array
+        $array_made = $made[self::ARRAY_FAMILY] ?? [];
+        $property_made = $made[self::PROPERTY_FAMILY] ?? [];
+        $array_key = implode(',', $array_made);
+        $property_key = implode(',', $property_made);
+        $array_closed = $closed[self::ARRAY_FAMILY] ?? self::NO_CALL;
+        $property_closed = $closed[self::PROPERTY_FAMILY] ?? self::NO_CALL;
         $this->open_assignments[] = [
-            [$made[self::ARRAY_FAMILY] ?? [], $made[self::PROPERTY_FAMILY] ?? []],
-            [$closed[self::ARRAY_FAMILY] ?? self::NO_CALL, $closed[self::PROPERTY_FAMILY] ?? self::NO_CALL],
+            $this->open_assignment_made_pairs[$array_key . '|' . $property_key] ??= [
+                $this->open_assignment_lists[$array_key] ??= $array_made,
+                $this->open_assignment_lists[$property_key] ??= $property_made,
+            ],
+            $this->open_assignment_closed_pairs[$array_closed . '|' . $property_closed]
+                ??= [$array_closed, $property_closed],
         ];
         $this->open_assignment_slots[] = $slot;
 
@@ -1933,8 +2059,10 @@ final class TaintFlowResolution
      */
     private function getNextOpenAssignments(int $open_assignments, int $path_type): int
     {
-        if (isset($this->open_assignment_transitions[$open_assignments][$path_type])) {
-            return $this->open_assignment_transitions[$open_assignments][$path_type];
+        $key = self::packKey($open_assignments, $path_type, 32);
+
+        if (isset($this->open_assignment_transitions[$key])) {
+            return $this->open_assignment_transitions[$key];
         }
 
         [$observed_family, $observed_key] = $this->path_type_effects[$path_type];
@@ -2025,7 +2153,7 @@ final class TaintFlowResolution
             $next = $this->applyPathType($open_assignments, $path_type);
         }
 
-        $this->open_assignment_transitions[$open_assignments][$path_type] = $next;
+        $this->open_assignment_transitions[$key] = $next;
 
         return $next;
     }
@@ -2297,8 +2425,10 @@ final class TaintFlowResolution
      */
     private function composeOpenAssignments(int $call_open_assignments, int $open_assignments): int
     {
-        if (isset($this->open_assignment_compositions[$call_open_assignments][$open_assignments])) {
-            return $this->open_assignment_compositions[$call_open_assignments][$open_assignments];
+        $key = self::packKey($call_open_assignments, $open_assignments, 32);
+
+        if (isset($this->open_assignment_compositions[$key])) {
+            return $this->open_assignment_compositions[$key];
         }
 
         [$call_made, $call_closed] = $this->open_assignments[$call_open_assignments];
@@ -2371,7 +2501,7 @@ final class TaintFlowResolution
         }
 
         $result = $this->internOpenAssignments($made, $closed, $slot);
-        $this->open_assignment_compositions[$call_open_assignments][$open_assignments] = $result;
+        $this->open_assignment_compositions[$key] = $result;
 
         return $result;
     }
@@ -2463,8 +2593,10 @@ final class TaintFlowResolution
     {
         $depths = $this->observable_depths[$node_id] ?? 0;
 
-        if (isset($this->open_assignment_truncations[$open_assignments][$depths])) {
-            return $this->open_assignment_truncations[$open_assignments][$depths];
+        $key = self::packKey($open_assignments, $depths, self::DEPTH_BITS * 2);
+
+        if (isset($this->open_assignment_truncations[$key])) {
+            return $this->open_assignment_truncations[$key];
         }
 
         [$made, $closed] = $this->open_assignments[$open_assignments];
@@ -2487,7 +2619,7 @@ final class TaintFlowResolution
         }
 
         $result = $this->internOpenAssignments($made, $closed, $this->open_assignment_slots[$open_assignments]);
-        $this->open_assignment_truncations[$open_assignments][$depths] = $result;
+        $this->open_assignment_truncations[$key] = $result;
 
         return $result;
     }
@@ -2521,9 +2653,10 @@ final class TaintFlowResolution
         // the edge taken may skip a chain of pass-through nodes (see contractPassThroughNodes())
         if ($slot >= 0
             && $path_type !== -1
-            && isset($this->skipped_chains[$from_id = $this->state_nodes[$predecessor]][$node_id])
+            && isset($this->skipped_chains[$from_id = $this->state_nodes[$predecessor]])
+            && ($first_id = $this->getSkippedChain($from_id, $node_id)) !== null
         ) {
-            $open_assignments = $this->scopeSlotThroughChain($open_assignments, $from_id, $node_id);
+            $open_assignments = $this->scopeSlotThroughChain($open_assignments, $first_id, $node_id);
             $slot = $this->open_assignment_slots[$open_assignments];
         }
 
@@ -2634,7 +2767,7 @@ final class TaintFlowResolution
         $id = $this->state_nodes[$state];
         $context = (($this->state_keys[$state] >> 32) - 1);
 
-        if (isset($this->forward_edges[$id]) && !$this->isOutsideOfCalls($context)) {
+        if (isset($this->walk_edges[$id]) && !$this->isOutsideOfCalls($context)) {
             if (isset($this->shared_state[$id])) {
                 // What a specialized call leaves in shared state (see TaintFlowGraph::addSharedState()), any other
                 // call may read: the flow leaves the calls there (see leaveCalls()), rather than staying in the call
@@ -2657,7 +2790,7 @@ final class TaintFlowResolution
             }
         }
 
-        if (isset($this->forward_edges[$id])) {
+        if (isset($this->walk_edges[$id])) {
             if (count($this->state_ids[$id]) >= self::CONVERGING_STATES
                 && !$this->isRoot($state)
                 && ($this->isOutsideOfCalls(($this->state_keys[$state] >> 32) - 1)
@@ -2689,7 +2822,7 @@ final class TaintFlowResolution
             /** @var string $unspecialized_id */
             $unspecialized_id = $this->table->getUnspecializedId($id, $row);
 
-            if (!isset($this->forward_edges[$unspecialized_id])) {
+            if (!isset($this->walk_edges[$unspecialized_id])) {
                 return;
             }
 
@@ -2798,7 +2931,12 @@ final class TaintFlowResolution
 
         $input_taints = $this->codebase->getInputTaints();
 
-        foreach ($this->forward_edges[$from_id] as $to_id => $path) {
+        $destinations = $this->walk_edges[$from_id];
+
+        foreach (is_string($destinations)
+            ? [$destinations => $this->single_edge_paths[$from_id]]
+            : $destinations as $to_id => $path
+        ) {
             $removed_taints = $path->removed_taints;
             $path_added = $path->added_taints;
 
@@ -2874,7 +3012,7 @@ final class TaintFlowResolution
         string $to_id,
         int $path_type,
     ): void {
-        $next_open_assignments = $this->open_assignment_transitions[$open_assignments][$path_type]
+        $next_open_assignments = $this->open_assignment_transitions[self::packKey($open_assignments, $path_type, 32)]
             ?? $this->getNextOpenAssignments($open_assignments, $path_type);
 
         if ($next_open_assignments === self::IGNORED) {
@@ -2997,10 +3135,10 @@ final class TaintFlowResolution
             $this->derived_nodes[$id] = null;
 
             // the same one whichever order the analysis of the files added them in
-            $linked_ids = $this->specialization_links[$id] ?? [];
-            ksort($linked_ids, SORT_STRING);
+            $linked_ids = (array) ($this->specialization_links[$id] ?? []);
+            sort($linked_ids, SORT_STRING);
 
-            foreach ($linked_ids as $linked_id => $_) {
+            foreach ($linked_ids as $linked_id) {
                 $linked = $this->nodes[$linked_id] ?? $this->sources[$linked_id] ?? null;
 
                 if ($linked !== null) {
@@ -3203,8 +3341,9 @@ final class TaintFlowResolution
      * object, each assigned to its own array key, converge at the array of all of them. A fetch past the
      * convergence ignores all of them but one there, and in any convergence their flows enter later on, where
      * the open assignments of the flows entering it are only known through those of the flows entering the
-     * first one (see getAssignmentClass()). Past MAX_CONVERGENCE_KEYS of them at a node, the flows share one
-     * convergence that knows none.
+     * first one (see getAssignmentClass()). Past MAX_CONVERGENCE_KEYS of them at a node, the flows share a
+     * convergence that knows only the class of their innermost array assignment (see
+     * getConvergenceOpenAssignmentClass()).
      *
      * @psalm-external-mutation-free
      */
@@ -3236,13 +3375,51 @@ final class TaintFlowResolution
             if (count($this->convergence_open_assignments[$id] ?? []) >= self::MAX_CONVERGENCE_KEYS) {
                 Perf\Collector::cap('taint.convergence_keys');
 
-                return self::CALL_OPEN_ASSIGNMENTS;
+                return $this->getConvergenceOpenAssignmentClass($known, $id);
             }
 
             $this->convergence_open_assignments[$id][$open_assignments] = true;
         }
 
         return $open_assignments;
+    }
+
+    /**
+     * The open assignments the walk of the convergence of node $id starts with for flows with innermost open
+     * assignments $known, past MAX_CONVERGENCE_KEYS of them: a value assigned under a key becomes one under a key
+     * not known (UNKEYED_VALUE_CLASS), which a fetch of a value under any key takes but a fetch of a key doesn't, as
+     * the flows did; an assignment of a key or a serialization stays, and the others are forgotten. E.g. the arrays
+     * of many call sites, each with its own keys, converge at a property: a fetch of their keys doesn't take
+     * their values, nor one of their values their keys. There are only a few such convergences at a node.
+     *
+     * @param array<int, list<int>> $known
+     * @psalm-external-mutation-free
+     */
+    private function getConvergenceOpenAssignmentClass(array $known, string $id): int
+    {
+        $array_assignments = [];
+
+        foreach ($known[self::ARRAY_FAMILY] ?? [] as $assignment) {
+            $class = $this->getClass($assignment, self::ARRAY_FAMILY);
+
+            if ($class === self::KEY_CLASS || $class === self::SERIALIZATION_CLASS) {
+                $array_assignments[] = $assignment;
+            } elseif ($class !== '') {
+                $array_assignments[] = $this->getPathTypeId('arrayvalue-assignment');
+            }
+        }
+
+        if ($array_assignments === []) {
+            return self::CALL_OPEN_ASSIGNMENTS;
+        }
+
+        return $this->truncateOpenAssignments(
+            $this->internOpenAssignments(
+                [self::ARRAY_FAMILY => $array_assignments, self::PROPERTY_FAMILY => []],
+                [self::ARRAY_FAMILY => count($array_assignments), self::PROPERTY_FAMILY => 0],
+            ),
+            $id,
+        );
     }
 
     /**
@@ -4585,7 +4762,7 @@ final class TaintFlowResolution
             // or for a call that doesn't use it: its specialization of the exit has no outgoing edge
             $prefix = $entered_id . TaintFlowGraph::SPECIALIZATION_SEPARATOR;
 
-            foreach ($is_exit ? [] : $this->specialization_links[$entered_id] ?? [] as $specialized_id => $_) {
+            foreach ($is_exit ? [] : (array) ($this->specialization_links[$entered_id] ?? []) as $specialized_id) {
                 if (str_starts_with($specialized_id, $prefix)
                     && isset($this->nodes[
                         $exit_id . TaintFlowGraph::SPECIALIZATION_SEPARATOR . substr($specialized_id, strlen($prefix))
@@ -5430,7 +5607,7 @@ final class TaintFlowResolution
 
             if ($path_type !== -1 && !$stable_origin) {
                 $to_id = $this->state_nodes[$state];
-                $skipped_id = $this->skipped_chains[$this->state_nodes[$predecessor]][$to_id] ?? null;
+                $skipped_id = $this->getSkippedChain($this->state_nodes[$predecessor], $to_id);
 
                 if ($skipped_id === null) {
                     $steps[] = [$to_id, $path_type];

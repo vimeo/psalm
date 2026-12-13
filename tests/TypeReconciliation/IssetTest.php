@@ -570,7 +570,7 @@ final class IssetTest extends TestCase
                         return isset($r?->info()["k"]);
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'offsetCheckedBeforeACallOnItInTheSameIssetIsSet' => [ // #14999
@@ -600,7 +600,7 @@ final class IssetTest extends TestCase
                         return null;
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'offsetOfAnUnsealedShapeSetWhereIssetIsFalseIsDefined' => [
@@ -1782,7 +1782,7 @@ final class IssetTest extends TestCase
                     }
                     PHP,
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.1',
             ],
             'negatedIssetOfAConditionallyDefinedVariableIsNullWhereTheLoopMayNotAssignIt' => [
@@ -3286,6 +3286,384 @@ final class IssetTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
+            ],
+            'coalesceReadsTheItemOfAListAtAVariableKeyAsSet' => [
+                'code' => '<?php
+                    /** @param list<mixed> $a */
+                    function f(array $a, int $i): void {
+                        $h = $a[$i]["host"] ?? $a[$i]["path"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
+            ],
+            'coalesceReadsTheFirstItemOfAListAsSet' => [
+                'code' => '<?php
+                    /** @param list<mixed> $a */
+                    function g(array $a): void {
+                        $h = $a[0]["host"] ?? $a[0]["path"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
+            ],
+            'coalesceReadsTheItemOfAListAtOneOfSeveralKeysAsSet' => [
+                'code' => '<?php
+                    /**
+                     * @param list<mixed> $a
+                     * @param 0|1 $i
+                     */
+                    function f(array $a, int $i): void {
+                        $h = $a[$i]["host"] ?? $a[$i]["path"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
+            ],
+            'appendMaySetTheFirstItemOfAListThatIsNotSet' => [
+                'code' => '<?php
+                    /** @param list<array<string, string>> $a */
+                    function f(array $a): string {
+                        if (!isset($a[0]["host"])) {
+                            if (!isset($a[0])) {
+                                $a[] = ["host" => "x"];
+                            }
+                            return $a[0]["host"];
+                        }
+                        return "";
+                    }',
+            ],
+            'appendMaySetAnItemOfAnArrayThatIsNotSet' => [
+                'code' => '<?php
+                    /** @param array<int, mixed> $a */
+                    function f(array $a, int $i): int {
+                        if (!isset($a[$i]["host"])) {
+                            if (isset($a[$i])) {
+                                return 2;
+                            }
+                            $a[] = 1;
+                            if (isset($a[$i])) {
+                                return 4;
+                            }
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'appendMaySetTheFirstItemOfAListOfNullableArraysThatIsNotSet' => [
+                'code' => '<?php
+                    /** @param list<?array<string, string>> $a */
+                    function f(array $a): string {
+                        if (!isset($a[0]["host"])) {
+                            if (!isset($a[0])) {
+                                $a[] = ["host" => "x"];
+                                return $a[0] === null ? "null" : "array";
+                            }
+                        }
+                        return "";
+                    }',
+            ],
+            'appendMaySetTheFirstItemOfAListOfNullablesThatIsNotSet' => [
+                'code' => '<?php
+                    /** @param list<?string> $a */
+                    function f(array $a): int {
+                        if (!isset($a[0])) {
+                            $a[] = "x";
+                            if (isset($a[0])) {
+                                return 1;
+                            }
+                        }
+                        return 0;
+                    }',
+            ],
+            'appendKeepsAnItemThatWasAssignedNull' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, ?string> $a
+                     * @return null
+                     */
+                    function f(array $a, int $i, bool $flag): ?string {
+                        $a[$i] = null;
+                        if ($flag) {
+                            $a[] = "x";
+                            return $a[$i];
+                        }
+                        return null;
+                    }',
+                'assertions' => [],
+            ],
+            'assertionOnANestedOffsetOfAListLeavesItsItemSet' => [
+                'code' => '<?php
+                    /** @param list<mixed> $a */
+                    function f(array $a, int $i): void {
+                        if (is_string($a[$i]["x"])) {
+                            $y = $a[$i]["y"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
+            ],
+            'valueReadFromAListItemThatIsNotSetWhereItsNestedOffsetIsNotSetIsSet' => [
+                'code' => '<?php
+                    /** @param list<mixed> $a */
+                    function f(array $a, int $i): void {
+                        if (!isset($a[$i]["host"])) {
+                            $c = $a[$i];
+                            if (!isset($c)) {
+                                echo (string) $c;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'referenceToAListItemThatIsNotSetWhereItsNestedOffsetIsNotSetIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<mixed> $a */
+                    function f(array $a, int $i): string {
+                        if (!isset($a[$i]['host'])) {
+                            $c = &$a[$i];
+                            if (!isset($c)) {
+                                $r = $c;
+                                return $r === null ? 'n' : 'v';
+                            }
+                        }
+                        return '';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'itemMayBeMissingAfterAnIfOnItsNestedOffset' => [
+                'code' => '<?php
+                    /** @param array<string, array{port: int}> $servers */
+                    function f(array $servers): int {
+                        if (isset($servers["main"]["port"])) {
+                            echo "configured";
+                        }
+
+                        $main = $servers["main"] ?? null;
+
+                        return $main === null ? 80 : $main["port"];
+                    }',
+            ],
+            'itemMayBeMissingWhereItsNestedOffsetIsNotSet' => [
+                'code' => '<?php
+                    /** @param array<string, array{port: int}> $a */
+                    function inIf(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            $k = $a["k"] ?? null;
+                            /** @psalm-check-type-exact $k = array{port: int}|null */;
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function inElse(array $a): void {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        } else {
+                            $k = $a["k"] ?? null;
+                            /** @psalm-check-type-exact $k = array{port: int}|null */;
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function checkedWithEmpty(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (!empty($a["k"])) {
+                                echo "other";
+                            }
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function checkedWithIsArray(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (is_array($a["k"] ?? null)) {
+                                echo "other";
+                            }
+                        }
+                    }',
+            ],
+            'itemThatMayBeMissingCanBeCheckedAfterAnIfOnItsNestedOffset' => [
+                'code' => '<?php
+                    /** @param array<string, array{port: int}> $a */
+                    function f(array $a): void {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        }
+
+                        if (empty($a["k"])) {
+                            echo "empty";
+                        }
+
+                        if (is_array($a["k"] ?? null)) {
+                            echo "array";
+                        }
+
+                        if (($a["k"] ?? null) !== null) {
+                            echo "not null";
+                        }
+
+                        if (!isset($a["k"])) {
+                            echo "not set";
+                        }
+
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{port: int}|null */;
+                    }',
+            ],
+            'itemOfAnItemThatMayBeMissingMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array<string, array{a: array{port: int}}> $a */
+                    function ofAGenericArray(array $a): void {
+                        if (isset($a["k"]["a"]["port"])) {
+                            echo "set";
+                        }
+
+                        $inner = $a["k"]["a"] ?? null;
+                        /** @psalm-check-type-exact $inner = array{port: int}|null */;
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{a: array{port: int}}|null */;
+                    }
+
+                    /** @param array{k?: array{a: array{port: int}}} $a */
+                    function ofAnOptionalKey(array $a): void {
+                        if (isset($a["k"]["a"]["port"])) {
+                            echo "set";
+                        }
+
+                        $inner = $a["k"]["a"] ?? null;
+                        /** @psalm-check-type-exact $inner = array{port: int}|null */;
+                    }
+
+                    /** @param array{k: array{a: array{port?: int}}} $a */
+                    function ofARequiredKey(array $a): void {
+                        if (isset($a["k"]["a"]["port"])) {
+                            echo "set";
+                        }
+
+                        $inner = $a["k"]["a"] ?? null;
+                        /** @psalm-check-type-exact $inner = array{port?: int} */;
+                    }',
+            ],
+            'itemThatMayBeMissingIsSetOnceCheckedOrWritten' => [
+                'code' => '<?php
+                    /** @param array<string, array{port?: int}> $a */
+                    function checkedWithIsset(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (!isset($a["k"])) {
+                                return;
+                            }
+
+                            $k = $a["k"] ?? null;
+                            /** @psalm-check-type-exact $k = array{port?: int} */;
+                        }
+                    }
+
+                    /** @param array<string, array{port?: int}> $a */
+                    function checkedWithIsArray(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (is_array($a["k"] ?? null)) {
+                                $k = $a["k"] ?? null;
+                                /** @psalm-check-type-exact $k = array{port?: int} */;
+                            }
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function checkedWithArrayKeyExists(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (array_key_exists("k", $a)) {
+                                $k = $a["k"] ?? null;
+                                /** @psalm-check-type-exact $k = array{port: int} */;
+                            }
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function nestedOffsetWritten(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            $a["k"]["port"] = 80;
+                        }
+
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{port: int} */;
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function written(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            $a["k"] = ["port" => 80];
+                        }
+
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{port: int} */;
+                    }',
+            ],
+            'itemThatMayBeMissingIsSetWhereItsNestedOffsetIs' => [
+                'code' => '<?php
+                    /** @param array<string, array{port: int}> $a */
+                    function checkedAgain(array $a): void {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        }
+
+                        if (isset($a["k"]["port"])) {
+                            $k = $a["k"] ?? null;
+                            /** @psalm-check-type-exact $k = array{port: int} */;
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function leftWhereItIsNot(array $a): int {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        }
+
+                        if (!isset($a["k"]["port"])) {
+                            return 0;
+                        }
+
+                        $k = $a["k"] ?? [];
+
+                        return $k["port"];
+                    }
+
+                    /** @param list<array{port: int}> $a */
+                    function atAVariableKeyOfAList(array $a, int $i): void {
+                        if (isset($a[$i]["port"])) {
+                            echo "set";
+                        }
+
+                        if (isset($a[$i]["port"])) {
+                            $k = $a[$i] ?? null;
+                            /** @psalm-check-type-exact $k = array{port: int} */;
+                        }
+                    }',
+            ],
+            'itemThatMayBeMissingIsSetOnceRead' => [
+                'code' => '<?php
+                    /** @param array<string, array{port: int}> $a */
+                    function itsNestedOffset(array $a): void {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        }
+
+                        echo $a["k"]["port"];
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{port: int} */;
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function itself(array $a): void {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        }
+
+                        echo count($a["k"]);
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{port: int} */;
+                    }',
             ],
             'coalesceOnAnOffsetKeepsTheTypeOfTheArrayItReads' => [
                 'code' => '<?php
@@ -4852,6 +5230,80 @@ final class IssetTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23',
+            ],
+            'listItemAtAVariableKeyReadWhereIssetIsFalseIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<mixed> $a */
+                    function f(array $a, int $i): void {
+                        if (!isset($a[$i])) {
+                            echo (string) $a[$i];
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23',
+            ],
+            'listItemThatIsNotSetWhereItsNestedOffsetIsNotSetIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<mixed> $a */
+                    function f(array $a, int $i): void {
+                        if (!isset($a[$i]['host'])) {
+                            if (!isset($a[$i])) {
+                                echo (string) $a[$i];
+                            }
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:27',
+            ],
+            'listItemAtOneOfSeveralKeysReadWhereIssetIsFalseIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param list<mixed> $a
+                     * @param 0|1 $i
+                     */
+                    function f(array $a, int $i): void {
+                        if (!isset($a[$i])) {
+                            echo (string) $a[$i];
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:23',
+            ],
+            'appendDoesNotSetAStringKeyThatIsNotSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<array-key, mixed> $a
+                     * @param 'x'|'y' $k
+                     */
+                    function f(array $a, string $k): int {
+                        if (!isset($a[$k]['host'])) {
+                            if (isset($a[$k])) {
+                                return 2;
+                            }
+                            $a[] = 1;
+                            if (isset($a[$k])) {
+                                return 4;
+                            }
+                        }
+                        return 0;
+                    }
+                    PHP,
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:',
+            ],
+            'coalesceOnANestedOffsetKeepsTheOptionalKeyOfAShapePossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{x?: mixed} $a */
+                    function f(array $a): void {
+                        $h = $a['x']['host'] ?? $a['x']['path'];
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAccess'],
             ],
             'appendUnderAnIntOffsetOfADeclaredStringCheckedWithIssetIsReported' => [
                 'code' => '<?php
