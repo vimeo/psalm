@@ -671,7 +671,7 @@ final class StaticPropertyFetchAnalyzer
                 : $fake_stmt_type;
         }
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        $statements_analyzer->node_data->setType($stmt, $stmt_type ?? Type::getMixed());
     }
 
     /**
