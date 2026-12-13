@@ -2720,21 +2720,18 @@ final class FunctionCallReturnTypeFetcher
             ~$given_back_taints | $removed_taints,
         );
 
-        self::addReturnFlow(
+        self::taintUsingFlows(
             $function_storage,
             $graph,
             $function_id,
-            0,
-            0,
-            'arg',
+            $args,
             $specialization_location,
             $function_call_node,
             $codebase->getInputTaints(),
             $removed_taints,
             $added_taints,
-            $given_back_taints,
-            0,
-            self::getRestoredTaints($function_id, $args),
+            [$given_back_taints],
+            call_path_type: 'arg',
         );
 
         return true;

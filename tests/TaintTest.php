@@ -2158,9 +2158,10 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * The calls of an encoder a stub of the project declares impure share the node of its parameter.
+     * The calls of an encoder a stub of the project declares impure share the node of its parameter, and a decoder it
+     * declares can return what its other parameters are given.
      */
-    public function testDecoderOfWhatAnImpureEncoderJustEncodedGivesBackWhatItHad(): void
+    public function testDecodersOfWhatWasJustEncodedFollowTheStubsOfTheProject(): void
     {
         $this->addStubFile(
             'encoder.phpstub',
@@ -2171,12 +2172,19 @@ final class TaintTest extends TestCase
                  * @psalm-flow ($string) -> return
                  */
                 function urlencode(string $string): string {}
+
+                /**
+                 * @psalm-pure
+                 * @psalm-flow ($string, $encoding) -> return
+                 */
+                function html_entity_decode(string $string, int $flags = 0, ?string $encoding = null): string {}
             ',
         );
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, '<?php
             echo urldecode(urlencode((string) $_GET["x"]));
+            echo html_entity_decode(htmlspecialchars("a"), ENT_QUOTES, (string) $_GET["y"]);
         ');
         $this->project_analyzer->trackTaintedInputs();
 
@@ -2188,8 +2196,8 @@ final class TaintTest extends TestCase
         ));
 
         self::assertEqualsCanonicalizing(
-            ['TaintedHtml', 'TaintedTextWithQuotes'],
-            array_map(static fn(IssueData $issue): string => $issue->type, $issues),
+            [[2, 'TaintedHtml'], [2, 'TaintedTextWithQuotes'], [3, 'TaintedHtml'], [3, 'TaintedTextWithQuotes']],
+            array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
         );
     }
 
