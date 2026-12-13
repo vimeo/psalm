@@ -37,11 +37,14 @@ final class KeptReferenceVisitor extends PhpParser\NodeVisitorAbstract
     private array $holders = [];
 
     /**
-     * The variables whose value outlives the call: globals, statics and other by-reference parameters
+     * The variables whose value outlives the call: globals, statics, other by-reference parameters and references to
+     * a property
      *
      * @var array<string, true>
      */
     private array $outer_variables = ['GLOBALS' => true, 'this' => true];
+
+    private int $closure_depth = 0;
 
     private function __construct()
     {
@@ -83,16 +86,31 @@ final class KeptReferenceVisitor extends PhpParser\NodeVisitorAbstract
 
         // a loop may use a variable before the statement that binds it
         do {
-            $known_count = count($visitor->aliases) + count($visitor->holders);
+            $known_count = $visitor->countKnownVariables();
             $traverser->traverse($stmt->getStmts() ?? []);
-        } while (!$visitor->is_kept && count($visitor->aliases) + count($visitor->holders) > $known_count);
+        } while (!$visitor->is_kept && $visitor->countKnownVariables() > $known_count);
 
         return $visitor->is_kept;
     }
 
+    /**
+     * @psalm-mutation-free
+     */
+    private function countKnownVariables(): int
+    {
+        return count($this->aliases) + count($this->holders) + count($this->outer_variables);
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     public function enterNode(PhpParser\Node $node): ?int
     {
+        if ($node instanceof Expr\Closure) {
+            ++$this->closure_depth;
+        }
+
         if ($node instanceof PhpParser\Node\Stmt\ClassLike
             || ($node instanceof PhpParser\Node\FunctionLike
                 && !($node instanceof Expr\Closure && $this->holdsReference($node)))
@@ -122,36 +140,86 @@ final class KeptReferenceVisitor extends PhpParser\NodeVisitorAbstract
                 }
             } elseif ($this->holdsReference($node->expr)) {
                 $this->storeIn($node->var);
+            } elseif ($node->var instanceof Variable) {
+                $this->bindTo($node->var, $node->expr);
+            }
+        } elseif ($node instanceof PhpParser\Node\Stmt\Foreach_) {
+            if ($node->byRef && $node->valueVar instanceof Variable) {
+                $this->bindTo($node->valueVar, $node->expr);
             }
         } elseif ($node instanceof Expr\Assign || $node instanceof Expr\AssignOp\Coalesce) {
             if ($this->holdsReference($node->expr)) {
                 $this->storeIn($node->var);
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\Return_) {
-            $this->is_kept = $node->expr !== null && $this->holdsReference($node->expr);
+            $this->is_kept = $this->closure_depth === 0
+                && $node->expr !== null
+                && $this->holdsReference($node->expr);
         } elseif ($node instanceof Expr\Yield_ || $node instanceof Expr\YieldFrom) {
             // the generator holds its parameters until it ends
-            $this->is_kept = true;
+            $this->is_kept = $this->closure_depth === 0;
         }
 
         return $this->is_kept ? self::STOP_TRAVERSAL : null;
     }
 
-    private function storeIn(Expr $target): void
+    /**
+     * @psalm-external-mutation-free
+     */
+    #[Override]
+    public function leaveNode(PhpParser\Node $node): ?int
     {
-        while ($target instanceof Expr\ArrayDimFetch) {
-            $target = $target->var;
+        if ($node instanceof Expr\Closure) {
+            --$this->closure_depth;
         }
 
+        return null;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function storeIn(Expr $target): void
+    {
         if ($target instanceof Expr\List_ || $target instanceof Expr\Array_) {
             return;
         }
 
-        if ($target instanceof Variable && is_string($target->name) && !isset($this->outer_variables[$target->name])) {
-            $this->holders[$target->name] = true;
+        $local_variable = $this->getLocalVariable($target);
+
+        if ($local_variable !== null) {
+            $this->holders[$local_variable] = true;
         } else {
             $this->is_kept = true;
         }
+    }
+
+    /**
+     * What is written to a variable bound by reference to a property is written to the property
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function bindTo(Variable $variable, Expr $referenced): void
+    {
+        if (is_string($variable->name) && $this->getLocalVariable($referenced) === null) {
+            $this->outer_variables[$variable->name] = true;
+        }
+    }
+
+    /**
+     * The local variable $expr is, or is an item of
+     *
+     * @psalm-mutation-free
+     */
+    private function getLocalVariable(Expr $expr): ?string
+    {
+        while ($expr instanceof Expr\ArrayDimFetch) {
+            $expr = $expr->var;
+        }
+
+        return $expr instanceof Variable && is_string($expr->name) && !isset($this->outer_variables[$expr->name])
+            ? $expr->name
+            : null;
     }
 
     /**
@@ -175,6 +243,10 @@ final class KeptReferenceVisitor extends PhpParser\NodeVisitorAbstract
 
         if ($expr instanceof Expr\Ternary) {
             return $this->holdsReference($expr->if ?? $expr->cond) || $this->holdsReference($expr->else);
+        }
+
+        if ($expr instanceof Expr\Assign || $expr instanceof Expr\Cast) {
+            return $this->holdsReference($expr->expr);
         }
 
         if ($expr instanceof Expr\BinaryOp\Coalesce) {
