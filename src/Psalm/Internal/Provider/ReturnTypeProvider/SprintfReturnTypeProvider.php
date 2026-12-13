@@ -296,6 +296,14 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
                     }
                 }
 
+                $literal_type = $event->getFunctionId() === 'sprintf'
+                    ? LiteralArgumentsReturnTypeProvider::evaluate($event)
+                    : null;
+
+                if ($literal_type !== null) {
+                    return $literal_type;
+                }
+
                 if ($has_complex_placeholder) {
                     return null;
                 }

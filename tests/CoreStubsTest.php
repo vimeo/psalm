@@ -395,13 +395,13 @@ final class CoreStubsTest extends TestCase
             }
             ',
         ];
-        yield 'sprintf yields a string for possible empty string param' => [
+        yield 'sprintf yields an empty string for an empty string param' => [
             'code' => '<?php
 
             $a = sprintf("%s", "");
             ',
             'assertions' => [
-                '$a===' => 'string',
+                '$a===' => "''",
             ],
         ];
         yield 'sprintf accepts Stringable values' => [

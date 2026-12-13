@@ -2466,8 +2466,8 @@ final class FunctionCallTest extends TestCase
                     $c = $_GET["c"];
                     $c = is_numeric($c) ? abs($c) : null;',
                 'assertions' => [
-                    '$a' => 'int<0, max>',
-                    '$b' => 'float',
+                    '$a===' => '5',
+                    '$b===' => 'float(7.5)',
                     '$c' => 'float|int<0, max>|null',
                 ],
                 'ignored_issues' => ['MixedAssignment', 'MixedArgument'],
@@ -3962,9 +3962,9 @@ final class FunctionCallTest extends TestCase
                     $c = version_compare("5.0.0", "7.0.0", getString());
                 ',
                 'assertions' => [
-                    '$a' => 'int',
-                    '$b' => 'bool',
-                    '$c' => 'bool',
+                    '$a===' => '-1',
+                    '$b===' => 'false',
+                    '$c===' => 'bool',
                 ],
             ],
             'getTimeOfDay' => [

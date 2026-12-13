@@ -41,6 +41,12 @@ final class VersionCompareReturnTypeProvider implements FunctionReturnTypeProvid
             return Type::getMixed();
         }
 
+        $literal_type = LiteralArgumentsReturnTypeProvider::evaluate($event);
+
+        if ($literal_type !== null) {
+            return $literal_type;
+        }
+
         if (count($call_args) > 2) {
             $operator_type = $statements_source->node_data->getType($call_args[2]->value);
 

@@ -40,6 +40,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
@@ -51,6 +52,7 @@ use UnexpectedValueException;
 use function array_pop;
 use function array_values;
 use function is_numeric;
+use function preg_match;
 use function strlen;
 use function strtolower;
 
@@ -207,12 +209,10 @@ final class BinaryOpAnalyzer
 
             $statements_analyzer->node_data->setType(
                 $stmt,
-                new Union(
-                    [
-                        new TLiteralInt(-1),
-                        new TLiteralInt(0),
-                        new TLiteralInt(1),
-                    ],
+                self::getSpaceshipType(
+                    $statements_analyzer->node_data->getType($stmt->left),
+                    $statements_analyzer->node_data->getType($stmt->right),
+                    $statements_analyzer->getCodebase()->analysis_php_version_id,
                 ),
             );
 
@@ -331,6 +331,38 @@ final class BinaryOpAnalyzer
         );
 
         return true;
+    }
+
+    /**
+     * Two literal numbers, or two literal strings, have only one result
+     *
+     * @psalm-mutation-free
+     */
+    public static function getSpaceshipType(?Union $left_type, ?Union $right_type, int $php_version_id): Union
+    {
+        $left = $left_type?->isSingleAtomic() === true ? $left_type->getSingleAtomic() : null;
+        $right = $right_type?->isSingleAtomic() === true ? $right_type->getSingleAtomic() : null;
+
+        $are_numbers = ($left instanceof TLiteralInt || $left instanceof TLiteralFloat)
+            && ($right instanceof TLiteralInt || $right instanceof TLiteralFloat);
+        // before PHP 8.0 a string ending with whitespace is not numeric
+        $are_strings = $left !== null && $left::class === TLiteralString::class
+            && $right !== null && $right::class === TLiteralString::class
+            && ($php_version_id >= 8_00_00
+                || (preg_match('/\s$/D', $left->value) === 0 && preg_match('/\s$/D', $right->value) === 0));
+
+        if ($are_numbers || $are_strings) {
+            return new Union(
+                [new TLiteralInt($left->value <=> $right->value)],
+                ['from_docblock' => $left_type?->from_docblock === true || $right_type?->from_docblock === true],
+            );
+        }
+
+        return new Union([
+            new TLiteralInt(-1),
+            new TLiteralInt(0),
+            new TLiteralInt(1),
+        ]);
     }
 
     /**
