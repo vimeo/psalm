@@ -39,6 +39,7 @@ use Psalm\Progress\VoidProgress;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use ReflectionClass;
+use RuntimeException;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
 
@@ -81,6 +82,7 @@ use function opcache_get_status;
 use function parse_url;
 use function preg_match;
 use function preg_replace;
+use function realpath;
 use function setlocale;
 use function sort;
 use function str_starts_with;
@@ -319,7 +321,7 @@ final class Psalm
 
         $force_jit = $config->force_jit || isset($options['force-jit']);
         Perf\Collector::step('restart.check');
-        self::restart($options, $force_jit, $threads, $scanThreads, $progress);
+        self::restart($options, $force_jit, $threads, $scanThreads, $progress, $config);
 
         // after the restart: the process that restarts would print them too
         foreach ($config->config_warnings as $warning) {
@@ -1064,10 +1066,21 @@ final class Psalm
         int $threads,
         int $scanThreads,
         Progress $progress,
+        Config $config,
     ): void {
         // grpc is only disabled below when it would break forked workers
         $ini_handler = CliUtils::createRestarter('PSALM', false);
         $ini_handler->enableJit = $force_jit;
+
+        try {
+            $cache_directory = $config->getCacheDirectory();
+        } catch (RuntimeException) {
+            $cache_directory = null;
+        }
+        $cache_directory = $cache_directory === null ? false : realpath($cache_directory);
+        if ($cache_directory !== false) {
+            $ini_handler->file_cache_directory = $cache_directory . DIRECTORY_SEPARATOR . 'opcache';
+        }
 
         if (isset($options['disable-extension'])) {
             if (is_array($options['disable-extension'])) {

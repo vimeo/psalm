@@ -13,9 +13,14 @@ use function dirname;
 use function extension_loaded;
 use function file_get_contents;
 use function is_readable;
+use function json_encode;
+use function rmdir;
+use function sys_get_temp_dir;
 use function trim;
+use function uniqid;
 use function var_export;
 
+use const DIRECTORY_SEPARATOR;
 use const PHP_BINARY;
 use const PHP_OS_FAMILY;
 
@@ -153,6 +158,44 @@ final class PsalmRestarterTest extends TestCase
         $this->assertSame('"0"', self::getHugePagesVariableAfterRestart('0'));
     }
 
+    public function testTheRestartedProcessKeepsItsCompiledCodeInTheFileCacheDirectory(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Restarted processes use no file cache on Windows');
+        }
+
+        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-opcache-', true);
+
+        $this->assertSame(
+            json_encode([$directory, '1']),
+            self::getFileCacheSettingsAfterRestart($directory, []),
+        );
+        $this->assertDirectoryExists($directory);
+        rmdir($directory);
+    }
+
+    public function testTheRestartedProcessRevalidatesTheFileCacheOfTheUser(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Restarted processes use no file cache on Windows');
+        }
+
+        $this->assertSame(
+            json_encode([sys_get_temp_dir(), '1']),
+            self::getFileCacheSettingsAfterRestart(null, ['file_cache' => sys_get_temp_dir()]),
+        );
+    }
+
+    public function testTheRestartedProcessUsesNoFileCacheWithoutADirectory(): void
+    {
+        $this->assertSame(json_encode(['', '0']), self::getFileCacheSettingsAfterRestart(null, []));
+    }
+
+    public function testTheRestartedProcessUsesNoFileCacheInADirectoryItCantCreate(): void
+    {
+        $this->assertSame(json_encode(['', '0']), self::getFileCacheSettingsAfterRestart(__FILE__ . '/opcache', []));
+    }
+
     /**
      * @psalm-pure
      * @return iterable<string, array{string, ?string, ?string, bool}>
@@ -214,6 +257,22 @@ final class PsalmRestarterTest extends TestCase
             "(function (): void { \$this->restart($command); })"
                 . '->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\'))',
             ['USE_ZEND_ALLOC_HUGE_PAGES' => $value],
+        );
+    }
+
+    /**
+     * @param array<string, string> $settings
+     */
+    private static function getFileCacheSettingsAfterRestart(?string $directory, array $settings): string
+    {
+        $command = '[PHP_BINARY, \'-r\', \'echo json_encode([ini_get("opcache.file_cache"),'
+            . ' ini_get("opcache.validate_timestamps")]);\']';
+
+        return self::runWithOpcacheSettings(
+            $settings,
+            '(function (): void { $this->file_cache_directory = ' . var_export($directory, true) . ';'
+                . " \$this->restart($command); })"
+                . '->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\'))',
         );
     }
 
