@@ -87,8 +87,8 @@ final class FunctionCallTest extends TestCase
                     $count = fscanf($file, "%d %d", $a, $b);
                     $list = fscanf($file, "%d");',
                 'assertions' => [
-                    '$count===' => 'int',
-                    '$list===' => 'list<mixed>',
+                    '$count===' => 'false|int',
+                    '$list===' => 'false|list<mixed>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '7.4',
@@ -102,8 +102,8 @@ final class FunctionCallTest extends TestCase
                     $count = fscanf($file, "%d %d", $a, $b);
                     $list = fscanf($file, "%d");',
                 'assertions' => [
-                    '$count===' => 'int',
-                    '$list===' => 'list<mixed>|null',
+                    '$count===' => 'false|int',
+                    '$list===' => 'false|list<mixed>|null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.4',
