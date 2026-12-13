@@ -1154,6 +1154,15 @@ final class InArrayTest extends TestCase
                         }
                     }',
             ],
+            'valueIdenticalToAnItemStaysNarrowedOnceItsKeyChanges' => [
+                'code' => '<?php
+                    /** @param array<string, string> $map */
+                    function test(array $map, ?string $value, string $key, string $other): int {
+                        $same = $value === $map[$key];
+                        $key = $other;
+                        return $same ? strlen($value) + strlen($key) : 0;
+                    }',
+            ],
             'twoValuesInTheSameArrayAreNotRedundant' => [
                 'code' => '<?php
                     /** @param list<string> $list */
