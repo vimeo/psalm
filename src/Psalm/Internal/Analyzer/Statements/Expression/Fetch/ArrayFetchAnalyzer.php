@@ -257,10 +257,18 @@ final class ArrayFetchAnalyzer
                 || !$context->vars_in_scope[$keyed_array_var_id]->isNullable()
                 || self::wasReadOnThisPath($keyed_array_var_id, $context))
         ) {
-            // a value read from the item is there, whether or not the array has the item
-            $stmt_type = $context->vars_in_scope[$keyed_array_var_id]->setProperties([
-                'possibly_missing_offset' => false,
-            ]);
+            $stmt_type = $context->vars_in_scope[$keyed_array_var_id];
+
+            if ($stmt_type->possibly_missing_offset) {
+                // a value read from the item is there, whether or not the array has the item
+                $stmt_type = $stmt_type->setProperties(['possibly_missing_offset' => false]);
+
+                if ($context->inside_isset) {
+                    $stmt_type = $stmt_type->getBuilder()->addType(new TNull())->freeze();
+                } else {
+                    $context->vars_in_scope[$keyed_array_var_id] = $stmt_type;
+                }
+            }
 
             self::taintArrayFetch(
                 $statements_analyzer,
