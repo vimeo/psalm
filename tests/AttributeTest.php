@@ -92,6 +92,55 @@ final class AttributeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'getAttributesOfAReflectionFunctionOfAMethodReadsTheAttributesOfTheMethod' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class Command
+                    {
+                        public function __construct(public string $name) {}
+                    }
+
+                    final class Jobs
+                    {
+                        #[Command("purge")]
+                        public function purge(): void {}
+                    }
+
+                    function commandName(callable $code): string
+                    {
+                        $reflection = new ReflectionFunction($code(...));
+
+                        return $reflection->getAttributes(Command::class)[0]->newInstance()->name;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesOfAUnionOfReflectorsOnlyNeedsOneMemberToAcceptTheAttribute' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
+                    final class Command {}
+
+                    /** @param ReflectionClass<object>|ReflectionProperty $reflection */
+                    function hasCommand(ReflectionClass|ReflectionProperty $reflection): bool
+                    {
+                        return $reflection->getAttributes(Command::class) !== [];
+                    }
+
+                    function ofThree(ReflectionMethod|ReflectionClass|ReflectionProperty $reflection): int
+                    {
+                        return count($reflection->getAttributes(Command::class));
+                    }
+
+                    /** @param ReflectionClass<object>|null $reflection */
+                    function nullsafe(?ReflectionClass $reflection): ?int
+                    {
+                        return $reflection === null ? null : count($reflection->getAttributes(Command::class));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'getAttributesOfAUnionOfAttributeClasses' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_METHOD)]
@@ -1062,6 +1111,32 @@ final class AttributeTest extends TestCase
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:39 - Attribute Attr cannot be used on a function',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'getAttributesOfAUnionOfReflectorsThatNoneAcceptsIsStillReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    final class OnClass {}
+
+                    function f(ReflectionProperty|ReflectionParameter $reflection): void
+                    {
+                        $reflection->getAttributes(OnClass::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:52 - Attribute OnClass cannot be used on a property or function/method parameter',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesOfAReflectionFunctionWithAPropertyAttributeIsStillReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_PROPERTY)]
+                    final class OnProperty {}
+
+                    function f(ReflectionFunction $reflection): void
+                    {
+                        $reflection->getAttributes(OnProperty::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:52 - Attribute OnProperty cannot be used on a function or method',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'getAttributesOnMethodWithNonMethodAttribute' => [
                 'code' => '<?php

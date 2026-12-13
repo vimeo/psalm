@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
@@ -252,6 +253,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $class_type = TypeVariableResolver::resolveTopLevel($class_type, $codebase);
 
         $lhs_types = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $class_type)->getAtomicTypes();
+
+        if ($stmt->name instanceof PhpParser\Node\Identifier && strtolower($stmt->name->name) === 'getattributes') {
+            AttributesAnalyzer::markGetAttributesTargets($stmt->args, $lhs_types);
+        }
 
         foreach ($lhs_types as $k => $lhs_type_part) {
             if ($lhs_type_part instanceof TConditional) {
