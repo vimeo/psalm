@@ -10,6 +10,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_map;
 use function array_values;
@@ -122,20 +123,21 @@ final class InterpreterArguments
                 continue;
             }
 
-            foreach (self::getProgramNames($element) as $name) {
+            $names = self::getProgramNames($element);
+            $after_rsync = $after_rsync || ($names === ['rsync'] && $element->allStringLiterals());
+
+            foreach ($names as $name) {
                 $taints = TaintKind::INPUT_SHELL;
 
                 if (in_array($name, self::SHELLS, true)) {
                     $offsets = self::getShellCommand($list, $offset + 1);
                 } elseif (isset(self::OTHER_SHELLS[$name])) {
                     $offsets = self::getCode($list, $offset + 1, self::OTHER_SHELLS[$name]);
-                } elseif ($name === 'rsync') {
-                    $after_rsync = true;
-
-                    continue;
                 } elseif ($name === 'ssh') {
                     // `rsync -e ssh` runs ssh with arguments of its own
-                    $offsets = $after_rsync ? [] : self::getSshCommand($list, $offset + 1);
+                    $offsets = $after_rsync && self::isRemoteShellOption($list, $offset - 1)
+                        ? []
+                        : self::getSshCommand($list, $offset + 1);
                 } elseif ($name === 'su' || $name === 'runuser') {
                     $offsets = self::getSuCommand($list, $offset + 1);
                 } elseif ($name === 'cmd' || $name === 'powershell' || $name === 'pwsh') {
@@ -419,6 +421,23 @@ final class InterpreterArguments
     private static function getOffsetsFrom(TKeyedArray $list, int $offset): array
     {
         return range($offset, max($offset, count($list->properties)));
+    }
+
+    /**
+     * Whether the element is always the option of rsync taking the remote shell: -e, also after other short options, or
+     * --rsh
+     *
+     * @psalm-pure
+     */
+    private static function isRemoteShellOption(TKeyedArray $list, int $offset): bool
+    {
+        $options = self::getLiterals($list, $offset);
+
+        return $options !== []
+            && array_all(
+                $options,
+                static fn(string $option): bool => preg_match('/^(-[a-zA-Z0-9]*e|--rsh)$/D', $option) === 1,
+            );
     }
 
     /**
