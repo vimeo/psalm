@@ -20,7 +20,6 @@ use function in_array;
 use function ini_get;
 use function intdiv;
 use function is_int;
-use function is_readable;
 use function max;
 use function preg_replace;
 use function putenv;
@@ -251,7 +250,8 @@ final class PsalmRestarter extends XdebugHandler
 
     private static function readKernelSetting(string $path): ?string
     {
-        $value = is_readable($path) ? file_get_contents($path) : false;
+        // is_readable() warns too when open_basedir excludes the path
+        $value = @file_get_contents($path);
 
         return $value === false ? null : trim($value);
     }

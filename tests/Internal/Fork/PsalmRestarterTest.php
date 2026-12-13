@@ -187,6 +187,21 @@ final class PsalmRestarterTest extends TestCase
         );
     }
 
+    public function testAKernelSettingOutsideOfOpenBasedirIsIgnored(): void
+    {
+        $this->assertSame(
+            'null',
+            self::runWithOpcacheSettings(
+                [],
+                '(function (): string {'
+                    . ' \Psalm\Internal\ErrorHandler::install();'
+                    . ' ini_set(\'open_basedir\', ' . var_export(dirname(__DIR__, 3), true) . ');'
+                    . ' return json_encode(self::readKernelSetting(\'/proc/sys/vm/nr_hugepages\'));'
+                    . ' })->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\'))',
+            ),
+        );
+    }
+
     /**
      * @param string|false $value false removes the variable
      */
