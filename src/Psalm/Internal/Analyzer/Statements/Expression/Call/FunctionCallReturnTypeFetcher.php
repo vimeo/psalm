@@ -891,7 +891,10 @@ final class FunctionCallReturnTypeFetcher
             }
 
             // the variable may hold what the parameter was given
-            if (!isset($var_type->parent_nodes[DataFlowNode::getForAssignment($var_id, $param->location)->id])) {
+            if (!DataFlowNode::mayHoldValueOf(
+                $var_type->parent_nodes,
+                DataFlowNode::getForAssignment($var_id, $param->location),
+            )) {
                 continue;
             }
 
@@ -1388,8 +1391,14 @@ final class FunctionCallReturnTypeFetcher
 
                 $graph->addArgumentKeySinks($param_node, $param->key_sinks);
 
+                $takes_objects_and_others = ArgumentAnalyzer::mayTakeObjectsAndOthers($param);
+
                 foreach ($arg_type->parent_nodes as $parent_node) {
                     $graph->addPath($parent_node, $param_node, 'arg');
+
+                    if ($takes_objects_and_others) {
+                        $graph->addArgument($parent_node, $param_node, ArgumentAnalyzer::mayBeObject($arg_type));
+                    }
                 }
             }
         }

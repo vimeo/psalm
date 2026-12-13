@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeCollector;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
@@ -2532,6 +2533,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 );
 
                 $statements_analyzer->data_flow_graph->addNode($param_assignment);
+
+                if (!$function_param->is_variadic && ArgumentAnalyzer::mayTakeObjectsAndOthers($function_param)) {
+                    $statements_analyzer->taint_flow_graph?->addObjectParameter($param_assignment);
+                }
 
                 // the arguments a closure is called with through a variable flow into its parameters, see
                 // FunctionCallReturnTypeFetcher::taintCallableReturnType()
