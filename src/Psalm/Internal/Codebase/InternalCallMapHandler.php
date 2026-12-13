@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use PhpParser;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -246,6 +247,10 @@ final class InternalCallMapHandler
                     || !($arg_type = $nodes->getType($arg->value))
                 ) {
                     continue;
+                }
+
+                if ($arg->unpack) {
+                    $arg_type = ArrayAnalyzer::getUnpackedType($codebase, $arg_type);
                 }
 
                 if ($arg_type->hasMixed()) {
