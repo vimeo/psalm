@@ -4360,6 +4360,32 @@ final class FunctionCallTest extends TestCase
                        if (count($iterableObject) === 0) {}
                     }',
             ],
+            'isIterableOfANonFinalClassOrAnInterfaceThatIsNotTraversable' => [
+                'code' => '<?php
+                    class Command {}
+                    interface Cmd {}
+
+                    function size(Command $c): void {
+                        if (is_iterable($c)) {
+                            /** @psalm-check-type-exact $c = Command&Traversable */
+                            foreach ($c as $_) {}
+                        }
+                    }
+
+                    function size2(Cmd $c): void {
+                        if (is_iterable($c)) {
+                            /** @psalm-check-type-exact $c = Cmd&Traversable */
+                            foreach ($c as $_) {}
+                        }
+                    }
+
+                    function negated(Command $c): void {
+                        if (!is_iterable($c)) {
+                            /** @psalm-check-type-exact $c = Command */
+                            echo get_class($c);
+                        }
+                    }',
+            ],
             'versionCompareAsCallable' => [
                 'code' => '<?php
                     $a = ["1.0", "2.0"];
@@ -6758,6 +6784,15 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'isIterableOfAFinalClassThatIsNotTraversableIsImpossible' => [
+                'code' => '<?php
+                    final class Fin {}
+
+                    function f(Fin $c): void {
+                        if (is_iterable($c)) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'negatedArrayIsListOfADocblockListInAUnionOverANativeArrayContradictsTheDocblock' => [
                 'code' => '<?php
