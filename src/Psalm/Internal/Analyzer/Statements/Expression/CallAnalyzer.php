@@ -440,6 +440,39 @@ abstract class CallAnalyzer
     }
 
     /**
+     * Forgets what is known of the objects a builtin function changes
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    public static function forgetArgumentsWrittenByBuiltin(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $function_id,
+        array $args,
+    ): void {
+        if (!ParamPropertyMutationResolver::isBuiltinWritingItsArguments($function_id)) {
+            return;
+        }
+
+        foreach ($args as $arg) {
+            $arg_var_id = ExpressionIdentifier::getExtendedVarId(
+                $arg->value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($arg_var_id !== null) {
+                self::forgetWrittenProperties(
+                    $statements_analyzer,
+                    $context,
+                    $arg_var_id,
+                    ParamPropertyMutationResolver::UNKNOWN_PROPERTY,
+                );
+            }
+        }
+    }
+
+    /**
      * Forgets what is known of the properties that calling the closures $callable may be writes of the objects held by
      * the variables they captured
      */
