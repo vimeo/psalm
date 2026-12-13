@@ -2157,6 +2157,42 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The calls of an encoder a stub of the project declares impure share the node of its parameter.
+     */
+    public function testDecoderOfWhatAnImpureEncoderJustEncodedGivesBackWhatItHad(): void
+    {
+        $this->addStubFile(
+            'encoder.phpstub',
+            '<?php
+                /**
+                 * @psalm-taint-escape html
+                 * @psalm-taint-escape has_quotes
+                 * @psalm-flow ($string) -> return
+                 */
+                function urlencode(string $string): string {}
+            ',
+        );
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            echo urldecode(urlencode((string) $_GET["x"]));
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+        ));
+
+        self::assertEqualsCanonicalizing(
+            ['TaintedHtml', 'TaintedTextWithQuotes'],
+            array_map(static fn(IssueData $issue): string => $issue->type, $issues),
+        );
+    }
+
+    /**
      * json_encode() escapes every control character, so its output can't split a header, unless it may pretty print.
      */
     public function testJsonEncodeRemovesTheHeaderTaintUnlessItPrettyPrints(): void

@@ -2583,28 +2583,18 @@ final class FunctionCallReturnTypeFetcher
                 $args,
                 $function_storage->params,
             );
-            $encoding = DecodingCalls::getUndoneEncoding($statements_analyzer, $decoder_id, $args);
+            $given_back_taints = self::taintUndoneEncoding(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $decoder_id,
+                $args,
+                $decoding_path_type ?? DecodingCalls::getDeclaredPathType($decoder_id, 'arg'),
+                $function_call_node,
+                $added_taints | $function_storage->added_taints,
+                $removed_taints | $conditionally_removed_taints,
+            );
 
-            if ($encoding !== null) {
-                [$encoder_id, $encoder_call] = $encoding;
-                $given_back_taints = DataFlowGraph::DECODED_TAINTS[
-                    $decoding_path_type ?? DecodingCalls::getDeclaredPathType($decoder_id, 'arg')
-                ] ?? TaintKind::ALL;
-
-                // what the decoder gives back is what the string given to the encoder has, whatever the encoder removed
-                $taint_flow_graph->addPath(
-                    DataFlowNode::getForMethodArgument(
-                        $encoder_id,
-                        0,
-                        $codebase->functions->getStorage($statements_analyzer, $encoder_id),
-                        new CodeLocation($statements_analyzer->getSource(), $encoder_call),
-                    ),
-                    $function_call_node,
-                    'arg',
-                    $added_taints | $function_storage->added_taints,
-                    ~$given_back_taints | $removed_taints | $conditionally_removed_taints,
-                );
-
+            if ($given_back_taints !== null) {
                 $arg_removed_taints[0] = $given_back_taints;
                 $decoding_path_type = 'arg';
             }
@@ -2690,6 +2680,53 @@ final class FunctionCallReturnTypeFetcher
         }
 
         return $function_call_node;
+    }
+
+    /**
+     * For a call decoding what an encoder just returned (see DecodingCalls::getUndoneEncoding()), what the decoder
+     * gives back is what the string given to the encoder has, whatever the encoder removed: it flows from there
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @return ?int the taints given back, which the string decoded doesn't give, or null for any other call
+     */
+    private static function taintUndoneEncoding(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        string $decoder_id,
+        array $args,
+        string $decoding_path_type,
+        DataFlowNode $function_call_node,
+        int $added_taints,
+        int $removed_taints,
+    ): ?int {
+        $encoding = DecodingCalls::getUndoneEncoding($statements_analyzer, $decoder_id, $args);
+
+        if ($encoding === null) {
+            return null;
+        }
+
+        [$encoder_id, $encoder_call] = $encoding;
+        $codebase = $statements_analyzer->getCodebase();
+        $encoder_storage = $codebase->functions->getStorage($statements_analyzer, $encoder_id);
+        $encoder_location = new CodeLocation($statements_analyzer->getSource(), $encoder_call);
+        $given_back_taints = DataFlowGraph::DECODED_TAINTS[$decoding_path_type] ?? TaintKind::ALL;
+
+        $graph->addPath(
+            DataFlowNode::getForMethodArgument(
+                $encoder_id,
+                0,
+                $encoder_storage,
+                TaintFlowGraph::isCallSpecialized($graph, $codebase, $encoder_storage, $encoder_location)
+                    ? $encoder_location
+                    : null,
+            ),
+            $function_call_node,
+            'arg',
+            $added_taints,
+            ~$given_back_taints | $removed_taints,
+        );
+
+        return $given_back_taints;
     }
 
     /**
