@@ -166,6 +166,37 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'matchWithAThrowingArmIsExhaustive' => [
+                'code' => '<?php
+                    /** @param 1|2|3 $i */
+                    function f(int $i): int {
+                        return match ($i) {
+                            1 => throw new Exception(),
+                            2, 3 => $i,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOnAnEnumWithAThrowingArmIsExhaustive' => [
+                'code' => '<?php
+                    enum E {
+                        case A;
+                        case B;
+                        case C;
+                    }
+
+                    function f(E $e): string {
+                        return match ($e) {
+                            E::A => throw new Exception(),
+                            E::B, E::C => \'x\',
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'matchAssignsVarWithThrowingDefault' => [
                 'code' => '<?php
                     $case = rand(0, 2);
