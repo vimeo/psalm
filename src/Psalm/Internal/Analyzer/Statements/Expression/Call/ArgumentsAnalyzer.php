@@ -189,6 +189,22 @@ final class ArgumentsAnalyzer
     ];
 
     /**
+     * The array_diff() and array_intersect() variants comparing keys or values with a callback
+     */
+    public const ARRAY_USER_COMPARE = [
+        'array_diff_uassoc',
+        'array_diff_ukey',
+        'array_intersect_uassoc',
+        'array_intersect_ukey',
+        'array_udiff',
+        'array_udiff_assoc',
+        'array_udiff_uassoc',
+        'array_uintersect',
+        'array_uintersect_assoc',
+        'array_uintersect_uassoc',
+    ];
+
+    /**
      * Since PHP 8.1 `$GLOBALS` is read-only as a whole: passing it by reference throws an Error, and appending to it
      * doesn't compile
      */
