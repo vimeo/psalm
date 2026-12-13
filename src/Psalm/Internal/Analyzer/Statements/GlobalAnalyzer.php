@@ -345,6 +345,32 @@ final class GlobalAnalyzer
     }
 
     /**
+     * While a generator or a fiber is suspended, the rest of the program runs and may write the globals bound in this
+     * scope: they hold what they held or the type this scope declares for them again. Unlike a call, the suspension
+     * keeps the data flow of the variables, as they are read after it.
+     */
+    public static function forgetGlobalsWhileSuspended(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): void {
+        foreach ($context->bound_globals as $var_id => $declared_type) {
+            $held_type = $context->vars_in_scope[$var_id] ?? null;
+
+            if ($held_type === null) {
+                continue;
+            }
+
+            $type = $declared_type->isVanillaMixed()
+                ? $declared_type
+                : Type::combineUnionTypes($held_type->setProperties(['parent_nodes' => []]), $declared_type);
+
+            $context->removeDescendents($var_id, $held_type, $type, $statements_analyzer);
+
+            $context->vars_in_scope[$var_id] = $type->setProperties(['parent_nodes' => $held_type->parent_nodes]);
+        }
+    }
+
+    /**
      * The globals the body of the function-like of $storage, or of those it calls by name, binds or writes
      * through $GLOBALS (see FunctionLikeStorage::$global_variables), by variable id
      *
