@@ -149,14 +149,14 @@ final class DiagnosticTest extends AsyncTestCase
         );
 
         $write->on('message', function (Message $message) use ($deferred, $server): void {
-            /** @psalm-suppress NullPropertyFetch,PossiblyNullPropertyFetch,UndefinedPropertyFetch */
+            /** @psalm-suppress MixedPropertyFetch,PossiblyNullPropertyFetch,UndefinedPropertyFetch */
             if ($message->body->method === 'telemetry/event' && ($message->body->params->message ?? null) === 'initialized') {
                 $this->assertFalse($server->clientCapabilities->textDocument->completion->completionItem->snippetSupport);
                 $deferred->complete(null);
                 return;
             }
 
-            /** @psalm-suppress NullPropertyFetch,PossiblyNullPropertyFetch */
+            /** @psalm-suppress MixedPropertyFetch,PossiblyNullPropertyFetch */
             if ($message->body->method === '$/progress'
                 && ($message->body->params->value->kind ?? null) === 'end'
                 && ($message->body->params->value->message ?? null) === 'initialized'
@@ -358,14 +358,14 @@ final class DiagnosticTest extends AsyncTestCase
         );
 
         $write->on('message', function (Message $message) use ($server, $deferred): void {
-          /** @psalm-suppress NullPropertyFetch,PossiblyNullPropertyFetch,UndefinedPropertyFetch */
+          /** @psalm-suppress MixedPropertyFetch,PossiblyNullPropertyFetch,UndefinedPropertyFetch */
             if ($message->body->method === 'telemetry/event' && ($message->body->params->message ?? null) === 'initialized') {
                 $this->assertEquals(100, $server->client->clientConfiguration->onChangeDebounceMs);
                 $this->assertTrue($server->client->clientConfiguration->provideDiagnostics);
                 return;
             }
 
-          /** @psalm-suppress NullPropertyFetch */
+          /** @psalm-suppress MixedPropertyFetch */
             if ($message->body->method === '$/progress'
             && ($message->body->params->value->kind ?? null) === 'end'
             && ($message->body->params->value->message ?? null) === 'initialized'
