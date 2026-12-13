@@ -4497,6 +4497,10 @@ final class FunctionCallTest extends TestCase
                     preg_match("/(a)?(b)/", $s, $optionalFirst) || exit;
                     preg_match("/(a)(b)?(c)*/", $s, $optionalLast) || exit;
                     preg_match("/(a)|(b)/", $s, $alternatives) || exit;
+                    preg_match("/(?:(a)(b)|(c)(d)?(e)?)|(a)(f)/", $s, $groupInEachAlternative) || exit;
+                    preg_match("/(a)|b/", $s, $alternativeWithoutGroup) || exit;
+                    preg_match("{(a{2})}", $s, $delimiters) || exit;
+                    preg_match("/(?<!(a))(?<=(b))(?i)(?>(c))(?i-s:(d))/", $s, $groupKinds) || exit;
                     preg_match("/(?:(a)|b)+(c){0}(d)/", $s, $nested) || exit;
                     preg_match("/(?<year>\d+)-(?P<month>\d*)(?\'day\'x)?/", $s, $named) || exit;
                     preg_match("/(?=(a))(?!(b))(c)/", $s, $lookaround) || exit;
@@ -4513,7 +4517,11 @@ final class FunctionCallTest extends TestCase
                     '$nothing===' => 'list{string}',
                     '$optionalFirst===' => 'list{non-empty-string, string, non-empty-string}',
                     '$optionalLast===' => 'list{0: non-empty-string, 1: non-empty-string, 2?: string, 3?: non-empty-string}',
-                    '$alternatives===' => 'list{0: non-empty-string, 1?: string, 2?: non-empty-string}',
+                    '$alternatives===' => 'list{0: non-empty-string, 1: string, 2?: non-empty-string}',
+                    '$groupInEachAlternative===' => 'list{0: non-empty-string, 1: string, 2: string, 3?: string, 4?: string, 5?: string, 6?: string, 7?: non-empty-string}',
+                    '$alternativeWithoutGroup===' => 'list{0: non-empty-string, 1?: non-empty-string}',
+                    '$delimiters===' => 'list{non-empty-string, non-empty-string}',
+                    '$groupKinds===' => 'list{non-empty-string, string, non-empty-string, non-empty-string, non-empty-string}',
                     '$nested===' => 'list{non-empty-string, string, string, non-empty-string}',
                     '$named===' => 'array{0: non-empty-string, 1: non-empty-string, 2: string, 3?: non-empty-string, day?: non-empty-string, month: string, year: non-empty-string}',
                     '$lookaround===' => 'list{non-empty-string, non-empty-string, string, non-empty-string}',
@@ -4542,6 +4550,9 @@ final class FunctionCallTest extends TestCase
                     preg_match("/\Q(\E(a)/", $s, $quoted) || exit;
                     preg_match("/(?x) (a) #(b)/", $s, $inlineExtended) || exit;
                     preg_match("/(a{,3})/", $s, $ambiguousQuantifier) || exit;
+                    preg_match("/(?J)(?<x>a)(?<x>b)/", $s, $sameName) || exit;
+                    preg_match("/(a)/n", $s, $notCapturing) || exit;
+                    preg_match("/(a/", $s, $invalid) || exit;
                     preg_match("/(a)/", $s, $comparedToZero) > -1 || exit;
                     $result = preg_match("/(a)/", $s, $mayNotMatch);',
                 'assertions' => [
@@ -4555,9 +4566,57 @@ final class FunctionCallTest extends TestCase
                     '$quoted===' => 'array<array-key, string>',
                     '$inlineExtended===' => 'array<array-key, string>',
                     '$ambiguousQuantifier===' => 'array<array-key, string>',
+                    '$sameName===' => 'array<array-key, string>',
+                    '$notCapturing===' => 'array<array-key, string>',
+                    '$invalid===' => 'array<array-key, string>',
                     '$comparedToZero===' => 'array<array-key, string>',
                     '$mayNotMatch===' => 'array<array-key, string>',
                 ],
+            ],
+            'pregMatchGroupsInAnAndWhoseVariableWasAssignedBefore' => [
+                'code' => '<?php
+                    /** @param non-empty-string $s */
+                    function accepts(string $s): bool {
+                        return $s !== "x";
+                    }
+
+                    function emptyArray(string $s): bool {
+                        $m = [];
+
+                        return preg_match("/a:([a-z]+)/", $s, $m) === 1 && accepts($m[1]);
+                    }
+
+                    function null(string $s): bool {
+                        $m = null;
+
+                        return preg_match("/a:([a-z]+)/", $s, $m) && accepts($m[1]);
+                    }
+
+                    function otherShape(string $s): bool {
+                        preg_match("/(a)(b)(c)/", $s, $m) === 1 || exit;
+                        $result = preg_match("/a:([a-z]+)/", $s, $m) === 1 && accepts($m[1]);
+
+                        return $result;
+                    }
+
+                    function nested(?string $s): bool {
+                        $m = [];
+
+                        return $s !== null && preg_match("/a:([a-z]+)/", $s, $m) === 1 && accepts($m[1]);
+                    }
+
+                    function subject(string $m): bool {
+                        return preg_match("/a:([a-z]+)/", $m, $m) === 1 && accepts($m[1]);
+                    }',
+            ],
+            'byRefArgumentInANestedAndReplacesTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param non-empty-string $pattern */
+                    function f(?string $s, string $pattern): bool {
+                        $m = [];
+
+                        return $s !== null && preg_match($pattern, $s, $m) === 1 && strlen($m[1]) > 1;
+                    }',
             ],
             'pregMatchGroupsAreThoseOfTheLastPatternMatched' => [
                 'code' => '<?php

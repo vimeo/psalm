@@ -118,12 +118,12 @@ final class ConcatAnalyzer
         } elseif (preg_match('~^(?:(https?|ftps?):)?//[^/?#]+([/?#].*)~is', $prefix, $matches) === 1) {
             $removed_taints = TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
 
-            if (($matches[1] ?? '') !== '') {
+            if ($matches[1] !== '') {
                 $removed_taints |= $file_removed_taints;
             }
 
             // from the `/`, `?` or `#` ending the host
-            $after_origin = $matches[2] ?? '';
+            $after_origin = $matches[2];
         } else {
             return $scheme_removed_taints;
         }

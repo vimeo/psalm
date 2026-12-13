@@ -7,12 +7,16 @@ namespace Psalm\Internal\Type;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Union;
 
 use function array_keys;
 use function count;
 use function ctype_alnum;
 use function ctype_space;
 use function is_int;
+use function max;
+use function min;
 use function preg_match;
 use function preg_match_all;
 use function str_contains;
@@ -20,8 +24,6 @@ use function strlen;
 use function strrpos;
 use function strspn;
 use function substr;
-
-use const PREG_UNMATCHED_AS_NULL;
 
 /**
  * The groups `preg_match()` gives once a regular expression matches: which ones are always there, and which ones can't
@@ -46,12 +48,15 @@ final class PatternGroups
 
     private const CHARACTER_CLASS = '~\G\[\^?\]?(?:\[[:.=]\^?[a-z]+[:.=]\]|\\\\c[\x20-\x7E]|\\\\[^QE]|[^\]\\\\])*+\]~s';
 
-    /** The start of a group: captures something if it is a capturing one, a negative assertion or a positive one */
-    private const GROUP_START = '~\G\((?:(\?P?<\w+>|\?\'\w+\'|(?![?*]))|(\?<?!)|(\?<?=)|\?(?:>|[imsU-]*:))~';
+    private const GROUP_START = '~\G\((?:\?P?<\w+>|\?\'\w+\'|\?<?[!=]|\?>|\?[imsU-]*:|(?![?*]))~';
 
     private int $offset = 0;
 
-    /** @var list<array{bool, bool}> whether each group takes part in every match, and can't be empty where it does */
+    /**
+     * Whether each group takes part in every match, and can't be empty where it does. The first one is the whole match.
+     *
+     * @var non-empty-array<int, array{bool, bool}>
+     */
     private array $groups = [[true, false]];
 
     /**
@@ -66,6 +71,8 @@ final class PatternGroups
 
     /**
      * What `$matches` holds once $pattern matches, without flags: null if the analysis can't tell
+     *
+     * @psalm-pure
      */
     public static function getMatches(string $pattern): TKeyedArray|TArray|null
     {
@@ -96,33 +103,27 @@ final class PatternGroups
             str_contains($modifiers, 'x'),
             str_contains($modifiers, 'u'),
         );
-        $not_empty = $parser->parseAlternatives();
+        $parsed = $parser->parseAlternatives();
 
-        if ($not_empty === null || $parser->offset !== strlen($parser->body)) {
+        if ($parsed === null || $parser->offset !== strlen($parser->body)) {
             return null;
         }
 
-        $parser->groups[0][1] = $not_empty;
+        [$not_empty, $last_present_group] = $parsed;
+        $parser->groups[0] = [true, $not_empty];
 
-        return self::getShape(array_keys($matches), $parser->groups);
+        return self::getShape(array_keys($matches), $parser->groups, $last_present_group);
     }
 
     /**
      * @param list<array-key> $keys the number of each group, after its name if it has one
-     * @param non-empty-list<array{bool, bool}> $groups
+     * @param non-empty-array<int, array{bool, bool}> $groups
+     * @param int $last_present_group the last group `$matches` holds whatever the pattern matched
      * @psalm-pure
      */
-    private static function getShape(array $keys, array $groups): TKeyedArray|TArray|null
+    private static function getShape(array $keys, array $groups, int $last_present_group): TKeyedArray|TArray|null
     {
         $last_group = count($groups) - 1;
-        $last_certain_group = 0;
-
-        foreach ($groups as $group => [$is_certain]) {
-            if ($is_certain) {
-                $last_certain_group = $group;
-            }
-        }
-
         $properties = [];
         $names = [];
         $group = 0;
@@ -143,10 +144,10 @@ final class PatternGroups
             // a group that takes no part in the match is an empty string, or is missing if no later one takes part
             $type = $not_empty && ($is_certain || $group === $last_group)
                 ? Type::getNonEmptyString()
-                : Type::getString();
+                : new Union([new TString()]);
 
             foreach ($names as $name) {
-                $properties[$name] = $type->setPossiblyUndefined($group > $last_certain_group);
+                $properties[$name] = $type->setPossiblyUndefined($group > $last_present_group);
             }
 
             $names = [];
@@ -163,35 +164,35 @@ final class PatternGroups
     /**
      * Alternatives separated by `|`, up to the end of the body or the `)` of a group
      *
-     * @return ?bool whether none of them matches the empty string, or null if the analysis can't tell
+     * @return ?array{bool, int} whether none of them matches the empty string, and the last group such that it, or a
+     *                           later one, takes part in every match (0 if none does); null if the analysis can't tell
      */
-    private function parseAlternatives(): ?bool
+    private function parseAlternatives(): ?array
     {
         $first_group = count($this->groups);
-        $not_empty = $this->parseSequence();
+        $parsed = $this->parseSequence();
 
-        if ($not_empty === null) {
-            return null;
-        }
-
-        while (($this->body[$this->offset] ?? '') === '|') {
-            $this->offset++;
+        while ($parsed !== null && $this->read('~\G\|~') !== null) {
             $alternative = $this->parseSequence();
 
             if ($alternative === null) {
                 return null;
             }
 
-            $not_empty = $not_empty && $alternative;
+            $parsed = [$parsed[0] && $alternative[0], min($parsed[1], $alternative[1])];
             $this->makeUncertain($first_group);
         }
 
-        return $not_empty;
+        return $parsed;
     }
 
-    private function parseSequence(): ?bool
+    /**
+     * @return ?array{bool, int} see parseAlternatives()
+     */
+    private function parseSequence(): ?array
     {
         $not_empty = false;
+        $last_present_group = 0;
 
         while ($this->skipIgnored() && $this->body[$this->offset] !== '|' && $this->body[$this->offset] !== ')') {
             $first_group = count($this->groups);
@@ -202,21 +203,25 @@ final class PatternGroups
             }
 
             while ($this->skipIgnored()
-                && ($quantifier = $this->read('~\G(?:[*?+]|\{([0-9]+)(?:,[0-9]*)?\})[+?]?~')) !== null
+                && ($quantifier = $this->read('~\G(?:[*?+]|\{[0-9]+(?:,[0-9]*)?\})[+?]?~')) !== null
             ) {
-                if ($quantifier[0][0] === '*' || $quantifier[0][0] === '?' || (int) ($quantifier[1] ?? 1) === 0) {
-                    $atom = false;
+                if (preg_match('~^(?:[*?]|\{0+[,}])~', $quantifier) === 1) {
+                    $atom = [false, 0];
                     $this->makeUncertain($first_group);
                 }
             }
 
-            $not_empty = $not_empty || $atom;
+            $not_empty = $not_empty || $atom[0];
+            $last_present_group = max($last_present_group, $atom[1]);
         }
 
-        return $not_empty;
+        return [$not_empty, $last_present_group];
     }
 
-    private function parseAtom(): ?bool
+    /**
+     * @return ?array{bool, int} see parseAlternatives()
+     */
+    private function parseAtom(): ?array
     {
         $char = $this->body[$this->offset];
 
@@ -225,37 +230,38 @@ final class PatternGroups
         }
 
         if ($char === '[') {
-            return $this->read(self::CHARACTER_CLASS) !== null ? true : null;
+            return $this->read(self::CHARACTER_CLASS) !== null ? [true, 0] : null;
         }
 
         if ($char === '\\') {
             if ($this->read(self::CHARACTER_ESCAPE) !== null) {
-                return true;
+                return [true, 0];
             }
 
-            return $this->read(self::EMPTY_ESCAPE) !== null ? false : null;
+            return $this->read(self::EMPTY_ESCAPE) !== null ? [false, 0] : null;
         }
 
         // `{,3}` and `{ 1, 3 }` are quantifiers or literals, depending on the version of PCRE
-        if ($char === '{' && $this->read('~\G\{[0-9, \t]*\}~') !== null) {
+        if ($this->read('~\G\{[0-9, \t]*\}~') !== null) {
             return null;
         }
 
-        if ($char === '^' || $char === '$') {
-            $this->offset++;
-
-            return false;
+        if ($this->read('~\G[\^$]~') !== null) {
+            return [false, 0];
         }
 
         // a quantifier applies to all the bytes of a UTF-8 character
-        return $this->read($this->unicode ? '~\G.~su' : '~\G.~s') !== null ? true : null;
+        return $this->read($this->unicode ? '~\G.~su' : '~\G.~s') !== null ? [true, 0] : null;
     }
 
-    private function parseGroup(): ?bool
+    /**
+     * @return ?array{bool, int} see parseAlternatives()
+     */
+    private function parseGroup(): ?array
     {
         // inline options
         if ($this->read('~\G\(\?[imsU-]+\)~') !== null) {
-            return false;
+            return [false, 0];
         }
 
         $start = $this->read(self::GROUP_START);
@@ -265,31 +271,35 @@ final class PatternGroups
         }
 
         $group = count($this->groups);
-        $is_capturing = ($start[1] ?? null) !== null;
+        $is_capturing = $start === '(' || ($start !== '(?>' && preg_match('~[>\']$~', $start) === 1);
 
         if ($is_capturing) {
-            $this->groups[] = [true, false];
+            $this->groups[$group] = [true, false];
         }
 
-        $not_empty = $this->parseAlternatives();
+        $parsed = $this->parseAlternatives();
 
-        if ($not_empty === null || ($this->body[$this->offset] ?? '') !== ')') {
+        if ($parsed === null || $this->read('~\G\)~') === null) {
             return null;
         }
 
-        $this->offset++;
+        [$not_empty, $last_present_group] = $parsed;
 
         if ($is_capturing) {
             $this->groups[$group] = [true, $not_empty];
+
+            return [$not_empty, max($group, $last_present_group)];
         }
 
         // what a negative assertion looks for isn't there
-        if (($start[2] ?? null) !== null) {
+        if ($start === '(?!' || $start === '(?<!') {
             $this->makeUncertain($group);
+
+            return [false, 0];
         }
 
         // an assertion matches a position
-        return $not_empty && ($start[2] ?? null) === null && ($start[3] ?? null) === null;
+        return [$not_empty && $start !== '(?=' && $start !== '(?<=', $last_present_group];
     }
 
     /**
@@ -297,8 +307,10 @@ final class PatternGroups
      */
     private function makeUncertain(int $first_group): void
     {
-        for ($group = $first_group, $count = count($this->groups); $group < $count; $group++) {
-            $this->groups[$group][0] = false;
+        foreach ($this->groups as $group => [, $not_empty]) {
+            if ($group >= $first_group) {
+                $this->groups[$group] = [false, $not_empty];
+            }
         }
     }
 
@@ -315,17 +327,19 @@ final class PatternGroups
     }
 
     /**
+     * What $pattern matches at the current offset, which moves after it
+     *
      * @param non-empty-string $pattern
-     * @return ?array<array-key, ?string>
      */
-    private function read(string $pattern): ?array
+    private function read(string $pattern): ?string
     {
-        if (preg_match($pattern, $this->body, $matches, PREG_UNMATCHED_AS_NULL, $this->offset) !== 1) {
+        if (preg_match($pattern, $this->body, $matches, 0, $this->offset) !== 1) {
             return null;
         }
 
-        $this->offset += strlen((string) $matches[0]);
+        $match = $matches[0] ?? '';
+        $this->offset += strlen($match);
 
-        return $matches;
+        return $match;
     }
 }

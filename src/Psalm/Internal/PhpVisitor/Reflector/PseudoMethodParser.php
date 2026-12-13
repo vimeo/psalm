@@ -143,9 +143,7 @@ final class PseudoMethodParser
 
                 // Optionally consume return type annotation after the closing paren, which
                 // is a whole type (`: Closure[pure](): int`), and may be followed by a description
-                if (preg_match('/^ ?: ?(\S.*)$/s', $after_paren, $return_matches)
-                    && isset($return_matches[1])
-                ) {
+                if (preg_match('/^ ?: ?(\S.*)$/s', $after_paren, $return_matches)) {
                     $return_type = rtrim(CommentAnalyzer::splitDocLine($return_matches[1])[0], ';');
                     if ($return_type !== '') {
                         $method_entry .= ':' . CommentAnalyzer::sanitizeDocblockType($return_type);
@@ -172,9 +170,7 @@ final class PseudoMethodParser
         $method_name = null;
         $tokenized_entry = $method_entry;
 
-        if (preg_match('/^([a-zA-Z_]\w*)(?= ?\()/', $method_entry, $name_matches)
-            && isset($name_matches[1])
-        ) {
+        if (preg_match('/^([a-zA-Z_]\w*)(?= ?\()/', $method_entry, $name_matches)) {
             $method_name = $name_matches[1];
             $tokenized_entry = 'psalm_method_name' . substr($method_entry, strlen($method_name));
         }

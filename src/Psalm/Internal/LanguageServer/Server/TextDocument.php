@@ -422,7 +422,7 @@ final class TextDocument
     {
         $indentation = '';
         if (preg_match('/^(\s*)/', $snippet, $matches)) {
-            $indentation = $matches[1] ?? '';
+            $indentation = $matches[1];
         }
 
         $insert_position = new Position($line_from - 1, 0);

@@ -31,9 +31,7 @@ final class IssueDocs
         $query = trim($query);
         $issue_types = IssueHandler::getAllIssueTypes();
 
-        if (preg_match('~^(?:(?:https?://)?psalm\.dev/)?0*(\d+)/?$~i', $query, $matches) === 1
-            && isset($matches[1])
-        ) {
+        if (preg_match('~^(?:(?:https?://)?psalm\.dev/)?0*(\d+)/?$~i', $query, $matches) === 1) {
             $shortcode = (int) $matches[1];
             foreach ($issue_types as $issue_type) {
                 $class = 'Psalm\\Issue\\' . $issue_type;
@@ -46,7 +44,7 @@ final class IssueDocs
         }
 
         $docs_url = '~^(?:https?://)?psalm\.dev/docs/running_psalm/issues/(\w+)(?:/|\.md)?$~i';
-        if (preg_match($docs_url, $query, $matches) === 1 && isset($matches[1])) {
+        if (preg_match($docs_url, $query, $matches) === 1) {
             $query = $matches[1];
         }
 

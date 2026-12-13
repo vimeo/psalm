@@ -25,7 +25,6 @@ final class ErrorLevelNote
         $config = $config_path !== null && is_file($config_path) ? (string) file_get_contents($config_path) : '';
 
         return preg_match('/<psalm\b[^>]*\berrorLevel\s*=\s*["\']([1-8])["\']/', $config, $matches) === 1
-            && isset($matches[1])
             ? (int) $matches[1]
             : 2;
     }

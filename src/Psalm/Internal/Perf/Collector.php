@@ -933,7 +933,7 @@ final class Collector
             }
 
             // the phar and the path in it
-            return preg_match('~([^/]+\.phar)(/.*)?$~', $path, $phar) === 1 && isset($phar[1])
+            return preg_match('~([^/]+\.phar)(/.*)?$~', $path, $phar) === 1
                 ? '<external>/' . $phar[1] . ($phar[2] ?? '')
                 : '<external>/' . basename($path);
         }

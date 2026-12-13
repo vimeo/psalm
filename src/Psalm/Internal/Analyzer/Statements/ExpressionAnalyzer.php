@@ -257,9 +257,7 @@ final class ExpressionAnalyzer
                 $suffix = $right_type->getSingleStringLiteral()->value . $suffix;
             }
 
-            if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1
-                && isset($matches[1])
-            ) {
+            if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1) {
                 $method_id = new MethodIdentifier($context->self, strtolower($matches[1]));
             }
         }
