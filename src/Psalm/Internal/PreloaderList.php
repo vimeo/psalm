@@ -827,6 +827,7 @@ final class PreloaderList {
         \Psalm\Internal\Codebase\ImpureFunctionsList::class,
         \Psalm\Internal\Codebase\InternalCallMapHandler::class,
         \Psalm\Internal\Codebase\InternalTaintSourceMap::class,
+        \Psalm\Internal\Codebase\InterpreterArguments::class,
         \Psalm\Internal\Codebase\MethodSignatureInheritor::class,
         \Psalm\Internal\Codebase\Methods::class,
         \Psalm\Internal\Codebase\MixinLookup::class,
