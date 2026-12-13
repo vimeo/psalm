@@ -2831,7 +2831,16 @@ final class AssignmentAnalyzer
                 // in the parameter, the value passed to it may still be there
                 if (!$out_type_holds_value) {
                     $by_ref_out_type = $by_ref_out_type->addParentNodes(
-                        $existing_type->parent_nodes,
+                        $statements_analyzer->data_flow_graph && $statements_analyzer->taint_flow_graph
+                            ? $statements_analyzer->taint_flow_graph->changeParameters(
+                                $statements_analyzer->data_flow_graph,
+                                $existing_type->parent_nodes,
+                                DataFlowNode::getForAssignment(
+                                    $var_id . ' after a call',
+                                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                ),
+                            )
+                            : $existing_type->parent_nodes,
                     );
                 }
 

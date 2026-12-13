@@ -57,6 +57,7 @@ use function abs;
 use function array_column;
 use function array_diff_key;
 use function array_fill_keys;
+use function array_filter;
 use function array_flip;
 use function array_intersect_key;
 use function array_keys;
@@ -80,6 +81,7 @@ use function pack;
 use function preg_match;
 use function spl_object_id;
 use function str_contains;
+use function str_ends_with;
 use function str_starts_with;
 use function strcmp;
 use function strlen;
@@ -189,6 +191,28 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, array<string, int>>
      */
     private array $stack_trace_arguments = [];
+
+    /**
+     * The nodes of the variables of the parameters that may be given both objects and other values
+     *
+     * @var array<string, true>
+     */
+    private array $object_parameters = [];
+
+    /**
+     * The nodes of the parameters narrowed to objects => the node each narrows
+     *
+     * @var array<string, string>
+     */
+    private array $object_narrowings = [];
+
+    /**
+     * The node of a parameter that may be given both objects and other values => the node of an argument => whether the
+     * argument is no object, each time its call is analyzed
+     *
+     * @var array<string, array<string, bool>>
+     */
+    private array $non_object_arguments = [];
 
     private NodeTable $table;
 
@@ -872,6 +896,241 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * @psalm-external-mutation-free
+     */
+    public function addObjectParameter(DataFlowNode $node): void
+    {
+        $this->object_parameters[$node->id] = true;
+    }
+
+    /**
+     * Records whether an argument of a parameter that may be given both objects and other values may be an object
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addArgument(DataFlowNode $argument, DataFlowNode $param, bool $may_be_object): void
+    {
+        $this->non_object_arguments[$param->id][$argument->id] = !$may_be_object
+            && ($this->non_object_arguments[$param->id][$argument->id] ?? true);
+    }
+
+    /**
+     * The parent nodes $parent_nodes of a variable narrowed to an object, with those of parameters replaced by nodes
+     * added to $graph, which only the objects the parameters are given reach (see separateObjectArguments())
+     *
+     * @param array<string, DataFlowNode> $parent_nodes
+     * @return array<string, DataFlowNode>
+     */
+    public function narrowParametersToObjects(DataFlowGraph $graph, array $parent_nodes): array
+    {
+        $narrowed_nodes = [];
+
+        foreach ($parent_nodes as $parent_node) {
+            if (isset($this->object_parameters[$parent_node->getNarrowedNodeId() ?? $parent_node->id])
+                && !isset($this->object_narrowings[$parent_node->id])
+            ) {
+                $narrowed_node = DataFlowNode::getForNarrowingToObject($parent_node);
+                $graph->addNode($narrowed_node);
+                $graph->addPath($parent_node, $narrowed_node, '=');
+                $this->object_narrowings[$narrowed_node->id] = $parent_node->id;
+                $parent_node = $narrowed_node;
+            }
+
+            $narrowed_nodes[$parent_node->id] = $parent_node;
+        }
+
+        return $narrowed_nodes;
+    }
+
+    /**
+     * The parent nodes $parent_nodes of a variable a call may have changed, those of parameters replaced by
+     * $changed_node, added to $graph: a string the parameter was given may be an object now (settype())
+     *
+     * @param array<string, DataFlowNode> $parent_nodes
+     * @return array<string, DataFlowNode>
+     */
+    public function changeParameters(DataFlowGraph $graph, array $parent_nodes, DataFlowNode $changed_node): array
+    {
+        foreach ($parent_nodes as $id => $parent_node) {
+            if (isset($this->object_parameters[$parent_node->getNarrowedNodeId() ?? $parent_node->id])) {
+                $graph->addNode($changed_node);
+                $graph->addPath($parent_node, $changed_node, '=');
+                unset($parent_nodes[$id]);
+                $parent_nodes[$changed_node->id] = $changed_node;
+            }
+        }
+
+        return $parent_nodes;
+    }
+
+    /**
+     * Keeps the arguments that are no objects from the parameters narrowed to objects: where a parameter is given any,
+     * its narrowings get their flows from a copy of its nodes with the paths from the other arguments only.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function separateObjectArguments(): void
+    {
+        $narrowings = $this->object_narrowings;
+        $this->object_parameters = $this->object_narrowings = [];
+
+        foreach ($this->non_object_arguments as $param_id => $arguments) {
+            $this->non_object_arguments[$param_id] = array_filter($arguments);
+
+            if ($this->non_object_arguments[$param_id] === []) {
+                unset($this->non_object_arguments[$param_id]);
+            }
+        }
+
+        if ($narrowings !== [] && $this->non_object_arguments !== []) {
+            ksort($narrowings);
+            $predecessors = $this->getPredecessorsOfParameters($narrowings);
+            $object_nodes = [];
+
+            foreach ($narrowings as $narrowed_id => $id) {
+                $object_id = $this->getObjectNode($id, $predecessors, $object_nodes);
+
+                if ($object_id !== $id && isset($this->forward_edges[$id][$narrowed_id])) {
+                    $this->forward_edges[$object_id][$narrowed_id] = $this->forward_edges[$id][$narrowed_id];
+                    unset($this->forward_edges[$id][$narrowed_id]);
+                }
+            }
+        }
+
+        $this->non_object_arguments = [];
+    }
+
+    /**
+     * The nodes with a path to each of the nodes $ids of variables of parameters, to those the variables narrow, to
+     * those of the parameters, with their specializations, and to the nodes of other parameters these get their
+     * arguments from (that of the method a class inherits, or that a virtual call dispatches from)
+     *
+     * @param array<string, string> $ids
+     * @return array<string, list<string>> by the node the paths lead to
+     * @psalm-mutation-free
+     */
+    private function getPredecessorsOfParameters(array $ids): array
+    {
+        $params = [];
+        foreach ($this->non_object_arguments as $param_id => $_) {
+            $params[self::splitSpecializedId($param_id)[0]] = true;
+        }
+
+        $predecessors = [];
+        $added = array_fill_keys($ids, []);
+
+        while ($added !== []) {
+            $predecessors += $added;
+
+            foreach ($this->forward_edges as $from_id => $destinations) {
+                foreach (array_intersect_key($destinations, $added) as $to_id => $_) {
+                    $predecessors[$to_id][] = $from_id;
+                }
+            }
+
+            $next = [];
+            foreach ($added as $to_id => $_) {
+                foreach ($predecessors[$to_id] as $from_id) {
+                    $from_base_id = self::splitSpecializedId($from_id)[0];
+
+                    if (isset($predecessors[$from_base_id])
+                        || ($this->forward_edges[$from_id][$to_id]->type !== 'param'
+                            && !isset($params[$from_base_id])
+                            // the id of a node narrowing another ends with that of the other
+                            && !str_ends_with($to_id, $from_id))
+                    ) {
+                        continue;
+                    }
+
+                    foreach ([$from_base_id, ...($this->specializations[$from_base_id] ?? [])] as $param_id) {
+                        $next[$param_id] = [];
+                    }
+                }
+            }
+
+            $added = $next;
+        }
+
+        return $predecessors;
+    }
+
+    /**
+     * The copy of the node $id of a parameter, or of a variable of it, without the paths from the arguments that are no
+     * objects, added to the graph; $id if it has none
+     *
+     * @param array<string, list<string>> $predecessors see getPredecessorsOfParameters()
+     * @param array<string, string> $object_ids the ids of the copies, by those of the unspecialized nodes
+     * @param-out array<string, string> $object_ids
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function getObjectNode(string $id, array $predecessors, array &$object_ids): string
+    {
+        [$base_id, $specialization_key] = self::splitSpecializedId($id);
+        $suffix = $specialization_key === null ? '' : self::SPECIALIZATION_SEPARATOR . $specialization_key;
+
+        if (isset($object_ids[$base_id])) {
+            return $object_ids[$base_id] . $suffix;
+        }
+
+        // a recursive call gives the parameter what it holds
+        $object_ids[$base_id] = $base_id;
+        $param_ids = [$base_id, ...array_values($this->specializations[$base_id] ?? [])];
+        $paths = [];
+        $has_others = false;
+
+        foreach ($param_ids as $param_id) {
+            if (isset($this->sources[$param_id])) {
+                return $id;
+            }
+
+            foreach ($predecessors[$param_id] ?? [] as $from_id) {
+                $path = $this->forward_edges[$from_id][$param_id];
+
+                if ($path->type === 'arg' && isset($this->non_object_arguments[$param_id][$from_id])) {
+                    $has_others = true;
+
+                    continue;
+                }
+
+                $object_from_id = isset($predecessors[self::splitSpecializedId($from_id)[0]])
+                    ? $this->getObjectNode($from_id, $predecessors, $object_ids)
+                    : $from_id;
+                $has_others = $has_others || $object_from_id !== $from_id;
+                $paths[] = [$object_from_id, $param_id, $path];
+            }
+        }
+
+        if (!$has_others) {
+            return $id;
+        }
+
+        $copies = [];
+        foreach ($param_ids as $param_id) {
+            // the node of a parameter only given arguments by specialized calls isn't added
+            if (isset($this->nodes[$param_id])) {
+                $copy = DataFlowNode::getForObjectArguments($this->table->decode($param_id, $this->nodes[$param_id]));
+                $this->addNode($copy);
+                $copies[$param_id] = $copy->id;
+                $copies[$base_id] = $copy->unspecialized_id ?? $copy->id;
+            }
+        }
+
+        if ($copies === []) {
+            return $id;
+        }
+
+        foreach ($paths as [$from_id, $param_id, $path]) {
+            if (isset($copies[$param_id])) {
+                $this->forward_edges[$from_id][$copies[$param_id]] = $path;
+            }
+        }
+
+        $object_ids[$base_id] = $copies[$base_id];
+
+        return $object_ids[$base_id] . $suffix;
+    }
+
+    /**
      * Puts the sinks of the parameters stack traces print in the graph, with the paths from their arguments that only
      * secrets take
      *
@@ -1505,6 +1764,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['call_specialized_dispatches'],
             $data['memory_streams'],
             $data['keep_edges'],
+            $data['object_parameters'],
         );
 
         $ids = [];
@@ -1794,6 +2054,15 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->stack_trace_arguments[$from_id] = ($this->stack_trace_arguments[$from_id] ?? []) + $sink_ids;
         }
 
+        foreach ($other->non_object_arguments as $param_id => $arguments) {
+            foreach ($arguments as $argument_id => $is_no_object) {
+                $this->non_object_arguments[$param_id][$argument_id] = $is_no_object
+                    && ($this->non_object_arguments[$param_id][$argument_id] ?? true);
+            }
+        }
+
+        $this->object_narrowings += $other->object_narrowings;
+
         $this->addTimingComparisonsOf($other, $strings, $files);
 
         $this->specialized_calls += $other->specialized_calls;
@@ -1979,6 +2248,9 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $this->connectTimingComparisons($codebase->getInputTaints());
+
+        Perf\Collector::step('taint.prepare.object_arguments');
+        $this->separateObjectArguments();
 
         Perf\Collector::step('taint.prepare.specializations');
 

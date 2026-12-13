@@ -59,8 +59,10 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
@@ -72,7 +74,9 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
@@ -2868,6 +2872,12 @@ final class ArgumentAnalyzer
             $removed_taints,
         );
 
+        $may_be_object = $unpacked_argument_offset !== null || self::mayBeObject($input_type);
+
+        if ($taint_flow_graph && !$in_call_map && self::mayTakeObjectsAndOthers($function_param)) {
+            $taint_flow_graph->addArgument($argument_value_node, $method_node, $may_be_object);
+        }
+
         if ($taint_flow_graph) {
             ShellCommandTaints::addArgumentSink(
                 $taint_flow_graph,
@@ -2916,6 +2926,8 @@ final class ArgumentAnalyzer
                         $added_taints,
                         $removed_taints,
                     );
+                    // the parameter of an override may take more types
+                    $taint_flow_graph->addArgument($argument_value_node, $dispatch_node, $may_be_object);
 
                     continue;
                 }
@@ -3192,6 +3204,39 @@ final class ArgumentAnalyzer
 
         $taint_flow_graph->addNode($variadic_node);
         $taint_flow_graph->addPath($argument_node, $variadic_node, 'arg');
+    }
+
+    /**
+     * Whether a parameter may be given both objects and other values that can be tainted
+     *
+     * @psalm-mutation-free
+     */
+    public static function mayTakeObjectsAndOthers(FunctionLikeParameter $param): bool
+    {
+        return $param->type === null
+            || (!$param->type->holdsNoObject() && array_any(
+                $param->type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => !$atomic instanceof TNamedObject
+                    && !$atomic instanceof TObject
+                    && !$atomic instanceof TNull
+                    && !$atomic instanceof TBool,
+            ));
+    }
+
+    /**
+     * Whether an argument of type $type may be an object: an array isn't, whatever it holds
+     *
+     * @psalm-pure
+     */
+    public static function mayBeObject(Union $type): bool
+    {
+        return $type->isFromTypeVariable() || array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => !$atomic instanceof Scalar
+                && !$atomic instanceof TNull
+                && !$atomic instanceof TArray
+                && !$atomic instanceof TKeyedArray,
+        );
     }
 
     /**
