@@ -1036,6 +1036,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\PropertyTypeProvider\DomDocumentPropertyTypeProvider::class,
         \Psalm\Internal\Provider\PropertyVisibilityProvider::class,
         \Psalm\Internal\Provider\Providers::class,
+        \Psalm\Internal\Provider\ReturnTypeProvider\ArrayChangeKeyCaseReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayChunkReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayColumnReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ArrayCombineReturnTypeProvider::class,
