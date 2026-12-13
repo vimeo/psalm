@@ -250,36 +250,67 @@ final class TryAnalyzer
 
         $definitely_newly_assigned_var_ids = $newly_assigned_var_ids;
         $has_continuing_catch = false;
+        $earlier_catch_classes = [];
 
         /** @var int $i */
         foreach ($stmt->catches as $i => $catch) {
             $catch_context = clone $original_context;
             $catch_context->has_returned = false;
+            $changed_var_ids = $newly_assigned_var_ids;
 
             // what a branch that throws assigned is there for the catches that can take its exception, also those that
             // never go on
             foreach ($try_scope->throws as $throw) {
+                // a catch before this one takes it
+                if (ThrowAnalyzer::isAlwaysCaught($codebase, $earlier_catch_classes, $throw['type'])) {
+                    continue;
+                }
+
+                $thrown_vars_in_scope = TryScope::getVarsAfterFinallyBlocks(
+                    $throw['vars_in_scope'],
+                    $throw['left_try_scopes'],
+                );
+
+                if ($thrown_vars_in_scope === null) {
+                    continue;
+                }
+
                 foreach ($try_scope->catch_classes_by_catch[$i] as $catch_class) {
                     if (!ThrowAnalyzer::mayBeCaughtBy($codebase, $throw['type'], $catch_class)) {
                         continue;
                     }
 
-                    foreach ($throw['vars_in_scope'] as $try_var_id => $type) {
+                    $catch_context->detachReferencesReboundWhere(
+                        $throw['references_in_scope'],
+                        $statements_analyzer,
+                        $stmt->stmts,
+                    );
+
+                    foreach ($thrown_vars_in_scope as $try_var_id => $type) {
                         if (isset($catch_context->vars_in_scope[$try_var_id])) {
                             $catch_context->vars_in_scope[$try_var_id] = Type::combineUnionTypes(
                                 $catch_context->vars_in_scope[$try_var_id],
                                 $type,
                                 $codebase,
                             );
-                        } elseif (preg_match('/^\$\w+$/', $try_var_id) === 1) {
+                        } elseif (preg_match('/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/', $try_var_id) === 1) {
                             // the other ones (properties, array items) have a type without being in scope
                             $catch_context->vars_in_scope[$try_var_id] = $type;
                             $catch_context->vars_possibly_in_scope[$try_var_id] = true;
                         }
+
+                        $changed_var_ids[$try_var_id] = true;
                     }
 
                     break;
                 }
+            }
+
+            $earlier_catch_classes = [...$earlier_catch_classes, ...$try_scope->catch_classes_by_catch[$i]];
+
+            // an exception this catch throws takes them to the catches around the try
+            foreach ($changed_var_ids as $changed_var_id => $_) {
+                $catch_context->removeVarFromConflictingClauses($changed_var_id);
             }
 
             foreach ($catch_context->vars_in_scope as $var_id => $type) {
@@ -652,6 +683,10 @@ final class TryAnalyzer
                 );
 
                 $finally_has_returned = $finally_context->has_returned;
+
+                $try_scope->types_assigned_by_finally = $finally_has_returned
+                    ? null
+                    : array_intersect_key($finally_context->vars_in_scope, $finally_context->assigned_var_ids);
 
                 // a variable assigned on some paths of the finally block only (in a condition, a loop, a nested try)
                 // takes what it holds after the block too

@@ -8,6 +8,9 @@ use Psalm\Context;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Union;
 
+use function strcspn;
+use function substr;
+
 /**
  * Collects what a try body assigned to variables, also inside branches that leave the body by throwing: what a
  * catch can see, and what is seen after the try.
@@ -20,7 +23,12 @@ final class TryScope
      * What the variables changed since the start of the body hold at each throw in it, with the type of the exception:
      * a catch sees only the throws it can take
      *
-     * @var list<array{type: ?Union, vars_in_scope: array<string, Union>}>
+     * @var list<array{
+     *     type: ?Union,
+     *     vars_in_scope: array<string, Union>,
+     *     references_in_scope: array<string, string>,
+     *     left_try_scopes: list<TryScope>,
+     * }> left_try_scopes are the nested tries the exception leaves before it reaches this one
      */
     public array $throws = [];
 
@@ -67,11 +75,49 @@ final class TryScope
     public ?TryScope $outer = null;
 
     /**
+     * What the finally assigns on every path, or null when it always leaves: no exception gets out of the try then
+     *
+     * @var array<string, Union>|null
+     */
+    public ?array $types_assigned_by_finally = [];
+
+    /**
      * @param Context $context_before the state the body starts from
      * @psalm-mutation-free
      */
     public function __construct(
         public readonly Context $context_before,
     ) {
+    }
+
+    /**
+     * What the variables hold after the finally blocks that run between the throw and the catch, or null when one of
+     * them stops the exception
+     *
+     * @param array<string, Union> $vars_in_scope
+     * @param list<TryScope> $left_try_scopes
+     * @return array<string, Union>|null
+     * @psalm-mutation-free
+     */
+    public static function getVarsAfterFinallyBlocks(array $vars_in_scope, array $left_try_scopes): ?array
+    {
+        foreach ($left_try_scopes as $try_scope) {
+            $assigned_types = $try_scope->types_assigned_by_finally;
+
+            if ($assigned_types === null) {
+                return null;
+            }
+
+            foreach ($vars_in_scope as $var_id => $_) {
+                // `$a['b']` and `$a->b` go with `$a`
+                if (isset($assigned_types[substr($var_id, 0, strcspn($var_id, '[-'))])) {
+                    unset($vars_in_scope[$var_id]);
+                }
+            }
+
+            $vars_in_scope = [...$vars_in_scope, ...$assigned_types];
+        }
+
+        return $vars_in_scope;
     }
 }

@@ -694,6 +694,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $function_name,
                 $function_call_info->closure_written_var_ids,
             );
+
+            if ($statements_analyzer->node_data->getType($real_stmt)?->isNever()) {
+                ThrowAnalyzer::addThrowToTries($codebase, $context, null);
+            }
         }
 
         foreach ($function_call_info->closure_written_var_ids as $var_id => $_) {

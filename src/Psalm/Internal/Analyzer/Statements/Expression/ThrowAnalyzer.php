@@ -111,6 +111,7 @@ final class ThrowAnalyzer
     public static function addThrowToTries(Codebase $codebase, Context $context, ?Union $thrown_type): bool
     {
         $catch_classes = [];
+        $left_try_scopes = [];
 
         // an exception the catches of a try may not take reaches the ones around it
         for ($try_scope = $context->try_scope; $try_scope !== null; $try_scope = $try_scope->outer) {
@@ -118,6 +119,7 @@ final class ThrowAnalyzer
                 => self::mayBeCaughtBy($codebase, $thrown_type, $catch_class);
 
             if (!array_any($try_scope->catch_classes, $may_be_caught_by)) {
+                $left_try_scopes[] = $try_scope;
                 continue;
             }
 
@@ -133,7 +135,13 @@ final class ThrowAnalyzer
                 }
             }
 
-            $try_scope->throws[] = ['type' => $thrown_type, 'vars_in_scope' => $changed_vars_in_scope];
+            $try_scope->throws[] = [
+                'type' => $thrown_type,
+                'vars_in_scope' => $changed_vars_in_scope,
+                'references_in_scope' => $context->references_in_scope,
+                'left_try_scopes' => $left_try_scopes,
+            ];
+            $left_try_scopes[] = $try_scope;
 
             if (array_any($try_scope->continuing_catch_classes, $may_be_caught_by)) {
                 foreach ($changed_vars_in_scope as $var_id => $type) {
@@ -159,7 +167,7 @@ final class ThrowAnalyzer
      *
      * @param list<string> $catch_classes
      */
-    private static function isAlwaysCaught(Codebase $codebase, array $catch_classes, ?Union $thrown_type): bool
+    public static function isAlwaysCaught(Codebase $codebase, array $catch_classes, ?Union $thrown_type): bool
     {
         if ($thrown_type === null) {
             return false;
