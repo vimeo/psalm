@@ -1194,11 +1194,11 @@ final class Collector
     }
 
     /**
-     * @param array<array-key, mixed> $usage
+     * @param array<array-key, mixed>|false $usage
      * @param 'ru_utime'|'ru_stime' $kind
      * @psalm-pure
      */
-    private static function usageUs(array $usage, string $kind): int
+    private static function usageUs(array|false $usage, string $kind): int
     {
         return (int) ($usage[$kind . '.tv_sec'] ?? 0) * 1_000_000 + (int) ($usage[$kind . '.tv_usec'] ?? 0);
     }

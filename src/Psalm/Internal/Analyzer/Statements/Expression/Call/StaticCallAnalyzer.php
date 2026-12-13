@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\AtomicStaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
+use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
@@ -374,6 +375,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         if ($statements_analyzer->node_data->getType($stmt)?->isNever()) {
+            ThrowAnalyzer::addThrowToTries($statements_analyzer->getCodebase(), $context, null);
             ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
         }
 

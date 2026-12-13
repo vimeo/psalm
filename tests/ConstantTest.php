@@ -6,9 +6,11 @@ namespace Psalm\Tests;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function defined;
 use function getcwd;
 
 use const DIRECTORY_SEPARATOR;
@@ -46,6 +48,56 @@ final class ConstantTest extends TestCase
         );
 
         $this->analyzeFile($file2, new Context());
+    }
+
+    public function testBuildDependentConstantsAreNotLiteral(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $types = [
+            'DEFAULT_INCLUDE_PATH' => 'non-empty-string',
+            'GD_VERSION' => 'non-empty-string',
+            'GMP_VERSION' => 'non-empty-string',
+            'ICONV_IMPL' => 'non-empty-string',
+            'ICONV_VERSION' => 'non-empty-string',
+            'LIBEXSLT_DOTTED_VERSION' => 'non-empty-string',
+            'LIBXML_DOTTED_VERSION' => 'non-empty-string',
+            'LIBXML_LOADED_VERSION' => 'non-empty-string',
+            'LIBXSLT_DOTTED_VERSION' => 'non-empty-string',
+            'MB_ONIGURUMA_VERSION' => 'non-empty-string',
+            'ODBC_TYPE' => 'non-empty-string',
+            'PASSWORD_ARGON2_PROVIDER' => 'non-empty-string',
+            'PCRE_VERSION' => 'non-empty-string',
+            'PHP_SHLIB_SUFFIX' => 'non-empty-string',
+            'READLINE_LIB' => 'non-empty-string',
+            'SODIUM_LIBRARY_VERSION' => 'non-empty-string',
+            'XML_SAX_IMPL' => 'non-empty-string',
+            'ZLIB_VERSION' => 'non-empty-string',
+            'GD_EXTRA_VERSION' => 'string',
+            'PHP_SBINDIR' => 'string',
+            'GD_BUNDLED' => 'int<0, 1>',
+            'PCRE_JIT_SUPPORT' => 'bool',
+            'ZEND_DEBUG_BUILD' => 'bool',
+            'ZEND_THREAD_SAFE' => 'bool',
+            'GD_MAJOR_VERSION' => 'int<0, max>',
+            'PCRE_VERSION_MAJOR' => 'int<0, max>',
+            'PHP_WINDOWS_VERSION_BUILD' => 'int<0, max>',
+            'SODIUM_LIBRARY_MAJOR_VERSION' => 'int<0, max>',
+            'LIBXML_VERSION' => 'int<1, max>',
+            'LIBXSLT_VERSION' => 'int<1, max>',
+            'PHP_FD_SETSIZE' => 'int<1, max>',
+            'ZLIB_VERNUM' => 'int<1, max>',
+        ];
+
+        foreach ($types as $const_name => $type) {
+            // some depend on the extensions, the version or the OS of the PHP running the tests
+            if (defined($const_name)) {
+                $this->assertSame(
+                    $type,
+                    ConstFetchAnalyzer::getGlobalConstType($codebase, $const_name, $const_name)?->getId(),
+                    $const_name,
+                );
+            }
+        }
     }
 
     public function testTheNamespaceConstantsOfAnEarlierAnalysisAreForgotten(): void
@@ -563,6 +615,47 @@ final class ConstantTest extends TestCase
                     '$native===' => 'int',
                     '$native_union===' => 'int|string',
                     '$docblock===' => 'int<1, max>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'floatClassConstantOfAnIntValueIsAFloat' => [
+                'code' => '<?php
+                    final class A {
+                        public const float RATE = 1;
+                        public const float DOUBLE = self::RATE * 2;
+                        public const float SUM = Base::ONE + 1;
+                        public const ?float NULLABLE = 3;
+                        public const float NEGATIVE = -2;
+                        public const float ALREADY = 1.5;
+                        public const float|int EITHER = 1;
+                        public const int|float|null MAYBE = 1;
+                        public const int WHOLE = 1;
+                    }
+
+                    final class Base {
+                        public const int ONE = 1;
+                    }
+
+                    $rate = A::RATE;
+                    $double = A::DOUBLE;
+                    $sum = A::SUM;
+                    $nullable = A::NULLABLE;
+                    $negative = A::NEGATIVE;
+                    $already = A::ALREADY;
+                    $either = A::EITHER;
+                    $maybe = A::MAYBE;
+                    $whole = A::WHOLE;',
+                'assertions' => [
+                    '$rate===' => 'float(1)',
+                    '$double===' => 'float(2)',
+                    '$sum===' => 'float(2)',
+                    '$nullable===' => 'float(3)',
+                    '$negative===' => 'float(-2)',
+                    '$already===' => 'float(1.5)',
+                    '$either===' => '1',
+                    '$maybe===' => '1',
+                    '$whole===' => '1',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
@@ -1828,11 +1921,24 @@ final class ConstantTest extends TestCase
                     namespace Foo;
                     echo DIRECTORY_SEPARATOR;',
             ],
+            'intConstantsHoldTheValuesOfA32Or64BitPlatform' => [
+                'code' => '<?php
+                    $max = PHP_INT_MAX;
+                    $min = PHP_INT_MIN;
+                    $size = PHP_INT_SIZE;
+                    $smallest = min(5, PHP_INT_MAX);',
+                'assertions' => [
+                    '$max===' => 'int<2147483647, max>',
+                    '$min===' => 'int<min, -2147483648>',
+                    '$size===' => '4|8',
+                    '$smallest===' => '5',
+                ],
+            ],
             'unqualifiedNativeConstantFallsBackToGlobalInNamespace' => [
                 'code' => '<?php
                     namespace Other;
 
-                    /** @psalm-check-type-exact $size = int<1, max> */
+                    /** @psalm-check-type-exact $size = 4|8 */
                     $size = PHP_INT_SIZE;',
             ],
             'namespacedConstantWithNativeShortName' => [
@@ -1853,7 +1959,7 @@ final class ConstantTest extends TestCase
                     }
 
                     namespace Other {
-                        /** @psalm-check-type-exact $size = int<1, max> */
+                        /** @psalm-check-type-exact $size = 4|8 */
                         $size = PHP_INT_SIZE;
                     }',
             ],
@@ -1865,7 +1971,7 @@ final class ConstantTest extends TestCase
 
                     /** @psalm-check-type-exact $own = 2 */
                     $own = PHP_INT_SIZE;
-                    /** @psalm-check-type-exact $global = int<1, max> */
+                    /** @psalm-check-type-exact $global = 4|8 */
                     $global = \PHP_INT_SIZE;',
             ],
             'namespacedConstantDoesNotShadowTheGlobalConstantInFunctionsOfAnotherNamespace' => [
@@ -1876,11 +1982,11 @@ final class ConstantTest extends TestCase
 
                     namespace Other {
                         function f(): void {
-                            /** @psalm-check-type-exact $size = int<1, max> */
+                            /** @psalm-check-type-exact $size = 4|8 */
                             $size = PHP_INT_SIZE;
                         }
 
-                        /** @psalm-check-type-exact $size = int<1, max> */
+                        /** @psalm-check-type-exact $size = 4|8 */
                         $size = (fn() => PHP_INT_SIZE)();
                     }',
                 'assertions' => [],
@@ -1927,9 +2033,9 @@ final class ConstantTest extends TestCase
 
                     use const Missing\\PHP_INT_SIZE;
 
-                    /** @psalm-check-type-exact $size = int<1, max> */
+                    /** @psalm-check-type-exact $size = 4|8 */
                     $size = \\PHP_INT_SIZE;
-                    /** @psalm-check-type-exact $size_via_function = int<1, max> */
+                    /** @psalm-check-type-exact $size_via_function = 4|8 */
                     $size_via_function = constant("PHP_INT_SIZE");',
             ],
             'constantDefinedInRootNamespace' => [
@@ -2899,6 +3005,22 @@ final class ConstantTest extends TestCase
                     '$b' => 'true',
                 ],
             ],
+            'booleanCastClassConstant' => [
+                'code' => '<?php
+                    class X {
+                        public const A = (bool) 1;
+                        public const B = (bool) "";
+                    }
+
+                    $a = X::A;
+                    $b = X::B;',
+                'assertions' => [
+                    '$a' => 'true',
+                    '$b' => 'false',
+                ],
+                'ignored_issues' => ['MissingClassConstType'],
+                'php_version' => '8.5',
+            ],
             'protectedClassConstantAccessibilitySameNameInChild' => [
                 'code' => '<?php
                     class A {
@@ -3297,9 +3419,9 @@ final class ConstantTest extends TestCase
                     $pos = A::POS;
                     $plus = A::PLUS;',
                 'assertions' => [
-                    '$neg===' => 'int<min, -1>',
-                    '$pos===' => 'int<1, max>',
-                    '$plus===' => 'int<min, -1>',
+                    '$neg===' => 'int<min, -2147483647>',
+                    '$pos===' => 'int<2147483647, max>',
+                    '$plus===' => 'int<min, -2147483647>',
                 ],
             ],
             'overflowingOperationInClassConstantMayBeAFloat' => [
@@ -4235,7 +4357,7 @@ final class ConstantTest extends TestCase
                     $min = PHP_INT_MIN;
                 ',
                 'assertions' => [
-                    '$min===' => 'int<min, -1>',
+                    '$min===' => 'int<min, -2147483648>',
                 ],
             ],
             'phpIntMinInClassConstantIsNegative' => [
@@ -4246,7 +4368,7 @@ final class ConstantTest extends TestCase
                     $min = A::MIN;
                 ',
                 'assertions' => [
-                    '$min===' => 'int<min, -1>',
+                    '$min===' => 'int<min, -2147483648>',
                 ],
             ],
             'phpDebugAndPhpZtsAreZeroOrOneBeforePhp84' => [
@@ -4272,6 +4394,45 @@ final class ConstantTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.4',
+            ],
+            'buildDependentConstantsCanBeCheckedForAnotherBuild' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    function threadModel(): string {
+                        return ZEND_THREAD_SAFE ? "ZTS" : "NTS";
+                    }
+
+                    function jit(): string {
+                        return \PCRE_JIT_SUPPORT ? "jit" : "no jit";
+                    }
+
+                    function oldLibxml(): bool {
+                        return LIBXML_VERSION < 20900 || LIBXML_LOADED_VERSION === "20900";
+                    }
+
+                    function sharedLibrary(): string {
+                        return match (PHP_SHLIB_SUFFIX) {
+                            "dll" => "Windows",
+                            "dylib", "so" => "Unix",
+                            default => "other",
+                        };
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'buildDependentConstantInClassConstantIsNotLiteral' => [
+                'code' => '<?php
+                    class A {
+                        const THREAD_SAFE = ZEND_THREAD_SAFE;
+                    }
+                    $threadSafe = A::THREAD_SAFE;
+                ',
+                'assertions' => [
+                    '$threadSafe===' => 'bool',
+                ],
             ],
             'phpDebugInClassConstantIsBoolSincePhp84' => [
                 'code' => '<?php
@@ -4947,6 +5108,13 @@ final class ConstantTest extends TestCase
                     namespace B {
                         echo \A\FOO;
                     }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'relativeUppercaseTrueIsAConstantOfTheNamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    echo (string) namespace\\TRUE;',
                 'error_message' => 'UndefinedConstant',
             ],
             'preventStaticClassConstWithoutRef' => [
@@ -5783,6 +5951,15 @@ final class ConstantTest extends TestCase
                 'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'intMaxIsNeverSmall' => [
+                'code' => '<?php
+                    $foo = PHP_INT_MAX;
+
+                    if ($foo < 5) {
+                        echo "impossible";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
         ];
     }
