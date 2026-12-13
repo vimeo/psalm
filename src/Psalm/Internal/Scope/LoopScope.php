@@ -230,6 +230,21 @@ final class LoopScope
     }
 
     /**
+     * What a variable holds where the loop is left by a break, when every break leaves it defined and none runs
+     * a finally on its way out
+     *
+     * @psalm-mutation-free
+     */
+    public function getTypeAtBreaks(string $var_id): ?Union
+    {
+        $type = $this->vars_at_breaks[$var_id] ?? null;
+
+        return $type === null || $this->breaks_through_finally || $type->isNever() || $type->possibly_undefined
+            ? null
+            : $type;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addContinue(Context $context): void
@@ -288,14 +303,5 @@ final class LoopScope
      */
     public function __construct(public Context $loop_context, public Context $loop_parent_context)
     {
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function __destruct()
-    {
-        unset($this->loop_context);
-        unset($this->loop_parent_context);
     }
 }

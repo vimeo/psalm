@@ -8,8 +8,12 @@ use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -50,6 +54,47 @@ final class CallableTest extends TestCase
                 }
 
                 map(fn(string $a): string => $a);',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testStrictOptionalCallableParamsRejectsARequiredClosureParamForAVariadicOne(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidArgument');
+
+        Config::getInstance()->strict_optional_callable_params = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param callable(int...):void $callable */
+                function run(callable $callable): void {
+                    $callable();
+                }
+
+                run(function (int $a): void {});',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testStrictOptionalCallableParamsAcceptsClosuresCallableWithoutTheVariadicParam(): void
+    {
+        Config::getInstance()->strict_optional_callable_params = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param callable(int...):void $callable */
+                function run(callable $callable): void {
+                    $callable();
+                }
+
+                run(function (int ...$a): void {});
+                run(function (int $a = 1): void {});
+                run(function (): void {});',
         );
 
         $this->analyzeFile('somefile.php', new Context());
@@ -130,6 +175,44 @@ final class CallableTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testWrongArgumentCountIsReportedOnceOnACallableObject(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param callable-object(int, int): void $two
+                 * @param callable-object(int, int=): void $optional
+                 */
+                function f($two, $optional): void {
+                    $two(1);
+                    $two->__invoke(1);
+                    $two(1, 2, 3);
+                    $two->__invoke(1, 2, 3);
+                    $optional(1, 2, 3);
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '7: TooFewArguments - Too few arguments for object::__invoke - expecting parameter #2 to be passed',
+                '8: TooFewArguments - Too few arguments for object::__invoke - expecting parameter #2 to be passed',
+                '9: TooManyArguments - Too many arguments for object::__invoke - expecting 2 but saw 3',
+                '10: TooManyArguments - Too many arguments for object::__invoke - expecting 2 but saw 3',
+                '11: TooManyArguments - Too many arguments for object::__invoke - expecting 2 but saw 3',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type . ' - ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testStrictOptionalCallableParamsKeepsARequiredContainerParamStrict(): void
     {
         Config::getInstance()->strict_optional_callable_params = true;
@@ -155,6 +238,123 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'isCallableKeepsALiteralNamingAUserFunction' => [
+                'code' => '<?php
+                    function handle(int $x): int { return $x; }
+
+                    $cb = "handle";
+                    $result = is_callable($cb) ? $cb(1) : null;
+
+                    /**
+                     * @param "handle"|"strlen"|"nope" $name
+                     * @return "handle"|"strlen"
+                     */
+                    function callableNames(string $name): string {
+                        if (is_callable($name)) {
+                            return $name;
+                        }
+
+                        return "strlen";
+                    }
+
+                    /**
+                     * @param "handle"|"strlen"|"nope" $name
+                     * @return "nope"
+                     */
+                    function otherNames(string $name): string {
+                        if (!is_callable($name)) {
+                            return $name;
+                        }
+
+                        return "nope";
+                    }
+
+                    /**
+                     * @param "handle"|"strlen"|"nope" $name
+                     * @return "handle"|"strlen"
+                     */
+                    function callableNamesInElse(string $name): string {
+                        if (!is_callable($name)) {
+                            return "strlen";
+                        } else {
+                            return $name;
+                        }
+                    }
+
+                    /**
+                     * @template T of "handle"|"nope"
+                     * @param T $name
+                     * @return "handle"
+                     */
+                    function callableNameOfATemplate(string $name): string {
+                        if (is_callable($name)) {
+                            return $name;
+                        }
+
+                        return "handle";
+                    }',
+                'assertions' => [
+                    '$result===' => 'int|null',
+                ],
+            ],
+            'callableArrayOfAMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method int magic()
+                     */
+                    interface Foo {}
+
+                    function call(callable $_c): void {}
+
+                    function f(Foo $f): void {
+                        call([$f, "magic"]);
+                    }
+
+                    function g(Foo $f): array {
+                        return array_map([$f, "magic"], [1]);
+                    }',
+            ],
+            'callableArrayOfAMethodAssertedByMethodExists' => [
+                'code' => '<?php
+                    interface Foo {}
+
+                    function call(callable $_c): void {}
+
+                    function f(Foo $f): void {
+                        if (method_exists($f, "magic")) {
+                            call([$f, "magic"]);
+                        }
+                    }',
+            ],
+            'invokableObjectGivenForAnIntersectionWithACallableSignature' => [
+                'code' => '<?php
+                    final class CountedInt implements Countable {
+                        public function count(): int { return 0; }
+                        public function __invoke(): int { return 1; }
+                    }
+
+                    /** @param Countable&callable(): int $c */
+                    function callCountable(Countable $c): int {
+                        return $c();
+                    }
+
+                    /**
+                     * @template T
+                     * @param Countable&callable(): T $c
+                     * @return T
+                     */
+                    function callCountableT(Countable $c): mixed {
+                        return $c();
+                    }
+
+                    callCountable(new CountedInt());
+                    $d = callCountableT(new CountedInt());',
+                'assertions' => [
+                    '$d===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
                 'code' => '<?php
                     class Open {}
@@ -1442,6 +1642,93 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'invokeFirstClassCallableOfArgCountConditionalReturn' => [
+                'code' => '<?php
+                    final class Holder {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return (func_num_args() is 1 ? list<T> : array<string, T>)
+                         */
+                        public function hold(mixed $value, string $key = ""): array {
+                            return func_num_args() === 1 ? [$value] : [$key => $value];
+                        }
+                    }
+                    /** @var array<string, int> $array */;
+                    /** @var non-empty-array<string, int> $non_empty */;
+                    /** @var list{0: non-empty-array<string, int>, 1?: int} $args */;
+                    $keys = array_keys(...);
+                    $all = $keys($array);
+                    $all_non_empty = $keys($non_empty);
+                    $named = $keys(array: $non_empty);
+                    $filtered = $keys($non_empty, 1);
+                    $unpacked = $keys(...$args);
+                    $env = getenv(...);
+                    $vars = $env();
+                    $var = $env("PATH");
+                    /** @return (func_num_args() is 1 ? int : string) */
+                    function count_args(int $a = 0, int $b = 0, int ...$rest): int|string {
+                        return func_num_args() === 1 ? $a : "";
+                    }
+                    $count_args = count_args(...);
+                    $first = $count_args(a: 1);
+                    $skipped = $count_args(b: 1);
+                    $collected = $count_args(1, c: 1);
+                    $hold = (new Holder())->hold(...);
+                    $list = $hold(5);
+                    $map = $hold(5, "a");',
+                'assertions' => [
+                    '$all===' => 'list<string>',
+                    '$all_non_empty===' => 'non-empty-list<string>',
+                    '$named===' => 'non-empty-list<string>',
+                    '$filtered===' => 'list<string>',
+                    '$unpacked===' => 'list<string>',
+                    '$vars===' => 'array<string, string>',
+                    '$var===' => 'false|string',
+                    '$first===' => 'int',
+                    '$skipped===' => 'string',
+                    '$collected===' => 'int',
+                    '$list===' => 'list<5>',
+                    '$map===' => 'array<string, 5>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableOfPhpVersionConditionalReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (PHP_VERSION_ID is int<80000, max> ? list<T> : null)
+                     */
+                    function wrap(mixed $value): ?array { return PHP_VERSION_ID >= 80000 ? [$value] : null; }
+                    /** @var non-empty-string $text */;
+                    $cut = substr(...);
+                    $start = $cut($text, 0);
+                    $end = $cut($text, 2);
+                    $combine = array_combine(...);
+                    $combined = $combine(["a"], [1]);
+                    $wrap = wrap(...);
+                    $wrapped = $wrap(5);',
+                'assertions' => [
+                    '$start===' => 'non-empty-string',
+                    '$end===' => 'string',
+                    '$combined===' => "non-empty-array<'a', 1>",
+                    '$wrapped===' => 'list<5>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeClosureFromCallableOfPhpVersionConditionalReturnBeforePhp8' => [
+                'code' => '<?php
+                    $combine = Closure::fromCallable("array_combine");
+                    $combined = $combine(["a"], [1]);',
+                'assertions' => [
+                    '$combined===' => "false|non-empty-array<'a', 1>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'invokeFirstClassCallableOfGenericFunctionWithPurityTemplate' => [
                 'code' => '<?php
                     /**
@@ -1583,6 +1870,52 @@ final class CallableTest extends TestCase
                     $unbound = $with_unbound(1);',
                 'assertions' => [
                     '$unbound===' => 'list{1, mixed}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableInItsOwnFunctionKeepsTheTemplatesInScope' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (func_num_args() is 1 ? list<T> : array<string, T>)
+                     */
+                    function wrap(mixed $value, string $key = ""): array {
+                        $wrap = wrap(...);
+                        $wrapped = $wrap([$value]);
+                        /** @psalm-check-type-exact $wrapped = list<list{T}> */
+                        $keyed = $wrap([$value], "a");
+                        /** @psalm-check-type-exact $keyed = array<string, list{T}> */
+                        return func_num_args() === 1 ? [$value] : [$key => $value];
+                    }
+
+                    final class Wrapper {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return list<T>
+                         */
+                        public function wrap(mixed $value): array {
+                            $wrap = $this->wrap(...);
+                            $wrapped = $wrap([$value]);
+                            /** @psalm-check-type-exact $wrapped = list<list{T}> */
+                            return [$value];
+                        }
+                    }
+
+                    /**
+                     * @template A
+                     * @template B of A
+                     * @template C of B
+                     * @param A $value
+                     * @return array{A, B, C}
+                     */
+                    function chained(mixed $value): array { throw new LogicException(); }
+                    $chained = chained(...);
+                    $chain = $chained(1);',
+                'assertions' => [
+                    '$chain===' => 'list{1, 1, 1}',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -2619,6 +2952,59 @@ final class CallableTest extends TestCase
                             });
                         }
                     }',
+            ],
+            'closureReturningTheClassTemplateOfTheCallerToAnotherInstance' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    final class Opt {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /**
+                         * @template Tu
+                         * @param Closure(T): Tu $c
+                         * @return Opt<Tu>
+                         */
+                        public function map(Closure $c): Opt {
+                            return new Opt($c($this->v));
+                        }
+
+                        /**
+                         * @template Tr
+                         * @param Closure(T): Opt<Tr> $c
+                         * @return Opt<Tr>
+                         */
+                        public function andThen(Closure $c): Opt {
+                            return $c($this->v);
+                        }
+
+                        /**
+                         * @template Tu
+                         * @param Opt<Tu> $other
+                         * @return Opt<array{T, Tu}>
+                         */
+                        public function zip(Opt $other): Opt {
+                            return $this->andThen(
+                                static fn(mixed $a): Opt => $other->map(static fn(mixed $b): array => [$a, $b]),
+                            );
+                        }
+
+                        /**
+                         * @template Tu
+                         * @param Opt<Tu> $other
+                         * @return Opt<array{T, Tu}>
+                         */
+                        public function zipInNestedStaticClosures(Opt $other): Opt {
+                            return $this->andThen(
+                                static fn(mixed $a): Opt => (
+                                    static fn(): Opt => $other->map(static fn(mixed $b): array => [$a, $b])
+                                )(),
+                            );
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'untypedClosureParamInATraitTakesTheClassTemplateOfTheUsingClass' => [
                 'code' => '<?php
@@ -5486,6 +5872,29 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'onlyVariadicClosureAssignability' => [
+                'code' => '<?php
+                    function sum(int ...$nums): int
+                    {
+                        return array_sum($nums);
+                    }
+
+                    /** @param Closure(): int $f */
+                    function none(Closure $f): void {}
+
+                    /** @param Closure(int, int): int $f */
+                    function int_int(Closure $f): void {}
+
+                    /** @param Closure(int...): int $f */
+                    function ints(Closure $f): void {}
+
+                    none(sum(...));
+                    int_int(sum(...));
+                    ints(sum(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableArrayTypes' => [
                 'code' => '<?php
                     /** @var callable-list $c */
@@ -5802,6 +6211,39 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'objectWithInvokeIsACallableObject' => [
+                'code' => '<?php
+                    /** @param object&callable(int): string $handler */
+                    function dispatchTyped(object $handler): void {}
+
+                    /** @param callable-object $handler */
+                    function dispatch(object $handler): void {}
+
+                    interface I {}
+
+                    abstract class Base {
+                        abstract public function __invoke(int $a): string;
+                    }
+
+                    final class Child extends Base {
+                        public function __invoke(int $a): string {
+                            return (string) $a;
+                        }
+                    }
+
+                    function f(I $i, Base $b, Closure $c): void {
+                        if (is_callable($i)) {
+                            dispatch($i);
+                        }
+                        dispatch($c);
+                        dispatchTyped($b);
+                        dispatchTyped(new Child());
+                        dispatchTyped(fn (int $a): string => (string) $a);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callableObjectWithASignatureIsWrittenAsPsalmPrintsIt' => [
                 'code' => '<?php
                     /** @param callable-object(int): string $o */
@@ -5887,6 +6329,28 @@ final class CallableTest extends TestCase
                         if (is_callable($o)) {
                             takesIntToString($o);
                         }
+                    }',
+            ],
+            'callableObjectCalledWithTheArgumentsItsSignatureAccepts' => [
+                'code' => '<?php
+                    /**
+                     * @param callable-object(int, int=): void $optional
+                     * @param callable-object(int, int...): void $variadic
+                     * @param callable-object(int, int): void $two
+                     * @param callable-object[pure] $unknown
+                     * @param array{int, int} $args
+                     */
+                    function f($optional, $variadic, $two, $unknown, array $args): void {
+                        $optional(1);
+                        $optional->__invoke(1);
+                        $variadic(1);
+                        $variadic->__invoke(1);
+                        $variadic(1, 2, 3);
+                        $variadic->__invoke(1, 2, 3);
+                        $two(...$args);
+                        $two->__invoke(...$args);
+                        $unknown(1);
+                        $unknown->__invoke(1);
                     }',
             ],
             'callableObjectIsAcceptedForACallableOfTheSameSignature' => [
@@ -6048,6 +6512,64 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableParamsWithoutATypeNamedLikeFunctionParams' => [
+                'code' => '<?php
+                    /**
+                     * @return Closure($name, &$names, ...$rest): void
+                     */
+                    function makeGreeter(string $name, array $names, int $rest): Closure {
+                        return function (mixed $name, mixed &$names, mixed ...$rest): void {};
+                    }
+
+                    $greet = makeGreeter("Ann", [], 1);',
+                'assertions' => [
+                    '$greet===' => 'Closure[impure](mixed, mixed &$_, mixed...):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionParamReferenceAsTheTypeOfACallableParam' => [
+                'code' => '<?php
+                    /**
+                     * @return Closure($value is null ? int : string): void
+                     */
+                    function makeConditional(?string $value): Closure {
+                        return function (int|string $v): void {};
+                    }
+
+                    /**
+                     * @return Closure($value $arg): void
+                     */
+                    function makeNamed(string $value): Closure {
+                        return function (string $arg): void {};
+                    }
+
+                    $conditional = makeConditional(null);
+                    $named = makeNamed("Ann");',
+                'assertions' => [
+                    '$conditional===' => 'Closure[impure](int):void',
+                    '$named===' => 'Closure[impure](\'Ann\'):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableParamWithoutATypeAfterPurityWithBrackets' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int>|int $tag
+                     * @return Closure[($tag is list<int[]> ? pure : io)]($value): void
+                     */
+                    function makeHandler($tag, int $value): Closure {
+                        throw new RuntimeException();
+                    }
+
+                    $handler = makeHandler(1, 2);',
+                'assertions' => [
+                    '$handler===' => 'Closure[io](mixed):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -6058,6 +6580,45 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'isCallableOnALiteralNamingNoFunctionIsNeverTrue' => [
+                'code' => '<?php
+                    function handle(): void {}
+
+                    $cb = "handel";
+                    if (is_callable($cb)) {
+                        $cb();
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'callableArrayOfAMethodNeitherDeclaredNorTagged' => [
+                'code' => '<?php
+                    /**
+                     * @method int magic()
+                     */
+                    interface Foo {}
+
+                    function call(callable $_c): void {}
+
+                    function f(Foo $f): void {
+                        call([$f, "nope"]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'invokableObjectOfAnotherSignatureGivenForAnIntersectionWithACallable' => [
+                'code' => '<?php
+                    final class CountedString implements Countable {
+                        public function count(): int { return 0; }
+                        public function __invoke(): string { return ""; }
+                    }
+
+                    /** @param Countable&callable(): int $c */
+                    function callCountable(Countable $c): int {
+                        return $c();
+                    }
+
+                    callCountable(new CountedString());',
+                'error_message' => 'InvalidArgument',
+            ],
             'impureCallableObjectForAPureOne' => [
                 'code' => '<?php
                     /** @param object&pure-callable(int): string $o */
@@ -6106,6 +6667,42 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35 - Argument 1 of'
                     . ' takesPure expects callable[pure], but parent type callable-object provided',
+            ],
+            'objectWithoutInvokeForACallableObject' => [
+                'code' => '<?php
+                    /** @param callable-object $handler */
+                    function dispatch(object $handler): void {}
+
+                    class NotCallable {}
+
+                    dispatch(new NotCallable());',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - Argument 1 of'
+                    . ' dispatch expects callable-object, but NotCallable provided',
+            ],
+            'objectWithoutInvokeReturnedAsACallableObject' => [
+                'code' => '<?php
+                    final class NotCallable {}
+
+                    /** @return callable-object */
+                    function make(): object {
+                        return new NotCallable();
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'objectWithInvokeOfAnotherSignatureForACallableObject' => [
+                'code' => '<?php
+                    /** @param object&callable(int): string $handler */
+                    function dispatch(object $handler): void {}
+
+                    final class WrongSignature {
+                        /** @return list<int> */
+                        public function __invoke(string $a, string $b): array {
+                            return [strlen($a), strlen($b)];
+                        }
+                    }
+
+                    dispatch(new WrongSignature());',
+                'error_message' => 'Argument 1 of dispatch expects callable-object(int):string, but WrongSignature provided',
             ],
             'interfaceAndCallableOfAnotherSignatureForACallable' => [
                 'code' => '<?php
@@ -6203,6 +6800,22 @@ final class CallableTest extends TestCase
                         return function (int $count = 0): void {};
                     }',
                 'error_message' => 'MissingParamType',
+            ],
+            'byReferenceCallableParamWithoutANameTakesAVariable' => [
+                'code' => '<?php
+                    /** @param callable(int&): void $f */
+                    function run(callable $f): void {
+                        $f(1);
+                    }',
+                'error_message' => 'InvalidPassByReference',
+            ],
+            'byReferenceCallableParamWithoutATypeTakesAVariable' => [
+                'code' => '<?php
+                    /** @param callable(&$count): void $f */
+                    function run(callable $f): void {
+                        $f(1);
+                    }',
+                'error_message' => 'InvalidPassByReference',
             ],
             'callableObjectWithUndefinedParamClass' => [
                 'code' => '<?php
@@ -7951,6 +8564,27 @@ final class CallableTest extends TestCase
                     c("hii");',
                 'error_message' => 'InvalidArgument',
             ],
+            'negatedArgumentOfALiteralCallableStringCallIsAnalysed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public static function take(bool $_b): void {}
+                    }
+
+                    /** @param mixed $value */
+                    function f($value): void {
+                        $cb = "Foo::take";
+                        $cb(!$value->flag);
+                    }',
+                'error_message' => 'MixedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:30',
+            ],
+            'argumentOfACallableStringCallIsAnalysed' => [
+                'code' => '<?php
+                    /** @param callable-string $cb */
+                    function f(string $cb, int $i): void {
+                        $cb(-$undefined, $i);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30',
+            ],
             'nonFalsyStringIsNotCallableString' => [
                 'code' => '<?php
                     /**
@@ -8194,6 +8828,51 @@ final class CallableTest extends TestCase
                     int_int_int_string_int(add(...));
                     int_int_int_int_string(add(...));',
                 'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'onlyVariadicFirstClassCallableIsCheckedAgainstEveryParam' => [
+                'code' => '<?php
+                    function sum(int ...$nums): int
+                    {
+                        return array_sum($nums);
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function int_string(callable $f): void {}
+
+                    int_string(sum(...));',
+                'error_message' => 'Argument 1 of int_string expects callable[impure](int, string):int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'onlyVariadicFunctionNameIsCheckedAgainstEveryParam' => [
+                'code' => '<?php
+                    function sum(int ...$nums): int
+                    {
+                        return array_sum($nums);
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function int_string(callable $f): void {}
+
+                    int_string("sum");',
+                'error_message' => 'Argument 1 of int_string expects callable[impure](int, string):int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'onlyVariadicArrowFunctionIsCheckedAgainstEveryParam' => [
+                'code' => '<?php
+                    function sum(int ...$nums): int
+                    {
+                        return array_sum($nums);
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function int_string(callable $f): void {}
+
+                    int_string(fn(int ...$nums): int => array_sum($nums));',
+                'error_message' => 'Argument 1 of int_string expects callable[impure](int, string):int',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

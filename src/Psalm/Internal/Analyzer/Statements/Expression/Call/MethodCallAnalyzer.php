@@ -31,7 +31,6 @@ use Psalm\Issue\PossiblyFalseReference;
 use Psalm\Issue\PossiblyInvalidMethodCall;
 use Psalm\Issue\PossiblyNullReference;
 use Psalm\Issue\PossiblyUndefinedMethod;
-use Psalm\Issue\TooFewArguments;
 use Psalm\Issue\TooManyArguments;
 use Psalm\Issue\UndefinedInterfaceMethod;
 use Psalm\Issue\UndefinedMagicMethod;
@@ -306,9 +305,12 @@ final class MethodCallAnalyzer extends CallAnalyzer
                     $result->return_type = $memoized_type;
                     $context->vars_in_scope[$method_var_id] = $memoized_type;
                 } elseif ($result->return_type !== null) {
-                    // forgotten by calls that may mutate the receiver, unless the class is immutable
+                    // forgotten by calls that may mutate the receiver, unless the class is immutable,
+                    // or in the initialization pass, which doesn't know whether it is
                     $context->vars_in_scope[$method_var_id] = $result->return_type->setProperties([
-                        'has_mutations' => $result->can_memoize && $result->memoized_result_has_mutations,
+                        'has_mutations' => $result->can_memoize
+                            ? $result->memoized_result_has_mutations
+                            : !$was_memoizable,
                     ]);
                 }
 
@@ -328,7 +330,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $magic_args_analyzed = null;
 
         // issues from the arguments precede the issues of the call itself
-        if ($result->non_existent_magic_method_ids && !$result->existent_method_ids && !$stmt->isFirstClassCallable()) {
+        if ($result->non_existent_magic_method_ids
+            && !$result->existent_method_ids
+            && !$result->arguments_analyzed
+            && !$stmt->isFirstClassCallable()
+        ) {
             $magic_args_analyzed = self::checkMethodArgs(
                 null,
                 $stmt->getArgs(),
@@ -457,19 +463,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if ($result->too_few_arguments && $result->too_few_arguments_method_ids) {
-            $error_method_id = $result->too_few_arguments_method_ids[0];
-
-            IssueBuffer::maybeAdd(
-                new TooFewArguments(
-                    'Too few arguments for method ' . $error_method_id . ' saw ' . count($stmt->getArgs()),
-                    new CodeLocation($source, $stmt->name),
-                    (string) $error_method_id,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
         $stmt_type = $result->return_type;
 
         // `$a?->b->c()` short-circuits the whole chain, so null from the nullsafe hop survives the call
@@ -493,6 +486,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             // a method of a receiver that is never is not known: the call is never, but nothing says it exits
             if ($stmt_type->isNever() && !$class_type->isNever()) {
                 $context->has_returned = true;
+                ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
             }
         }
 
@@ -509,6 +503,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         if (!$result->existent_method_ids) {
+            if ($result->arguments_analyzed) {
+                return !$result->arguments_analysis_failed;
+            }
+
             return $stmt->isFirstClassCallable() || ($magic_args_analyzed ?? self::checkMethodArgs(
                 null,
                 $stmt->getArgs(),
