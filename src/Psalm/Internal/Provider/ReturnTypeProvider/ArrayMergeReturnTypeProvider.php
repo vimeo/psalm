@@ -65,6 +65,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         }
 
         $function_id = $event->getFunctionId();
+        $codebase = $statements_source->getCodebase();
 
         $args = [];
         foreach ($call_args as $call_arg) {
@@ -72,10 +73,9 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                 return $function_id === 'array_merge_recursive' ? null : Type::getArray();
             }
 
-            $args[] = [$call_arg_type, $call_arg->unpack];
+            // a template is merged, or unpacked, as its bound
+            $args[] = [ArrayAnalyzer::getUnpackedType($codebase, $call_arg_type), $call_arg->unpack];
         }
-
-        $codebase = $statements_source->getCodebase();
 
         // the shapes kept apart in an argument are merged one at a time, with each shape of the other arguments
         $arg_lists = [[]];
