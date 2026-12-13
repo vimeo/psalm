@@ -1499,6 +1499,75 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'invariantArgumentsWiderThanTheContent' => [
+                'code' => '<?php
+                    abstract class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @param callable(T): void $_f */
+                        public function each(callable $_f): void {}
+                    }
+
+                    /** @param Collection<Animal> $_c */
+                    function takesAnimals(Collection $_c): void {}
+
+                    /** @param Collection<Dog> $_c */
+                    function takesDogs(Collection $_c): void {}
+
+                    /** @param Collection<int> $_c */
+                    function takesInts(Collection $_c): void {}
+
+                    /** @param Collection<1|2> $_c */
+                    function takesOneOrTwo(Collection $_c): void {}
+
+                    /** @param Collection<int|null> $_c */
+                    function takesNullableInts(Collection $_c): void {}
+
+                    /**
+                     * @template T
+                     * @template L of list<T>
+                     */
+                    final class Lists {
+                        /** @param L $items */
+                        public function __construct(public array $items) {}
+                    }
+
+                    /** @param Lists<Animal, list<Animal>> $_l */
+                    function takesLists(Lists $_l): void {}
+
+                    function f(): void {
+                        $c = new Collection([1, 2]);
+                        $c->each(function (int $_): void {});
+                        takesInts($c);
+
+                        $c = new Collection([new Dog()]);
+                        $c->each(function (Animal $_): void {});
+                        takesAnimals($c);
+
+                        $c = new Collection([1]);
+                        takesOneOrTwo($c);
+                        takesInts($c);
+
+                        $c = new Collection([1]);
+                        takesNullableInts($c);
+                        takesNullableInts($c);
+
+                        $l = new Lists([new Dog()]);
+                        takesLists($l);
+                        takesLists($l);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'returnTypeTheConstructorCallbackAllows' => [
                 'code' => '<?php
                     abstract class Animal {}
@@ -4666,11 +4735,11 @@ final class TypeVariableTest extends TestCase
                         return $c;
                     }',
                 'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:23:38 - Type Animal should be a subtype of Dog',
+                    . 'somefile.php:25:32 - Type Animal should be a subtype of Dog',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'mixedInvariantArgumentConflictsWithAnEarlierOne' => [
+            'propertyTypeConflictsWithAnInvariantArgument' => [
                 'code' => '<?php
                     abstract class Animal {}
                     final class Dog extends Animal {}
@@ -4690,16 +4759,44 @@ final class TypeVariableTest extends TestCase
                     /** @param Collection<Dog> $_c */
                     function takesDogs(Collection $_c): void {}
 
-                    /** @param Collection<mixed> $_c */
-                    function takesMixed(Collection $_c): void {}
+                    final class Kennel {
+                        /** @var Collection<Animal> */
+                        public Collection $animals;
+
+                        public function __construct()
+                        {
+                            $c = new Collection([new Dog()]);
+                            takesDogs($c);
+                            $this->animals = $c;
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:28:46 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'invariantArgumentWiderThanTheConstructorClassString' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T of object */
+                    final class Repository {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+
+                        /** @param T $_o */
+                        public function save(object $_o): void {}
+                    }
+
+                    /** @param Repository<Animal> $_r */
+                    function takesAnimals(Repository $_r): void {}
 
                     function f(): void {
-                        $c = new Collection([new Dog()]);
-                        takesDogs($c);
-                        takesMixed($c);
+                        takesAnimals(new Repository(Dog::class));
                     }',
-                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:26:36 - Type mixed should be a subtype of Dog',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:18:38 - Type Animal should be a subtype of Dog',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
