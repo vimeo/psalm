@@ -13,6 +13,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Stringable;
 
+use function array_any;
 use function count;
 use function ltrim;
 use function max;
@@ -566,8 +567,8 @@ final class DataFlowNode implements Stringable
     }
 
     /**
-     * What $node, the node of a parameter or of its variable in the body, holds where it is an object: what it gets from
-     * the arguments that may be one (see TaintFlowGraph::separateObjectArguments())
+     * What $node, the node of a parameter or of its variable in the body, holds where it is an object: what the
+     * arguments that may be one give it (see TaintFlowGraph::separateObjectArguments())
      *
      * @psalm-mutation-free
      */
@@ -821,9 +822,9 @@ final class DataFlowNode implements Stringable
 
     /**
      * The union of $parent_nodes and $other_parent_nodes, without the nodes narrowing others in it (see
-     * getForNarrowingToScalar()), which only stand for the nodes they narrow, and without the nodes removing
-     * a key from others in it (see getForKeyRemoval()), which only hold part of what those hold. Also where
-     * they do so through other such nodes.
+     * getForNarrowingToScalar() and getForNarrowingToObject()), which only stand for the nodes they narrow, and
+     * without the nodes removing a key from others in it (see getForKeyRemoval()), which only hold part of what
+     * those hold. Also where they do so through other such nodes.
      *
      * @param array<string, self> $parent_nodes
      * @param array<string, self> $other_parent_nodes
@@ -842,9 +843,11 @@ final class DataFlowNode implements Stringable
             $base_id = $parent_node_id;
 
             while (true) {
-                $offset = str_starts_with($base_id, self::NARROWED_TO_SCALAR)
-                    ? strlen(self::NARROWED_TO_SCALAR)
-                    : self::getKeyRemovalBaseOffset($base_id, 0);
+                $offset = match (true) {
+                    str_starts_with($base_id, self::NARROWED_TO_SCALAR) => strlen(self::NARROWED_TO_SCALAR),
+                    str_starts_with($base_id, self::NARROWED_TO_OBJECT) => strlen(self::NARROWED_TO_OBJECT),
+                    default => self::getKeyRemovalBaseOffset($base_id, 0),
+                };
 
                 if ($offset === null) {
                     break;
@@ -861,6 +864,20 @@ final class DataFlowNode implements Stringable
         }
 
         return $parent_nodes;
+    }
+
+    /**
+     * Whether one of the nodes $parent_nodes of a variable is $node, or narrows it: the variable may hold its value
+     *
+     * @param array<string, self> $parent_nodes
+     * @psalm-mutation-free
+     */
+    public static function mayHoldValueOf(array $parent_nodes, self $node): bool
+    {
+        return isset($parent_nodes[$node->id]) || array_any(
+            $parent_nodes,
+            static fn(self $parent_node): bool => $parent_node->getNarrowedNodeId() === $node->id,
+        );
     }
 
     /**
