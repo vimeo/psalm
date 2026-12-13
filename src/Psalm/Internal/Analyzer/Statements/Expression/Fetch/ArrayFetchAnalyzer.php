@@ -2660,6 +2660,7 @@ final class ArrayFetchAnalyzer
         if ($key_values) {
             $properties = $type->properties;
             $missing_key_in_isset = false;
+            $missing_key_outside_isset = false;
             foreach ($key_values as $key_value) {
                 $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($key_value->value);
                 $key_value = $string_to_int === false ? $key_value : new TLiteralInt($string_to_int);
@@ -2791,12 +2792,13 @@ final class ArrayFetchAnalyzer
                     if ($context->inside_isset) {
                         $missing_key_in_isset = true;
                     } else {
-                        $array_access_type = Type::getMixed();
+                        $missing_key_outside_isset = true;
                     }
                 }
             }
 
-            if ($missing_key_in_isset && $array_access_type === null) {
+            // the offset of a key the shape has gives its value, the missing ones are reported
+            if (($missing_key_in_isset || $missing_key_outside_isset) && $array_access_type === null) {
                 $array_access_type = Type::getMixed();
             }
 
