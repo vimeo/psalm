@@ -208,7 +208,6 @@
       <code><![CDATA[$stmt->getStmts()]]></code>
       <code><![CDATA[$stmt->getStmts()]]></code>
       <code><![CDATA[$storage->template_extended_params]]></code>
-      <code><![CDATA[$storage->template_types]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/ClassLikeAnalyzer.php">
@@ -545,7 +544,6 @@
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$declaring_property_class]]></code>
       <code><![CDATA[$property_storage->getter_method]]></code>
-      <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
@@ -1017,11 +1015,6 @@
       <code><![CDATA[$var_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/IncDecExpressionAnalyzer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$var_id]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/IncludeAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$evaled_path]]></code>
@@ -1268,7 +1261,6 @@
       <code><![CDATA[!$extends]]></code>
       <code><![CDATA[$calling_method_id]]></code>
       <code><![CDATA[$found_generic_params]]></code>
-      <code><![CDATA[$old_method_id]]></code>
       <code><![CDATA[$source_file_path]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -1816,10 +1808,6 @@
       <code><![CDATA[self::$new_storage]]></code>
       <code><![CDATA[self::$new_storage]]></code>
       <code><![CDATA[self::$new_storage]]></code>
-      <code><![CDATA[self::$new_storage]]></code>
-      <code><![CDATA[self::$new_storage]]></code>
-      <code><![CDATA[self::$storage]]></code>
-      <code><![CDATA[self::$storage]]></code>
       <code><![CDATA[self::$storage]]></code>
       <code><![CDATA[self::$storage]]></code>
       <code><![CDATA[self::$storage]]></code>

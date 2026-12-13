@@ -63,8 +63,8 @@ final class TemplateResult
     public array $receiver_bound_template_types = [];
 
     /**
-     * The class a `new` expression constructs: its templates stand for the new object's type arguments, even in
-     * code of that class, where they are otherwise the types of the object the code runs for
+     * The class a `new` expression constructs, or a static call names: its templates stand for the type arguments
+     * of that call, even in code of that class, where they are otherwise the types of the object the code runs for
      */
     public ?string $constructed_class = null;
 

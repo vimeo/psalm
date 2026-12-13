@@ -183,20 +183,14 @@ final class CastAnalyzer
                 }
             }
 
-            $type = new Union([new TBool()]);
-
-            if ($statements_analyzer->data_flow_graph) {
-                $type = self::stripCastTaints(
-                    $statements_analyzer,
-                    $type,
-                    $stmt,
-                    $maybe_type->parent_nodes ?? [],
-                    'bool',
-                    $maybe_type,
-                );
-            }
-
-            $statements_analyzer->node_data->setType($stmt, $type);
+            $statements_analyzer->node_data->setType($stmt, self::stripCastTaints(
+                $statements_analyzer,
+                self::getBoolCastType($maybe_type),
+                $stmt,
+                $maybe_type->parent_nodes ?? [],
+                'bool',
+                $maybe_type,
+            ));
 
             return true;
         }
@@ -427,6 +421,27 @@ final class CastAnalyzer
             $codebase,
             TypeVariableResolver::resolveTopLevel($type, $codebase),
         );
+    }
+
+    /**
+     * What `(bool) $x` is, or with $negated what `!$x` and `empty($x)` are
+     *
+     * @psalm-pure
+     */
+    public static function getBoolCastType(?Union $operand_type, bool $negated = false): Union
+    {
+        $value = match (true) {
+            $operand_type === null => null,
+            $operand_type->isAlwaysTruthy() => !$negated,
+            $operand_type->isAlwaysFalsy() => $negated,
+            default => null,
+        };
+
+        return new Union([match ($value) {
+            true => new TTrue($operand_type->from_docblock ?? false),
+            false => new TFalse($operand_type->from_docblock ?? false),
+            null => new TBool(),
+        }]);
     }
 
     /**
@@ -1389,7 +1404,6 @@ final class CastAnalyzer
         PhpParser\Node\Expr\Cast $stmt,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
-        $project_analyzer = $statements_analyzer->getProjectAnalyzer();
 
         $cast = match (true) {
             $stmt instanceof PhpParser\Node\Expr\Cast\Int_ => 'int',
@@ -1422,9 +1436,11 @@ final class CastAnalyzer
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
 
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['RedundantCastGivenDocblockType'])
-            ) {
+            if ($codebase->shouldFixIssueType(
+                'RedundantCastGivenDocblockType',
+                $statements_analyzer->getFilePath(),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
                 $file_manipulation = new FileManipulation(
                     $cast_start,
                     $cast_end,
@@ -1437,9 +1453,11 @@ final class CastAnalyzer
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
 
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['RedundantCast'])
-            ) {
+            if ($codebase->shouldFixIssueType(
+                'RedundantCast',
+                $statements_analyzer->getFilePath(),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
                 $file_manipulation = new FileManipulation(
                     $cast_start,
                     $cast_end,
