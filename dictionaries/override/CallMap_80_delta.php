@@ -1408,13 +1408,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'domain' => 'string',
         'codeset' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'domain' => 'string',
         'codeset' => 'null|string',
       ),
@@ -1436,13 +1436,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'domain_name' => 'string',
         'dir' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'domain' => 'string',
         'directory' => 'null|string',
       ),
@@ -1919,12 +1919,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'arg1' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'type' => 'int',
       ),
     ),
@@ -2029,14 +2029,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'object' => 'collator',
         'arg1' => 'string',
         'arg2' => 'string',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'object' => 'collator',
         'string1' => 'string',
         'string2' => 'string',
@@ -2074,13 +2074,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'object' => 'collator',
         'arg1' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'object' => 'collator',
         'type' => 'int',
       ),
@@ -2089,13 +2089,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'object' => 'collator',
         'arg1' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'object' => 'collator',
         'string' => 'string',
       ),
@@ -2223,12 +2223,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'data' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'string' => 'string',
       ),
     ),
@@ -3298,12 +3298,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'mf' => 'IntlDateFormatter',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'formatter' => 'IntlDateFormatter',
       ),
     ),
@@ -3957,12 +3957,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'handle' => 'resource',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'dba' => 'resource',
       ),
     ),
@@ -3987,12 +3987,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'handle' => 'resource',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'dba' => 'resource',
       ),
     ),
@@ -5509,13 +5509,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'broker' => 'resource',
         'name' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'broker' => 'EnchantBroker',
         'type' => 'int',
       ),
@@ -5683,12 +5683,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'dict' => 'resource',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'dictionary' => 'EnchantDictionary',
       ),
     ),
@@ -6459,12 +6459,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'socket=' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'socket=' => 'Socket|null',
       ),
     ),
@@ -7544,14 +7544,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'list<mixed>',
+        0 => 'false|list<mixed>',
         'stream' => 'resource',
         'format' => 'string',
         '&...w vars=' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'list<mixed>|null',
+        0 => 'false|list<mixed>|null',
         'stream' => 'resource',
         'format' => 'string',
         '&...w vars=' => 'mixed',
@@ -7813,7 +7813,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'local_file' => 'string',
         'remote_file' => 'string',
@@ -7834,7 +7834,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'remote_file' => 'string',
         'local_file' => 'string',
@@ -7843,7 +7843,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'remote_filename' => 'string',
         'local_filename' => 'string',
@@ -8269,12 +8269,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'proto' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'protocol' => 'int',
       ),
     ),
@@ -8282,12 +8282,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'who=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'mode=' => 'int',
       ),
     ),
@@ -9582,7 +9582,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'non-empty-string',
+        0 => 'false|non-empty-string',
         'algo' => 'string',
         'filename' => 'string',
         'key' => 'string',
@@ -10038,13 +10038,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'format' => 'string',
         'timestamp=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'format' => 'string',
         'timestamp=' => 'int|null',
       ),
@@ -10104,13 +10104,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'imagetype' => 'int',
         'include_dot=' => 'bool',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'image_type' => 'int',
         'include_dot=' => 'bool',
       ),
@@ -12300,19 +12300,6 @@ return array (
         'name' => 'string',
       ),
     ),
-    'imagick::getregistry' => 
-    array (
-      'old' => 
-      array (
-        0 => 'false|string',
-        'key' => 'string',
-      ),
-      'new' => 
-      array (
-        0 => 'string',
-        'key' => 'string',
-      ),
-    ),
     'imagick::getresourcelimit' => 
     array (
       'old' => 
@@ -13022,17 +13009,6 @@ return array (
         0 => 'bool',
         'filehandle' => 'resource',
         'format=' => 'null|string',
-      ),
-    ),
-    'imagickdraw::getclippath' => 
-    array (
-      'old' => 
-      array (
-        0 => 'false|string',
-      ),
-      'new' => 
-      array (
-        0 => 'string',
       ),
     ),
     'imagickdraw::getfont' => 
@@ -16191,12 +16167,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'zoneId' => 'string',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'timezoneId' => 'string',
       ),
     ),
@@ -16277,13 +16253,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'zoneId' => 'string',
         'index' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'timezoneId' => 'string',
         'offset' => 'int',
       ),
@@ -16380,12 +16356,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'DateTimeZone',
+        0 => 'DateTimeZone|false',
         'timeZone' => 'IntlTimeZone',
       ),
       'new' => 
       array (
-        0 => 'DateTimeZone',
+        0 => 'DateTimeZone|false',
         'timezone' => 'IntlTimeZone',
       ),
     ),
@@ -17985,13 +17961,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'in_locale=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'displayLocale=' => 'null|string',
       ),
@@ -18000,13 +17976,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'in_locale=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'displayLocale=' => 'null|string',
       ),
@@ -18015,13 +17991,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'in_locale=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'displayLocale=' => 'null|string',
       ),
@@ -18030,13 +18006,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'in_locale=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'displayLocale=' => 'null|string',
       ),
@@ -18045,13 +18021,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'in_locale=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'displayLocale=' => 'null|string',
       ),
@@ -18148,13 +18124,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'in_locale=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'displayLocale=' => 'null|string',
       ),
@@ -18163,13 +18139,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'in_locale=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'displayLocale=' => 'null|string',
       ),
@@ -18178,13 +18154,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'in_locale=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'displayLocale=' => 'null|string',
       ),
@@ -18193,13 +18169,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'in_locale=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'displayLocale=' => 'null|string',
       ),
@@ -18208,13 +18184,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'in_locale=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'locale' => 'string',
         'displayLocale=' => 'null|string',
       ),
@@ -19404,14 +19380,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'hash' => 'int',
         'data' => 'string',
         'key=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'algo' => 'int',
         'data' => 'string',
         'key=' => 'null|string',
@@ -19642,12 +19618,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'queue' => 'resource',
       ),
       'new' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'queue' => 'SysvMessageQueue',
       ),
     ),
@@ -21891,13 +21867,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'nf' => 'NumberFormatter',
         'type=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'formatter' => 'NumberFormatter',
         'type=' => 'int',
       ),
@@ -22168,13 +22144,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'collection' => 'OCICollection',
         'index' => 'int',
       ),
       'new' => 
       array (
-        0 => 'null|string',
+        0 => 'false|float|null|string',
         'collection' => 'OCICollection',
         'index' => 'int',
       ),
@@ -22183,12 +22159,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'collection' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'collection' => 'OCICollection',
       ),
     ),
@@ -22196,12 +22172,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'collection' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'collection' => 'OCICollection',
       ),
     ),
@@ -22622,14 +22598,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'lob_descriptor' => 'OCILob',
         'offset=' => 'int',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'lob' => 'OCILob',
         'offset=' => 'int|null',
         'length=' => 'int|null',
@@ -22703,12 +22679,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'lob_descriptor' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'lob' => 'OCILob',
       ),
     ),
@@ -22716,13 +22692,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'lob_descriptor' => 'OCILob',
         'length' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'lob' => 'OCILob',
         'length' => 'int',
       ),
@@ -22778,12 +22754,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'lob_descriptor' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'lob' => 'OCILob',
       ),
     ),
@@ -22791,12 +22767,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'lob_descriptor' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'lob' => 'OCILob',
       ),
     ),
@@ -22819,14 +22795,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'lob_descriptor' => 'OCILob',
         'string' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'lob' => 'OCILob',
         'data' => 'string',
         'length=' => 'int|null',
@@ -23485,12 +23461,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'result_id' => 'resource',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'statement' => 'resource',
       ),
     ),
@@ -23601,14 +23577,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'result_id' => 'resource',
         '&w result_array' => 'array<array-key, mixed>',
         'rownumber=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'statement' => 'resource',
         '&w array' => 'array<array-key, mixed>',
         'row=' => 'int',
@@ -23693,13 +23669,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'result_id' => 'resource',
         'field_number' => 'int',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'statement' => 'resource',
         'field' => 'int',
       ),
@@ -25161,13 +25137,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'pid=' => 'int',
         'process_identifier=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'process_id=' => 'int|null',
         'mode=' => 'int',
       ),
@@ -25240,7 +25216,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'set' => 'array<array-key, mixed>',
         '&w info=' => 'array<array-key, mixed>',
         'seconds=' => 'int',
@@ -25248,7 +25224,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'signals' => 'array<array-key, mixed>',
         '&w info=' => 'array<array-key, mixed>',
         'seconds=' => 'int',
@@ -25259,13 +25235,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'set' => 'array<array-key, mixed>',
         '&w info=' => 'array<array-key, mixed>',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'signals' => 'array<array-key, mixed>',
         '&w info=' => 'array<array-key, mixed>',
       ),
@@ -25355,12 +25331,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'seqname=' => 'null|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'name=' => 'null|string',
       ),
     ),
@@ -28304,13 +28280,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'pspell' => 'int',
         'word' => 'string',
       ),
       'new' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'dictionary' => 'int',
         'word' => 'string',
       ),
@@ -31839,12 +31815,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'bundlename' => 'string',
       ),
       'new' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'bundle' => 'string',
       ),
     ),
@@ -32820,13 +32796,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<string, string>',
+        0 => 'array<string, string>|false',
         'recursve=' => 'bool',
         'from_root=' => 'bool',
       ),
       'new' => 
       array (
-        0 => 'array<string, string>',
+        0 => 'array<string, string>|false',
         'recursive=' => 'bool',
         'fromRoot=' => 'bool',
       ),
@@ -36317,12 +36293,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'column_number' => 'int',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'column' => 'int',
       ),
     ),
@@ -36378,12 +36354,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'expanded=' => 'bool',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'expand=' => 'bool',
       ),
     ),
@@ -37648,13 +37624,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'data' => 'string',
         'flag=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'data' => 'string',
         'flag=' => 'int',
       ),
@@ -38586,13 +38562,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'fd' => 'int',
         'reactor_id=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'fd' => 'int',
         'reactor_id=' => 'int',
         'ignoreError=' => 'bool',
@@ -38602,13 +38578,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'start_fd' => 'int',
         'find_count=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'start_fd=' => 'int',
         'find_count=' => 'int',
       ),
@@ -38646,13 +38622,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'start_fd' => 'int',
         'find_count=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'start_fd=' => 'int',
         'find_count=' => 'int',
       ),
@@ -38970,7 +38946,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'ReturnType',
+        0 => 'false|float|int',
         'key' => 'string',
         'column' => 'string',
         'decrby=' => 'int',
@@ -39011,13 +38987,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'array<array-key, mixed>|false|float|int|string',
         'key' => 'string',
         'field=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'array<array-key, mixed>|false|float|int|string',
         'key' => 'string',
         'field=' => 'null|string',
       ),
@@ -39026,7 +39002,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'void',
+        0 => 'false|float|int',
         'key' => 'string',
         'column' => 'string',
         'incrby=' => 'int',
@@ -39156,7 +39132,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'data' => 'binary',
       ),
       'new' => 
@@ -39169,7 +39145,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'fd' => 'int',
         'read_callback' => 'callable[impure]|null',
         'write_callback=' => 'callable[impure]|null',
@@ -39177,7 +39153,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'fd' => 'int',
         'read_callback=' => 'callable[impure]|null',
         'write_callback=' => 'callable[impure]|null',
@@ -39276,12 +39252,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'optname' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'option' => 'string',
       ),
     ),
@@ -39325,7 +39301,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'filename' => 'string',
         'config_file=' => 'array<array-key, mixed>|string',
         'encoding=' => 'string',
@@ -39333,7 +39309,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'filename' => 'string',
         'config=' => 'array<array-key, mixed>|null|string',
         'encoding=' => 'null|string',
@@ -39344,14 +39320,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'data' => 'string',
         'config_file=' => 'array<array-key, mixed>|string',
         'encoding=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'string' => 'string',
         'config=' => 'array<array-key, mixed>|null|string',
         'encoding=' => 'null|string',
@@ -39439,12 +39415,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'object' => 'tidy',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'tidy' => 'tidy',
       ),
     ),
@@ -39491,13 +39467,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'resource' => 'tidy',
         'optname' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'tidy' => 'tidy',
         'option' => 'string',
       ),
@@ -39586,7 +39562,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'tidy',
+        0 => 'false|tidy',
         'file' => 'string',
         'config_options=' => 'array<array-key, mixed>|string',
         'encoding=' => 'string',
@@ -39594,7 +39570,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'tidy',
+        0 => 'false|tidy',
         'filename' => 'string',
         'config=' => 'array<array-key, mixed>|null|string',
         'encoding=' => 'null|string',
@@ -39605,14 +39581,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'tidy',
+        0 => 'false|tidy',
         'input' => 'string',
         'config_options=' => 'array<array-key, mixed>|string',
         'encoding=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'tidy',
+        0 => 'false|tidy',
         'string' => 'string',
         'config=' => 'array<array-key, mixed>|null|string',
         'encoding=' => 'null|string',
@@ -39622,7 +39598,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'filename' => 'string',
         'config_file=' => 'array<array-key, mixed>|string',
         'encoding=' => 'string',
@@ -39630,7 +39606,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'filename' => 'string',
         'config=' => 'array<array-key, mixed>|null|string',
         'encoding=' => 'null|string',
@@ -39641,14 +39617,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'data' => 'string',
         'config_file=' => 'array<array-key, mixed>|string',
         'encoding=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'string' => 'string',
         'config=' => 'array<array-key, mixed>|null|string',
         'encoding=' => 'null|string',
@@ -40344,7 +40320,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'parser' => 'resource',
         'data' => 'string',
         '&w values' => 'array<array-key, mixed>',
