@@ -5692,6 +5692,10 @@ final class TaintTest extends TestCase
                 'code' => '<?php // --taint-analysis
                     proc_open(["rsync", "-e", "ssh", (string) $_GET["input"], (string) $_GET["input"]], [], $pipes);',
             ],
+            'procOpenEscapesTheArgumentsOfRsyncWithSshInAnOptionGroup' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(["rsync", "-aze", "ssh", (string) $_GET["input"], (string) $_GET["input"]], [], $pipes);',
+            ],
             'procOpenEscapesTheUserOfSu' => [
                 'code' => '<?php // --taint-analysis
                     proc_open(["su", (string) $_GET["input"], "-c", "uptime"], [], $pipes);',
@@ -35341,6 +35345,16 @@ final class TaintTest extends TestCase
             'taintProcOpenCommandOfSsh' => [
                 'code' => '<?php
                     proc_open(["ssh", "-p", "22", "example.com", "-t", "ls", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfSshRunByTheUserRsync' => [
+                'code' => '<?php
+                    proc_open(["sudo", "-u", "rsync", "ssh", "example.com", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfSshRunByRsyncOrAnotherProgram' => [
+                'code' => '<?php
+                    proc_open([rand(0, 1) ? "rsync" : "sshpass", "-e", "ssh", "example.com", (string) $_GET["input"]], [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
             'taintProcOpenCommandOfSshRunBySshpass' => [
