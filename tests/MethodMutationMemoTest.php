@@ -32,6 +32,7 @@ final class MethodMutationMemoTest extends TestCase
 
     /**
      * @return array<string, array{array<string, string>, list<string>}>
+     * @psalm-pure
      */
     public static function providerSiblings(): array
     {

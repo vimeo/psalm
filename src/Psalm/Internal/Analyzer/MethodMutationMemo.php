@@ -58,7 +58,8 @@ use function substr;
  * @psalm-type Names = array{
  *     methods: array<string, true>,
  *     properties: array<string, true>,
- *     constants: array<string, true>
+ *     constants: array<string, true>,
+ *     ...
  * }
  */
 final class MethodMutationMemo
@@ -102,7 +103,7 @@ final class MethodMutationMemo
     private static ?WeakMap $names = null;
 
     /**
-     * @psalm-capabilities write-globals
+     * @psalm-external-mutation-free
      */
     public static function clear(): void
     {
@@ -136,7 +137,7 @@ final class MethodMutationMemo
             || self::getThisStorage($codebase, $this_context) === null
             // the bounds of the templates the class running the method gives its ancestors are read through the
             // calling method, of the class of `$this`
-            || $codebase->classlike_storage_provider->get($this_context->self)->template_extended_params
+            || ($codebase->classlike_storage_provider->get($this_context->self)->template_extended_params ?? []) !== []
         ) {
             return null;
         }
@@ -259,6 +260,7 @@ final class MethodMutationMemo
         $this_storage = self::getThisStorage($codebase, $this_context);
 
         if ($this_storage === null
+            || $this_context->self === null
             || $recording['escaped']
             || ($this_context->vars_in_scope['$this'] ?? null) !== ($vars_before['$this'] ?? null)
             || count(self::$entries[$key] ?? []) >= self::MAX_ENTRIES_PER_KEY
@@ -368,10 +370,11 @@ final class MethodMutationMemo
      */
     public static function noteIssue(CodeIssue $issue, array $suppressed_issues, bool $is_fixable): void
     {
-        $last = count(self::$recordings) - 1;
+        $recording = array_pop(self::$recordings);
 
-        if ($last >= 0) {
-            self::$recordings[$last]['issues'][] = [clone $issue, $suppressed_issues, $is_fixable];
+        if ($recording !== null) {
+            $recording['issues'][] = [clone $issue, $suppressed_issues, $is_fixable];
+            self::$recordings[] = $recording;
         }
     }
 
@@ -382,6 +385,7 @@ final class MethodMutationMemo
 
     /**
      * @param list<string> $class_names lowercase
+     * @psalm-pure
      */
     private static function namesAny(string $text, array $class_names): bool
     {
@@ -400,6 +404,7 @@ final class MethodMutationMemo
      * The properties the class running the method has, which any class of `$this` has too
      *
      * @return array<string, mixed>
+     * @psalm-capabilities read-props
      */
     private static function getKnownProperties(Codebase $codebase, Context $this_context): array
     {
@@ -414,6 +419,7 @@ final class MethodMutationMemo
      *
      * @param array<string, mixed> $known_properties
      * @param array<string, true> $properties
+     * @psalm-pure
      */
     private static function isInInput(string $var_id, array $known_properties, array $properties): bool
     {
@@ -441,6 +447,7 @@ final class MethodMutationMemo
      * @param array<string, bool> $possibly
      * @param array<string, mixed> $known_properties
      * @param array<string, true> $properties
+     * @psalm-pure
      */
     private static function getInputSignature(
         array $vars,
@@ -534,8 +541,8 @@ final class MethodMutationMemo
     private static function collectNames(mixed $node, array &$names, bool $returns_this): bool
     {
         if (is_array($node)) {
-            foreach ($node as $child) {
-                if (!self::collectNames($child, $names, $returns_this)) {
+            foreach (array_keys($node) as $offset) {
+                if (!self::collectNames($node[$offset], $names, $returns_this)) {
                     return false;
                 }
             }
@@ -564,16 +571,18 @@ final class MethodMutationMemo
             || $node instanceof PhpParser\Node\Expr\MethodCall
             || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall
         ) {
-            if (!$node->name instanceof PhpParser\Node\Identifier) {
+            $member = $node->name;
+
+            if (!$member instanceof PhpParser\Node\Identifier) {
                 return false;
             }
 
             if ($node instanceof PhpParser\Node\Expr\PropertyFetch
                 || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
             ) {
-                $names['properties'][$node->name->name] = true;
+                $names['properties'][$member->name] = true;
             } else {
-                $names['methods'][strtolower($node->name->name)] = true;
+                $names['methods'][strtolower($member->name)] = true;
             }
 
             if (!$node->var instanceof PhpParser\Node\Expr\Variable || $node->var->name !== 'this') {
@@ -591,9 +600,9 @@ final class MethodMutationMemo
             || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch
             || $node instanceof PhpParser\Node\Expr\ClassConstFetch
         ) {
-            if (!$node->name instanceof PhpParser\Node\Identifier
-                && !$node->name instanceof PhpParser\Node\VarLikeIdentifier
-            ) {
+            $member = $node->name;
+
+            if (!$member instanceof PhpParser\Node\Identifier) {
                 return false;
             }
 
@@ -602,14 +611,14 @@ final class MethodMutationMemo
             // a class it names resolves the member (`parent::__construct()`), whatever `$this` is
             if ($is_static || !$node->class instanceof PhpParser\Node\Name) {
                 if ($node instanceof PhpParser\Node\Expr\StaticCall) {
-                    $names['methods'][strtolower($node->name->name)] = true;
+                    $names['methods'][strtolower($member->name)] = true;
                 } elseif ($node instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-                    $names['properties'][$node->name->name] = true;
-                } elseif ($node->name->name === 'class') {
+                    $names['properties'][$member->name] = true;
+                } elseif ($member->name === 'class') {
                     // the class of `$this`
                     return !$is_static;
                 } else {
-                    $names['constants'][$node->name->name] = true;
+                    $names['constants'][$member->name] = true;
                 }
             }
         }
@@ -657,12 +666,14 @@ final class MethodMutationMemo
     /**
      * The storage of the class of `$this`, null when `$this` holds more than a plain object of a class (a class with
      * templates gives a generic one), or the class has members its declarations don't tell (pseudo members, mixins)
+     *
+     * @psalm-capabilities read-props
      */
     private static function getThisStorage(Codebase $codebase, Context $this_context): ?ClassLikeStorage
     {
         $this_type = $this_context->vars_in_scope['$this'] ?? null;
 
-        if ($this_type === null || !$this_type->isSingle()) {
+        if ($this_type === null || !$this_type->isSingleAtomic()) {
             return null;
         }
 
@@ -691,6 +702,7 @@ final class MethodMutationMemo
      * What the names resolve to on the class of `$this`
      *
      * @param Names $names
+     * @psalm-capabilities read-props
      */
     private static function getFingerprint(ClassLikeStorage $storage, array $names): string
     {
@@ -720,8 +732,8 @@ final class MethodMutationMemo
         }
 
         foreach ($methods as $method_name => $_) {
-            $fingerprint .= ';' . $method_name . '=' . ($storage->declaring_method_ids[$method_name] ?? '')
-                . '/' . ($storage->appearing_method_ids[$method_name] ?? '');
+            $fingerprint .= ';' . $method_name . '=' . (string) ($storage->declaring_method_ids[$method_name] ?? '')
+                . '/' . (string) ($storage->appearing_method_ids[$method_name] ?? '');
         }
 
         foreach ($properties as $property_name => $_) {
@@ -734,7 +746,7 @@ final class MethodMutationMemo
             $constant = $storage->constants[$constant_name] ?? null;
             $fingerprint .= ';::' . $constant_name . '=' . ($constant === null
                 ? ''
-                : ($constant->location?->file_path ?? '') . ':' . ($constant->location?->raw_file_start ?? '')
+                : ($constant->location->file_path ?? '') . ':' . ($constant->location->raw_file_start ?? '')
                     . ':' . ($constant->type?->getId() ?? '') . ':' . ($constant->inferred_type?->getId() ?? ''));
         }
 
@@ -743,6 +755,8 @@ final class MethodMutationMemo
 
     /**
      * A key telling apart the unions an analysis can tell apart
+     *
+     * @psalm-pure
      */
     private static function getUnionKey(Union $type): string
     {
