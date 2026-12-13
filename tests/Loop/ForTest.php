@@ -680,44 +680,6 @@ final class ForTest extends TestCase
                     '$b' => 'int',
                 ],
             ],
-            'varAssignedBeforeAContinueOfALoopFromASwitchWithoutADefaultMayBeUndefinedAfterIt' => [
-                'code' => <<<'PHP'
-                    <?php
-                    function f(int $k): string {
-                        for ($i = 0; $i < 3; $i++) {
-                            switch ($k) {
-                                case 1:
-                                    $s = "a";
-                                    continue 2;
-                                case 2:
-                                    return "x";
-                            }
-                        }
-
-                        return $s;
-                    }
-                    PHP,
-                'error_message' => 'PossiblyUndefinedVariable',
-            ],
-            'varAssignedBeforeAContinueOfALoopFromASwitchWhoseOtherCaseBreaksMayBeUndefinedAfterIt' => [
-                'code' => <<<'PHP'
-                    <?php
-                    function f(int $k): string {
-                        for ($i = 0; $i < 3; $i++) {
-                            switch ($k) {
-                                case 1:
-                                    $s = "a";
-                                    continue 2;
-                                default:
-                                    break;
-                            }
-                        }
-
-                        return $s;
-                    }
-                    PHP,
-                'error_message' => 'PossiblyUndefinedVariable',
-            ],
             'continueOutsideLoop' => [
                 'code' => '<?php
                     class Node {
@@ -1147,6 +1109,44 @@ final class ForTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'varAssignedBeforeAContinueOfALoopFromASwitchWithoutADefaultMayBeUndefinedAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(int $k): string {
+                        for ($i = 0; $i < 3; $i++) {
+                            switch ($k) {
+                                case 1:
+                                    $s = "a";
+                                    continue 2;
+                                case 2:
+                                    return "x";
+                            }
+                        }
+
+                        return $s;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedBeforeAContinueOfALoopFromASwitchWhoseOtherCaseBreaksMayBeUndefinedAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(int $k): string {
+                        for ($i = 0; $i < 3; $i++) {
+                            switch ($k) {
+                                case 1:
+                                    $s = "a";
+                                    continue 2;
+                                default:
+                                    break;
+                            }
+                        }
+
+                        return $s;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'forToAnEndItsStartMayExceedMayNotBeEntered' => [
                 'code' => '<?php
                     /**
