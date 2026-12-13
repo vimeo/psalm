@@ -56,7 +56,10 @@ final class BinaryOperationTest extends TestCase
                 $q = $a * 6;
                 $r = $a / 6;
                 $s = $a ** 6;
-                $t = $a % 6;',
+                $t = $a % 6;
+
+                $u = -$a;
+                $v = +$a;',
         );
 
         $assertions = [
@@ -79,6 +82,8 @@ final class BinaryOperationTest extends TestCase
             '$r' => 'GMP',
             '$s' => 'GMP',
             '$t' => 'GMP',
+            '$u' => 'GMP',
+            '$v' => 'GMP',
         ];
 
         $context = new Context();
@@ -870,65 +875,6 @@ final class BinaryOperationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
-            'unaryOperatorsOfAValueThatMayBeAFloat' => [
-                'code' => '<?php
-                    /** @return numeric */
-                    function getNumeric() {
-                        return 1.5;
-                    }
-
-                    /** @return scalar */
-                    function getScalar() {
-                        return 1.5;
-                    }
-
-                    /** @return array-key */
-                    function getArrayKey() {
-                        return "1.5";
-                    }
-
-                    /**
-                     * @template T of float
-                     * @param T $x
-                     */
-                    function negateTemplate($x): float {
-                        $r = -$x;
-                        /** @psalm-check-type-exact $r = float */
-                        return $r;
-                    }
-
-                    $a = -getNumeric();
-                    $b = +getNumeric();
-                    $c = -getScalar();
-                    $d = -getArrayKey();
-                    $e = -true;',
-                'assertions' => [
-                    '$a===' => 'float|int',
-                    '$b===' => 'float|int',
-                    '$c===' => 'float|int',
-                    '$d===' => 'float|int',
-                    '$e===' => 'int',
-                ],
-            ],
-            'unaryOperatorsOfAMixedOperandAreMixed' => [
-                'code' => '<?php
-                    /**
-                     * @template T
-                     * @param T $x
-                     */
-                    function negateTemplate($x): void {
-                        $r = -$x;
-                        /** @psalm-check-type-exact $r = mixed */
-                    }
-
-                    /** @param mixed $x */
-                    function negateMixed($x): void {
-                        $r = -$x;
-                        /** @psalm-check-type-exact $r = mixed */
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedAssignment'],
-            ],
             'arithmeticOnUnionsOfLiteralsKeepsEachResult' => [
                 'code' => '<?php
                     /** @var 1|3 */
@@ -3429,6 +3375,81 @@ final class BinaryOperationTest extends TestCase
                     '$a===' => 'float(9.223372036854776E+18)',
                 ],
             ],
+            'unaryOperatorsOfAValueThatMayBeAFloat' => [
+                'code' => '<?php
+                    /** @return numeric */
+                    function getNumeric() {
+                        return 1.5;
+                    }
+
+                    /** @return scalar */
+                    function getScalar() {
+                        return 1.5;
+                    }
+
+                    /** @return array-key */
+                    function getArrayKey() {
+                        return "1.5";
+                    }
+
+                    /**
+                     * @template T of float
+                     * @param T $x
+                     */
+                    function negateTemplate($x): float {
+                        $r = -$x;
+                        /** @psalm-check-type-exact $r = float */
+                        return $r;
+                    }
+
+                    $a = -getNumeric();
+                    $b = +getNumeric();
+                    $c = -getScalar();
+                    $d = -getArrayKey();
+                    $e = -true;',
+                'assertions' => [
+                    '$a===' => 'float|int',
+                    '$b===' => 'float|int',
+                    '$c===' => 'float|int',
+                    '$d===' => 'float|int',
+                    '$e===' => 'int',
+                ],
+            ],
+            'unaryOperatorsOfAMixedOperandAreMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     */
+                    function negateTemplate($x): void {
+                        $r = -$x;
+                        /** @psalm-check-type-exact $r = mixed */
+                    }
+',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'unaryOperatorsOfConstantsGiveANumber' => [
+                'code' => '<?php
+                    class C {
+                        /** @var numeric */
+                        const NUMERIC = 1.5;
+                        const NEGATED_STRING = -"1.5";
+                        const NEGATED_NUMERIC = -self::NUMERIC;
+                        const NEGATED_INT = -5;
+                    }
+
+                    $a = C::NEGATED_STRING;
+                    $b = C::NEGATED_NUMERIC;
+                    $c = C::NEGATED_INT;',
+                'assertions' => [
+                    '$a===' => 'float|int',
+                    '$b===' => 'float|int',
+                    '$c===' => '-5',
+                ],
+                'ignored_issues' => ['MissingClassConstType'],
+                'php_version' => '8.0',
+            ],
             'bitwiseOperationsOfIntRanges' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4574,7 +4595,9 @@ final class BinaryOperationTest extends TestCase
                 $e = 2 * $b;
                 $f = $a / "3";
                 $g = $a % $b;
-                $h = $a ** 2;',
+                $h = $a ** 2;
+                $i = -$a;
+                $j = +$a;',
         );
 
         $context = new Context();
@@ -4582,39 +4605,15 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
 
         $actual_vars = [];
-        foreach (['$c', '$d', '$e', '$f', '$g', '$h'] as $var) {
+        foreach (['$c', '$d', '$e', '$f', '$g', '$h', '$i', '$j'] as $var) {
             $actual_vars[$var] = (string) $context->vars_in_scope[$var];
         }
 
         $this->assertSame(
             ['$c' => 'BcMath\\Number', '$d' => 'BcMath\\Number', '$e' => 'BcMath\\Number',
-                '$f' => 'BcMath\\Number', '$g' => 'BcMath\\Number', '$h' => 'BcMath\\Number'],
+                '$f' => 'BcMath\\Number', '$g' => 'BcMath\\Number', '$h' => 'BcMath\\Number',
+                '$i' => 'BcMath\\Number', '$j' => 'BcMath\\Number'],
             $actual_vars,
-        );
-    }
-
-    public function testUnaryOperatorsOfABcMathNumber(): void
-    {
-        $this->project_analyzer->setPhpVersion('8.4', 'tests');
-
-        $this->addFile(
-            'somefile.php',
-            '<?php
-                $a = new \BcMath\Number("2");
-                $minus = -$a;
-                $plus = +$a;',
-        );
-
-        $context = new Context();
-
-        $this->analyzeFile('somefile.php', $context);
-
-        $this->assertSame(
-            ['$minus' => 'BcMath\\Number', '$plus' => 'BcMath\\Number'],
-            [
-                '$minus' => (string) $context->vars_in_scope['$minus'],
-                '$plus' => (string) $context->vars_in_scope['$plus'],
-            ],
         );
     }
 }

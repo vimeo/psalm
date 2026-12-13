@@ -22,7 +22,6 @@ use Psalm\StatementsSource;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -493,13 +492,12 @@ final class SimpleTypeInferer
             $new_types = [];
             $may_overflow = false;
             foreach ($type_to_invert->getAtomicTypes() as $type_part) {
-                if (($type_part instanceof TInt || $type_part instanceof TFloat)
-                    && $stmt instanceof PhpParser\Node\Expr\UnaryMinus
-                ) {
-                    $new_types []= UnaryPlusMinusAnalyzer::negate($type_part, $may_overflow);
-                } else {
-                    $new_types []= $type_part;
-                }
+                UnaryPlusMinusAnalyzer::addResultTypes(
+                    $type_part,
+                    $stmt instanceof PhpParser\Node\Expr\UnaryMinus,
+                    $may_overflow,
+                    $new_types,
+                );
             }
 
             // as in UnaryPlusMinusAnalyzer, an operand that may be a float from an overflow stays one
