@@ -1836,6 +1836,115 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'anElseifReassigningAVariableInTheMiddleOfAnAndHasItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $x, bool $y): string {
+                        if ($tag = get("a")) {
+                            return $tag;
+                        } elseif ($x && ($tag = get("b")) && $y) {
+                            /** @psalm-check-type-exact $tag = non-falsy-string */
+                            return $tag;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableInTheMiddleOfAnAndGivesTheNextOperandsItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $x, bool $y): string {
+                        if ($tag = get("a")) {
+                            return $tag;
+                        } elseif ($x && ($tag = get("b")) && ($other = get($tag)) && $y) {
+                            /** @psalm-check-type-exact $other = non-falsy-string */
+                            return $tag . $other;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAPropertyInTheMiddleOfAnAndHasItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    final class Feed {
+                        /** @var non-empty-string|null */
+                        public ?string $tag = null;
+                    }
+
+                    function f(Feed $feed, bool $x, bool $y): string {
+                        if ($feed->tag = get("a")) {
+                            return $feed->tag;
+                        } elseif ($x && ($feed->tag = get("b")) && $y) {
+                            /** @psalm-check-type-exact $feed->tag = non-falsy-string */
+                            return $feed->tag;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableInAnOrBeforeAnAndHasItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $w, bool $x, bool $z): void {
+                        $tag = get("a");
+
+                        if ($tag === null && $w) {
+                            echo 1;
+                        } elseif ($w && (($x && ($tag = get("b")) === "b") || $z) && $tag === null) {
+                            /** @psalm-check-type-exact $tag = null */
+                            echo 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableInATernaryBeforeAnAndHasItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    /** @param-out non-empty-string|null $value */
+                    function fill(?string &$value): bool {
+                        $value = get("b");
+                        return true;
+                    }
+
+                    function f(bool $x, bool $y, bool $z): void {
+                        if (($tag = get("a")) === null) {
+                            echo 1;
+                        } elseif ((($y && fill($tag)) ? $x : $z) && $tag === null) {
+                            /** @psalm-check-type-exact $tag = null */
+                            echo 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
             'anElseifReassigningBothVariablesOfAnAndIsNoParadox' => [
                 'code' => '<?php
                     /** @return non-empty-string|null */
@@ -7081,6 +7190,23 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
+            ],
+            'anOperandContradictingAVariableReassignedInTheMiddleOfAnElseifAndIsReported' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $x, bool $y): void {
+                        if ($tag = get("a")) {
+                            echo $tag;
+                        } elseif ($x && ($tag = get("b")) && !$tag && $y) {
+                            echo 2;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
             ],
             'instanceofStoredInVariableIsForgottenWhenTheVariableIsReassigned' => [
                 'code' => '<?php

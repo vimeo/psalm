@@ -1857,7 +1857,8 @@ final class Context
     /**
      * Drops the clauses about the variables a nested scope, analysed in a clone of this context, changed. Inside a
      * condition, the clauses are only marked as changed: the condition is checked against them for paradoxes
-     * first, and its analyser drops them afterwards (see removeClausesOfVarsChangedSince()).
+     * first, and its analyser drops them afterwards (see removeClausesOfVarsChangedSince()). An operand of `&&` has
+     * no such check, and the operands after it are analysed with its clauses, so they are dropped at once.
      *
      * With $statements_analyzer, the nested scope must only lead here from its end (an if branch): the clauses that
      * still hold for the types it leaves are kept.
@@ -1877,7 +1878,7 @@ final class Context
             // an older stamp than this context's is one the nested scope was cloned with before a sibling scope
             // changed the variable (an else after its if), not a change of its own
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
-                if ($this->inside_conditional) {
+                if ($this->inside_conditional && !$this->inside_logical_operand) {
                     $this->parent_remove_vars[$var_id] = $stamp;
                 } elseif ($statements_analyzer) {
                     $this->removeVarFromConflictingClauses(
@@ -1919,7 +1920,7 @@ final class Context
      */
     public function removeClausesOfVarsChangedSince(array $parent_remove_vars): void
     {
-        if ($this->inside_conditional) {
+        if ($this->inside_conditional && !$this->inside_logical_operand) {
             return;
         }
 
