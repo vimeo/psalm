@@ -2637,6 +2637,7 @@ final class AssignmentAnalyzer
 
         if ($var_id !== null) {
             $context->releaseKeysBoundToList($var_id);
+            $by_ref_out_type = $context->assignKeyOfList($var_id, $by_ref_out_type);
         }
 
         $codebase = $statements_analyzer->getCodebase();
