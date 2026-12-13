@@ -63,16 +63,19 @@ final class CurlGetinfoReturnTypeProvider implements FunctionReturnTypeProviderI
         $ignore_falsable_issues = $source->getCodebase()->config->ignore_internal_falsable_issues;
 
         $return_type = null;
+        $reports_false = false;
         foreach ($option_type->getLiteralInts() as $option) {
             $type = self::getOptionType($option->value, $ignore_falsable_issues);
             if (!$type) {
                 return null;
             }
 
+            $reports_false = $reports_false || ($type->isFalsable() && !$type->ignore_falsable_issues);
             $return_type = Type::combineUnionTypes($type, $return_type);
         }
 
-        return $return_type;
+        // The combined type ignores false as soon as one of the options does
+        return $reports_false ? $return_type?->setProperties(['ignore_falsable_issues' => false]) : $return_type;
     }
 
     /**

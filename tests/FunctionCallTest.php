@@ -10612,6 +10612,14 @@ final class FunctionCallTest extends TestCase
 
                 function requestHeaders(CurlHandle $handle): string {
                     return curl_getinfo($handle, CURLINFO_HEADER_OUT);
+                }
+
+                function urlOrContentType(CurlHandle $handle, bool $url): string {
+                    return curl_getinfo($handle, $url ? CURLINFO_EFFECTIVE_URL : CURLINFO_CONTENT_TYPE);
+                }
+
+                function urlOrStatus(CurlHandle $handle, bool $url): string|int {
+                    return curl_getinfo($handle, $url ? CURLINFO_EFFECTIVE_URL : CURLINFO_HTTP_CODE);
                 }',
         );
 
@@ -10624,6 +10632,8 @@ final class FunctionCallTest extends TestCase
                 '6: InvalidFalsableReturnType',
                 '11: FalsableReturnStatement',
                 '10: InvalidFalsableReturnType',
+                '15: FalsableReturnStatement',
+                '14: InvalidFalsableReturnType',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type,
