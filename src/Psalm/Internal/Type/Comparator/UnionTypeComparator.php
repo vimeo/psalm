@@ -140,6 +140,11 @@ final class UnionTypeComparator
             }
         }
 
+        // For closures, CallableTypeComparator checks required parameters according to strictOptionalCallableParams.
+        if ($input_type_part instanceof TClosure) {
+            return $container_fixed_param_count <= $input_all_param_count;
+        }
+
         return $container_fixed_param_count <= $input_all_param_count
             && $container_required_param_count <= $input_all_param_count
             && $input_required_param_count <= $container_all_param_count
