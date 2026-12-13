@@ -1,0 +1,596 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Internal\Analyzer;
+
+use PhpParser;
+use Psalm\Codebase;
+use Psalm\Context;
+use Psalm\Internal\MethodIdentifier;
+use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Union;
+use WeakMap;
+
+use function array_keys;
+use function array_pop;
+use function count;
+use function implode;
+use function in_array;
+use function is_array;
+use function is_string;
+use function ksort;
+use function str_contains;
+use function str_starts_with;
+use function strcspn;
+use function strlen;
+use function strtolower;
+use function substr;
+
+/**
+ * Remembers what collecting the property initialisations of an inherited method (FileAnalyzer::getMethodMutations())
+ * gave, for the other classes that run it with the same input.
+ *
+ * Each class checks what its constructor initialises by analysing the constructors of its ancestors with `$this` of
+ * its own class: the subclasses of a base class all analyse the same constructor again. The analysis depends on
+ * `$this` only through the members it looks up by name, as long as `$this` itself never escapes (passed, returned,
+ * compared, `static::`...): a class whose members of all those names resolve to the same declarations gets the same
+ * result. An analysis that raises an issue, escapes `$this` or gives a type naming a class between the method's class
+ * and `$this` is not remembered.
+ *
+ * @internal
+ */
+final class MethodMutationMemo
+{
+    /** members PHP resolves on an object without naming them */
+    private const MAX_ENTRIES_PER_KEY = 8;
+
+    private const MAGIC_METHODS = ['__get', '__set', '__isset', '__unset', '__call', '__invoke', '__tostring'];
+
+    /**
+     * @var array<string, list<array{
+     *     methods: array<string, true>,
+     *     properties: array<string, true>,
+     *     fingerprint: string,
+     *     input: string,
+     *     vars: array<string, Union>,
+     *     possibly: array<string, true>
+     * }>>
+     */
+    private static array $entries = [];
+
+    /** @var list<array{methods: array<string, true>, properties: array<string, true>, escaped: bool}> */
+    private static array $recordings = [];
+
+    /** @var ?WeakMap<PhpParser\Node\Stmt\ClassMethod, array{methods: array<string, true>, properties: array<string, true>}|null> */
+    private static ?WeakMap $names = null;
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public static function clear(): void
+    {
+        self::$entries = [];
+        self::$recordings = [];
+        self::$names = null;
+    }
+
+    /**
+     * The key of the call, null when its analysis can't be remembered
+     */
+    public static function getKey(Codebase $codebase, MethodIdentifier $method_id, Context $this_context): ?string
+    {
+        if ($codebase->diff_methods
+            || $codebase->server_mode
+            || $codebase->language_server
+            || $codebase->alter_code
+            || $this_context->self === null
+            || IssueBuffer::isRecording()
+            || self::getThisStorage($codebase, $this_context) === null
+            // the bounds of the templates the class running the method gives its ancestors are read through the
+            // calling method, of the class of `$this`
+            || $codebase->classlike_storage_provider->get($this_context->self)->template_extended_params
+        ) {
+            return null;
+        }
+
+        $initialized_methods = $this_context->initialized_methods;
+        ksort($initialized_methods);
+
+        return strtolower((string) $method_id)
+            . '|' . strtolower($this_context->self)
+            . '|' . ($this_context->collect_initializations ? 'i' : '')
+            . ($this_context->collect_nonprivate_initializations ? 'n' : '')
+            . '|' . implode(',', array_keys($initialized_methods));
+    }
+
+    /**
+     * Gives $this_context what a remembered analysis of the call did, if it had the same input and its class
+     * resolves the names the analysis looked up the same way
+     */
+    public static function replay(Codebase $codebase, string $key, Context $this_context): bool
+    {
+        if (!isset(self::$entries[$key])) {
+            return false;
+        }
+
+        $this_storage = self::getThisStorage($codebase, $this_context);
+
+        if ($this_storage === null) {
+            return false;
+        }
+
+        $known_properties = self::getKnownProperties($codebase, $this_context);
+
+        foreach (self::$entries[$key] as $entry) {
+            if (self::getFingerprint($this_storage, $entry['methods'], $entry['properties']) !== $entry['fingerprint']
+                || self::getInputSignature(
+                    $this_context->vars_in_scope,
+                    $this_context->vars_possibly_in_scope,
+                    $known_properties,
+                    $entry['properties'],
+                ) !== $entry['input']
+            ) {
+                continue;
+            }
+
+            foreach ($entry['vars'] as $var_id => $type) {
+                $this_context->vars_in_scope[$var_id] = $type;
+            }
+
+            foreach ($entry['possibly'] as $var_id => $_) {
+                $this_context->vars_possibly_in_scope[$var_id] = true;
+            }
+
+            $recording = array_pop(self::$recordings);
+
+            if ($recording !== null) {
+                $recording['methods'] += $entry['methods'];
+                $recording['properties'] += $entry['properties'];
+                self::$recordings[] = $recording;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    public static function startRecording(): void
+    {
+        self::$recordings[] = ['methods' => [], 'properties' => [], 'escaped' => false];
+    }
+
+    public static function abandonRecording(): void
+    {
+        array_pop(self::$recordings);
+    }
+
+    /**
+     * Ends the innermost recording, and remembers what the analysis did to $this_context if it can be reused
+     *
+     * @param array<string, Union> $vars_before
+     * @param array<string, bool> $possibly_before
+     */
+    public static function endRecording(
+        Codebase $codebase,
+        string $key,
+        Context $this_context,
+        array $vars_before,
+        array $possibly_before,
+        int $issue_count_before,
+    ): void {
+        $recording = array_pop(self::$recordings);
+
+        if ($recording === null) {
+            return;
+        }
+
+        // what the inner analyses looked up, the outer ones looked up too
+        $outer = array_pop(self::$recordings);
+
+        if ($outer !== null) {
+            $outer['methods'] += $recording['methods'];
+            $outer['properties'] += $recording['properties'];
+            $outer['escaped'] = $outer['escaped'] || $recording['escaped'];
+            self::$recordings[] = $outer;
+        }
+
+        $this_storage = self::getThisStorage($codebase, $this_context);
+
+        if ($this_storage === null
+            || $recording['escaped']
+            || IssueBuffer::getAcceptedIssueCount() !== $issue_count_before
+            || ($this_context->vars_in_scope['$this'] ?? null) !== ($vars_before['$this'] ?? null)
+            || count(self::$entries[$key] ?? []) >= self::MAX_ENTRIES_PER_KEY
+        ) {
+            return;
+        }
+
+        $known_properties = self::getKnownProperties($codebase, $this_context);
+
+        $input = self::getInputSignature($vars_before, $possibly_before, $known_properties, $recording['properties']);
+
+        if ($input === null) {
+            return;
+        }
+
+        // the classes between the one of the method and that of `$this`, which another `$this` doesn't have
+        $method_class_storage = $codebase->classlike_storage_provider->get($this_context->self);
+        $own_class_names = [strtolower($this_storage->name)];
+
+        foreach ($this_storage->parent_classes as $parent_class_lc => $_) {
+            if ($parent_class_lc !== strtolower($method_class_storage->name)
+                && !isset($method_class_storage->parent_classes[$parent_class_lc])
+            ) {
+                $own_class_names[] = $parent_class_lc;
+            }
+        }
+
+        $vars = [];
+
+        foreach ($this_context->vars_in_scope as $var_id => $type) {
+            if (($vars_before[$var_id] ?? null) === $type) {
+                continue;
+            }
+
+            if ($type->parent_nodes
+                || !self::isInInput($var_id, $known_properties, $recording['properties'])
+            ) {
+                return;
+            }
+
+            $type_id = strtolower($type->getId());
+
+            foreach ($own_class_names as $own_class_name) {
+                if (str_contains($type_id, $own_class_name)) {
+                    return;
+                }
+            }
+
+            $vars[$var_id] = $type;
+        }
+
+        $possibly = [];
+
+        foreach ($this_context->vars_possibly_in_scope as $var_id => $_) {
+            if (!isset($possibly_before[$var_id])) {
+                if (!self::isInInput($var_id, $known_properties, $recording['properties'])) {
+                    return;
+                }
+
+                $possibly[$var_id] = true;
+            }
+        }
+
+        self::$entries[$key][] = [
+            'methods' => $recording['methods'],
+            'properties' => $recording['properties'],
+            'fingerprint' => self::getFingerprint($this_storage, $recording['methods'], $recording['properties']),
+            'input' => $input,
+            'vars' => $vars,
+            'possibly' => $possibly,
+        ];
+    }
+
+    /**
+     * The properties the class running the method has, which any class of `$this` has too
+     *
+     * @return array<string, mixed>
+     */
+    private static function getKnownProperties(Codebase $codebase, Context $this_context): array
+    {
+        return $this_context->self === null
+            ? []
+            : $codebase->classlike_storage_provider->get($this_context->self)->appearing_property_ids;
+    }
+
+    /**
+     * Whether a variable can be part of the input of the analysis: all but the properties of `$this` that only the
+     * class of `$this` has and that the analysed methods don't name, which they can't read
+     *
+     * @param array<string, mixed> $known_properties
+     * @param array<string, true> $properties
+     */
+    private static function isInInput(string $var_id, array $known_properties, array $properties): bool
+    {
+        if (!str_starts_with($var_id, '$this->')) {
+            return true;
+        }
+
+        $rest = substr($var_id, 7);
+        $length = strcspn($rest, '-[(');
+
+        // what a call on `$this` returned, remembered under the name of the call
+        if ($length === strlen($rest) ? false : $rest[$length] === '(') {
+            return true;
+        }
+
+        $property_name = substr($rest, 0, $length);
+
+        return isset($known_properties[$property_name]) || isset($properties[$property_name]);
+    }
+
+    /**
+     * The state of the variables of `$this` that can be part of the input of the analysis, null when it can't be told
+     *
+     * @param array<string, Union> $vars
+     * @param array<string, bool> $possibly
+     * @param array<string, mixed> $known_properties
+     * @param array<string, true> $properties
+     */
+    private static function getInputSignature(
+        array $vars,
+        array $possibly,
+        array $known_properties,
+        array $properties,
+    ): ?string {
+        $parts = [];
+
+        foreach ($vars as $var_id => $type) {
+            if (str_starts_with($var_id, '$this->') && self::isInInput($var_id, $known_properties, $properties)) {
+                if ($type->parent_nodes) {
+                    return null;
+                }
+
+                $parts[$var_id] = $var_id . '=' . self::getUnionKey($type);
+            }
+        }
+
+        foreach ($possibly as $var_id => $_) {
+            if (str_starts_with($var_id, '$this->') && self::isInInput($var_id, $known_properties, $properties)) {
+                $parts[$var_id . '?'] = $var_id . '?';
+            }
+        }
+
+        ksort($parts);
+
+        return implode(';', $parts);
+    }
+
+    /**
+     * Notes the names a method analysed for the innermost recording looks up, or that it lets `$this` escape
+     */
+    public static function noteAnalyzedMethod(PhpParser\Node\Stmt\ClassMethod $stmt): void
+    {
+        $recording = array_pop(self::$recordings);
+
+        if ($recording === null) {
+            return;
+        }
+
+        self::$names ??= new WeakMap();
+
+        if (!self::$names->offsetExists($stmt)) {
+            $methods = [];
+            $properties = [];
+            self::$names[$stmt] = self::collectNames($stmt->stmts ?? [], $methods, $properties)
+                ? ['methods' => $methods, 'properties' => $properties]
+                : null;
+        }
+
+        $names = self::$names[$stmt];
+
+        if ($names === null) {
+            $recording['escaped'] = true;
+        } else {
+            $recording['methods'] += $names['methods'];
+            $recording['properties'] += $names['properties'];
+        }
+
+        self::$recordings[] = $recording;
+    }
+
+    /**
+     * Collects the names of the methods and properties the nodes fetch or call on any object, false when `$this`
+     * is used otherwise, or a name is dynamic
+     *
+     * @param array<string, true> $methods
+     * @param array<string, true> $properties
+     */
+    private static function collectNames(mixed $node, array &$methods, array &$properties): bool
+    {
+        if (is_array($node)) {
+            foreach ($node as $child) {
+                if (!self::collectNames($child, $methods, $properties)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if (!$node instanceof PhpParser\Node) {
+            return true;
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\Variable) {
+            // `$$name` can be `$this`
+            return is_string($node->name) && $node->name !== 'this';
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\PropertyFetch
+            || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || $node instanceof PhpParser\Node\Expr\MethodCall
+            || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall
+        ) {
+            if (!$node->name instanceof PhpParser\Node\Identifier) {
+                return false;
+            }
+
+            if ($node instanceof PhpParser\Node\Expr\PropertyFetch
+                || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            ) {
+                $properties[$node->name->name] = true;
+            } else {
+                $methods[strtolower($node->name->name)] = true;
+            }
+
+            if (!$node->var instanceof PhpParser\Node\Expr\Variable || $node->var->name !== 'this') {
+                if (!self::collectNames($node->var, $methods, $properties)) {
+                    return false;
+                }
+            }
+
+            return $node instanceof PhpParser\Node\Expr\PropertyFetch
+                || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || self::collectNames($node->args, $methods, $properties);
+        }
+
+        // a class it names resolves the method (`parent::__construct()`), whatever `$this` is
+        if ($node instanceof PhpParser\Node\Expr\StaticCall) {
+            if (!$node->name instanceof PhpParser\Node\Identifier) {
+                return false;
+            }
+
+            if (!$node->class instanceof PhpParser\Node\Name) {
+                $methods[strtolower($node->name->name)] = true;
+            }
+        }
+
+        if (($node instanceof PhpParser\Node\Expr\StaticCall
+                || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                || $node instanceof PhpParser\Node\Expr\ClassConstFetch
+                || $node instanceof PhpParser\Node\Expr\New_
+                || $node instanceof PhpParser\Node\Expr\Instanceof_)
+            && $node->class instanceof PhpParser\Node\Name
+            && $node->class->toLowerString() === 'static'
+        ) {
+            return false;
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\FuncCall
+            && $node->name instanceof PhpParser\Node\Name
+            && in_array(
+                $node->name->getLast(),
+                ['get_called_class', 'get_class', 'get_parent_class', 'get_object_vars', 'func_get_args'],
+                true,
+            )
+        ) {
+            return false;
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\Include_
+            || $node instanceof PhpParser\Node\Expr\Eval_
+            // `$this` of an anonymous class is its own object
+            || $node instanceof PhpParser\Node\Stmt\Class_
+        ) {
+            return false;
+        }
+
+        foreach ($node->getSubNodeNames() as $name) {
+            if (!self::collectNames($node->$name, $methods, $properties)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The storage of the class of `$this`, null when `$this` holds more than a plain object of a class, or the class
+     * has members its declarations don't tell (pseudo members, mixins), or templates
+     */
+    private static function getThisStorage(Codebase $codebase, Context $this_context): ?ClassLikeStorage
+    {
+        $this_type = $this_context->vars_in_scope['$this'] ?? null;
+
+        if ($this_type === null || !$this_type->isSingle()) {
+            return null;
+        }
+
+        $this_atomic = $this_type->getSingleAtomic();
+
+        if ($this_atomic::class !== TNamedObject::class || $this_atomic->extra_types) {
+            return null;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($this_atomic->value);
+
+        if ($storage->template_types
+            || $storage->template_extended_params
+            || $storage->pseudo_methods
+            || $storage->pseudo_static_methods
+            || $storage->pseudo_property_get_types
+            || $storage->pseudo_property_set_types
+            || $storage->namedMixins
+            || $storage->templatedMixins
+        ) {
+            return null;
+        }
+
+        return $storage;
+    }
+
+    /**
+     * What the names resolve to on the class of `$this`
+     *
+     * @param array<string, true> $methods
+     * @param array<string, true> $properties
+     */
+    private static function getFingerprint(ClassLikeStorage $storage, array $methods, array $properties): string
+    {
+        foreach (self::MAGIC_METHODS as $magic_method) {
+            $methods[$magic_method] = true;
+        }
+
+        ksort($methods);
+        ksort($properties);
+
+        $fingerprint = ($storage->final ? 'f' : '')
+            . ($storage->sealed_properties ? 'p' : '')
+            . ($storage->sealed_methods ? 'm' : '');
+
+        foreach ($methods as $method_name => $_) {
+            $fingerprint .= ';' . $method_name . '=' . ($storage->declaring_method_ids[$method_name] ?? '')
+                . '/' . ($storage->appearing_method_ids[$method_name] ?? '');
+        }
+
+        foreach ($properties as $property_name => $_) {
+            $fingerprint .= ';$' . $property_name . '=' . ($storage->declaring_property_ids[$property_name] ?? '')
+                . '/' . ($storage->appearing_property_ids[$property_name] ?? '');
+        }
+
+        return $fingerprint;
+    }
+
+    /**
+     * A key telling apart the unions an analysis can tell apart
+     */
+    private static function getUnionKey(Union $type): string
+    {
+        $key = $type->getId();
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            $key .= $atomic->from_docblock ? 'd' : '-';
+        }
+
+        return $key . '|' . ($type->from_docblock ? 'd' : '')
+            . ($type->from_calculation ? 'c' : '')
+            . ($type->from_property ? 'p' : '')
+            . ($type->from_static_property ? 's' : '')
+            . ($type->from_global_state ? 'g' : '')
+            . ($type->possibly_filled_by_include ? 'f' : '')
+            . ($type->possibly_missing_offset ? 'o' : '')
+            . ($type->initialized ? 'i' : '') . '(' . ($type->initialized_class ?? '') . ')'
+            . ($type->failed_reconciliation ? 'r' : '')
+            . ($type->ignore_nullable_issues ? 'n' : '')
+            . ($type->ignore_falsable_issues ? 'a' : '')
+            . ($type->ignore_isset ? 'e' : '')
+            . ($type->possibly_undefined ? 'u' : '')
+            . ($type->possibly_undefined_from_try ? 't' : '')
+            . ($type->explicit_never ? 'v' : '')
+            . ($type->had_template ? 'h' : '')
+            . ($type->from_template_default ? 'l' : '')
+            . ($type->by_ref ? 'b' : '')
+            . ($type->reference_free ? 'z' : '')
+            . ($type->closure_state ? 'q' : '')
+            . ($type->allow_mutations ? 'm' : '')
+            . ($type->has_mutations ? 'x' : '')
+            . ($type->propagate_parent_nodes ? 'y' : '')
+            . ($type->different ? 'k' : '')
+            . ($type->int_mask_bits ?? '');
+    }
+}

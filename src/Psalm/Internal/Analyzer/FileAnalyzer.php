@@ -33,6 +33,7 @@ use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeFileAnalysisEvent;
 use Psalm\Type;
 use Psalm\Type\Union;
+use Throwable;
 use UnexpectedValueException;
 
 use function array_keys;
@@ -542,6 +543,49 @@ class FileAnalyzer extends SourceAnalyzer
         MethodIdentifier $method_id,
         Context $this_context,
         bool $from_project_analyzer = false,
+    ): void {
+        $memo_key = $from_project_analyzer
+            ? null
+            : MethodMutationMemo::getKey($this->project_analyzer->getCodebase(), $method_id, $this_context);
+
+        if ($memo_key === null) {
+            $this->collectMethodMutations($method_id, $this_context, $from_project_analyzer);
+
+            return;
+        }
+
+        if (MethodMutationMemo::replay($this->project_analyzer->getCodebase(), $memo_key, $this_context)) {
+            return;
+        }
+
+        $vars_before = $this_context->vars_in_scope;
+        $possibly_before = $this_context->vars_possibly_in_scope;
+        $issue_count_before = IssueBuffer::getAcceptedIssueCount();
+
+        MethodMutationMemo::startRecording();
+
+        try {
+            $this->collectMethodMutations($method_id, $this_context, $from_project_analyzer);
+        } catch (Throwable $e) {
+            MethodMutationMemo::abandonRecording();
+
+            throw $e;
+        }
+
+        MethodMutationMemo::endRecording(
+            $this->project_analyzer->getCodebase(),
+            $memo_key,
+            $this_context,
+            $vars_before,
+            $possibly_before,
+            $issue_count_before,
+        );
+    }
+
+    private function collectMethodMutations(
+        MethodIdentifier $method_id,
+        Context $this_context,
+        bool $from_project_analyzer,
     ): void {
         $fq_class_name = $method_id->fq_class_name;
         $method_name = $method_id->method_name;

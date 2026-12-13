@@ -218,6 +218,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     continue;
                 }
 
+                MethodMutationMemo::noteAnalyzedMethod($stmt);
+
                 $method_analyzer = new MethodAnalyzer($stmt, $this);
 
                 $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
@@ -298,6 +300,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     ) {
                         continue;
                     }
+
+                    MethodMutationMemo::noteAnalyzedMethod($trait_stmt);
 
                     $method_analyzer->analyze(
                         $context,
