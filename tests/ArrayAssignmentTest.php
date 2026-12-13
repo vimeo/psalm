@@ -3234,7 +3234,7 @@ final class ArrayAssignmentTest extends TestCase
 
                     /**
                      * @param mixed $form
-                     * @param list<int|string> $ids
+                     * @param list<int> $ids
                      * @psalm-suppress MixedArrayAccess
                      * @psalm-suppress MixedArrayAssignment
                      */
@@ -6904,6 +6904,23 @@ final class ArrayAssignmentTest extends TestCase
                     }
                 PHP,
                 'error_message' => "InvalidArrayOffset - src" . DIRECTORY_SEPARATOR . "somefile.php:6:18 - Cannot access value on variable \$a using offset value of '1', expecting 0",
+            ],
+            'nestedKeyUnderOffsetThatMayBeAnObjectOfKeyedArrayUnderMixed' => [
+                'code' => '<?php
+                    final class T {}
+
+                    /**
+                     * @param mixed $form
+                     * @param list<int|string> $ids
+                     * @psalm-suppress MixedArrayAssignment
+                     */
+                    function f($form, array $ids): void {
+                        $form["links"] = ["#empty" => new T(), "#attributes" => ["id" => "s"]];
+                        foreach ($ids as $id) {
+                            $form["links"][$id]["#weight"] = 1;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29',
             ],
             'itemUnderAKeyNarrowedToATypeTheArrayCantHave' => [
                 'code' => <<<'PHP'

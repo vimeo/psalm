@@ -5378,6 +5378,15 @@ return array (
     'zenith=' => 'float|null',
     'utcOffset=' => 'float|null',
   ),
+  'date_time_set' => 
+  array (
+    0 => 'DateTime',
+    'object' => 'DateTime',
+    'hour' => 'int',
+    'minute' => 'int',
+    'second=' => 'int',
+    'microsecond=' => 'int',
+  ),
   'date_timestamp_get' => 
   array (
     0 => 'int',
@@ -8551,7 +8560,7 @@ return array (
   'enchant_broker_free_dict' => 
   array (
     0 => 'bool',
-    'dictionary' => 'EnchantBroker',
+    'dictionary' => 'EnchantDictionary',
   ),
   'enchant_broker_get_dict_path' => 
   array (
