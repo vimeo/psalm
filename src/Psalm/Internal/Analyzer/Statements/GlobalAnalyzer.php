@@ -147,7 +147,10 @@ final class GlobalAnalyzer
             if ($comment_type) {
                 $context->vars_in_scope[$var_id] = $comment_type;
                 $context->vars_possibly_in_scope[$var_id] = true;
-                $context->byref_constraints[$var_id] = new ReferenceConstraint($comment_type);
+                $context->byref_constraints[$var_id] = new ReferenceConstraint(
+                    $comment_type,
+                    declared_type: $comment_type,
+                );
             } else {
                 if ($var->name === 'argv' || $var->name === 'argc') {
                     $context->vars_in_scope[$var_id] =
