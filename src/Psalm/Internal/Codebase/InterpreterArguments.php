@@ -11,7 +11,6 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_any;
-use function array_intersect;
 use function array_map;
 use function array_values;
 use function count;
@@ -117,6 +116,7 @@ final class InterpreterArguments
     public static function getSinks(TKeyedArray $list): array
     {
         $sinks = [];
+        $after_rsync = false;
         foreach ($list->properties as $offset => $element) {
             if (!is_int($offset)) {
                 continue;
@@ -129,11 +129,13 @@ final class InterpreterArguments
                     $offsets = self::getShellCommand($list, $offset + 1);
                 } elseif (isset(self::OTHER_SHELLS[$name])) {
                     $offsets = self::getCode($list, $offset + 1, self::OTHER_SHELLS[$name]);
+                } elseif ($name === 'rsync') {
+                    $after_rsync = true;
+
+                    continue;
                 } elseif ($name === 'ssh') {
                     // `rsync -e ssh` runs ssh with arguments of its own
-                    $offsets = array_intersect(self::getLiterals($list, $offset - 1), ['-e', '--rsh']) === []
-                        ? self::getSshCommand($list, $offset + 1)
-                        : [];
+                    $offsets = $after_rsync ? [] : self::getSshCommand($list, $offset + 1);
                 } elseif ($name === 'su' || $name === 'runuser') {
                     $offsets = self::getSuCommand($list, $offset + 1);
                 } elseif ($name === 'cmd' || $name === 'powershell' || $name === 'pwsh') {

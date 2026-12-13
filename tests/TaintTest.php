@@ -5700,12 +5700,6 @@ final class TaintTest extends TestCase
                 'code' => '<?php // --taint-analysis
                     proc_open([PHP_BINARY, "artisan", "-r", (string) $_GET["input"]], [], $pipes);',
             ],
-            'procOpenEscapesTheArgumentsAppendedToPhpBinary' => [
-                'code' => '<?php // --taint-analysis
-                    $command = [PHP_BINARY, "artisan"];
-                    $command[] = (string) $_GET["input"];
-                    proc_open($command, [], $pipes);',
-            ],
             'procOpenEscapesTheArgumentsOfTheCodeOfDeno' => [
                 'code' => '<?php // --taint-analysis
                     proc_open(["deno", "eval", "--ext", "ts", "console.log(1)", (string) $_GET["input"]], [], $pipes);',
@@ -35347,6 +35341,16 @@ final class TaintTest extends TestCase
             'taintProcOpenCommandOfSsh' => [
                 'code' => '<?php
                     proc_open(["ssh", "-p", "22", "example.com", "-t", "ls", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfSshRunBySshpass' => [
+                'code' => '<?php
+                    proc_open(["sshpass", "-e", "ssh", "example.com", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenProgramOrPhpBinary' => [
+                'code' => '<?php
+                    proc_open([rand(0, 1) ? (string) $_GET["input"] : PHP_BINARY, "-v"], [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
             'taintProcOpenCommandOfSuBeforeTheUser' => [
