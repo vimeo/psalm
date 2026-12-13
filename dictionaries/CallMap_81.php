@@ -25329,7 +25329,7 @@ return array (
     -1 => 'array<array-key, mixed>|false|int|null',
     'stream' => 'resource',
     'format' => 'string',
-    '&...w vars=' => 'mixed',
+    '&...vars=' => 'mixed',
   ),
   'fscanf\'1' => 
   array (
@@ -76944,7 +76944,7 @@ return array (
   'set_error_handler' => 
   array (
     0 => 'callable[impure](int, string, string, int):bool|null',
-    'callback' => 'callable[impure](int, string, string, int):bool|null',
+    'callback' => 'callable[impure](int, string, string, int):mixed|null',
     'error_levels=' => 'int',
     -2 => 'none',
   ),
