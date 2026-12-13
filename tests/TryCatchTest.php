@@ -1078,6 +1078,70 @@ final class TryCatchTest extends TestCase
                         }
                     }',
             ],
+            'finallySeesAVariableAfterABreakOrReturnThatOnlyLeavesALoopOrAClosureInTheTry' => [
+                'code' => '<?php
+                    function mightThrow(): void {}
+
+                    function loop(): void {
+                        try {
+                            foreach ([1, 2] as $i) {
+                                if ($i === 1) {
+                                    continue;
+                                }
+                                break;
+                            }
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }
+
+                    function nestedLoops(): void {
+                        try {
+                            foreach ([1, 2] as $i) {
+                                while (mt_rand(0, 1)) {
+                                    break 2;
+                                }
+                            }
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }
+
+                    function inSwitch(int $i): void {
+                        try {
+                            switch ($i) {
+                                case 1:
+                                    break;
+                                default:
+                                    mightThrow();
+                            }
+                            $x = 10;
+                        } catch (Throwable $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }
+
+                    function inClosure(): void {
+                        try {
+                            $f = static function (): int {
+                                return 1;
+                            };
+                            $x = $f();
+                        } catch (Throwable $e) {
+                            $x = 20;
+                        } finally {
+                            echo $x;
+                        }
+                    }',
+            ],
             'finallySeesAVariableTheTryAndTheCatchOfEveryExceptionDefine' => [
                 'code' => '<?php
                     function mightThrow(): void {}
@@ -1954,6 +2018,24 @@ final class TryCatchTest extends TestCase
                         }
 
                         echo $u;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallyDoesNotSeeAVariableAfterABreakThatLeavesTheTryLoopsToo' => [
+                'code' => '<?php
+                    function f(): void {
+                        foreach ([1, 2] as $i) {
+                            try {
+                                if ($i === 1) {
+                                    break;
+                                }
+                                $x = 10;
+                            } catch (Throwable $e) {
+                                $x = 20;
+                            } finally {
+                                echo $x;
+                            }
+                        }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],

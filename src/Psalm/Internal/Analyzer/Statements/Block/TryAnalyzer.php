@@ -35,6 +35,7 @@ use function array_merge;
 use function array_shift;
 use function array_values;
 use function in_array;
+use function is_array;
 use function is_string;
 use function strpos;
 use function strtolower;
@@ -799,19 +800,66 @@ final class TryAnalyzer
     }
 
     /**
-     * Whether a statement, in a nested one or not, may leave for the finally from the middle of the statements
+     * Whether a statement, in a nested one or not, may leave for the finally from the middle of the statements: a
+     * break or continue only does when it exits more loops or switches than enclose it inside the statements, and
+     * nothing inside a function or a class does
      *
-     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param array<PhpParser\Node> $nodes
      */
-    private static function leavesThroughFinally(array $stmts): bool
+    private static function leavesThroughFinally(array $nodes, int $loop_depth = 0): bool
     {
-        return (new PhpParser\NodeFinder())->findFirst(
-            $stmts,
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\Return_
-                || $node instanceof PhpParser\Node\Stmt\Break_
-                || $node instanceof PhpParser\Node\Stmt\Continue_
-                || $node instanceof PhpParser\Node\Expr\Throw_,
-        ) !== null;
+        foreach ($nodes as $node) {
+            if ($node instanceof PhpParser\Node\Stmt\Return_
+                || $node instanceof PhpParser\Node\Expr\Throw_
+            ) {
+                return true;
+            }
+
+            if ($node instanceof PhpParser\Node\Stmt\Break_ || $node instanceof PhpParser\Node\Stmt\Continue_) {
+                $levels = $node->num instanceof PhpParser\Node\Scalar\Int_ ? $node->num->value : 1;
+
+                if ($node->num !== null && !$node->num instanceof PhpParser\Node\Scalar\Int_) {
+                    return true;
+                }
+
+                if ($levels > $loop_depth) {
+                    return true;
+                }
+            }
+
+            if ($node instanceof PhpParser\Node\FunctionLike
+                || $node instanceof PhpParser\Node\Stmt\ClassLike
+            ) {
+                continue;
+            }
+
+            $child_depth = $node instanceof PhpParser\Node\Stmt\For_
+                || $node instanceof PhpParser\Node\Stmt\Foreach_
+                || $node instanceof PhpParser\Node\Stmt\While_
+                || $node instanceof PhpParser\Node\Stmt\Do_
+                || $node instanceof PhpParser\Node\Stmt\Switch_
+                    ? $loop_depth + 1
+                    : $loop_depth;
+
+            foreach ($node->getSubNodeNames() as $name) {
+                $child = $node->{$name};
+
+                if ($child instanceof PhpParser\Node) {
+                    $child = [$child];
+                } elseif (!is_array($child)) {
+                    continue;
+                }
+
+                if (self::leavesThroughFinally(
+                    array_filter($child, static fn(mixed $c): bool => $c instanceof PhpParser\Node),
+                    $child_depth,
+                )) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
