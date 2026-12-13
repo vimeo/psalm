@@ -506,7 +506,7 @@ abstract class CallAnalyzer
                     foreach ($held_type->getAtomicTypes() as $atomic) {
                         if ($atomic instanceof TObjectWithProperties) {
                             foreach ($atomic->properties as $held_name => $_) {
-                                $held_type = self::forgetPropertyInCreationShape(
+                                $held_type = self::replacePropertyInCreationShape(
                                     $statements_analyzer->getCodebase(),
                                     $held_type,
                                     (string) $held_name,
@@ -520,7 +520,7 @@ abstract class CallAnalyzer
             }
 
             if (isset($context->vars_in_scope[$var_id])) {
-                $context->vars_in_scope[$var_id] = self::forgetPropertyInCreationShape(
+                $context->vars_in_scope[$var_id] = self::replacePropertyInCreationShape(
                     $statements_analyzer->getCodebase(),
                     $context->vars_in_scope[$var_id],
                     $name,
@@ -537,12 +537,17 @@ abstract class CallAnalyzer
 
     /**
      * The type with what the property holds forgotten in the shapes of objects of a class that takes any property, as
-     * `(object) [...]` gives: such a shape records what the object held when it was created, which a write changes
+     * `(object) [...]` gives: such a shape records what the object held when it was created, which a write changes,
+     * to the type written when it is known
      *
      * @psalm-mutation-free
      */
-    public static function forgetPropertyInCreationShape(Codebase $codebase, Union $object_type, string $name): Union
-    {
+    public static function replacePropertyInCreationShape(
+        Codebase $codebase,
+        Union $object_type,
+        string $name,
+        ?Union $written_type = null,
+    ): Union {
         $atomic_types = [];
         $changed = false;
 
@@ -553,7 +558,7 @@ abstract class CallAnalyzer
                         && $codebase->classlikes->isUniversalObjectCrate($intersection_type->value, $name)
                     ) {
                         $properties = $atomic->properties;
-                        $properties[$name] = Type::getMixed();
+                        $properties[$name] = $written_type ?? Type::getMixed();
                         $atomic = $atomic->setProperties($properties);
                         $changed = true;
 
