@@ -73,6 +73,36 @@ final class FileScannerTest extends TestCase
         self::assertArrayHasKey('foo\\bar\\globaldocclass', $file_storage->referenced_classlikes);
     }
 
+    public function testClosureAssignmentDocblockInNamedClassDoesNotSeeOuterFunctionTemplates(): void
+    {
+        $file_provider = new FakeFileProvider();
+        $codebase = new Codebase(
+            new TestConfig(),
+            new Providers($file_provider),
+        );
+
+        $file_provider->registerFile('/dir/file.php', '<?php
+            namespace Foo;
+
+            /**
+             * @template TF
+             */
+            function some_function(): void {
+                class SomeClass {
+                    public function run(): void {
+                        /** @var TF $f */
+                        $f = fn() => 1;
+                    }
+                }
+            }');
+
+        $file_scanner = new FileScanner('/dir/file.php', 'file.php', true);
+        $file_storage = new FileStorage('/dir/file.php');
+        $file_scanner->scan($codebase, $file_storage);
+
+        self::assertArrayHasKey('foo\\tf', $file_storage->referenced_classlikes);
+    }
+
     public function testClassAliasesDefinesAndGlobalsOfOneFile(): void
     {
         $file_provider = new FakeFileProvider();
