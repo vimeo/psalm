@@ -301,6 +301,12 @@ final class PsalmDebugPerformanceEndToEndTest extends TestCase
 
         $this->assertSame(1, $empty->getExitCode());
         $this->assertStringContainsString('--profile= needs a path', $empty->getErrorOutput());
+
+        // after `--` it is no option
+        $after_options = $this->runPsalmProcess(['--help', '--', '--profile=']);
+
+        $this->assertSame(0, $after_options->getExitCode(), $after_options->getErrorOutput());
+        $this->assertStringContainsString('Usage:', $after_options->getOutput());
     }
 
     public function testWithoutAValuePrintsTheSummaryAndWritesNoFile(): void

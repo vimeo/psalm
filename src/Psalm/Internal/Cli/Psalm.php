@@ -201,11 +201,13 @@ final class Psalm
         $args = array_slice($argv, 1);
 
         // get options from command line
-        $options = getopt(implode('', self::SHORT_OPTIONS), self::LONG_OPTIONS);
+        $options = getopt(implode('', self::SHORT_OPTIONS), self::LONG_OPTIONS, $rest_index);
         if (false === $options) {
             throw new RuntimeException('Failed to parse CLI options');
         }
         $given_option_names = array_map(strval(...), array_keys($options));
+        // what getopt() read: it stops at `--` or at the first argument that is not an option
+        $option_args = array_slice($args, 0, $rest_index - 1);
 
         // debug CI environment
         if (!array_key_exists('debug', $options)
@@ -219,7 +221,7 @@ final class Psalm
 
         self::validateCliArguments($args);
 
-        self::startPerformanceCollector($options, $given_option_names, $args);
+        self::startPerformanceCollector($options, $given_option_names, $option_args);
 
         CliUtils::setMemoryLimit($options);
 
@@ -449,16 +451,31 @@ final class Psalm
 
     /**
      * @param list<string> $given_option_names
-     * @param array<int, string> $args
+     * @param list<string> $option_args the arguments getopt() read
      */
-    private static function startPerformanceCollector(array $options, array $given_option_names, array $args): void
-    {
+    private static function startPerformanceCollector(
+        array $options,
+        array $given_option_names,
+        array $option_args,
+    ): void {
         // getopt() drops an option given with an empty value
-        foreach (['debug-performance', 'profile'] as $name) {
-            if (in_array('--' . $name . '=', $args, true)) {
+        $is_value = false;
+        foreach ($option_args as $arg) {
+            // the value of the option before it, like the path in `--config psalm.xml`
+            if ($is_value) {
+                $is_value = false;
+                continue;
+            }
+
+            if ($arg === '--debug-performance=' || $arg === '--profile=') {
+                $name = substr($arg, 2, -1);
                 fwrite(STDERR, '--' . $name . '= needs a path: use --' . $name . '=PATH or no value' . PHP_EOL);
                 exit(1);
             }
+
+            $is_value = str_starts_with($arg, '--')
+                ? in_array(substr($arg, 2) . ':', self::LONG_OPTIONS, true)
+                : strlen($arg) === 2 && in_array($arg[1] . ':', self::SHORT_OPTIONS, true);
         }
 
         if (isset($options['debug-performance'])) {
