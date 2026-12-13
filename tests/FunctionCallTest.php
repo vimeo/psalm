@@ -3687,6 +3687,25 @@ final class FunctionCallTest extends TestCase
                         }
                     }
 
+                    function explodedInTheTry(string $s): void {
+                        try {
+                            if (!str_contains($s, ":")) {
+                                throw new RuntimeException();
+                            }
+
+                            echo explode(":", $s, 2)[1];
+                        } catch (RuntimeException $_) {
+                            $caught = explode(":", $s, 2);
+                            /** @psalm-check-type-exact $caught = list{0: string, 1?: string} */;
+                        } finally {
+                            $in_the_finally = explode(":", $s, 2);
+                            /** @psalm-check-type-exact $in_the_finally = list{0: string, 1?: string} */;
+                        }
+
+                        $after = explode(":", $s, 2);
+                        /** @psalm-check-type-exact $after = list{0: string, 1?: string} */;
+                    }
+
                     function afterANestedTry(string $s): void {
                         try {
                             try {

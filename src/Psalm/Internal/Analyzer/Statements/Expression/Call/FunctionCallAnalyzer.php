@@ -27,6 +27,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -575,10 +576,21 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->setAttribute('memoizable', true);
             }
 
+            // not remembered: the next call may be where the check doesn't hold
+            if (!$is_first_class_callable && $function_call_info->function_id === 'explode') {
+                $stmt_type = FunctionCallReturnTypeFetcher::getExplodedType(
+                    $statements_analyzer,
+                    $stmt,
+                    $stmt_type,
+                    $context,
+                );
+            }
+
             $statements_analyzer->node_data->setType($real_stmt, $stmt_type);
 
             if ($stmt_type->isNever()) {
                 $context->has_returned = true;
+                ThrowAnalyzer::addThrowToTries($statements_analyzer->getCodebase(), $context, null);
                 ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
             }
 
@@ -692,6 +704,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $function_name,
                 $function_call_info->closure_written_var_ids,
             );
+
+            if ($statements_analyzer->node_data->getType($real_stmt)?->isNever()) {
+                ThrowAnalyzer::addThrowToTries($codebase, $context, null);
+            }
         }
 
         foreach ($function_call_info->closure_written_var_ids as $var_id => $_) {

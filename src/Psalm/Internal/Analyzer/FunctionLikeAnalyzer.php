@@ -595,7 +595,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $storage,
             $cased_method_id,
             $params,
-            array_values($this->function->params),
+            $this->function->params,
             $context,
             (bool) $template_types,
         );
@@ -930,7 +930,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         DestructorAnalyzer::chargeDroppedObjects(
             $statements_analyzer,
             $context,
-            array_values($function_stmts),
+            $function_stmts,
             $param_ids,
         );
 

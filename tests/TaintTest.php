@@ -10465,6 +10465,46 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'taintOfABranchThatThrowsIsReplacedByTheCatch' => [
+                'code' => '<?php // --taint-analysis
+                    function load(string $name): void {
+                        try {
+                            if ($name === "get") {
+                                $name = (string) $_GET["name"];
+                                throw new LogicException();
+                            }
+                        } catch (LogicException $e) {
+                            $name = "safe " . strlen($name);
+                        } catch (Exception $e) {
+                        }
+
+                        echo $name;
+                    }
+
+                    load((string) getmypid());',
+            ],
+            'taintOfTheConditionOfABranchThatThrowsIsReplacedByTheCatch' => [
+                'code' => '<?php // --taint-analysis
+                    function getError(): ?string {
+                        return rand(0, 1) === 1 ? (string) $_GET["error"] : null;
+                    }
+
+                    function open(): ?string {
+                        $error = null;
+
+                        try {
+                            if (null !== $error = getError()) {
+                                throw new RuntimeException($error);
+                            }
+                        } catch (Throwable $e) {
+                            $error = "Code " . (string) $e->getCode();
+                        }
+
+                        return $error;
+                    }
+
+                    echo open() ?? "";',
+            ],
             'untaintedInputAfterIntCast' => [
                 'code' => '<?php
                     class A {
@@ -19431,6 +19471,71 @@ final class TaintTest extends TestCase
                         /** @psalm-suppress MixedArgument */
                         echo $found ?? "";
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAnItemABranchThatThrowsAssignedReachesTheReadAfterTheTry' => [
+                'code' => '<?php // --taint-analysis
+                    $data = ["name" => "x"];
+
+                    try {
+                        if (rand(0, 1) === 1) {
+                            $data["name"] = (string) $_GET["name"];
+                            throw new Exception();
+                        }
+                    } catch (Exception $e) {
+                    }
+
+                    echo $data["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfABranchThatThrowsReachesTheReadAfterACatchThatMayReplaceIt' => [
+                'code' => '<?php // --taint-analysis
+                    function load(string $name): void {
+                        try {
+                            if ($name === "get") {
+                                $name = (string) $_GET["name"];
+                                throw new Exception();
+                            }
+                        } catch (Exception $e) {
+                            if (rand(0, 1) === 1) {
+                                $name = "x";
+                            }
+                        }
+
+                        echo $name;
+                    }
+
+                    load((string) getmypid());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfABranchThatThrowsInANestedTryReachesTheOuterCatch' => [
+                'code' => '<?php // --taint-analysis
+                    function risky(): void {
+                        if (rand(0, 1) === 1) {
+                            throw new LogicException();
+                        }
+                    }
+
+                    function load(string $name): void {
+                        try {
+                            if ($name !== "") {
+                                try {
+                                    if ($name === "get") {
+                                        $name = (string) $_GET["name"];
+                                        throw new RuntimeException();
+                                    }
+                                } catch (RuntimeException $e) {
+                                }
+
+                                risky();
+                                return;
+                            }
+                        } catch (LogicException $e) {
+                            echo $name;
+                        }
+                    }
+
+                    load((string) getmypid());',
                 'error_message' => 'TaintedHtml',
             ],
             'taintOfTheBranchTypingAVariableAnotherBranchAssignsBeforeABreakIsKept' => [
