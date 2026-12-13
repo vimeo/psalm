@@ -82,11 +82,13 @@ final class ShellCommandTaints
                 }
 
                 // a sink for each path: two nodes have only one path between them
-                $element = substr($path, strlen('arrayvalue-fetch-'));
-                $sink = DataFlowNode::getForAssignment(
-                    $label . $cased_function_id . ($element === '' ? '' : '[' . $element . ']'),
-                    $arg_location,
-                )->setTaints($taint);
+                $element = match ($path) {
+                    'arg' => '',
+                    'arrayvalue-fetch' => '[*]',
+                    default => '[' . substr($path, strlen('arrayvalue-fetch-')) . ']',
+                };
+                $sink = DataFlowNode::getForAssignment($label . $cased_function_id . $element, $arg_location)
+                    ->setTaints($taint);
                 $graph->addSink($sink);
                 $graph->addPath($argument_node, $sink, $path);
             }
