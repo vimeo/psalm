@@ -2602,11 +2602,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $method_analyzer->getCorrectlyCasedMethodId($class_context->self),
                 $actual_method_id,
                 $global_context,
-                $source->getRootFilePath(),
             )
             : false;
 
-        if ($share === null) {
+        if ($share === true) {
             if (!$method_already_analyzed) {
                 $codebase->analyzer->setAnalyzedMethod($included_file_path, $trait_safe_method_id);
             }

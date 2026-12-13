@@ -411,6 +411,33 @@ A cache created by [`--consolidate-cache`](./command_line_usage.md#consolidating
 
 Defaults to `true`.
 
+#### experimentalShareTraitAnalysis
+```xml
+<psalm
+  experimentalShareTraitAnalysis="[bool]"
+>
+```
+**Experimental.** When `true`, Psalm analyses the body of a trait method once for all the classes using the trait, if the body never refers to the class using it (no `$this`, `self`, `static`, `parent`, `__CLASS__`, …). For the other classes it reuses that analysis: the same issues, unused-code references and taint flows, with the class name changed. The issues reported stay the same. Defaults to `false`.
+
+```php
+<?php
+trait SortsTags {
+    public function sortTags(array $tags): array { // analysed once with experimentalShareTraitAnalysis="true"
+        ksort($tags);
+        return $tags;
+    }
+
+    public function name(): string { // analysed for each class: it uses $this
+        return $this->name;
+    }
+}
+
+final class A { use SortsTags; private string $name = 'a'; }
+final class B { use SortsTags; private string $name = 'b'; }
+```
+
+It only saves time in code bases where many classes use the same traits.
+
 #### disallowLiteralKeysOnUnshapedArrays
 ```xml
 <psalm

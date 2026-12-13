@@ -454,6 +454,12 @@ final class Config
 
     public bool $memoize_method_calls = false;
 
+    /**
+     * Experimental: share the analysis of the body of a trait method that never names the class using it between
+     * the classes using the trait (see TraitMethodShare)
+     */
+    public bool $experimental_share_trait_analysis = false;
+
     public bool $hoist_constants = false;
 
     public bool $add_param_default_to_docblock_type = false;
@@ -1438,6 +1444,7 @@ final class Config
             'usePhpDocMethodsWithoutMagicCall' => 'use_phpdoc_method_without_magic_or_parent',
             'usePhpDocPropertiesWithoutMagicCall' => 'use_phpdoc_property_without_magic_or_parent',
             'memoizeMethodCallResults' => 'memoize_method_calls',
+            'experimentalShareTraitAnalysis' => 'experimental_share_trait_analysis',
             'hoistConstants' => 'hoist_constants',
             'addParamDefaultToDocblockType' => 'add_param_default_to_docblock_type',
             'checkForThrowsDocblock' => 'check_for_throws_docblock',

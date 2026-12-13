@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
-use Psalm\Internal\Analyzer\TraitMethodShare;
 use Closure;
 use LogicException;
 use Psalm\CodeLocation;
@@ -13,13 +12,13 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 
-use function func_get_args;
 use function array_diff_key;
 use function array_intersect_key;
 use function array_keys;
 use function array_pop;
 use function array_unique;
 use function array_values;
+use function func_get_args;
 use function hash;
 use function str_contains;
 use function strpos;
@@ -48,6 +47,14 @@ use function substr;
  */
 final class CodeUseGraph
 {
+    /**
+     * The calls of the methods writing state that the analysis of a method may make, while TraitMethodShare
+     * records one
+     *
+     * @var list<array{string, list<mixed>}>|null
+     */
+    public ?array $trait_share_log = null;
+
     public const PUBLIC_API = 'public-api';
 
     /** A regular use of the target: the target is used if the source is alive. */
@@ -470,8 +477,8 @@ final class CodeUseGraph
      */
     public function addEdge(string $source_node, string $target_node, string $type = self::EDGE_USE): void
     {
-        if (TraitMethodShare::$log !== null) {
-            TraitMethodShare::record(TraitMethodShare::CODE_USE, __FUNCTION__, func_get_args());
+        if ($this->trait_share_log !== null) {
+            $this->trait_share_log[] = [__FUNCTION__, func_get_args()];
         }
 
         if (!$this->recordsEdgeTo($target_node) || $source_node === $target_node) {
@@ -593,8 +600,8 @@ final class CodeUseGraph
      */
     public function noteNodeFile(string $node_id, string $file_path): void
     {
-        if (TraitMethodShare::$log !== null) {
-            TraitMethodShare::record(TraitMethodShare::CODE_USE, __FUNCTION__, func_get_args());
+        if ($this->trait_share_log !== null) {
+            $this->trait_share_log[] = [__FUNCTION__, func_get_args()];
         }
 
         if (isset($this->node_files[$node_id])) {
@@ -688,8 +695,8 @@ final class CodeUseGraph
      */
     public function addMutationInfo(string $node_id, array $info): void
     {
-        if (TraitMethodShare::$log !== null) {
-            TraitMethodShare::record(TraitMethodShare::CODE_USE, __FUNCTION__, func_get_args());
+        if ($this->trait_share_log !== null) {
+            $this->trait_share_log[] = [__FUNCTION__, func_get_args()];
         }
 
         $existing = $this->mutation_info[$node_id] ?? null;
@@ -780,8 +787,8 @@ final class CodeUseGraph
      */
     public function markMutationInfoStale(string $node_id): void
     {
-        if (TraitMethodShare::$log !== null) {
-            TraitMethodShare::record(TraitMethodShare::CODE_USE, __FUNCTION__, func_get_args());
+        if ($this->trait_share_log !== null) {
+            $this->trait_share_log[] = [__FUNCTION__, func_get_args()];
         }
 
         if (isset($this->mutation_info[$node_id])) {

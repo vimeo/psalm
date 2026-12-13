@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
-use Psalm\Internal\Analyzer\TraitMethodShare;
 use Amp\NullCancellation;
 use InvalidArgumentException;
 use PhpParser;
@@ -18,6 +17,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\TraitMethodShare;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\FileChangedDuringRunException;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
@@ -50,7 +50,6 @@ use Psalm\Type\Union;
 use Throwable;
 use UnexpectedValueException;
 
-use function func_get_args;
 use function Amp\Future\await;
 use function array_filter;
 use function array_intersect_key;
@@ -61,6 +60,7 @@ use function array_unique;
 use function array_values;
 use function count;
 use function explode;
+use function func_get_args;
 use function implode;
 use function ksort;
 use function number_format;
@@ -121,6 +121,14 @@ use const PHP_INT_MAX;
  */
 final class Analyzer
 {
+    /**
+     * The calls of the methods writing state that the analysis of a method may make, while TraitMethodShare
+     * records one
+     *
+     * @var list<array{string, list<mixed>}>|null
+     */
+    public ?array $trait_share_log = null;
+
     /**
      * Used to store counts of mixed vs non-mixed variables
      *
@@ -282,6 +290,9 @@ final class Analyzer
         Perf\Collector::stage('analysis.setup');
 
         $codebase = $project_analyzer->getCodebase();
+
+        // the trait methods may have changed since the last analysis of a long-running process
+        TraitMethodShare::clearCache();
 
         $scanned = $codebase->scanner->getScannedFiles();
         $changed_files = [];
@@ -1209,8 +1220,8 @@ final class Analyzer
      */
     public function addMixedMemberName(string $member_id, string $reference): void
     {
-        if (TraitMethodShare::$log !== null) {
-            TraitMethodShare::record(TraitMethodShare::ANALYZER, __FUNCTION__, func_get_args());
+        if ($this->trait_share_log !== null) {
+            $this->trait_share_log[] = [__FUNCTION__, func_get_args()];
         }
 
         $this->mixed_member_names[$member_id][$reference] = true;
@@ -1758,8 +1769,8 @@ final class Analyzer
         int $offset,
         Union $type,
     ): void {
-        if (TraitMethodShare::$log !== null) {
-            TraitMethodShare::record(TraitMethodShare::ANALYZER, __FUNCTION__, func_get_args());
+        if ($this->trait_share_log !== null) {
+            $this->trait_share_log[] = [__FUNCTION__, func_get_args()];
         }
 
         $method_id_lc = strtolower((string) $declaring_method_id);
@@ -1843,8 +1854,8 @@ final class Analyzer
      */
     public function addMutableClass(string $fqcln, int $capabilities): void
     {
-        if (TraitMethodShare::$log !== null) {
-            TraitMethodShare::record(TraitMethodShare::ANALYZER, __FUNCTION__, func_get_args());
+        if ($this->trait_share_log !== null) {
+            $this->trait_share_log[] = [__FUNCTION__, func_get_args()];
         }
 
         $fqcln = strtolower($fqcln);

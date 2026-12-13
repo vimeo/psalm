@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
-use Psalm\Internal\Analyzer\TraitMethodShare;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
@@ -12,12 +11,12 @@ use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use UnexpectedValueException;
 
-use function func_get_args;
 use function array_filter;
 use function array_keys;
 use function array_merge;
 use function array_unique;
 use function array_values;
+use function func_get_args;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -31,6 +30,14 @@ use const ARRAY_FILTER_USE_KEY;
  */
 final class FileReferenceProvider
 {
+    /**
+     * The calls of the methods writing state that the analysis of a method may make, while TraitMethodShare
+     * records one
+     *
+     * @var list<array{string, list<mixed>}>|null
+     */
+    public static ?array $trait_share_log = null;
+
     private bool $loaded_from_cache = false;
 
     /**
@@ -150,8 +157,8 @@ final class FileReferenceProvider
         string $referencing_method_id,
         string $referencing_file_path,
     ): void {
-        if (TraitMethodShare::$log !== null) {
-            TraitMethodShare::record(TraitMethodShare::FILE_REFERENCES, __FUNCTION__, func_get_args());
+        if (self::$trait_share_log !== null) {
+            self::$trait_share_log[] = [__FUNCTION__, func_get_args()];
         }
 
         self::$method_param_uses[$method_id][$offset][$referencing_method_id] = $referencing_file_path;

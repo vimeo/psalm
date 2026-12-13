@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm;
 
-use Psalm\Internal\Analyzer\TraitMethodShare;
 use Psalm\CodeLocation\Raw;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
@@ -49,7 +48,6 @@ use RuntimeException;
 use UnexpectedValueException;
 use WeakMap;
 
-use function func_get_args;
 use function array_filter;
 use function array_keys;
 use function array_merge;
@@ -65,6 +63,7 @@ use function dirname;
 use function explode;
 use function fclose;
 use function fopen;
+use function func_get_args;
 use function fwrite;
 use function hash;
 use function implode;
@@ -102,6 +101,14 @@ use const STDOUT;
  */
 final class IssueBuffer
 {
+    /**
+     * The calls of the methods writing state that the analysis of a method may make, while TraitMethodShare
+     * records one
+     *
+     * @var list<array{string, list<mixed>}>|null
+     */
+    public static ?array $trait_share_log = null;
+
     /**
      * @var array<string, list<IssueData>>
      */
@@ -420,12 +427,13 @@ final class IssueBuffer
      *
      * @psalm-internal Psalm\IssueBuffer
      * @psalm-internal Psalm\Type\Reconciler::getValueForKey
+     * @psalm-internal Psalm\Internal\Analyzer\TraitMethodShare
      * @throws  CodeException
      */
     public static function add(CodeIssue $e, bool $is_fixable = false): bool
     {
-        if (TraitMethodShare::$log !== null) {
-            TraitMethodShare::record(TraitMethodShare::ISSUES, __FUNCTION__, func_get_args());
+        if (self::$trait_share_log !== null) {
+            self::$trait_share_log[] = [__FUNCTION__, func_get_args()];
         }
 
         $config = Config::getInstance();

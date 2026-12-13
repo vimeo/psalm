@@ -39,4 +39,6 @@ wrong is where the fix belongs: a missing return type, a missing template, an un
   then `--debug-by-line <file>` to find the statement.
 - Memory: `--memory-limit=4G`.
 - Slow: `--no-cache --debug-performance` (short name `--profile`) prints where the time went (`docs/running_psalm/performance.md`).
+  With many classes using the same traits, the experimental `experimentalShareTraitAnalysis="true"` in `psalm.xml`
+  analyses once the trait methods that never refer to the class using them.
 - Reduce it to a small repro: [bug-report.md](bug-report.md).

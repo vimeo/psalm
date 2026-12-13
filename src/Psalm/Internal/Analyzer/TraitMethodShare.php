@@ -11,53 +11,56 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\FileReferenceProvider;
+use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Union;
 
 use function array_keys;
-use function file_put_contents;
+use function array_map;
+use function crc32;
+use function explode;
 use function get_object_vars;
-use function getenv;
-use function hrtime;
 use function in_array;
 use function is_bool;
 use function is_int;
 use function is_string;
-use function json_encode;
 use function preg_match;
 use function preg_quote;
+use function preg_replace;
 use function preg_replace_callback;
-use function register_shutdown_function;
 use function serialize;
+use function sort;
 use function str_starts_with;
 use function stripos;
 use function strlen;
+use function strrpos;
 use function strtolower;
 use function substr;
 use function unserialize;
 
-use const FILE_APPEND;
-
 /**
- * The analysis of the body of a trait method is the same for every class using the trait when the body never names
- * the class (no `$this`, `self`, `static`, `parent`, ...): only the ids of the method (`A::m` or `B::m`) and of the
- * file being analyzed differ. The side effects of the analysis for the first class using it (issues, code use edges,
- * taint graph, type coverage) are recorded, and replayed for the next ones with the ids renamed.
+ * Experimental (`experimentalShareTraitAnalysis="true"`): the analysis of the body of a trait method is the same for
+ * every class using the trait when the body never names the class (no `$this`, `self`, `static`, `parent`, ...):
+ * only the ids of the method (`A::m` or `B::m`) and of the file being analyzed differ. The side effects of its
+ * analysis for the first class (issues, code use edges, taint graph, type coverage) are recorded, and replayed for
+ * the next ones with the ids renamed.
  *
- * Diagnostic prototype gated by the environment variable PSALM_TRAIT_SHARE: `share` replays, `verify` analyzes for
- * real and logs where the replay would differ (to PSALM_TRAIT_SHARE_LOG).
+ * Every sink a method analysis writes outside of its own scope records its calls in its `$trait_share_log` while a
+ * recording runs; a new sink needs the same, or the replay leaves its writes out.
  *
  * @internal
  */
 final class TraitMethodShare
 {
-    public const ISSUES = 0;
-    public const CODE_USE = 1;
-    public const TAINT = 2;
-    public const ANALYZER = 3;
-    public const FILE_REFERENCES = 4;
-    public const METHODS = 5;
+    private const ISSUES = 0;
+    private const CODE_USE = 1;
+    private const TAINT = 2;
+    private const ANALYZER = 3;
+    private const FILE_REFERENCES = 4;
+
+    private const MIXED_COUNTS = "\0mixed counts";
 
     private const CODEBASE_ARG = "\0codebase";
 
@@ -67,20 +70,18 @@ final class TraitMethodShare
         'is_callable', 'call_user_func', 'call_user_func_array', 'is_a', 'is_subclass_of', 'debug_backtrace',
     ];
 
+    /** Issues of the visibility of a member, which depends on the class the code runs in */
     private const VISIBILITY_ISSUES = [
         'InaccessibleMethod', 'InaccessibleProperty', 'InaccessibleClassConstant', 'InternalMethod',
         'InternalProperty', 'InternalClass',
     ];
 
-    /** @var list<array{int, string, list<mixed>}>|null the side effects of the analysis being recorded */
-    public static ?array $log = null;
+    private static bool $recording = false;
 
     /** Set when the analysis being recorded did something an analysis for another class would not redo */
-    public static bool $unshareable = false;
+    private static bool $unshareable = false;
 
-    private static ?string $mode = null;
-
-    /** @var array<string, bool> trait method id => whether its body and signature never name the using class */
+    /** @var array<lowercase-string, bool> trait method id => whether its body and signature never name the class */
     private static array $independent = [];
 
     /**
@@ -88,50 +89,35 @@ final class TraitMethodShare
      */
     private static array $recorded = [];
 
-    /** @var array<string, int> */
-    private static array $stats = [];
+    private static int $replays = 0;
 
-    private static function mode(): string
+    public static function clearCache(): void
     {
-        if (self::$mode === null) {
-            $mode = getenv('PSALM_TRAIT_SHARE');
-            self::$mode = $mode === 'share' || $mode === 'verify' ? $mode : '';
-
-            if (self::$mode !== '' && getenv('PSALM_TRAIT_SHARE_LOG') !== false) {
-                register_shutdown_function(static function (): void {
-                    self::writeLog(['stats' => self::$stats]);
-                });
-            }
-        }
-
-        return self::$mode;
+        self::$independent = [];
+        self::$recorded = [];
+        self::$replays = 0;
     }
 
-    /** @param list<mixed> $args */
-    public static function record(int $target, string $method, array $args): void
+    /** How many analyses were replayed since the last clearCache() */
+    public static function getReplayCount(): int
     {
-        foreach ($args as $i => $arg) {
-            if ($arg instanceof Codebase) {
-                $args[$i] = self::CODEBASE_ARG;
-            }
-        }
-
-        self::$log[] = [$target, $method, $args];
+        return self::$replays;
     }
 
-    /** Called by analyses nested in the one recorded that are not run again for the next classes (lazy, cached) */
+    /** Called by the analyses nested in the one recorded that later ones don't run again (they are cached) */
     public static function markUnshareable(): void
     {
-        if (self::$log !== null) {
+        if (self::$recording) {
             self::$unshareable = true;
         }
     }
 
     /**
-     * Before the analysis of a trait method for a class using it: replays the analysis recorded for another class
-     * and returns null, or starts recording and returns the key to pass to end()
+     * Before the analysis of a trait method for a class using it: returns true if it replayed the analysis recorded
+     * for another class (the method is not to be analyzed), false if the method is to be analyzed as usual, or what
+     * to pass to end() after its analysis, which is recorded.
      *
-     * @return array{string, string, string, string, float, ?string, string, list{int, int}}|false|null
+     * @return array{string, string, string, string, string, list{int, int}}|bool
      */
     public static function begin(
         Codebase $codebase,
@@ -142,13 +128,11 @@ final class TraitMethodShare
         string $cased_method_id,
         MethodIdentifier $actual_method_id,
         ?Context $global_context,
-        string $root_file_path,
-    ): array|false|null {
-        if (self::mode() === '' || self::$log !== null || IssueBuffer::isRecording()) {
-            return false;
-        }
-
-        if ($class_context->collect_initializations
+    ): array|bool {
+        if (!$codebase->config->experimental_share_trait_analysis
+            || self::$recording
+            || IssueBuffer::isRecording()
+            || $class_context->collect_initializations
             || $class_context->self === null
             || $stmt->stmts === null
             || strtolower($stmt->name->name) === '__construct'
@@ -169,110 +153,82 @@ final class TraitMethodShare
         $actual_id_lc = strtolower((string) $actual_method_id);
 
         if (!(self::$independent[$actual_id_lc] ??= self::isIndependent($stmt))) {
-            self::$stats['dependent']  = (self::$stats['dependent'] ?? 0) + 1;
             return false;
         }
 
-        $key = $actual_id_lc . ' ' . self::fingerprint($class_context, $class_storage, $global_context, strtolower($stmt->name->name));
+        $key = $actual_id_lc . ' '
+            . self::fingerprint($class_context, $class_storage, $global_context, strtolower($stmt->name->name));
         $user = $class_storage->name;
-        $method_id = $cased_method_id;
+        $root_file_path = $source->getRootFilePath();
         $recorded = self::$recorded[$key] ?? null;
 
-        if ($recorded !== null
-            && $recorded['log'] !== ''
-            && strtolower($recorded['user']) !== strtolower($user)
-            && self::isUnrelatedToDependencies($codebase, $recorded['deps'], $recorded['user'], $user)
-        ) {
-            $renamed = self::rename($recorded['log'], $recorded, $user, $method_id, $root_file_path);
+        if ($recorded === null) {
+            self::startRecording($codebase);
 
-            if (self::$mode === 'share') {
-                $t0 = hrtime(true);
-                self::replay($codebase, $renamed);
-                self::$stats['replayed'] = (self::$stats['replayed'] ?? 0) + 1;
-                self::$stats['replay_us'] = (self::$stats['replay_us'] ?? 0) + (int) ((hrtime(true) - $t0) / 1000);
-
-                return null;
-            }
-
-            self::$log = [];
-            self::$unshareable = false;
-
-            return [$key, $user, $method_id, $root_file_path, (float) hrtime(true), $renamed,
-                $source->getFilePath(), $codebase->analyzer->getMixedCountsForFile($source->getFilePath())];
+            return [
+                $key,
+                $user,
+                $cased_method_id,
+                $root_file_path,
+                $source->getFilePath(),
+                $codebase->analyzer->getMixedCountsForFile($source->getFilePath()),
+            ];
         }
 
-        if ($recorded !== null) {
-            self::$stats['not_shared'] = (self::$stats['not_shared'] ?? 0) + 1;
-
+        if ($recorded['log'] === ''
+            || strtolower($recorded['user']) === strtolower($user)
+            || !self::isUnrelatedToDependencies($codebase, $recorded['deps'], $recorded['user'], $user)
+        ) {
             return false;
         }
 
-        self::$log = [];
-        self::$unshareable = false;
+        self::replay($codebase, self::rename($recorded, $cased_method_id, $root_file_path));
+        self::$replays++;
 
-        return [$key, $user, $method_id, $root_file_path, (float) hrtime(true), null,
-            $source->getFilePath(), $codebase->analyzer->getMixedCountsForFile($source->getFilePath())];
+        return true;
     }
 
     /**
-     * After the analysis begin() started recording
+     * After the analysis whose recording begin() started
      *
-     * @param array{string, string, string, string, float, ?string, string, list{int, int}} $recording
+     * @param array{string, string, string, string, string, list{int, int}} $recording
      */
     public static function end(Codebase $codebase, array $recording): void
     {
-        [$key, $user, $method_id, $root_file_path, $t0, $expected, $file_path, $mixed_before] = $recording;
-        $log = self::$log ?? [];
-        $mixed_after = $codebase->analyzer->getMixedCountsForFile($file_path);
+        [$key, $user, $method_id, $root_file_path, $file_path, $mixed_before] = $recording;
 
-        if ($mixed_after !== $mixed_before) {
-            $log[] = [self::ANALYZER, 'addMixedCounts', [$file_path, $mixed_after[0] - $mixed_before[0],
-                $mixed_after[1] - $mixed_before[1]]];
-        }
+        $log = [];
 
-        $unshareable = self::$unshareable;
-        self::$log = null;
-        self::$unshareable = false;
-
-        $serialized = $unshareable || self::namesClassInIssues($log, $user, $method_id) ? '' : serialize($log);
-
-        if ($expected !== null) {
-            // verify mode: compare with what the replay would have done
-            self::$stats['verified'] = (self::$stats['verified'] ?? 0) + 1;
-            self::$stats['verified_us'] = (self::$stats['verified_us'] ?? 0) + (int) ((hrtime(true) - $t0) / 1000);
-
-            if ($serialized !== $expected) {
-                // the replay may add again what the first analysis built once for every later one (a memo, an
-                // issue already emitted): only what the real analysis did and the replay would not is a mismatch
-                $expected_log = $unshareable ? [] : (array) unserialize($expected);
-                $expected_keys = [];
-
-                foreach ($expected_log as $entry) {
-                    $expected_keys[self::entryKey($entry)] = true;
-                }
-
-                $missing = [];
-
-                foreach ($log as $i => $entry) {
-                    if (!isset($expected_keys[self::entryKey($entry)])) {
-                        $missing[] = ['at' => $i, 'actual' => self::describe($entry)];
-
-                        if (count($missing) > 5) {
-                            break;
-                        }
+        foreach ([
+            self::ISSUES => IssueBuffer::$trait_share_log,
+            self::CODE_USE => $codebase->code_use_graph->trait_share_log,
+            self::TAINT => $codebase->taint_flow_graph?->trait_share_log,
+            self::ANALYZER => $codebase->analyzer->trait_share_log,
+            self::FILE_REFERENCES => FileReferenceProvider::$trait_share_log,
+        ] as $target => $calls) {
+            foreach ($calls ?? [] as [$method, $args]) {
+                foreach ($args as $i => $arg) {
+                    if ($arg instanceof Codebase) {
+                        $args[$i] = self::CODEBASE_ARG;
                     }
                 }
 
-                if ($missing !== [] || $unshareable) {
-                    self::$stats['mismatch'] = (self::$stats['mismatch'] ?? 0) + 1;
-                    self::writeLog(['mismatch' => $method_id, 'unshareable' => $unshareable,
-                        'actual_n' => count($log), 'expected_n' => count($expected_log), 'missing' => $missing]);
-                } else {
-                    self::$stats['superset'] = (self::$stats['superset'] ?? 0) + 1;
-                }
+                $log[] = [$target, $method, $args];
             }
-            return;
         }
+
+        $mixed_after = $codebase->analyzer->getMixedCountsForFile($file_path);
+
+        if ($mixed_after !== $mixed_before) {
+            $log[] = [
+                self::ANALYZER,
+                self::MIXED_COUNTS,
+                [$file_path, $mixed_after[0] - $mixed_before[0], $mixed_after[1] - $mixed_before[1]],
+            ];
+        }
+
+        $unshareable = self::$unshareable;
+        self::stopRecording($codebase);
 
         $deps = [];
 
@@ -291,52 +247,41 @@ final class TraitMethodShare
             'method_id' => $method_id,
             'root_file' => $root_file_path,
             'deps' => array_keys($deps),
-            'log' => $serialized,
+            'log' => $unshareable || self::namesClassInIssues($log, $user, $method_id) ? '' : serialize($log),
         ];
+    }
 
-        self::$stats['recorded'] = (self::$stats['recorded'] ?? 0) + 1;
-        self::$stats['recorded_us'] = (self::$stats['recorded_us'] ?? 0) + (int) ((hrtime(true) - $t0) / 1000);
+    private static function startRecording(Codebase $codebase): void
+    {
+        self::$recording = true;
+        self::$unshareable = false;
+        IssueBuffer::$trait_share_log = [];
+        $codebase->code_use_graph->trait_share_log = [];
+        $codebase->analyzer->trait_share_log = [];
+        FileReferenceProvider::$trait_share_log = [];
 
-        if ($serialized === '') {
-            self::$stats['recorded_unshareable'] = (self::$stats['recorded_unshareable'] ?? 0) + 1;
+        if ($codebase->taint_flow_graph !== null) {
+            $codebase->taint_flow_graph->trait_share_log = [];
         }
     }
 
-    /** @param array{int, string, list<mixed>} $entry */
-    private static function entryKey(array $entry): string
+    private static function stopRecording(Codebase $codebase): void
     {
-        [$target, $method, $args] = $entry;
+        self::$recording = false;
+        self::$unshareable = false;
+        IssueBuffer::$trait_share_log = null;
+        $codebase->code_use_graph->trait_share_log = null;
+        $codebase->analyzer->trait_share_log = null;
+        FileReferenceProvider::$trait_share_log = null;
 
-        if ($target === self::ISSUES && $args[0] instanceof \Psalm\Issue\CodeIssue) {
-            $issue = $args[0];
-
-            return 'issue ' . $issue::class . ' ' . $issue->getShortLocation() . ':'
-                . $issue->code_location->getColumn() . ' ' . ($issue->dupe_key ?? '') . ' ' . $issue->message;
-        }
-
-        return serialize($entry);
-    }
-
-    private static function describe(mixed $entry): string
-    {
-        $s = serialize($entry);
-
-        return strlen($s) > 600 ? substr($s, 0, 600) . '...' : $s;
-    }
-
-    /** @param array<string, mixed> $data */
-    private static function writeLog(array $data): void
-    {
-        $file = getenv('PSALM_TRAIT_SHARE_LOG');
-
-        if ($file !== false && $file !== '') {
-            $data['pid'] = getmypid();
-            file_put_contents($file, json_encode($data, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR) . "\n", FILE_APPEND);
+        if ($codebase->taint_flow_graph !== null) {
+            $codebase->taint_flow_graph->trait_share_log = null;
         }
     }
 
     /**
-     * An issue whose message names the class otherwise than in the id of the method can't be renamed
+     * An issue whose message names the class elsewhere than in the id of the method can't be renamed, and the
+     * visibility of a member depends on the class
      *
      * @param list<array{int, string, list<mixed>}> $log
      */
@@ -349,19 +294,19 @@ final class TraitMethodShare
 
             $issue = $args[0];
 
-            if (!$issue instanceof \Psalm\Issue\CodeIssue) {
+            if (!$issue instanceof CodeIssue) {
                 return true;
             }
 
-            $short_type = substr($issue::class, (int) strrpos($issue::class, '\\') + 1);
+            $issue_type = substr($issue::class, (int) strrpos($issue::class, '\\') + 1);
 
-            if (in_array($short_type, self::VISIBILITY_ISSUES, true)) {
+            if (in_array($issue_type, self::VISIBILITY_ISSUES, true)) {
                 return true;
             }
 
             $message = (string) preg_replace('/' . preg_quote($method_id, '/') . '/i', '', $issue->message);
 
-            if (stripos($message, $user) !== false) {
+            if (preg_match('/(?<![\w\\\\])' . preg_quote($user, '/') . '(?![\w\\\\])/i', $message) === 1) {
                 return true;
             }
         }
@@ -370,8 +315,8 @@ final class TraitMethodShare
     }
 
     /**
-     * Visibility depends on the class the code runs in: the classes whose members the body uses must be unrelated
-     * to both classes
+     * The visibility of a member depends on the class the code runs in: the classes whose members the body uses
+     * must be unrelated to both classes
      *
      * @param list<string> $deps
      */
@@ -405,20 +350,15 @@ final class TraitMethodShare
         return true;
     }
 
+    /**
+     * What else than its name the analysis of the body sees of the class using the trait
+     */
     private static function fingerprint(
         Context $class_context,
         ClassLikeStorage $class_storage,
         ?Context $global_context,
         string $method_name_lc,
     ): string {
-        $overridden = [];
-
-        foreach ($class_storage->overridden_method_ids[$method_name_lc] ?? [] as $overridden_id) {
-            $overridden[] = (string) $overridden_id;
-        }
-
-        sort($overridden);
-
         $context_scalars = [];
 
         foreach (get_object_vars($class_context) as $name => $value) {
@@ -437,11 +377,20 @@ final class TraitMethodShare
             }
         }
 
+        // a method overriding one of a parent or an interface is compared with it
+        $overridden = [];
+
+        foreach ($class_storage->overridden_method_ids[$method_name_lc] ?? [] as $overridden_id) {
+            $overridden[] = (string) $overridden_id;
+        }
+
+        sort($overridden);
+
         return (string) crc32(serialize([
             $context_scalars,
             $vars,
             array_keys($class_context->constants),
-            $global_context === null ? null : $global_context->strict_types,
+            $global_context?->strict_types,
             $class_storage->capabilities,
             $class_storage->readonly,
             $class_storage->specialize_instance,
@@ -462,13 +411,13 @@ final class TraitMethodShare
 
     private static function isIndependent(Node\Stmt\ClassMethod $stmt): bool
     {
-        $finder = new NodeFinder();
+        $doc_comment = $stmt->getDocComment();
 
-        if ($stmt->getDocComment() !== null && self::docNamesClass($stmt->getDocComment()->getText())) {
+        if ($doc_comment !== null && self::docNamesClass($doc_comment->getText())) {
             return false;
         }
 
-        $dependent = $finder->findFirst(
+        $dependent = (new NodeFinder())->findFirst(
             [...$stmt->params, ...($stmt->returnType ? [$stmt->returnType] : []), ...($stmt->stmts ?? [])],
             static function (Node $node): bool {
                 foreach ($node->getComments() as $comment) {
@@ -497,6 +446,7 @@ final class TraitMethodShare
                     return true;
                 }
 
+                // a callable string
                 if ($node instanceof Node\Scalar\String_) {
                     return preg_match('/\b(self|static|parent)::/i', $node->value) === 1;
                 }
@@ -519,20 +469,25 @@ final class TraitMethodShare
     }
 
     /**
+     * The recorded log, with the ids of the method and of the file analyzed for the class that recorded it replaced
+     * by those for another class, in every string it holds
+     *
      * @param array{user: string, method_id: string, root_file: string, deps: list<string>, log: string} $recorded
      */
-    private static function rename(
-        string $serialized,
-        array $recorded,
-        string $user,
-        string $method_id,
-        string $root_file_path,
-    ): string {
+    private static function rename(array $recorded, string $method_id, string $root_file_path): string
+    {
+        $serialized = $recorded['log'];
         $from_method = $recorded['method_id'];
         $from_file = $recorded['root_file'];
         $method_pattern = '/(?<![\w\\\\])' . preg_quote($from_method, '/') . '(?!\w)/i';
         [$to_class, $to_method] = explode('::', $method_id, 2);
-        $rename_file = $from_file !== $root_file_path;
+        // ids are written cased (labels, messages) or lowercase (node ids)
+        $replace = static function (array $match) use ($to_class, $to_method): string {
+            [$class, $method] = explode('::', $match[0], 2);
+
+            return ($class === strtolower($class) ? strtolower($to_class) : $to_class)
+                . '::' . ($method === strtolower($method) ? strtolower($to_method) : $to_method);
+        };
 
         $out = '';
         $length = strlen($serialized);
@@ -545,31 +500,21 @@ final class TraitMethodShare
                 continue;
             }
 
-            $kind = $m[1];
-            $n = (int) $m[2];
             $content_start = $i + strlen($m[0]);
-            $content = substr($serialized, $content_start, $n);
-            $i = $content_start + $n;
+            $content = substr($serialized, $content_start, (int) $m[2]);
+            $i = $content_start + (int) $m[2];
 
-            if ($kind !== 's') {
+            // class names of objects and enums are kept
+            if ($m[1] !== 's') {
                 $out .= $m[0] . $content;
                 continue;
             }
 
             if (stripos($content, $from_method) !== false) {
-                $content = (string) preg_replace_callback(
-                    $method_pattern,
-                    static function (array $match) use ($to_class, $to_method): string {
-                        [$class, $method] = explode('::', $match[0], 2);
-
-                        return ($class === strtolower($class) ? strtolower($to_class) : $to_class)
-                            . '::' . ($method === strtolower($method) ? strtolower($to_method) : $to_method);
-                    },
-                    $content,
-                );
+                $content = (string) preg_replace_callback($method_pattern, $replace, $content);
             }
 
-            if ($rename_file && $content === $from_file) {
+            if ($content === $from_file) {
                 $content = $root_file_path;
             }
 
@@ -602,7 +547,7 @@ final class TraitMethodShare
                     $codebase->taint_flow_graph?->{$method}(...$args);
                     break;
                 case self::ANALYZER:
-                    if ($method === 'addMixedCounts') {
+                    if ($method === self::MIXED_COUNTS) {
                         [$file_path, $mixed, $non_mixed] = $args;
                         [$old_mixed, $old_non_mixed] = $codebase->analyzer->getMixedCountsForFile($file_path);
                         $codebase->analyzer->setMixedCountsForFile(
@@ -615,9 +560,6 @@ final class TraitMethodShare
                     break;
                 case self::FILE_REFERENCES:
                     $codebase->file_reference_provider->{$method}(...$args);
-                    break;
-                case self::METHODS:
-                    $codebase->methods->{$method}(...$args);
                     break;
             }
         }
