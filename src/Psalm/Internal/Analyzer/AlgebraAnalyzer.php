@@ -439,7 +439,9 @@ final class AlgebraAnalyzer
 
             $operand_implication = self::findImplication($operand_formula_1, $negated_operand_formula);
 
-            if ($operand_implication !== null) {
+            if ($operand_implication !== null
+                && !self::isReportedAsImpossible($statements_analyzer, $operand)
+            ) {
                 self::reportParadox($statements_analyzer, $operand, $operand_implication[0], $operand_implication[1]);
             }
 
@@ -453,6 +455,27 @@ final class AlgebraAnalyzer
                 ? [...$false_operands_formula, ...$negated_operand_formula]
                 : [];
         }
+    }
+
+    /**
+     * Whether the analysis of the operand reported it as impossible, as the type of what it compares can exclude the
+     * value
+     */
+    private static function isReportedAsImpossible(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $operand,
+    ): bool {
+        $location = new CodeLocation($statements_analyzer, $operand);
+        [$from, $to] = $location->getSelectionBounds();
+
+        return array_any(
+            IssueBuffer::getIssuesDataForFile($location->file_path),
+            static fn(IssueData $issue): bool => $issue->from === $from
+                && $issue->to === $to
+                && ($issue->type === 'TypeDoesNotContainType'
+                    || $issue->type === 'TypeDoesNotContainNull'
+                    || $issue->type === 'DocblockTypeContradiction'),
+        );
     }
 
     /**
