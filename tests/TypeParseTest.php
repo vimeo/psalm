@@ -240,6 +240,45 @@ final class TypeParseTest extends TestCase
         yield 'closure without parameters' => ['\\Closure('];
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function unterminatedBracketInsideAnotherTypeProvider(): iterable
+    {
+        yield 'union' => ['int|array<int'];
+        yield 'nullable' => ['?array{a: int'];
+        yield 'union with a callable' => ['int|callable(int'];
+        yield 'union with a trailing comma' => ['int|array<int, string,'];
+        yield 'nested in a generic' => ['array<int, list<string>'];
+    }
+
+    #[DataProvider('unterminatedBracketInsideAnotherTypeProvider')]
+    public function testBracketLeftOpenInsideAnotherTypeIsInvalid(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Unterminated bracket');
+        Type::parseString($type);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function closedBracketInsideAnotherTypeProvider(): iterable
+    {
+        yield 'union' => ['int|array<int, string>', 'array<int, string>|int'];
+        yield 'nullable' => ['?array{a: int}', 'array{a: int}|null'];
+        yield 'union with a callable' => ['int|callable(int): string', 'callable[impure](int):string|int'];
+        yield 'nested in a generic' => ['array<int, list<string>>', 'array<int, list<string>>'];
+    }
+
+    #[DataProvider('closedBracketInsideAnotherTypeProvider')]
+    public function testBracketClosedInsideAnotherTypeIsValid(string $type, string $expected): void
+    {
+        $this->assertSame($expected, Type::parseString($type)->getId());
+    }
+
     #[DataProvider('unterminatedBracketAfterACommaProvider')]
     public function testBracketLeftOpenAfterACommaIsInvalid(string $type): void
     {

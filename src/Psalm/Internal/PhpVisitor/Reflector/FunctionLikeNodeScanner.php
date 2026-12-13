@@ -30,6 +30,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\MethodSignatureInheritor;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\KeptReferenceVisitor;
 use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\FileScanner;
@@ -1729,6 +1730,8 @@ final class FunctionLikeNodeScanner
             }
 
             $param_storage = $this->getTranslatedFunctionParam($param, $stmt, $fake_method, $fq_classlike_name);
+
+            $param_storage->may_keep_reference = KeptReferenceVisitor::mayKeepReference($stmt, $param);
 
             if (isset($overridden_params[$param_storage->name])) {
                 $overridden_param = $overridden_params[$param_storage->name];

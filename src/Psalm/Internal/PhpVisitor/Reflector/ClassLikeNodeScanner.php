@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
@@ -92,7 +93,6 @@ use function array_merge;
 use function array_pop;
 use function array_shift;
 use function array_values;
-use function assert;
 use function count;
 use function end;
 use function explode;
@@ -191,7 +191,6 @@ final class ClassLikeNodeScanner
 
             $fq_classlike_name =
                 ($this->aliases->namespace ? $this->aliases->namespace . '\\' : '') . $node->name->name;
-            assert($fq_classlike_name !== "");
 
             $fq_classlike_name_lc = strtolower($fq_classlike_name);
 
@@ -1103,6 +1102,8 @@ final class ClassLikeNodeScanner
                     $mixin_type = $mixin_type->getSingleAtomic();
 
                     if ($mixin_type instanceof TNamedObject) {
+                        /** @psalm-suppress InaccessibleProperty We just created this type, which can't be a constant */
+                        $mixin_type->offset_start = $mixin_type->offset_end = null;
                         $storage->namedMixins[] = $mixin_type;
                         $storage->declaredMixins[] = $mixin_type;
                     }
@@ -1620,6 +1621,9 @@ final class ClassLikeNodeScanner
         foreach ($union_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject
                 && !isset($related_classes[strtolower($atomic_type->value)])
+                && !isset($related_classes[
+                    strtolower($this->codebase->classlikes->getUnAliasedName($atomic_type->value))
+                ])
             ) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     $tag . ' must include the name of ' . $related_name . ', got ' . $atomic_type->getId(),
@@ -1876,6 +1880,26 @@ final class ClassLikeNodeScanner
                 $fq_classlike_name,
             );
 
+            /** @var Identifier|IntersectionType|Name|NullableType|UnionType|null $parser_const_type */
+            $parser_const_type = $stmt->type;
+            $signature_type = $parser_const_type === null ? null : TypeHintResolver::resolve(
+                $parser_const_type,
+                new CodeLocation($this->file_scanner, $parser_const_type),
+                $this->codebase,
+                $this->file_storage,
+                $storage,
+                $this->aliases,
+                $this->codebase->analysis_php_version_id,
+            );
+
+            if ($inferred_type) {
+                $inferred_type = InstancePropertyAssignmentAnalyzer::getStoredType(
+                    $this->codebase,
+                    $inferred_type,
+                    $signature_type,
+                );
+            }
+
             $type_location = null;
             if ($var_comment && $var_comment->type !== null) {
                 $const_type = $var_comment->type;
@@ -1940,8 +1964,6 @@ final class ClassLikeNodeScanner
                     $const_type = Type::getMixed();
                 }
             }
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType|null $parser_const_type */
-            $parser_const_type = $stmt->type;
             $storage->constants[$const->name->name] = $constant_storage = new ClassConstantStorage(
                 $const_type,
                 $inferred_type,
@@ -1966,15 +1988,7 @@ final class ClassLikeNodeScanner
                 $suppressed_issues,
                 $description,
                 $since_php_version_id,
-                $parser_const_type === null ? null : TypeHintResolver::resolve(
-                    $parser_const_type,
-                    new CodeLocation($this->file_scanner, $parser_const_type),
-                    $this->codebase,
-                    $this->file_storage,
-                    $storage,
-                    $this->aliases,
-                    $this->codebase->analysis_php_version_id,
-                ),
+                $signature_type,
                 $taint_source_types,
                 $this->getValueConstants($const->value, $fq_classlike_name, $storage->parent_class),
             );
@@ -2793,10 +2807,8 @@ final class ClassLikeNodeScanner
 
         $template_names = [];
 
-        foreach (['template', 'psalm-template', 'phpstan-template', 'template-covariant',
-            'psalm-template-covariant', 'phpstan-template-covariant', 'template-contravariant',
-            'psalm-template-contravariant', 'phpstan-template-contravariant'] as $template_tag) {
-            foreach ($parsed_docblock->tags[$template_tag] ?? [] as $template_line) {
+        foreach (['template', 'template-covariant', 'template-contravariant'] as $template_tag) {
+            foreach ($parsed_docblock->combined_tags[$template_tag] ?? [] as $template_line) {
                 $template_name = strtok(trim($template_line), " \t\n");
 
                 if ($template_name !== false) {

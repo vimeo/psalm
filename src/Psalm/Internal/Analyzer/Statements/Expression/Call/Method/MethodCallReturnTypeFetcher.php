@@ -355,8 +355,8 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
-     * Whether the exceptions of a class have an int code: those of `Exception`, `RuntimeException` and
-     * `PDOException` themselves can have another
+     * Whether the exceptions of a class have an int code: those of `Exception` and `RuntimeException` themselves, and
+     * of `PDOException` and its children, can have another
      *
      * @psalm-pure
      */
@@ -368,7 +368,8 @@ final class MethodCallReturnTypeFetcher
             && (
                 $codebase->classImplements($fq_class_name, Throwable::class)
                 || $codebase->interfaceExtends($fq_class_name, Throwable::class)
-            );
+            )
+            && !$codebase->classExtends($fq_class_name, PDOException::class);
     }
 
     /**

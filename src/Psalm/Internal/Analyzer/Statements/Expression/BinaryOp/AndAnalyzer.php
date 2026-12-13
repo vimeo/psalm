@@ -69,6 +69,8 @@ final class AndAnalyzer
 
         $pre_assigned_var_ids = $context->assigned_var_ids;
 
+        $context->calculateClauseNegations();
+
         $left_context = clone $context;
         $left_context->inside_logical_operand = true;
 
@@ -81,6 +83,11 @@ final class AndAnalyzer
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $left_context) === false) {
             return false;
         }
+
+        $left_context->clauses = $left_context->getClausesForNextOperand(
+            $context->clauses,
+            $context->parent_remove_vars,
+        );
 
         // a nested `&&` leaves what holds after it, without what it assigns where it is true
         $vars_assigned_in_left = self::getVarsAssignedInAnd($stmt->left, $left_context);
