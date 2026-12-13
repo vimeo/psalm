@@ -5254,8 +5254,220 @@ final class ArrayAssignmentTest extends TestCase
                     '$a===' => 'non-empty-array<string, array<int, int>>',
                     '$b===' => 'non-empty-array<string, list<int>>',
                     '$c===' => 'non-empty-array<string, array{x?: int}>',
-                    '$d===' => 'non-empty-array<string, non-empty-array<string, list<int>>>',
+                    '$d===' => 'non-empty-array<string, array<string, list<int>>>',
                     '$e===' => 'non-empty-array<string, list<int>>',
+                ],
+            ],
+            'nestedWriteKeepsTheOtherItemsPossiblyEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, list<int>> */
+                    function getLists(): array {
+                        return [];
+                    }
+                    /** @return array<string, array<string, int>> */
+                    function getArrays(): array {
+                        return [];
+                    }
+                    /** @return array<string, array<string, list<int>>> */
+                    function getNestedLists(): array {
+                        return [];
+                    }
+                    /** @return array<string, array{errors: list<int>}> */
+                    function getShapes(): array {
+                        return [];
+                    }
+                    /** @return list<list<int>> */
+                    function getListOfLists(): array {
+                        return [];
+                    }
+                    /** @return array<string, non-empty-list<int>> */
+                    function getNonEmptyLists(): array {
+                        return [];
+                    }
+                    /** @return array<string, array<string, int>|null> */
+                    function getNullableArrays(): array {
+                        return [];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+
+                    $append = getLists();
+                    $append[$k][] = 1;
+
+                    $untracked_key = getLists();
+                    $untracked_key[$k . ':' . $j][] = 1;
+
+                    $key = getArrays();
+                    $key[$k]['x'] = 1;
+
+                    $unknown_key = getArrays();
+                    $unknown_key[$k][$j] = 1;
+
+                    $deep = getNestedLists();
+                    $deep[$k][$j][] = 1;
+
+                    $deep_untracked_key = getNestedLists();
+                    $deep_untracked_key[$k . ':'][$j . ':'][] = 1;
+
+                    $shape = getShapes();
+                    $shape[$k]['errors'][] = 1;
+
+                    $new_item = getListOfLists();
+                    $new_item[][] = 1;
+
+                    $checked = getLists();
+                    if (isset($checked[$k])) {
+                        $checked[$k][] = 1;
+                    }
+
+                    $non_empty = getNonEmptyLists();
+                    $non_empty[$k][] = 1;
+
+                    $nullable = getNullableArrays();
+                    $nullable[$k][$j] = 1;
+                PHP,
+                'assertions' => [
+                    '$append===' => 'non-empty-array<string, list<int>>',
+                    '$untracked_key===' => 'non-empty-array<string, list<int>>',
+                    '$key===' => 'non-empty-array<string, array<string, int>>',
+                    '$unknown_key===' => 'non-empty-array<string, array<string, int>>',
+                    '$deep===' => 'non-empty-array<string, array<string, list<int>>>',
+                    '$deep_untracked_key===' => 'non-empty-array<string, array<string, list<int>>>',
+                    '$shape===' => 'non-empty-array<string, array{errors: list<int>}>',
+                    '$new_item===' => 'non-empty-list<list<int>>',
+                    '$checked===' => 'array<string, list<int>>',
+                    '$non_empty===' => 'non-empty-array<string, non-empty-list<int>>',
+                    '$nullable===' => 'non-empty-array<string, array<string, int>|null>',
+                ],
+            ],
+            'appendToOneRowDoesNotFillTheOtherRows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<int, list<string>> $messagesByUser */
+                    function notify(array $messagesByUser, int $admin): void
+                    {
+                        $messagesByUser[$admin][] = 'report';
+
+                        foreach ($messagesByUser as $user => $messages) {
+                            if ($messages === []) {
+                                echo "nothing for user $user";
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'appendToOneItemOfAnArrayInitializedWithEmptyArraysDoesNotFillTheOthers' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<string> $users */
+                    function notify(array $users, string $admin): void
+                    {
+                        $messages_by_user = [];
+                        foreach ($users as $user) {
+                            $messages_by_user[$user] = [];
+                        }
+                        $messages_by_user[$admin][] = 'report';
+                        $messages_by_user[strtolower($admin)][] = 'report';
+
+                        foreach ($messages_by_user as $user => $messages) {
+                            if ($messages === []) {
+                                echo "nothing for user $user";
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'nestedWritesAfterAnIfThatCreatesTheItemFillTheItemsOfAnArrayBuiltFromEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<array{string, string, int}> */
+                    function getRows(): array {
+                        return [];
+                    }
+
+                    $lists = [];
+                    $shapes = [];
+                    $deep = [];
+                    $elseif = [];
+                    $else = [];
+                    foreach (getRows() as [$k, $j, $v]) {
+                        if (!isset($lists[$k])) {
+                            $lists[$k] = [];
+                        }
+                        $lists[$k][] = $v;
+
+                        if (!isset($shapes[$k])) {
+                            $shapes[$k] = ['total' => 0, 'items' => []];
+                        }
+                        $shapes[$k]['items'][] = $v;
+
+                        if (!isset($deep[$k][$j])) {
+                            $deep[$k][$j] = [];
+                        }
+                        $deep[$k][$j][] = $v;
+
+                        if (isset($elseif[$k])) {
+                            echo 'known';
+                        } elseif ($v > 1) {
+                            $elseif[$k] = [];
+                        } else {
+                            $elseif[$k] = [0];
+                        }
+                        $elseif[$k][] = $v;
+
+                        if (isset($else[$k])) {
+                            $else[$k][] = $v;
+                        } else {
+                            $else[$k] = [$v];
+                        }
+                    }
+                PHP,
+                'assertions' => [
+                    '$lists===' => 'array<string, non-empty-list<int>>',
+                    '$shapes===' => 'array<string, array{items: non-empty-list<int>, total: 0}>',
+                    '$deep===' => 'array<string, non-empty-array<string, list<int>>>',
+                    '$elseif===' => 'array<string, list{0: int, 1?: int, ...<int>}>',
+                    '$else===' => 'array<string, non-empty-list<int>>',
+                ],
+            ],
+            'nestedWriteAfterAnIfThatWritesToAnotherItemKeepsTheItemsPossiblyEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, list<int>> */
+                    function getLists(): array {
+                        return [];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+
+                    $other_item = getLists();
+                    if (!isset($other_item[$j])) {
+                        $other_item[$j] = [];
+                    }
+                    $other_item[$k][] = 1;
+
+                    $declared = getLists();
+                    if (!isset($declared[$k])) {
+                        $declared[$k] = [];
+                    }
+                    $declared[$k][] = 1;
+
+                    $branch_adds_empty = [];
+                    if (!isset($branch_adds_empty[$k])) {
+                        $branch_adds_empty[$j] = [];
+                        $branch_adds_empty[$k] = [];
+                    }
+                    $branch_adds_empty[$k][] = 1;
+                PHP,
+                'assertions' => [
+                    '$other_item===' => 'non-empty-array<string, list<int>>',
+                    '$declared===' => 'non-empty-array<string, list<int>>',
+                    '$branch_adds_empty===' => 'non-empty-array<string, list<1>>',
                 ],
             ],
             'offsetWriteKeepsTheEmptyArraysOfTheOtherKeys' => [

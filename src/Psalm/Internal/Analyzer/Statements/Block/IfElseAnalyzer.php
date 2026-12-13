@@ -494,6 +494,8 @@ final class IfElseAnalyzer
             $codebase,
         );
 
+        self::mergeArraysBeforeItemWrites($context, $if_scope->end_contexts, $codebase);
+
         self::addBranchAssignmentOffsets($context, $if_scope);
 
         if (!$stmt->else && !$stmt->elseifs) {
@@ -611,6 +613,52 @@ final class IfElseAnalyzer
             ) {
                 $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($end_types, $codebase);
             }
+        }
+    }
+
+    /**
+     * After `if (!isset($a[$k])) { $a[$k] = []; }`, the items of the array but `$a[$k]` are those it had before the
+     * write in the branches that write to the item, and those it has in the other branches
+     *
+     * @param list<Context> $end_contexts
+     */
+    private static function mergeArraysBeforeItemWrites(
+        Context $context,
+        array $end_contexts,
+        Codebase $codebase,
+    ): void {
+        $item_writes = [];
+
+        foreach ($end_contexts as $end_context) {
+            $item_writes += $end_context->arrays_before_item_writes;
+        }
+
+        foreach ($item_writes as $item_var_id => [$_, $_, $array_var_id]) {
+            if (!isset($context->vars_in_scope[$item_var_id], $context->vars_in_scope[$array_var_id])) {
+                continue;
+            }
+
+            $arrays_before = [];
+
+            foreach ($end_contexts as $end_context) {
+                $array_type = $end_context->vars_in_scope[$array_var_id] ?? null;
+
+                if ($array_type === null) {
+                    continue 2;
+                }
+
+                $item_write = $end_context->arrays_before_item_writes[$item_var_id] ?? null;
+
+                $arrays_before[] = $item_write !== null && $item_write[1] === $array_type->getId()
+                    ? $item_write[0]
+                    : $array_type;
+            }
+
+            $context->arrays_before_item_writes[$item_var_id] = [
+                Type::combineUnionTypeArray($arrays_before, $codebase),
+                $context->vars_in_scope[$array_var_id]->getId(),
+                $array_var_id,
+            ];
         }
     }
 
