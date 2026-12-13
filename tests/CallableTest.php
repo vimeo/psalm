@@ -1460,6 +1460,72 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableThenInstanceofCheckOfThisInATraitUsedByAFinalClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    trait Runs {
+                        public string $result = "none";
+
+                        public function run(): void {
+                            if (is_callable($this) && $this instanceof HasName) {
+                                $this->result = $this->name() . get_debug_type($this()) . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain {
+                        use Runs;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedCallableCheckOfThisInATraitUsedByAnInvokableClass' => [
+                'code' => '<?php
+                    trait Runs {
+                        public string $result = "none";
+
+                        public function run(): void {
+                            if (!is_callable($this)) {
+                                $this->result = "not callable" . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain {
+                        use Runs;
+
+                        public function __invoke(): void {}
+                    }',
+            ],
+            'negatedCallableCheckOfThisInAParentConstructorOfAnInvokableClass' => [
+                'code' => '<?php
+                    class Command {
+                        public string $result = "none";
+
+                        public function __construct() {
+                            if (!is_callable($this)) {
+                                $this->result = "not callable" . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Invokable extends Command {
+                        private int $size;
+
+                        public function __construct(int $size) {
+                            parent::__construct();
+                            $this->size = $size;
+                        }
+
+                        public function __invoke(): int {
+                            return $this->size;
+                        }
+                    }',
+            ],
             'callableCanBeIdenticalToAnInterfaceOrANonFinalClass' => [
                 'code' => '<?php
                     interface Handler {}

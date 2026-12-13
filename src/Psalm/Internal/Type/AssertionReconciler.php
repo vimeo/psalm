@@ -703,16 +703,25 @@ final class AssertionReconciler extends Reconciler
         }
 
         if ($asserted_type instanceof TCallable) {
-            return CallableTypeComparator::getInvokeMember($codebase, $this_object) === null
-                ? new Union([$this_object->addIntersectionType(new TCallableObject())])
-                : null;
+            if (CallableTypeComparator::getInvokeMember($codebase, $this_object) !== null) {
+                return null;
+            }
+
+            $asserted_type = new TCallableObject();
+        } elseif (!$asserted_type instanceof TNamedObject
+            || !$codebase->classOrInterfaceExists($asserted_type->value)
+            || strtolower($this_object->value) === strtolower($asserted_type->value)
+            || $codebase->classExtendsOrImplements($this_object->value, $asserted_type->value)
+        ) {
+            return null;
         }
 
-        return $asserted_type instanceof TNamedObject
-            && $codebase->interfaceExists($asserted_type->value)
-            && !AtomicTypeComparator::isContainedBy($codebase, $this_object, $asserted_type)
-            ? new Union([$asserted_type->addIntersectionType($this_object->setIsStatic(false))])
-            : null;
+        // the branch initialises nothing of this class, and the code is analysed as its own class elsewhere
+        if ($statements_analyzer->collects_initializations) {
+            return Type::getNever();
+        }
+
+        return new Union([$this_object->addIntersectionType($asserted_type)]);
     }
 
     /**

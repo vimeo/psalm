@@ -254,6 +254,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $context->include_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
                 $context->self = $appearing_method_class_name;
 
+                $local_this_type = $context->vars_in_scope['$this'] ?? null;
                 $local_vars_in_scope = [];
                 $local_vars_possibly_in_scope = [];
 
@@ -277,6 +278,11 @@ final class ExistingAtomicStaticCallAnalyzer
 
                     foreach ($local_vars_in_scope as $var => $type) {
                         $context->vars_in_scope[$var] = $type;
+                    }
+
+                    // what the constructor of the ancestor learns about `$this` holds only inside it
+                    if ($local_this_type !== null) {
+                        $context->vars_in_scope['$this'] = $local_this_type;
                     }
 
                     foreach ($local_vars_possibly_in_scope as $var => $type) {

@@ -174,6 +174,15 @@ final class NegatedAssertionReconciler extends Reconciler
         );
 
         if ($simple_negated_type) {
+            // `!is_callable($this)` for a class with `__invoke()`
+            if ($key === '$this'
+                && $simple_negated_type->isUnionEmpty()
+                && !$statements_analyzer->collects_initializations
+                && self::isAnalysedForAnotherClass($statements_analyzer, $original_var_type)
+            ) {
+                return $original_var_type;
+            }
+
             return $simple_negated_type;
         }
 
