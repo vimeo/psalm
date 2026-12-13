@@ -2576,37 +2576,36 @@ final class FunctionCallReturnTypeFetcher
                 }
             }
 
+            $decoder_id = strtolower($function_id);
             $decoding_path_type = DecodingCalls::getPathType(
                 $statements_analyzer,
-                $function_id,
+                $decoder_id,
                 $args,
                 $function_storage->params,
             );
-            $reencoded_string = DecodingCalls::getReencodedString($statements_analyzer, $function_id, $args);
+            $encoding = DecodingCalls::getUndoneEncoding($statements_analyzer, $decoder_id, $args);
 
-            $reencoded_type = $reencoded_string !== null
-                ? $statements_analyzer->node_data->getType($reencoded_string)
-                : null;
-
-            if ($reencoded_type !== null) {
-                // what the encoder removed and the decoder gives back is only what the string had
+            if ($encoding !== null) {
+                [$encoder_id, $encoder_call] = $encoding;
                 $given_back_taints = DataFlowGraph::DECODED_TAINTS[
-                    $decoding_path_type ?? DecodingCalls::getDeclaredPathType($function_id, 'arg')
+                    $decoding_path_type ?? DecodingCalls::getDeclaredPathType($decoder_id, 'arg')
                 ] ?? TaintKind::ALL;
 
-                foreach ($reencoded_type->parent_nodes as $parent_node) {
-                    $taint_flow_graph->addPath(
-                        $parent_node,
-                        $function_call_node,
-                        'arg',
+                // what the decoder gives back is what the string given to the encoder has, whatever the encoder removed
+                $taint_flow_graph->addPath(
+                    DataFlowNode::getForMethodArgument(
+                        $encoder_id,
                         0,
-                        ~$given_back_taints
-                            | $removed_taints
-                            | $conditionally_removed_taints
-                            | $reencoded_type->getTaintsToRemove($codebase->getInputTaints()),
-                    );
-                }
+                        $codebase->functions->getStorage($statements_analyzer, $encoder_id),
+                        new CodeLocation($statements_analyzer->getSource(), $encoder_call),
+                    ),
+                    $function_call_node,
+                    'arg',
+                    $added_taints | $function_storage->added_taints,
+                    ~$given_back_taints | $removed_taints | $conditionally_removed_taints,
+                );
 
+                $arg_removed_taints[0] = $given_back_taints;
                 $decoding_path_type = 'arg';
             }
 

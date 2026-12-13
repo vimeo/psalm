@@ -2078,7 +2078,13 @@ final class TaintTest extends TestCase
             'exec("ls " . htmlspecialchars_decode(htmlspecialchars(escapeshellarg($x))));' => [],
             'echo urldecode(urlencode((string) (int) $x));' => [],
             'echo urldecode(urlencode(secret()));' => ['TaintedSystemSecret'],
+            'echo HTMLSPECIALCHARS_DECODE(htmlspecialchars($escaped));' => [],
+            'echo urldecode(urlencode(new Escaped($escaped)));' => [],
             // the string has them
+            'echo urldecode(urlencode(new Name($x)));' => $html,
+            'echo htmlspecialchars_decode(htmlspecialchars(rand(0, 1) ? "" : new Name($x)));' => $html,
+            'header("Location: " . urldecode(urlencode("https://a.com/" . $x)));' => ['TaintedUrlComponent'],
+            'file_get_contents(base64_decode(base64_encode("https://a.com/" . $x)));' => ['TaintedUrlComponent'],
             'echo html_entity_decode(htmlentities($x, ENT_QUOTES));' => $html,
             'echo htmlspecialchars_decode(htmlspecialchars($x, ENT_QUOTES), ENT_NOQUOTES);' => ['TaintedHtml'],
             'echo rawurldecode(rawurlencode($x));' => $html,
@@ -2109,6 +2115,14 @@ final class TaintTest extends TestCase
             function secret(): string { return ""; }
             function normalize(string $s): string {
                 return htmlspecialchars_decode(htmlspecialchars($s, ENT_QUOTES), ENT_QUOTES);
+            }
+            final class Name {
+                public function __construct(private string $name) {}
+                public function __toString(): string { return $this->name; }
+            }
+            final class Escaped {
+                public function __construct(private string $html) {}
+                public function __toString(): string { return $this->html; }
             }
             $double = (bool) rand(0, 1);
             $x = (string) $_GET["x"];

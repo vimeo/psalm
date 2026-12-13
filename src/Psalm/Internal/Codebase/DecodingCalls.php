@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use PhpParser\Node\Arg;
-use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
@@ -168,16 +167,17 @@ final class DecodingCalls
     }
 
     /**
-     * The string a call gets back by decoding what an encoder just made of it: `$s` for
-     * `htmlspecialchars_decode(htmlspecialchars($s))`
+     * The call of an encoder a call undoes, with the id of the encoder: `htmlspecialchars($s)` for
+     * `htmlspecialchars_decode(htmlspecialchars($s))`, which gives `$s` back
      *
      * @param array<int, Arg> $args
+     * @return array{non-empty-lowercase-string, FuncCall}|null
      */
-    public static function getReencodedString(
+    public static function getUndoneEncoding(
         StatementsAnalyzer $statements_analyzer,
         string $function_id,
         array $args,
-    ): ?Expr {
+    ): ?array {
         $encoding = isset(self::ENCODERS[$function_id])
             ? ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'string')?->value
             : null;
@@ -205,7 +205,7 @@ final class DecodingCalls
             return null;
         }
 
-        return ArgumentsAnalyzer::getArgByPositionOrName($encoder_args, 0, 'string')?->value;
+        return [$encoder_id, $encoding];
     }
 
     /**
