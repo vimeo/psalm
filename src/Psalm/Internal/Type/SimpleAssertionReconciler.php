@@ -730,6 +730,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_var_type->possibly_undefined = false;
         $existing_var_type->possibly_undefined_from_try = false;
         $existing_var_type->ignore_isset = false;
+        $existing_var_type->initialized = true;
 
         return $existing_var_type->freeze();
     }
