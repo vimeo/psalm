@@ -82526,7 +82526,7 @@ return array (
   'set_error_handler' => 
   array (
     0 => 'callable[impure](int, string, string, int):bool|null',
-    'callback' => 'callable[impure](int, string, string, int):bool|null',
+    'callback' => 'callable[impure](int, string, string, int):mixed|null',
     'error_levels=' => 'int',
     -2 => 'none',
   ),

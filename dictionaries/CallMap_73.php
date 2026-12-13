@@ -81512,7 +81512,7 @@ return array (
   'set_error_handler' => 
   array (
     0 => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
-    'error_handler' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
+    'error_handler' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):mixed|null',
     'error_types=' => 'int',
     -2 => 'none',
   ),
