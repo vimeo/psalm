@@ -65,10 +65,7 @@ final class UnaryPlusMinusAnalyzer
                 $stmt,
                 new Union(
                     $acceptable_types,
-                    [
-                        'from_calculation' => $stmt_expr_type->from_calculation || $may_overflow,
-                        'from_docblock' => $stmt_expr_type->from_docblock,
-                    ],
+                    ['from_calculation' => $stmt_expr_type->from_calculation || $may_overflow],
                 ),
             );
         }
@@ -93,8 +90,13 @@ final class UnaryPlusMinusAnalyzer
     public static function getResultTypes(Atomic $type_part, bool $is_minus, bool &$may_overflow): array
     {
         if ($type_part instanceof TLiteralString && is_numeric($type_part->value)) {
-            $number = +$type_part->value;
-            $type_part = is_int($number) ? new TLiteralInt($number) : new TLiteralFloat($number);
+            $number = $is_minus ? -$type_part->value : +$type_part->value;
+
+            return [
+                is_int($number)
+                    ? new TLiteralInt($number, $type_part->from_docblock)
+                    : new TLiteralFloat($number, $type_part->from_docblock),
+            ];
         }
 
         if ($type_part instanceof TInt || $type_part instanceof TFloat) {

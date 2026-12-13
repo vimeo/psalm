@@ -147,6 +147,8 @@ final class LiteralCallEvaluator
         $second = $values[1] ?? null;
 
         return match ($event->getFunctionId()) {
+            // a negative int has fewer digits on a 32-bit platform
+            'decbin', 'dechex', 'decoct' => is_int($first) && $first >= 0,
             // before PHP 8.2 the case of a byte outside ASCII depends on the locale
             'lcfirst', 'ucfirst', 'ucwords' => $php_version_id >= 8_02_00
                 || (is_string($first) && preg_match('/[\x80-\xff]/', $first) === 0),
@@ -168,21 +170,28 @@ final class LiteralCallEvaluator
 
     /**
      * A float depends on the locale and on the `precision` setting, and a width of more than 3 digits, or given as an
-     * argument (`*`), can make a long string
+     * argument (`*`), can make a long string. A negative int
+     * written as unsigned depends on the platform
      *
      * @param list<string|int|float|bool> $values
      * @psalm-pure
      */
     private static function isPredictableFormat(string $format, array $values): bool
     {
+        $unpredictable_specifiers = 'eEfFgGhH';
+
         foreach ($values as $value) {
             if (is_float($value)) {
                 return false;
             }
+
+            if ((int) $value < 0) {
+                $unpredictable_specifiers = 'eEfFgGhHbouxX';
+            }
         }
 
         return preg_match(
-            '/%(?:\d+\$)?(?:[-+ 0]|\'.)*(?:\d{4}|\d*(?:\.\d*)?(?:\*|l?[eEfFgGhH]))/s',
+            '/%(?:\d+\$)?(?:[-+ 0]|\'.)*(?:\d{4}|\d*(?:\.\d*)?(?:\*|l?[' . $unpredictable_specifiers . ']))/s',
             $format,
         ) === 0;
     }
