@@ -1007,6 +1007,53 @@ final class HackConformanceTranspiledTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'type_variables/conflicting_invariant_arguments' => [
+                // what the constructor was given (Dog) fits both calls, but the object
+                // can't be a Coll<Animal> and a Coll<Dog> at once: addCat() gives it a Cat.
+                'code' => '<?php
+                    abstract class Animal {}
+
+                    final class Dog extends Animal {}
+
+                    final class Cat extends Animal {}
+
+                    /** @template T */
+                    final class Coll {
+                        /**
+                         * @psalm-impure
+                         * @param list<T> $items
+                         */
+                        public function __construct(private array $items) {}
+
+                        /**
+                         * @psalm-impure
+                         * @param T $item
+                         */
+                        public function add($item): void { $this->items[] = $item; }
+                    }
+
+                    /**
+                     * @psalm-impure
+                     * @param Coll<Animal> $animals
+                     */
+                    function addCat(Coll $animals): void { $animals->add(new Cat()); }
+
+                    /**
+                     * @psalm-impure
+                     * @param Coll<Dog> $dogs
+                     */
+                    function takeDogs(Coll $dogs): void {}
+
+                    /** @psalm-impure */
+                    function f(): void {
+                        $c = new Coll([new Dog()]);
+                        addCat($c);
+                        takeDogs($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'type_variables/mixed_constructor_inference' => [
                 // the constructor infers TValue from a mixed-valued container, and the
                 // typed lambda parameter then asks for Item: mixed is not Item
