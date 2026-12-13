@@ -4722,6 +4722,103 @@ final class ArrayAssignmentTest extends TestCase
                     ];
                 ',
             ],
+            'swapItemsOfAListUnderItsForeachKeysKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        foreach ($rows as $i => $_) {
+                            $min = $i;
+                            foreach ($rows as $j => $row) {
+                                if ($j > $i && $row < $rows[$min]) {
+                                    $min = $j;
+                                }
+                            }
+                            $item = $rows[$i];
+                            $rows[$i] = $rows[$min];
+                            $rows[$min] = $item;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheForeachKeyOfAListWhenAVariableHoldingItTooIsReassignedInABranchKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        foreach ($rows as $i => $_) {
+                            $previous = $i;
+                            if ($i === 0) {
+                                $previous = 7;
+                            }
+                            $rows[$i] = $previous;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheKeyOfAListWhenAVariableHoldingItTooIsReassignedInALoopKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        $j = array_key_first($rows);
+                        while (rand(0, 1)) {
+                            if ($i === 0) {
+                                $j = 3;
+                            }
+                        }
+                        $rows[$i] = $j;
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheKeyOfAReplacedListTakenAgainThenNarrowedKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        if (rand(0, 1)) {
+                            $rows = [1, ...$rows];
+                            $i = array_key_last($rows);
+                            if ($i < 1) {
+                                return [];
+                            }
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderANarrowedKeyOfAListKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        if ($i > 3) {
+                            $rows[$i] = 1;
+                        }
+                        if ($i !== 0) {
+                            $rows[$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
             'assignToNestedKeyOfListWithForeachKey' => [
                 'code' => '<?php
                     /**

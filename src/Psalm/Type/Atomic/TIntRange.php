@@ -171,6 +171,11 @@ final class TIntRange extends TInt
             return null;
         }
 
-        return new self($new_min_bound, $new_max_bound);
+        // some of the keys of a list are keys of it
+        return new self(
+            $new_min_bound,
+            $new_max_bound,
+            dependent_list_key: $int_range1->dependent_list_key ?? $int_range2->dependent_list_key,
+        );
     }
 }
