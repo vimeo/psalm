@@ -191,7 +191,6 @@ final class PsalmRestarter extends XdebugHandler
         if ($this->required && $this->tmpIni) {
             $regex = '/^\s*((?:zend_)?extension\s*=.*(' . implode('|', $this->disabled_extensions) . ').*)$/mi';
             $content = file_get_contents($this->tmpIni);
-            assert($content !== false);
 
             $content = (string) preg_replace($regex, ';$1', $content);
 

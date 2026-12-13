@@ -464,8 +464,6 @@ final class InternalCallMapHandler
         // the callables of the CallMap of another version
         self::$call_map_callables = [];
 
-        assert(!empty(self::$call_map));
-
         self::$loaded_php_version = $analyzer_version;
 
         /**
@@ -829,7 +827,6 @@ final class InternalCallMapHandler
 
             self::$newest_param_names = [];
             $file = fopen($root . 'CallMap_' . self::MAX_CALLMAP_VERSION . '.php', 'rb');
-            assert($file !== false);
             $function = null;
             while (($line = fgets($file)) !== false) {
                 if (preg_match("/^  '((?:[^'\\\\]|\\\\.)*)' => $/", rtrim($line, "\n"), $matches)

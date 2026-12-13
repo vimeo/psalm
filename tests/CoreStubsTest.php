@@ -809,6 +809,19 @@ final class CoreStubsTest extends TestCase
                 '$document===' => 'DOMDocument',
             ],
         ];
+        yield 'saveXML() of a whole document is not empty' => [
+            'code' => '<?php
+                $doc = new DOMDocument();
+                $whole = $doc->saveXML();
+                $withoutDeclaration = $doc->saveXML(null, LIBXML_NOXMLDECL);
+                $node = $doc->saveXML($doc->createTextNode(""));
+            ',
+            'assertions' => [
+                '$whole===' => 'false|non-empty-string',
+                '$withoutDeclaration===' => 'false|string',
+                '$node===' => 'false|string',
+            ],
+        ];
     }
 
     /**

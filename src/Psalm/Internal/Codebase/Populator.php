@@ -58,7 +58,6 @@ use function array_merge;
 use function array_pop;
 use function array_search;
 use function array_splice;
-use function assert;
 use function count;
 use function explode;
 use function in_array;
@@ -1058,7 +1057,6 @@ final class Populator
                 $dependencies = [strtolower($dependency->name) => true];
                 do {
                     $current_dependency_name = key(array_splice($dependencies, 0, 1)); // Key shift
-                    assert($current_dependency_name !== null);
                     $current_dependency = $storage_provider->get($current_dependency_name);
                     $dependencies += $current_dependency->dependent_classlikes;
 

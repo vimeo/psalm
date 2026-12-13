@@ -17,7 +17,6 @@ use function array_merge;
 use function array_sum;
 use function array_unique;
 use function array_values;
-use function assert;
 use function count;
 use function explode;
 use function file_exists;
@@ -202,7 +201,6 @@ final class Creator
             }
             try {
                 $composer_json_contents = file_get_contents($composer_json_location);
-                assert($composer_json_contents !== false);
                 $composer_json = json_decode(
                     $composer_json_contents,
                     true,

@@ -20,7 +20,6 @@ use function array_map;
 use function array_shift;
 use function array_slice;
 use function array_values;
-use function assert;
 use function chdir;
 use function count;
 use function explode;
@@ -426,7 +425,6 @@ final class Psalter
         }
 
         $codeowners_file = file_get_contents($codeowners_file_path);
-        assert($codeowners_file != false);
 
         $codeowner_lines = array_map(
             static function (string $line): array {
