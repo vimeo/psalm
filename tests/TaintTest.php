@@ -35671,6 +35671,17 @@ final class TaintTest extends TestCase
                     sink(intval(source()));',
                 'error_message' => 'TaintedCustom',
             ],
+            'sleepSurvivesIntvalOfAStringMadeOfAnArray' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param array<string> $parts
+                     * @psalm-flow ($parts) -> return
+                     */
+                    function joinAll(array $parts): string { return vsprintf("%s", $parts); }
+
+                    sleep(intval(joinAll(["a" => (string) $_GET["seconds"]])));',
+                'error_message' => 'TaintedSleep',
+            ],
             'sleepSurvivesIntvalInArrayMap' => [
                 'code' => '<?php // --taint-analysis
                     foreach (array_map("intval", [(string) $_GET["seconds"]]) as $seconds) {

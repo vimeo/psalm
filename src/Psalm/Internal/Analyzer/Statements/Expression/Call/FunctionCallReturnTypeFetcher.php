@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -2046,11 +2047,18 @@ final class FunctionCallReturnTypeFetcher
                     continue;
                 }
 
+                $arg_path_type = $call_path_type ?? $path_type;
+                if (str_ends_with($arg_path_type, TaintFlowGraph::ARRAY_CONVERSION_SUFFIX)
+                    && CastAnalyzer::getArrayConversionSuffix($arg_type) === ''
+                ) {
+                    $arg_path_type = substr($arg_path_type, 0, -strlen(TaintFlowGraph::ARRAY_CONVERSION_SUFFIX));
+                }
+
                 foreach ($arg_type->parent_nodes as $parent_node) {
                     $graph->addPath(
                         $parent_node,
                         $return_node,
-                        $call_path_type ?? $path_type,
+                        $arg_path_type,
                         0,
                         $removed_taints | $arg_type->getTaintsToRemove($input_taints),
                         0,
