@@ -80,6 +80,13 @@ final class LoopScope
     public array $condition_always_written_var_ids = [];
 
     /**
+     * The variables evaluating the condition changes or forgets
+     *
+     * @var array<string, true>
+     */
+    public array $vars_changed_by_condition = [];
+
+    /**
      * The variables the loop (and the loops around it) may assign, written to, or pass to a call, as the root of
      * what is changed: `$a` for `$a['x']++` and `$a->p = 1`
      *

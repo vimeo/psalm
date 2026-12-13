@@ -493,6 +493,12 @@ final class ExistingAtomicStaticCallAnalyzer
                 $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
             );
 
+            $is_fiber_suspend = ObjectHandOffAnalyzer::isFiberSuspend($method_storage);
+
+            if ($is_fiber_suspend && !$stmt->isFirstClassCallable()) {
+                ObjectHandOffAnalyzer::forgetWhatMayChangeWhileSuspended($statements_analyzer, $context);
+            }
+
             // the callee's level does not include what its purity templates are bound to here
             if ($template_capabilities !== Capabilities::NONE) {
                 $statements_analyzer->signalMutationOnlyInferred($template_capabilities);
@@ -534,6 +540,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 && !$method_storage->throws
                 && !(new AssertionsFromInheritanceResolver($codebase))->hasAny($method_storage, $class_storage)
                 && !MethodCallPurityAnalyzer::isCalledForItsTemplatesEffects($method_storage)
+                && !$is_fiber_suspend
             ) {
                 IssueBuffer::maybeAdd(
                     new UnusedMethodCall(

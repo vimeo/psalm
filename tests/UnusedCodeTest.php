@@ -345,6 +345,60 @@ final class UnusedCodeTest extends TestCase
         $this->assertTrue($issue->is_fixable);
     }
 
+    public function testFiberSuspendIsUsed(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class AliasCache
+                {
+                    /** @var array<string, string> */
+                    private array $aliases = [];
+
+                    public function load(string $path): string
+                    {
+                        if (isset($this->aliases[$path])) {
+                            return $this->aliases[$path];
+                        }
+
+                        Fiber::suspend("waiting");
+
+                        if (isset($this->aliases[$path])) {
+                            return $this->aliases[$path];
+                        }
+
+                        return $path;
+                    }
+
+                    public function set(string $path, string $alias): void
+                    {
+                        $this->aliases[$path] = $alias;
+                    }
+                }
+
+                $cache = new AliasCache();
+                $fiber = new Fiber(static function () use ($cache): void {
+                    echo $cache->load("/node/1");
+                });
+                $fiber->start();
+                $cache->set("/node/1", "/about");
+                $fiber->resume();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame([], array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
     public function testUnusedMembersThatPsalterCanRemoveAreFixable(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
