@@ -3799,6 +3799,26 @@ final class UnusedVariableTest extends TestCase
                     echo $a;
                 ',
             ],
+            'referenceBoundInACaseIsUsedByAnotherCaseOfTheSwitchInALoop' => [ // #17046
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens, string $value): void {
+                        $state = "start";
+                        foreach ($tokens as $token) {
+                            switch ($state) {
+                                case "start":
+                                    $current = &$value;
+                                    $state = "next";
+                                    break;
+                                case "next":
+                                    echo $current, $token;
+                                    break;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable', 'MixedArgument'],
+            ],
             'referenceToAByRefParamReboundInAnIfIsUsedAfterIt' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $data */

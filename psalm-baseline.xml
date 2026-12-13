@@ -189,9 +189,7 @@
       <code><![CDATA[$prop->name]]></code>
     </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$comments[0]]]></code>
       <code><![CDATA[$property_name]]></code>
-      <code><![CDATA[$stmt->props[0]]]></code>
       <code><![CDATA[$uninitialized_variables[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
@@ -361,11 +359,6 @@
       <code><![CDATA[$potential_file_path]]></code>
       <code><![CDATA[$source_pos = strpos($source, '*')]]></code>
     </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Block/ForAnalyzer.php">
-    <ArgumentTypeCoercion>
-      <code><![CDATA[$stmt->cond]]></code>
-    </ArgumentTypeCoercion>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Block/ForeachAnalyzer.php">
     <ComplexMethod>
@@ -897,10 +890,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/CallAnalyzer.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$callable_arg->items[0]]]></code>
-      <code><![CDATA[$callable_arg->items[1]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$arg_var_id]]></code>
       <code><![CDATA[$assertion_var_id]]></code>
@@ -1350,14 +1339,6 @@
       <code><![CDATA[$prop->name]]></code>
       <code><![CDATA[$prop->name]]></code>
     </ImplicitToStringCast>
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$a->props[0]]]></code>
-      <code><![CDATA[$a->stmts[0]]]></code>
-      <code><![CDATA[$a_stmt_comments[0]]]></code>
-      <code><![CDATA[$b->props[0]]]></code>
-      <code><![CDATA[$b->stmts[0]]]></code>
-      <code><![CDATA[$b_stmt_comments[0]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$a->stmts]]></code>
       <code><![CDATA[$b->stmts]]></code>
@@ -1430,9 +1411,6 @@
     <ImpureStaticProperty>
       <code><![CDATA[self::$manipulators]]></code>
     </ImpureStaticProperty>
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$stmt->props[0]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$manipulator->new_php_type]]></code>
       <code><![CDATA[$manipulator->new_php_type]]></code>
@@ -1523,14 +1501,9 @@
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/PartialParserVisitor.php">
     <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$cs[0]]]></code>
       <code><![CDATA[$match[0]]]></code>
       <code><![CDATA[$match[1]]]></code>
       <code><![CDATA[$match[2]]]></code>
-      <code><![CDATA[$node->stmts[0]]]></code>
-      <code><![CDATA[$replacement_stmts[0]]]></code>
-      <code><![CDATA[$replacement_stmts[0]]]></code>
-      <code><![CDATA[$replacement_stmts[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$this->parser->parse(
@@ -1597,9 +1570,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/FunctionLikeNodeScanner.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$stmt->stmts[0]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$stmt->stmts]]></code>
       <code><![CDATA[!$this->aliases->namespace]]></code>
@@ -1643,9 +1613,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/SimpleNameResolver.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$cs[0]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$offset_map]]></code>
       <code><![CDATA[$this->end_change]]></code>
