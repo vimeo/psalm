@@ -133,7 +133,7 @@ final class MethodComparator
             $cased_implementer_method_id,
             $prevent_method_signature_mismatch,
             $prevent_abstract_override,
-            $codebase->analysis_php_version_id >= 8_00_00,
+            $implementer_called_class_name,
             $code_location,
             $suppressed_issues,
         );
@@ -567,36 +567,29 @@ final class MethodComparator
         string $cased_implementer_method_id,
         bool $prevent_method_signature_mismatch,
         bool $prevent_abstract_override,
-        bool $trait_mismatches_are_fatal,
+        string $implementer_called_class_name,
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        if ($implementer_visibility > $guide_visibility) {
-            if ($trait_mismatches_are_fatal
-                || $guide_classlike_storage->is_trait === $implementer_classlike_storage->is_trait
-                || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits)
-                || $implementer_method_storage->defining_fqcln !== $implementer_classlike_storage->name
-                || (!$implementer_method_storage->abstract
-                    && !$guide_method_storage->abstract)
-            ) {
-                IssueBuffer::maybeAdd(
-                    new OverriddenMethodAccess(
-                        'Method ' . $cased_implementer_method_id . ' has different access level than '
-                            . $cased_guide_method_id,
-                        $code_location,
-                    ),
-                    $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new TraitMethodSignatureMismatch(
-                        'Method ' . $cased_implementer_method_id . ' has different access level than '
+        // PHP does not compare the visibility of a trait method with that of its implementation in the using class,
+        // only with that of an override in a child of the using class
+        if ($implementer_visibility > $guide_visibility
+            && (!$guide_classlike_storage->is_trait
+                || self::isDeclaringMethodOfParent(
+                    $codebase,
+                    $implementer_called_class_name,
+                    $guide_classlike_storage,
+                    $guide_method_storage,
+                ))
+        ) {
+            IssueBuffer::maybeAdd(
+                new OverriddenMethodAccess(
+                    'Method ' . $cased_implementer_method_id . ' has different access level than '
                         . $cased_guide_method_id,
-                        $code_location,
-                    ),
-                    $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
-                );
-            }
+                    $code_location,
+                ),
+                $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
+            );
         }
 
         if ($guide_method_storage->final
@@ -651,6 +644,29 @@ final class MethodComparator
                 $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
             );
         }
+    }
+
+    /**
+     * Whether the parent of a class takes a method from the given class-like
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isDeclaringMethodOfParent(
+        Codebase $codebase,
+        string $class_name,
+        ClassLikeStorage $declaring_classlike_storage,
+        MethodStorage $method_storage,
+    ): bool {
+        $parent_class = $codebase->classlike_storage_provider->get($class_name)->parent_class;
+
+        if ($parent_class === null || !$codebase->classlike_storage_provider->has($parent_class)) {
+            return false;
+        }
+
+        $declaring_method_id = $codebase->classlike_storage_provider->get($parent_class)
+            ->declaring_method_ids[strtolower($method_storage->cased_name ?? '')] ?? null;
+
+        return $declaring_method_id?->fq_class_name === $declaring_classlike_storage->name;
     }
 
     /**
