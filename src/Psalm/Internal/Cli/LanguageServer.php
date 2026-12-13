@@ -407,7 +407,6 @@ final class LanguageServer
                 );
                 exit(1);
             }
-            /** @psalm-suppress PossiblyUndefinedArrayOffset we just checked that we have the separator*/
             [$server_dir, $client_dir] = explode(':', $map_folder, 2);
             if (!strlen($server_dir) || !strlen($client_dir)) {
                 fwrite(

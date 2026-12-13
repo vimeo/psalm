@@ -1805,7 +1805,11 @@ final class AssertionFinder
                     }
 
                     if ($var_name) {
-                        $if_types[$var_name] = self::getAlternatives($assertion->rule);
+                        $if_types[$var_name] = self::getAlternatives(
+                            $assertion->var_id === 0 && $expr instanceof PhpParser\Node\Expr\FuncCall
+                                ? self::withContainedNeedle($assertion->rule, $expr, $this_class_name, $source)
+                                : $assertion->rule,
+                        );
                     }
                 } elseif ($assertion->var_id === '$this') {
                     if ($expr instanceof PhpParser\Node\Expr\FuncCall) {
@@ -1886,6 +1890,36 @@ final class AssertionFinder
         }
 
         return $anded_types;
+    }
+
+    /**
+     * What `str_contains($haystack, $needle)` or `strpos($haystack, $needle)` asserts of `$haystack`, with the needle
+     * it contains
+     *
+     * @param list<Assertion> $rules
+     * @return list<Assertion>
+     */
+    private static function withContainedNeedle(
+        array $rules,
+        PhpParser\Node\Expr\FuncCall $expr,
+        ?string $this_class_name,
+        StatementsAnalyzer $source,
+    ): array {
+        $needle = $expr->getArgs()[1] ?? null;
+
+        if (count($rules) !== 1
+            || !$rules[0] instanceof IsIdentical
+            || $needle === null
+            || $needle->name !== null
+            || $needle->unpack
+            || !in_array(self::getCalledFunctionId($expr, $source), ['str_contains', 'strpos'], true)
+        ) {
+            return $rules;
+        }
+
+        $comparand = ExpressionIdentifier::getContainedComparand($needle->value, $this_class_name, $source);
+
+        return $comparand !== null ? [new IsIdentical($rules[0]->type, $comparand)] : $rules;
     }
 
     /**

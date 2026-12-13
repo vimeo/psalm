@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Storage\Assertion\InArray;
@@ -230,7 +231,8 @@ final class Clause implements Stringable
                 if ($comparand !== null
                     && ($comparand === $var_id
                         || str_starts_with($comparand, $var_id . '[')
-                        || str_starts_with($comparand, $var_id . '->'))
+                        || str_starts_with($comparand, $var_id . '->')
+                        || ($comparand[0] === '#' && ExpressionIdentifier::dependsOnVar($comparand, $var_id)))
                 ) {
                     return true;
                 }
