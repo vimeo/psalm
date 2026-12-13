@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use PhpParser;
 use Psalm\Aliases;
 use Psalm\Codebase;
+use Psalm\Context;
 use Psalm\Exception\CircularReferenceException;
 use Psalm\FileSource;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -49,6 +50,29 @@ use const PHP_INT_MAX;
  */
 final class SimpleTypeInferer
 {
+    /**
+     * The type {@see self::infer()} gives $stmt or, if none, the type of the constant $stmt fetches
+     */
+    public static function inferWithConstFallback(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        ?Context $context,
+    ): ?Union {
+        $type = self::infer(
+            $statements_analyzer->getCodebase(),
+            $statements_analyzer->node_data,
+            $stmt,
+            $statements_analyzer->getAliases(),
+            $statements_analyzer,
+        );
+
+        if ($type === null && $stmt instanceof PhpParser\Node\Expr\ConstFetch) {
+            $type = ConstFetchAnalyzer::getConstType($statements_analyzer, $stmt->name->toString(), true, $context);
+        }
+
+        return $type;
+    }
+
     /**
      * @param   ?array<string, ClassConstantStorage> $existing_class_constants
      */
@@ -272,15 +296,7 @@ final class SimpleTypeInferer
                 $fq_classlike_name,
             );
 
-            if ($stmt_expr_type === null) {
-                return null;
-            } elseif ($stmt_expr_type->isAlwaysFalsy()) {
-                return Type::getTrue();
-            } elseif ($stmt_expr_type->isAlwaysTruthy()) {
-                return Type::getFalse();
-            } else {
-                return Type::getBool();
-            }
+            return $stmt_expr_type === null ? null : CastAnalyzer::getBoolCastType($stmt_expr_type, true);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -450,7 +466,15 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Cast\Bool_) {
-            return Type::getBool();
+            return CastAnalyzer::getBoolCastType(self::infer(
+                $codebase,
+                $nodes,
+                $stmt->expr,
+                $aliases,
+                $file_source,
+                $existing_class_constants,
+                $fq_classlike_name,
+            ));
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Cast\String_) {

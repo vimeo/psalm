@@ -14,6 +14,7 @@ use Psalm\Exception\ConfigCreationException;
 use Psalm\Exception\ConfigException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
@@ -22,7 +23,6 @@ use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
-use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
@@ -39,6 +39,7 @@ use Psalm\Progress\VoidProgress;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use ReflectionClass;
+use RuntimeException;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
 
@@ -81,12 +82,12 @@ use function opcache_get_status;
 use function parse_url;
 use function preg_match;
 use function preg_replace;
+use function realpath;
 use function setlocale;
 use function sort;
 use function str_starts_with;
 use function strlen;
 use function strval;
-use function substr;
 use function trim;
 use function wordwrap;
 
@@ -239,10 +240,7 @@ final class Psalm
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo self::getHelpText();
@@ -323,7 +321,7 @@ final class Psalm
 
         $force_jit = $config->force_jit || isset($options['force-jit']);
         Perf\Collector::step('restart.check');
-        self::restart($options, $force_jit, $threads, $scanThreads, $progress);
+        self::restart($options, $force_jit, $threads, $scanThreads, $progress, $config);
 
         // after the restart: the process that restarts would print them too
         foreach ($config->config_warnings as $warning) {
@@ -451,6 +449,11 @@ final class Psalm
 
         if ($config->run_taint_analysis || $run_taint_analysis) {
             $is_diff = false;
+        }
+
+        $taint_flow_graph = $project_analyzer->getCodebase()->taint_flow_graph;
+        if ($taint_flow_graph !== null && isset($options['dump-taint-graph'])) {
+            $taint_flow_graph->keep_edges = true;
         }
 
         // Prime cache
@@ -624,6 +627,30 @@ final class Psalm
             : self::findDefaultOutputFormat();
     }
 
+    /**
+     * The absolute path of the directory that keeps Psalm's compiled code, inside the cache directory
+     */
+    public static function getFileCacheDirectory(Config $config): ?string
+    {
+        try {
+            $cache_directory = $config->getCacheDirectory();
+        } catch (RuntimeException) {
+            return null;
+        }
+
+        if ($cache_directory === null) {
+            return null;
+        }
+
+        // getCacheDirectory() creates a relative directory from the base directory
+        $cache_directory = realpath(
+            $config->resolve_from_config_file
+                ? Path::makeAbsolute($cache_directory, $config->base_dir)
+                : $cache_directory,
+        );
+
+        return $cache_directory === false ? null : $cache_directory . DIRECTORY_SEPARATOR . 'opcache';
+    }
     /**
      * @return Report::TYPE_*
      * @psalm-capabilities read-globals|io
@@ -1063,10 +1090,13 @@ final class Psalm
         int $threads,
         int $scanThreads,
         Progress $progress,
+        Config $config,
     ): void {
         // grpc is only disabled below when it would break forked workers
         $ini_handler = CliUtils::createRestarter('PSALM', false);
         $ini_handler->enableJit = $force_jit;
+
+        $ini_handler->file_cache_directory = self::getFileCacheDirectory($config);
 
         if (isset($options['disable-extension'])) {
             if (is_array($options['disable-extension'])) {
@@ -1138,9 +1168,6 @@ final class Psalm
                 exit(1);
             }
         }
-
-        Perf\Collector::step('preload');
-        Preloader::preload($threads, $scanThreads, $progress, $hasJit);
     }
 
     private static function explainIssue(mixed $query): never
@@ -1310,15 +1337,7 @@ final class Psalm
         }
 
         if ($paths_to_check !== null) {
-            $filtered_issue_baseline = [];
-            foreach ($paths_to_check as $path_to_check) {
-                // +1 to remove the initial slash from $path_to_check
-                $path_to_check = substr($path_to_check, strlen($config->base_dir) + 1);
-                if (isset($issue_baseline[$path_to_check])) {
-                    $filtered_issue_baseline[$path_to_check] = $issue_baseline[$path_to_check];
-                }
-            }
-            $issue_baseline = $filtered_issue_baseline;
+            $issue_baseline = BaselineMatcher::getEntriesOfPaths($issue_baseline, $config->base_dir, $paths_to_check);
         }
 
         return $issue_baseline;
