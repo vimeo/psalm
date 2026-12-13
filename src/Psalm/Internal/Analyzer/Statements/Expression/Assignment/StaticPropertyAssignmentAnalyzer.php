@@ -45,6 +45,8 @@ final class StaticPropertyAssignmentAnalyzer
         Union $assignment_value_type,
         Context $context,
     ): ?bool {
+        $stmt->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
+
         $var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt,
             $context->self,
@@ -279,13 +281,19 @@ final class StaticPropertyAssignmentAnalyzer
                 $mismatch_reporter->reportNullAndFalse();
             }
 
+            $stored_type = InstancePropertyAssignmentAnalyzer::getStoredType(
+                $codebase,
+                $assignment_value_type,
+                $class_storage->properties[$prop_name->name]->signature_type ?? null,
+            );
+
+            if ($stored_type !== $assignment_value_type) {
+                $stmt->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, $stored_type);
+            }
+
             if ($var_id) {
                 self::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
-                $context->vars_in_scope[$var_id] = InstancePropertyAssignmentAnalyzer::getStoredType(
-                    $codebase,
-                    $assignment_value_type,
-                    $class_storage->properties[$prop_name->name]->signature_type ?? null,
-                );
+                $context->vars_in_scope[$var_id] = $stored_type;
             }
         }
 
