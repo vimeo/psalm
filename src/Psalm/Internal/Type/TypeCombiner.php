@@ -2697,8 +2697,14 @@ final class TypeCombiner
                     $last->min_bound,
                     $max_bound,
                     false,
-                    // the keys of a list merged with other ints are no keys of it
-                    $range->dependent_list_key === $last->dependent_list_key ? $last->dependent_list_key : null,
+                    // the keys of a list merged with other ints are no keys of it, except 0: a write under it, even
+                    // in an empty list, keeps a list
+                    match (true) {
+                        $last->min_bound === 0 && $last->max_bound === 0 => $range->dependent_list_key,
+                        $range->min_bound === 0 && $range->max_bound === 0,
+                        $range->dependent_list_key === $last->dependent_list_key => $last->dependent_list_key,
+                        default => null,
+                    },
                 );
             }
         }
