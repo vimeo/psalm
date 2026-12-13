@@ -143,9 +143,9 @@ final class LiteralCallEvaluatorTest extends TestCase
                 $signed = sprintf("%d %s", -1, -2);
                 $positive = sprintf("%04x", 255);',
             'assertions' => [
-                '$bin===' => 'string',
-                '$hex===' => 'string',
-                '$oct===' => 'string',
+                '$bin===' => 'non-empty-string',
+                '$hex===' => 'non-empty-string',
+                '$oct===' => 'non-empty-string',
                 '$unsigned===' => 'non-empty-string',
                 '$signed===' => "'-1 -2'",
                 '$positive===' => "'00ff'",

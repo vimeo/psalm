@@ -230,9 +230,7 @@ final class FunctionReturnTypeProvider
         }
 
         // after the plugins, which can give these functions another return type
-        $return_type = LiteralCallEvaluator::has($function_id) ? LiteralCallEvaluator::evaluate($event) : null;
-
-        return $return_type === null ? null : self::markProvidedType($statements_source, $stmt, $return_type);
+        return LiteralCallEvaluator::has($function_id) ? LiteralCallEvaluator::evaluate($event) : null;
     }
 
     /**
