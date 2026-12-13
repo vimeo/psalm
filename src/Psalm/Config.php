@@ -1222,6 +1222,7 @@ final class Config
         $deprecated_elements = ['disableExtensions'];
 
         $psalm_element_item = $dom_document->getElementsByTagName('psalm')->item(0);
+        assert($psalm_element_item !== null);
         $attributes = $psalm_element_item->attributes;
 
         foreach ($attributes as $attribute) {
@@ -1492,6 +1493,7 @@ final class Config
         $composer_json = null;
         if (file_exists($composer_json_path)) {
             $composer_json_contents = file_get_contents($composer_json_path);
+            assert($composer_json_contents !== false);
             $composer_json = json_decode($composer_json_contents, true, 512, JSON_THROW_ON_ERROR);
             if (!is_array($composer_json)) {
                 throw new UnexpectedValueException('Invalid composer.json at ' . $composer_json_path);
@@ -4606,6 +4608,7 @@ final class Config
         if (file_exists($composer_json_path)) {
             try {
                 $composer_json_contents = file_get_contents($composer_json_path);
+                assert($composer_json_contents !== false);
                 $composer_json = json_decode($composer_json_contents, true, 512, JSON_THROW_ON_ERROR);
             } catch (JsonException) {
                 $composer_json = null;

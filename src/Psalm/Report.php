@@ -8,6 +8,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Report\ReportOptions;
 
 use function array_filter;
+use function assert;
 use function explode;
 use function htmlspecialchars;
 use function implode;
@@ -143,6 +144,9 @@ abstract class Report
                 $matched = $match[0] ?? '';
 
                 $code_point = strlen($matched) === 1 ? ord($matched) : mb_ord($matched, 'UTF-8');
+
+                // the pattern only matches complete UTF-8 sequences
+                assert($code_point !== false);
 
                 return sprintf('\u{%04X}', $code_point);
             },

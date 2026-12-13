@@ -190,6 +190,7 @@ final class Cache
             }
 
             $lock = fopen($this->dir.'lock', 'c');
+            assert($lock !== false);
             flock($lock, LOCK_SH);
             $this->lock = $lock;
         }
@@ -459,6 +460,7 @@ final class Cache
 
             try {
                 $stat = fstat($f);
+                assert($stat !== false);
                 fseek($f, $offset);
                 $prefix = fread($f, self::RECORD_PREFIX_LENGTH);
                 if ($prefix === false || strlen($prefix) !== self::RECORD_PREFIX_LENGTH) {
@@ -718,6 +720,7 @@ final class Cache
 
             try {
                 $stat = fstat($f);
+                assert($stat !== false);
                 fseek($f, $offset);
 
                 $prefix = fread($f, self::RECORD_PREFIX_LENGTH);
