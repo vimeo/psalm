@@ -285,6 +285,39 @@ final class ConstantTest extends TestCase
         $this->analyzeFile($file2, new Context());
     }
 
+    public function testGlobalConstantInDocblockTypeFromAnotherFile(): void
+    {
+        $file1 = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'file1.php';
+        $file2 = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'file2.php';
+
+        $this->addFile(
+            $file1,
+            '<?php
+                namespace Foo;
+
+                /** @return MODE_READ|MODE_WRITE */
+                function mode(): string {
+                    return MODE_READ;
+                }
+
+                $mode = mode();
+                /** @psalm-check-type-exact $mode = "r"|"w" */
+            ',
+        );
+
+        $this->addFile(
+            $file2,
+            '<?php
+                namespace Foo;
+
+                const MODE_READ = "r";
+                define("Foo\\MODE_WRITE", "w");
+            ',
+        );
+
+        $this->analyzeFile($file1, new Context());
+    }
+
     // TODO: Waiting for https://github.com/vimeo/psalm/issues/7125
     // public function testKeyofSelfConstDoesntImplyKeyofStaticConst(): void
     // {
@@ -2736,6 +2769,150 @@ final class ConstantTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'globalConstantsInDocblockTypes' => [
+                'code' => '<?php
+                    const SORT_OLDEST = 1;
+                    const SORT_NEWEST = 2;
+                    define("SORT_NAME", "name");
+
+                    /**
+                     * @param SORT_OLDEST|SORT_NEWEST $order
+                     * @return list<SORT_OLDEST|SORT_NEWEST>
+                     */
+                    function sortPosts(int $order): array {
+                        return [$order];
+                    }
+
+                    final class Query {
+                        /** @var SORT_OLDEST|SORT_NAME */
+                        public int|string $order = SORT_NAME;
+                    }
+
+                    $a = sortPosts(SORT_NEWEST);
+                    $b = (new Query())->order;
+                    /** @var array{order: ?SORT_NAME} */
+                    $c = $GLOBALS["c"];',
+                'assertions' => [
+                    '$a===' => 'list<1|2>',
+                    '$b===' => "'name'|1",
+                    '$c===' => "array{order: 'name'|null}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'predefinedGlobalConstantsInDocblockType' => [
+                'code' => '<?php
+                    /** @param LOCK_SH|LOCK_EX $operation */
+                    function lock(int $operation): int {
+                        return $operation;
+                    }
+
+                    lock(LOCK_EX);',
+            ],
+            'globalConstantsInDocblockTypesOfANamespace' => [
+                'code' => '<?php
+                    namespace Lib\Order {
+                        const NEWEST = 1;
+                        const OLDEST = 2;
+                    }
+
+                    namespace {
+                        const FALLBACK = 3;
+                        const OVERRIDDEN = 4;
+                        const OLDEST = 5;
+                    }
+
+                    namespace App {
+                        use Lib\Order;
+                        use const Lib\Order\OLDEST;
+
+                        const OVERRIDDEN = 6;
+
+                        /**
+                         * @return array{Order\NEWEST, OLDEST, FALLBACK, OVERRIDDEN, \OVERRIDDEN, \OLDEST}
+                         */
+                        function f(): array {
+                            return [1, 2, 3, 6, 4, 5];
+                        }
+
+                        $a = f();
+                        /** @psalm-check-type-exact $a = list{1, 2, 3, 6, 4, 5} */
+                    }',
+            ],
+            'globalConstantsNestedInDocblockTypes' => [
+                'code' => '<?php
+                    const MODE_READ = "r";
+                    const MODE_WRITE = "w";
+                    const MODES = ["read" => MODE_READ, "write" => MODE_WRITE];
+
+                    /** @psalm-type Mode = MODE_READ|MODE_WRITE */
+                    final class File {
+                        /** @return Mode */
+                        public function getMode(): string {
+                            return MODE_READ;
+                        }
+                    }
+
+                    /**
+                     * @template T of MODE_READ|MODE_WRITE
+                     * @param T $mode
+                     * @return (T is MODE_READ ? int : string)
+                     */
+                    function open(string $mode): int|string {
+                        return $mode === MODE_READ ? 1 : "";
+                    }
+
+                    /** @psalm-assert MODE_READ|MODE_WRITE $mode */
+                    function assertMode(string $mode): void {
+                        if ($mode !== MODE_READ && $mode !== MODE_WRITE) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @return value-of<MODES> */
+                    function getMode(): string {
+                        return "w";
+                    }
+
+                    $a = (new File())->getMode();
+                    $b = open(MODE_READ);
+                    $c = open(MODE_WRITE);
+                    $d = (string) getenv("MODE");
+                    assertMode($d);
+                    $e = getMode();',
+                'assertions' => [
+                    '$a===' => "'r'|'w'",
+                    '$b===' => 'int',
+                    '$c===' => 'string',
+                    '$d===' => "'r'|'w'",
+                    '$e===' => "'r'|'w'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classInDocblockTypeWinsOverTheGlobalConstantOfItsName' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const Order = 1;
+                    }
+
+                    namespace {
+                        const Order = 2;
+                        const Sort = 3;
+                    }
+
+                    namespace App {
+                        use const Lib\Order;
+
+                        final class Order {}
+                        interface Sort {}
+
+                        /** @param Order|Sort $order */
+                        function f(object $order): void {}
+
+                        f(new Order());
+                    }',
             ],
             'wildcardEnumAnyConstant' => [
                 'code' => '<?php
@@ -5341,6 +5518,86 @@ final class ConstantTest extends TestCase
                     /** @param \\MODE_* $mode */
                     function f(int $mode): void {}',
                 'error_message' => 'UndefinedConstant',
+            ],
+            'globalConstantInDocblockTypeBadValue' => [
+                'code' => '<?php
+                    const SORT_OLDEST = 1;
+                    const SORT_NEWEST = 2;
+
+                    /** @param SORT_OLDEST|SORT_NEWEST $order */
+                    function sortPosts(int $order): void {}
+
+                    sortPosts(SORT_NEWEST);
+                    sortPosts(3);',
+                'error_message' => 'Argument 1 of sortPosts expects 1|2, but 3 provided',
+            ],
+            'bodyOfFunctionWithGlobalConstantInDocblockType' => [
+                'code' => '<?php
+                    const SORT_OLDEST = 1;
+
+                    /** @param SORT_OLDEST $order */
+                    function sortPosts(int $order): string {
+                        return undefined_function($order);
+                    }',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'importedConstantInDocblockTypeDoesNotFallBack' => [
+                'code' => '<?php
+                    namespace {
+                        const OLDEST = 1;
+                    }
+
+                    namespace App {
+                        use const Lib\OLDEST;
+
+                        /** @param OLDEST $order */
+                        function f(int $order): void {}
+                    }',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
+            'fullyQualifiedConstantInDocblockTypeOfANamespace' => [
+                'code' => '<?php
+                    namespace App;
+
+                    const OLDEST = 1;
+
+                    /** @param \OLDEST $order */
+                    function f(int $order): void {}',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
+            'globalConstantIsNoNativeType' => [
+                'code' => '<?php
+                    const OLDEST = 1;
+
+                    function f(OLDEST $order): void {}',
+                'error_message' => 'UndefinedClass',
+            ],
+            'globalConstantInClassString' => [
+                'code' => '<?php
+                    const OLDEST = 1;
+
+                    /** @param class-string<OLDEST> $order */
+                    function f(string $order): void {}',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
+            'globalConstantInIntersection' => [
+                'code' => '<?php
+                    const OLDEST = 1;
+
+                    /** @param Countable&OLDEST $order */
+                    function f(object $order): void {}',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
+            'classInDocblockTypeIsNotTheGlobalConstantOfItsName' => [
+                'code' => '<?php
+                    const Order = 1;
+                    final class Order {}
+
+                    /** @param Order $order */
+                    function f($order): void {}
+
+                    f(Order);',
+                'error_message' => 'InvalidArgument',
             ],
             'globalConstantWildcardWithoutConstants' => [
                 'code' => '<?php

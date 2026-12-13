@@ -42,6 +42,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TGlobalConstant;
@@ -101,6 +102,13 @@ final class TypeChecker extends TypeVisitor
      * @var array<int, array{?TemplateVariance, ?TemplateVariance}>
      */
     private array $checked_positions = [];
+
+    /**
+     * The types that can only be classes, the one of a `class-string` or of an intersection, by object id
+     *
+     * @var array<int, true>
+     */
+    private array $class_only_types = [];
 
     /**
      * In the bound of a method's template, the position a contravariant template is checked in: Hack checks the
@@ -182,6 +190,14 @@ final class TypeChecker extends TypeVisitor
 
         if (($type instanceof TCallable || $type instanceof TClosure) && $type->templates !== null) {
             $this->checkCallableTemplateDefaults($type);
+        }
+
+        if ($type instanceof TClassString && $type->as_type) {
+            $this->class_only_types[spl_object_id($type->as_type)] = true;
+        } elseif ($type instanceof TNamedObject || $type instanceof TTemplateParam) {
+            foreach ($type->extra_types as $extra_type) {
+                $this->class_only_types[spl_object_id($extra_type)] = true;
+            }
         }
 
         if ($type instanceof TNamedObject) {
@@ -387,6 +403,12 @@ final class TypeChecker extends TypeVisitor
                 $this->source->getFilePath(),
                 $this->context,
             );
+        }
+
+        if (!isset($this->class_only_types[spl_object_id($atomic)])
+            && ConstFetchAnalyzer::getDocblockConstant($codebase, $atomic) !== null
+        ) {
+            return null;
         }
 
         if (!isset($this->phantom_classes[strtolower($atomic->value)])) {
