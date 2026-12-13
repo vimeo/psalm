@@ -107,6 +107,7 @@ use function array_column;
 use function array_filter;
 use function array_find;
 use function array_key_first;
+use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_shift;
@@ -3206,7 +3207,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             if ($value_type) {
                 $arrays[] = [$arg, $value_type, [SORT_REGULAR]];
             } elseif ($arrays) {
-                $last = count($arrays) - 1;
+                $last = array_key_last($arrays);
 
                 if (!$type->allIntLiterals()) {
                     // flags that aren't known may be SORT_STRING

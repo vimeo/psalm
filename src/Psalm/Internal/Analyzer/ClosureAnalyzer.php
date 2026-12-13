@@ -499,6 +499,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     );
 
                     $context->releaseKeysBoundToList($var_id);
+                    $context->loseForeachItems($var_id);
                     $context->vars_in_scope[$var_id] = $context->assignKeyOfList($var_id, $new_type);
                 }
             }

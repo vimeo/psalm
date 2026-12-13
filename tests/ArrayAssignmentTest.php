@@ -5782,7 +5782,9 @@ final class ArrayAssignmentTest extends TestCase
                     /** @param array<string, array{t: 'a', v: int, l: list<int>}|array{t: 'b', v: string, l: list<int>}> $rows */
                     function f(array $rows, string $k): void
                     {
-                        $rows[$k]['l'][] = 1;
+                        if (isset($rows[$k])) {
+                            $rows[$k]['l'][] = 1;
+                        }
 
                         foreach ($rows as $row) {
                             if ($row['t'] === 'a') {
@@ -6319,6 +6321,9 @@ final class ArrayAssignmentTest extends TestCase
 
                     $read = getShapes();
                     $read[$k]['x']++;
+
+                    $read_under_a_call = getShapes();
+                    $read_under_a_call[trim($k)]['x'] += 1;
                 PHP,
                 'assertions' => [
                     '$foreach===' => 'array<string, array{x: int, y: int}>',
@@ -6328,6 +6333,7 @@ final class ArrayAssignmentTest extends TestCase
                     '$isset===' => 'array<string, array{x: int, y: int}>',
                     '$created===' => 'non-empty-array<string, array{x: int, y: int}>',
                     '$read===' => 'non-empty-array<string, array{x: int, y: int}>',
+                    '$read_under_a_call===' => 'non-empty-array<string, array{x: int, y: int}>',
                 ],
             ],
             'nestedWriteUnderAForeachKeyThatChangedMayAddAnItem' => [
@@ -6375,6 +6381,14 @@ final class ArrayAssignmentTest extends TestCase
             'nestedWritesUnderOneKeyWithoutAnIdKeepTheirKeysDefined' => [
                 'code' => <<<'PHP'
                     <?php
+                    final class Ids {
+                        public function getId(string $id): string {
+                            return 'a' . $id;
+                        }
+                    }
+                    function getIds(): Ids {
+                        return new Ids();
+                    }
                     /** @return list<array{id: string, n: int}> */
                     function getRows(): array {
                         return [];
@@ -6385,6 +6399,7 @@ final class ArrayAssignmentTest extends TestCase
                     $call = [];
                     $concat = [];
                     $nested = [];
+                    $method = [];
                     foreach (getRows() as $row) {
                         $call[trim($row['id'])]['x'] = $row['n'];
                         $call[trim($row['id'])]['y'] = $row['n'];
@@ -6394,12 +6409,253 @@ final class ArrayAssignmentTest extends TestCase
 
                         $nested[$k][trim($row['id'])]['x'] = $row['n'];
                         $nested[$k][trim($row['id'])]['y'] = $row['n'];
+
+                        $method[getIds()->getId($row['id'])] = ['x' => $row['n']];
+                        $method[getIds()->getId($row['id'])]['y'] = $row['n'];
                     }
                 PHP,
                 'assertions' => [
                     '$call===' => 'array<string, array{x: int, y: int}>',
                     '$concat===' => 'array<non-falsy-string, array{x: int, y: non-empty-list<int>}>',
                     '$nested===' => 'array<string, non-empty-array<string, array{x: int, y: int}>>',
+                    '$method===' => 'array<string, array{x: int, y: int}>',
+                ],
+            ],
+            'nestedWriteToATupleThatMayBeANewItemKeepsTheTypeOfEachOfItsItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, array{string, array<string, true>}> */
+                    function getPairs(): array {
+                        return [];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+
+                    $second = getPairs();
+                    $second[$k][1][$j] = true;
+
+                    $both = getPairs();
+                    $both[$k][0] = 'b';
+                    $both[$k][1][$j] = true;
+                PHP,
+                'assertions' => [
+                    '$second===' => 'non-empty-array<string, array{0?: string, 1: array<string, true>}>',
+                    '$both===' => 'non-empty-array<string, list{string, array<string, true>}>',
+                ],
+            ],
+            'nestedWriteToTheNextItemOfATupleHasTheTypeOfThatItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list{0: string, 1?: array<string, true>, 2?: int} */
+                    function getTuple(): array {
+                        return ['a'];
+                    }
+                    $tuple = getTuple();
+                    $tuple[1]['k'] = true;
+                PHP,
+                'assertions' => [
+                    '$tuple===' => 'list{0: string, 1: array{k: true, ...<string, true>}, 2?: int}',
+                ],
+            ],
+            'writesUnderAKeyThatMayBeAnotherOneEachTimeWriteToTwoItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Ids {
+                        public int $id = 0;
+                        public static string $prefix = 'a';
+                        public function next(): string {
+                            return 'a' . (string) $this->id++;
+                        }
+                    }
+                    function getIds(): Ids {
+                        return new Ids();
+                    }
+                    /** @return array<string, array{a: int}> */
+                    function getShapes(): array {
+                        return [];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+                    $ids = getIds();
+
+                    $random = [];
+                    $random[random_int(0, 9)]['x'] = 1;
+                    $random[random_int(0, 9)]['y'] = 2;
+
+                    $counted = getShapes();
+                    $counted[$k . (string) count($counted)]['x'] = 1;
+                    $counted[$k . (string) count($counted)]['y'] = 2;
+
+                    $property = [];
+                    $property[$k . (string) $ids->id]['x'] = 1;
+                    $ids->id = 5;
+                    $property[$k . (string) $ids->id]['y'] = 2;
+
+                    $static = [];
+                    $static[Ids::$prefix . '-']['x'] = 1;
+                    Ids::$prefix = $k;
+                    $static[Ids::$prefix . '-']['y'] = 2;
+
+                    $offset = [];
+                    $parts = ['a' => $k];
+                    $offset[$parts['a'] . '-']['x'] = 1;
+                    $parts['a'] = $k . $k;
+                    $offset[$parts['a'] . '-']['y'] = 2;
+
+                    $values = [];
+                    $values[uniqid()] = 1;
+                    $values[uniqid()] = 'a';
+
+                    $method_values = [];
+                    $method_values[$ids->next()] = 1;
+                    $method_values[$ids->next()] = 'a';
+
+                    $rows = [];
+                    $rows['r'][$ids->next()] = 1;
+                    $rows['r'][$ids->next()] = 'a';
+                PHP,
+                'assertions' => [
+                    '$random===' => 'non-empty-array<int<0, 9>, array{x?: 1, y?: 2}>',
+                    '$counted===' => 'non-empty-array<string, array{a?: int, x?: 1, y?: 2}>',
+                    '$property===' => 'non-empty-array<non-empty-string, array{x?: 1, y?: 2}>',
+                    '$static===' => 'non-empty-array<non-falsy-string, array{x?: 1, y?: 2}>',
+                    '$offset===' => 'non-empty-array<non-falsy-string, array{x?: 1, y?: 2}>',
+                    '$values===' => "non-empty-array<non-empty-string, 'a'|1>",
+                    '$method_values===' => "non-empty-array<string, 'a'|1>",
+                    '$rows===' => "array{r: non-empty-array<string, 'a'|1>}",
+                ],
+            ],
+            'nestedWriteKeepsTheKeysOfTheItemAForeachIsAt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, array{x: int, y: int}> */
+                    function getShapes(): array {
+                        return [];
+                    }
+                    /** @return list<array{x: int, y: int}> */
+                    function getList(): array {
+                        return [];
+                    }
+                    /** @return array<string, array{l: array<string, array{x: int, y: int}>}> */
+                    function getHolders(): array {
+                        return [];
+                    }
+
+                    $assigned = getShapes();
+                    foreach ($assigned as $k => $_) {
+                        if (rand(0, 1)) {
+                            $assigned[$k] = ['x' => 1, 'y' => 1];
+                        }
+                        $assigned[$k]['x'] = 2;
+                    }
+
+                    $unset = getShapes();
+                    foreach ($unset as $k => $_) {
+                        $unset[$k]['x'] = 2;
+                        if (rand(0, 1)) {
+                            unset($unset[$k]);
+                        }
+                    }
+
+                    $unset_previous = getList();
+                    foreach ($unset_previous as $i => $_) {
+                        if ($i > 0) {
+                            unset($unset_previous[$i - 1]);
+                        }
+                        $unset_previous[$i]['x'] = 1;
+                    }
+
+                    $held = getHolders();
+                    foreach ($held as $i => $row) {
+                        foreach ($row['l'] as $k => $_) {
+                            $held[$i]['l'][$k]['x'] = 1;
+                        }
+                    }
+                PHP,
+                'assertions' => [
+                    '$assigned===' => 'array<string, array{x: int, y: int}>',
+                    '$unset===' => 'array<string, array{x: int, y: int}>',
+                    '$unset_previous===' => 'array<int<0, max>, array{x: int, y: int}>',
+                    '$held===' => 'array<string, array{l: array<string, array{x: int, y: int}>}>',
+                ],
+            ],
+            'nestedWriteMayAddTheItemAForeachWasAtToAChangedArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, array{x: int, y: int}> */
+                    function getShapes(): array {
+                        return [];
+                    }
+                    /** @return array<string, array<string, array{x: int, y: int}>> */
+                    function getNestedShapes(): array {
+                        return [];
+                    }
+                    /** @return array<string, array{l: array<string, array{x: int, y: int}>}> */
+                    function getHolders(): array {
+                        return [];
+                    }
+                    /** @var string $j */
+                    $j = 'a';
+
+                    $assigned = getShapes();
+                    foreach ($assigned as $k => $_) {
+                        if (rand(0, 1)) {
+                            $assigned = getShapes();
+                        }
+                        $assigned[$k]['x'] = 1;
+                    }
+
+                    $unset = getShapes();
+                    foreach ($unset as $k => $_) {
+                        if (rand(0, 1)) {
+                            unset($unset[$j]);
+                        }
+                        $unset[$k]['x'] = 1;
+                    }
+
+                    $unset_in_a_loop = getShapes();
+                    foreach ($unset_in_a_loop as $k => $_) {
+                        foreach ($unset_in_a_loop as $i => $_) {
+                            unset($unset_in_a_loop[$i]);
+                        }
+                        $unset_in_a_loop[$k]['x'] = 1;
+                    }
+
+                    $key_in_a_loop = getShapes();
+                    foreach ($key_in_a_loop as $k => $_) {
+                        while (rand(0, 1)) {
+                            $k = $j;
+                        }
+                        $key_in_a_loop[$k]['x'] = 1;
+                    }
+
+                    $row_changed = getHolders();
+                    foreach ($row_changed as $i => $row) {
+                        if (rand(0, 1)) {
+                            $row['l'] = getShapes();
+                        }
+                        foreach ($row['l'] as $k => $_) {
+                            $row_changed[$i]['l'][$k]['x'] = 1;
+                        }
+                    }
+
+                    $item_changed = getNestedShapes();
+                    foreach ($item_changed as $i => $row) {
+                        $item_changed[$i] = [];
+                        foreach ($row as $k => $_) {
+                            $item_changed[$i][$k]['x'] = 1;
+                        }
+                    }
+                PHP,
+                'assertions' => [
+                    '$assigned===' => 'array<string, array{x: int, y?: int}>',
+                    '$unset===' => 'array<string, array{x: int, y?: int}>',
+                    '$unset_in_a_loop===' => 'array<string, array{x: int, y?: int}>',
+                    '$key_in_a_loop===' => 'array<string, array{x: int, y?: int}>',
+                    '$row_changed===' => 'array<string, array{l: array<string, array{x: int, y?: int}>}>',
+                    '$item_changed===' => 'array<string, array<string, array{x: int, y?: int}>>',
                 ],
             ],
             'offsetWriteKeepsAnEmptyCheckOnAnotherKey' => [
@@ -6667,7 +6923,7 @@ final class ArrayAssignmentTest extends TestCase
                         }
                         return $list;
                     }',
-                'error_message' => 'LessSpecificReturnStatement',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'nestedWriteToAListOffsetChangedAfterIsset' => [
                 'code' => '<?php
@@ -6682,7 +6938,7 @@ final class ArrayAssignmentTest extends TestCase
                         }
                         return $list;
                     }',
-                'error_message' => 'LessSpecificReturnStatement',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'nestedWriteToAListOffsetUnsetAfterIsset' => [
                 'code' => '<?php
@@ -6697,7 +6953,7 @@ final class ArrayAssignmentTest extends TestCase
                         }
                         return $list;
                     }',
-                'error_message' => 'LessSpecificReturnStatement',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'nestedWriteToAListOffsetOnlyTheOuterOneIsset' => [
                 'code' => '<?php

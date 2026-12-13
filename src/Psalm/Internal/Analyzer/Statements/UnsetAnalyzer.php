@@ -38,6 +38,7 @@ use function array_shift;
 use function array_unshift;
 use function count;
 use function is_int;
+use function is_string;
 use function strtok;
 
 /**
@@ -155,6 +156,7 @@ final class UnsetAnalyzer
 
                 $context->forgetMethodResultsDependingOn($var_id);
                 $context->remove($var_id);
+                $context->loseForeachItems($var_id);
                 $context->forgetFoundProperty($var_id);
                 // unsetting `$o->{$p}` unsets one of the properties `$p` names
                 $context->forgetPropertiesAliasedBy($var_id);
@@ -199,6 +201,13 @@ final class UnsetAnalyzer
 
                     $context->forgetFunctionCallsDependingOn($root_var_id);
                     $context->releaseKeysBoundToList($root_var_id);
+
+                    if (!self::isOtherItemThanThatOfForeach($context, $root_var_id, $var->dim)) {
+                        $context->loseForeachItems(
+                            isset($context->foreach_items[$var_id ?? '']) ? $var_id . '[' : $root_var_id,
+                        );
+                    }
+
                     $context->removeVarFromConflictingClauses(
                         $root_var_id,
                         $context->vars_in_scope[$root_var_id],
@@ -331,6 +340,24 @@ final class UnsetAnalyzer
         }
 
         return $root_types;
+    }
+
+    /**
+     * Whether a foreach around is at another item of the array than the one under the key: `$a[$i]` for `$a[$i - 1]`
+     *
+     * @psalm-mutation-free
+     */
+    private static function isOtherItemThanThatOfForeach(
+        Context $context,
+        string $array_var_id,
+        PhpParser\Node\Expr $key,
+    ): bool {
+        return ($key instanceof PhpParser\Node\Expr\BinaryOp\Plus || $key instanceof PhpParser\Node\Expr\BinaryOp\Minus)
+            && $key->left instanceof PhpParser\Node\Expr\Variable
+            && is_string($key->left->name)
+            && $key->right instanceof PhpParser\Node\Scalar\Int_
+            && $key->right->value !== 0
+            && $context->isItemOfForeach($array_var_id . '[$' . $key->left->name . ']');
     }
 
     /**

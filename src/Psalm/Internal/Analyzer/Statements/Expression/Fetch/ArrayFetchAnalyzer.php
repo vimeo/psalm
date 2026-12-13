@@ -2045,7 +2045,8 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * Whether each of the keys is known to be a key of the list, or known not to be one
+     * Whether each of the keys is known to be a key of the list, known not to be one, or the next one of a list that
+     * lists all it may have: a write there leaves it a list
      *
      * @param list<TLiteralInt|TLiteralString> $key_values
      * @psalm-pure
@@ -2059,6 +2060,8 @@ final class ArrayFetchAnalyzer
                 && $key >= 0
                 && (isset($list->properties[$key])
                     ? $list->properties[$key]->possibly_undefined
+                        && ($list->fallback_params !== null
+                            || ($key > 0 && $list->properties[$key - 1]->possibly_undefined))
                     : $list->fallback_params !== null)
             ) {
                 return false;

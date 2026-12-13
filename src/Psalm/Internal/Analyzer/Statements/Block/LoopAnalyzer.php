@@ -404,6 +404,11 @@ final class LoopAnalyzer
                     $continue_context->releaseKeysBoundToList($var_id);
                 }
 
+                $continue_context->moveToNextForeachItems(
+                    $loop_parent_context->foreach_items,
+                    $loop_scope->iteration_var_ids,
+                );
+
                 $parent_remove_vars_before_pass = $pre_loop_context->parent_remove_vars;
                 $continue_context->releaseKeysReleasedOn(
                     $continue_context->list_key_bound_lists,

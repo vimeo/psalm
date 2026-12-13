@@ -1729,60 +1729,156 @@ final class Context
             return true;
         }
 
-        return !$this->isItemChangedSince($item_var_id, $this->arrays_before_item_writes[$item_var_id][3]);
-    }
+        $stamps = $this->arrays_before_item_writes[$item_var_id][3];
 
-    /**
-     * Whether a loop around is at the item (`$a[$k]` in `foreach ($a as $k => $_)`), which the array then has
-     *
-     * @internal
-     * @psalm-mutation-free
-     */
-    public function isItemOfForeach(string $item_var_id): bool
-    {
-        return isset($this->foreach_items[$item_var_id])
-            && !$this->isItemChangedSince($item_var_id, $this->foreach_items[$item_var_id][0]);
-    }
-
-    /**
-     * The items of the loops around whose value the variable holds
-     *
-     * @internal
-     * @return list<string>
-     * @psalm-mutation-free
-     */
-    public function getForeachItemsIn(string $value_var_id): array
-    {
-        $item_var_ids = [];
-
-        foreach ($this->foreach_items as $item_var_id => [, $loop_value_var_id]) {
-            if ($loop_value_var_id === $value_var_id && $this->isItemOfForeach($item_var_id)) {
-                $item_var_ids[] = $item_var_id;
-            }
-        }
-
-        return $item_var_ids;
-    }
-
-    /**
-     * Whether the item or its key was stamped in $parent_remove_vars since it was $stamps
-     *
-     * @param array<string, int> $stamps
-     * @psalm-mutation-free
-     */
-    private function isItemChangedSince(string $item_var_id, array $stamps): bool
-    {
         foreach ($this->parent_remove_vars as $var_id => $stamp) {
             if (($stamps[$var_id] ?? null) !== $stamp
                 && ($var_id === $item_var_id
                     || (!str_starts_with($item_var_id, $var_id)
                         && ExpressionIdentifier::dependsOnVar($item_var_id, $var_id)))
             ) {
-                return true;
+                return false;
             }
         }
 
-        return false;
+        return true;
+    }
+
+    /**
+     * Whether a loop around is at the item (`$a[$k]` in `foreach ($a as $k => $_)`), which the array then has:
+     * neither the array nor the key was assigned since, nor was an item unset (see loseForeachItems())
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isItemOfForeach(string $item_var_id): bool
+    {
+        if (!isset($this->foreach_items[$item_var_id])) {
+            return false;
+        }
+
+        foreach ($this->getIdsOfLostItemsSince($this->foreach_items[$item_var_id][0]) as $var_id) {
+            if (self::losesItem($var_id, $item_var_id)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The loop goes on to its next iteration, at another item: what its body did to the last one alone is over
+     *
+     * @internal
+     * @param array<string, array{array<string, int>, ?string}> $outer_items the $foreach_items of the scope around
+     * @param array<string, mixed> $iteration_var_ids the variables the loop assigns as an iteration starts
+     * @psalm-external-mutation-free
+     */
+    public function moveToNextForeachItems(array $outer_items, array $iteration_var_ids): void
+    {
+        foreach ($this->foreach_items as $item_var_id => $item) {
+            if (($outer_items[$item_var_id] ?? null) === $item) {
+                continue;
+            }
+
+            foreach ($this->getIdsOfLostItemsSince($item[0]) as $var_id) {
+                if (!isset($iteration_var_ids[$var_id])
+                    && $var_id !== $item_var_id . '['
+                    && self::losesItem($var_id, $item_var_id)
+                ) {
+                    continue 2;
+                }
+            }
+
+            $this->foreach_items[$item_var_id][0] = $this->parent_remove_vars;
+        }
+    }
+
+    /**
+     * Whether loseForeachItems() called with $lost_id is about the item
+     *
+     * @psalm-pure
+     */
+    private static function losesItem(string $lost_id, string $item_var_id): bool
+    {
+        // the item unset may be any other of its array too
+        return str_ends_with($lost_id, '[')
+            ? str_starts_with($item_var_id, substr($lost_id, 0, (int) strrpos($lost_id, '[', -2) + 1))
+            : ExpressionIdentifier::dependsOnVar($item_var_id, $lost_id);
+    }
+
+    /**
+     * The items of the loops around whose value is the array, or holds it: `$a[$i]['l']` for `$row['l']` in
+     * `foreach ($a as $i => $row)`
+     *
+     * @internal
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    public function getForeachItemsIn(string $array_var_id): array
+    {
+        $item_var_ids = [];
+
+        foreach ($this->foreach_items as $item_var_id => [$stamps, $value_var_id]) {
+            if ($value_var_id === null
+                || ($value_var_id !== $array_var_id && !str_starts_with($array_var_id, $value_var_id . '['))
+                || !$this->isItemOfForeach($item_var_id)
+            ) {
+                continue;
+            }
+
+            foreach ($this->getIdsOfLostItemsSince($stamps) as $var_id) {
+                // the variable and the item were the same until either was written to
+                foreach ([$value_var_id, $item_var_id] as $changed_id) {
+                    if ($var_id === $changed_id || ExpressionIdentifier::dependsOnVar($var_id, $changed_id)) {
+                        continue 3;
+                    }
+                }
+            }
+
+            $item_var_ids[] = $item_var_id . substr($array_var_id, strlen($value_var_id));
+        }
+
+        return $item_var_ids;
+    }
+
+    /**
+     * What loseForeachItems() was called with since $parent_remove_vars was $stamps
+     *
+     * @param array<string, int> $stamps
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    private function getIdsOfLostItemsSince(array $stamps): array
+    {
+        $var_ids = [];
+
+        foreach ($this->parent_remove_vars as $id => $stamp) {
+            if (str_starts_with($id, '#items ') && ($stamps[$id] ?? null) !== $stamp) {
+                $var_ids[] = substr($id, 7);
+            }
+        }
+
+        return $var_ids;
+    }
+
+    /**
+     * The array (`$a`) is another one, or has no longer all its items, or the variable is the key of another item:
+     * `$a[$k]` may no longer be the item a loop around is at. `$a[$k][` stands for the unset() of that item, which
+     * the loop does not get to again. The scopes around this one are told by the stamp, `#items <id>` in
+     * $parent_remove_vars.
+     *
+     * @internal
+     */
+    public function loseForeachItems(string $var_id): void
+    {
+        if ($this->foreach_items === []) {
+            return;
+        }
+
+        foreach ([$var_id, ...$this->getVarsBoundTo($var_id)] as $id) {
+            $this->parent_remove_vars['#items ' . $id] = ++self::$clause_removal_count;
+        }
     }
 
     public function removeVarFromConflictingClauses(
@@ -2335,14 +2431,6 @@ final class Context
                 : $new_type,
             $statements_analyzer,
         );
-
-        foreach ($this->foreach_items as $item_var_id => [$stamps, $value_var_id]) {
-            if (ExpressionIdentifier::dependsOnVar($item_var_id, $remove_var_id)) {
-                unset($this->foreach_items[$item_var_id]);
-            } elseif ($value_var_id === $remove_var_id) {
-                $this->foreach_items[$item_var_id] = [$stamps, null];
-            }
-        }
 
         foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
             if (ExpressionIdentifier::dependsOnVar($item_var_id, $remove_var_id)

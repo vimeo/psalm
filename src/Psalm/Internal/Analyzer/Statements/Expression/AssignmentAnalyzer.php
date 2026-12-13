@@ -844,6 +844,7 @@ final class AssignmentAnalyzer
         ) {
             // the keys taken from a list are no keys of what is assigned to it, unless that is the list itself
             $context->releaseKeysBoundToList($extended_var_id);
+            $context->loseForeachItems($extended_var_id);
             $assign_value_type = $context->assignKeyOfList($extended_var_id, $assign_value_type);
         }
 
@@ -2611,6 +2612,7 @@ final class AssignmentAnalyzer
 
             if ($property_var_id !== null) {
                 $context->releaseKeysBoundToList($property_var_id);
+                $context->loseForeachItems($property_var_id);
                 $context->removeVarFromConflictingClauses(
                     $property_var_id,
                     $by_ref_out_type,
@@ -2645,6 +2647,7 @@ final class AssignmentAnalyzer
 
         if ($var_id !== null) {
             $context->releaseKeysBoundToList($var_id);
+            $context->loseForeachItems($var_id);
             $by_ref_out_type = $context->assignKeyOfList($var_id, $by_ref_out_type);
         }
 
