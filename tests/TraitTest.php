@@ -1356,7 +1356,7 @@ final class TraitTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.5',
             ],
             'inheritedProtectedImplementationOfAnAbstractPublicTraitMethod' => [
                 'code' => '<?php
@@ -3494,6 +3494,87 @@ final class TraitTest extends TestCase
                         private function close(): void {}
                     }',
                 'error_message' => 'Method B::close has different access level than A::close',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodInATraitListedAfterBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer;
+                    }',
+                'error_message' => 'Method Response::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'implementationOfAnAbstractTraitMethodImportedAsPrivateBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        public function close(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer {
+                            Closer::close as private;
+                        }
+                    }',
+                'error_message' => 'Method Closer::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'privateOverrideOfAnAliasedTraitMethodOfTheParentOverridingTheOriginal' => [
+                'code' => '<?php
+                    trait T {
+                        protected function foo(): void {}
+                    }
+
+                    class A {
+                        use T {
+                            foo as bar;
+                        }
+
+                        protected function foo(): void {}
+                    }
+
+                    class B extends A {
+                        private function bar(): void {}
+                    }',
+                'error_message' => 'Method B::bar has different access level than T::foo',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateOverrideOfAnAliasedTraitMethodOfTheParentExcludingTheOriginal' => [
+                'code' => '<?php
+                    trait T {
+                        protected function foo(): void {}
+                    }
+
+                    trait U {
+                        protected function foo(): void {}
+                    }
+
+                    class A {
+                        use T, U {
+                            T::foo insteadof U;
+                            U::foo as bar;
+                        }
+                    }
+
+                    class B extends A {
+                        private function bar(): void {}
+                    }',
+                'error_message' => 'Method B::bar has different access level than U::foo',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

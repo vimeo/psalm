@@ -571,15 +571,13 @@ final class MethodComparator
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        // PHP does not compare the visibility of a trait method with that of its implementation in the using class,
-        // only with that of an override in a child of the using class
         if ($implementer_visibility > $guide_visibility
             && (!$guide_classlike_storage->is_trait
-                || self::isDeclaringMethodOfParent(
+                || self::isTraitMethodVisibilityChecked(
                     $codebase,
-                    $implementer_called_class_name,
+                    $codebase->classlike_storage_provider->get($implementer_called_class_name),
                     $guide_classlike_storage,
-                    $guide_method_storage,
+                    strtolower($implementer_method_storage->cased_name ?? ''),
                 ))
         ) {
             IssueBuffer::maybeAdd(
@@ -647,26 +645,53 @@ final class MethodComparator
     }
 
     /**
-     * Whether the parent of a class takes a method from the given class-like
+     * Whether PHP compares the visibility of a method of a trait with that of the method a class has in its place.
+     * It does if the parent of the class has the method of the trait. Before PHP 8.5, it also does if the class takes
+     * its method from a trait it lists after that one.
      *
+     * @param lowercase-string $method_name
      * @psalm-capabilities read-props
      */
-    private static function isDeclaringMethodOfParent(
+    private static function isTraitMethodVisibilityChecked(
         Codebase $codebase,
-        string $class_name,
-        ClassLikeStorage $declaring_classlike_storage,
-        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $trait_storage,
+        string $method_name,
     ): bool {
-        $parent_class = $codebase->classlike_storage_provider->get($class_name)->parent_class;
+        $storage_provider = $codebase->classlike_storage_provider;
+        $parent_class = $class_storage->parent_class;
 
-        if ($parent_class === null || !$codebase->classlike_storage_provider->has($parent_class)) {
+        if ($parent_class !== null
+            && $storage_provider->has($parent_class)
+            && ($storage_provider->get($parent_class)->declaring_method_ids[$method_name] ?? null)?->fq_class_name
+                === $trait_storage->name
+        ) {
+            return true;
+        }
+
+        if ($codebase->analysis_php_version_id >= 8_05_00) {
             return false;
         }
 
-        $declaring_method_id = $codebase->classlike_storage_provider->get($parent_class)
-            ->declaring_method_ids[strtolower($method_storage->cased_name ?? '')] ?? null;
+        $declaring_class = ($class_storage->declaring_method_ids[$method_name] ?? null)?->fq_class_name;
+        $is_trait_listed = false;
 
-        return $declaring_method_id?->fq_class_name === $declaring_classlike_storage->name;
+        foreach ($class_storage->used_traits as $used_trait) {
+            if (!$storage_provider->has($used_trait)) {
+                continue;
+            }
+
+            $used_trait_declaring_class
+                = ($storage_provider->get($used_trait)->declaring_method_ids[$method_name] ?? null)?->fq_class_name;
+
+            if ($used_trait_declaring_class === $trait_storage->name) {
+                $is_trait_listed = true;
+            } elseif ($used_trait_declaring_class !== null && $used_trait_declaring_class === $declaring_class) {
+                return $is_trait_listed;
+            }
+        }
+
+        return false;
     }
 
     /**
