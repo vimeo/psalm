@@ -76,6 +76,8 @@ use const DIRECTORY_SEPARATOR;
 
 final class PluginTest extends DeferredAnalyzerTestCase
 {
+    use InitializesFilePluginsTrait;
+
     #[Override]
     public static function setUpBeforeClass(): void
     {
@@ -153,7 +155,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -187,7 +189,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -231,7 +233,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -276,7 +278,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
         $this->project_analyzer->getCodebase()->config->throw_exception = false;
 
         $file_path = (string) getcwd() . '/src/somefile.php';
@@ -384,7 +386,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -422,7 +424,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -459,7 +461,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -675,7 +677,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -713,7 +715,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -746,7 +748,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -3017,6 +3019,66 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->assertSame(['InvalidArgument on line 13'], $issues);
     }
 
+    public function testPropertiesAProviderTypedMagicCallWritesKeepTheTemplateParamsOfTheObject(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        foreach (['Bag', 'StringBag'] as $class) {
+            $codebase->methods->return_type_provider->registerClosure(
+                $class,
+                static fn(): Union => Type::getInt(),
+            );
+        }
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+            /**
+             * @template T
+             * @method int read()
+             */
+            class Bag {
+                /** @var T|null */
+                public mixed $value = null;
+
+                /** @param list<mixed> $args */
+                public function __call(string $name, array $args): mixed {
+                    $this->value = null;
+                    return 0;
+                }
+            }
+
+            /** @extends Bag<string> */
+            final class StringBag extends Bag {}
+
+            /** @var Bag<int> $bag */
+            $bag = new Bag();
+            $bag->read();
+            $after_method = $bag->value;
+            $bag->other();
+            $after_call = $bag->value;
+
+            $string_bag = new StringBag();
+            $string_bag->read();
+            $after_subclass = $string_bag->value;',
+        );
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('int|null', $context->vars_in_scope['$after_method']->getId());
+        $this->assertSame('int|null', $context->vars_in_scope['$after_call']->getId());
+        $this->assertSame('null|string', $context->vars_in_scope['$after_subclass']->getId());
+    }
+
     /**
      * @param list<string> $expected_events
      */
@@ -3145,12 +3207,20 @@ final class PluginTest extends DeferredAnalyzerTestCase
             'string',
         ];
 
-        // an interface has no __call(): the call goes to the __call() of the mixin
+        // an interface has no __call(): the call goes to the __call() of the mixin, typed by the provider of the
+        // interface first, as a method the mixin declares
         yield 'pseudo-method of the mixin of an interface' => [
             '<?php' . $builder . $interface_host . '
             $result = $host->wrapped();',
-            ['Builder::wrapped [int]'],
+            ['Host::wrapped [int, string]', 'Builder::wrapped [int]'],
             'list<int>',
+        ];
+
+        yield 'pseudo-method of the mixin of an interface its provider types' => [
+            '<?php' . $builder . $interface_host . '
+            $result = $host->second();',
+            ['Host::second [int, string]'],
+            'string',
         ];
 
         yield 'pseudo-method of the mixin of a class that has no template params' => [
@@ -3489,7 +3559,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -3547,7 +3617,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $db = '<?php // --taint-analysis
@@ -3600,7 +3670,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $models = '<?php // --taint-analysis
@@ -3676,7 +3746,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $models = '<?php // --taint-analysis
@@ -3754,7 +3824,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $models = '<?php // --taint-analysis
@@ -3810,7 +3880,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $models = '<?php // --taint-analysis
@@ -3895,7 +3965,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $components = '<?php // --taint-analysis
@@ -3967,7 +4037,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4145,6 +4215,22 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->expectExceptionMessage('LegacyCall');
 
         $this->analyzeLegacyCalls();
+    }
+
+    public function testTheIssueAPluginDeclaresStaysFixable(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin();
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeLegacyCalls();
+
+        $fixable = [];
+        foreach (IssueBuffer::getIssuesDataForFile(self::$src_dir_path . 'somefile.php') as $issue) {
+            $fixable[] = $issue->type . ' ' . ($issue->is_fixable ? 'fixable' : 'not fixable');
+        }
+
+        $this->assertSame(['LegacyCall fixable', 'LegacyCall fixable'], $fixable);
     }
 
     public function testPluginDoesNotFixTheIssueItDeclaresWithoutAlteringCode(): void
