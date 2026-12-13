@@ -11,6 +11,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\MutableTypeVisitor;
 use Psalm\Type\TypeNode;
+use Psalm\Type\Union;
 
 /**
  * Gives the template of a class-string-map another name, leaving every other template as it is
@@ -30,11 +31,19 @@ final class ClassStringMapTemplateRenamer extends MutableTypeVisitor
 
     public static function rename(TClassStringMap $map, string $new_name): TClassStringMap
     {
-        $value_param = $map->value_param;
+        return new TClassStringMap(
+            $new_name,
+            $map->as_type,
+            self::renameIn($map->value_param, $map->param_name, $new_name),
+            $map->from_docblock,
+        );
+    }
 
-        (new self($map->param_name, $new_name))->traverse($value_param);
+    public static function renameIn(Union $type, string $old_name, string $new_name): Union
+    {
+        (new self($old_name, $new_name))->traverse($type);
 
-        return new TClassStringMap($new_name, $map->as_type, $value_param, $map->from_docblock);
+        return $type;
     }
 
     /**
@@ -83,12 +92,12 @@ final class ClassStringMapTemplateRenamer extends MutableTypeVisitor
      */
     private function renameParam(TTemplateParam $param): TTemplateParam
     {
-        return new TTemplateParam(
+        return (new TTemplateParam(
             $this->new_name,
             $param->as,
             $param->defining_class,
-            $param->extra_types,
+            [],
             $param->from_docblock,
-        );
+        ))->setIntersectionTypes($param->extra_types);
     }
 }

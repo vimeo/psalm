@@ -536,6 +536,70 @@ final class ClassStringMapTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
+            'classStringMapTemplateInferredForAnotherTemplateKeepsItsName' => [
+                'code' => '<?php
+                    interface Service {}
+
+                    /** @template V */
+                    final class Bag {
+                        /** @var list<V> */
+                        private array $values = [];
+
+                        /** @param class-string-map<T as Service, V> $map */
+                        public function addAll(array $map): void {
+                            foreach ($map as $value) {
+                                $this->values[] = $value;
+                            }
+                        }
+
+                        /** @return list<V> */
+                        public function all(): array {
+                            return $this->values;
+                        }
+                    }
+
+                    function takesInt(int $i): void {}
+
+                    /** @param class-string-map<S as Service, S> $map */
+                    function f(array $map): void {
+                        $bag = new Bag();
+                        $bag->addAll($map);
+                        takesInt($bag->all());
+                    }',
+                'error_message' => ':S:class-string-map as Service',
+            ],
+            'classStringMapTemplateRequiredOfAnotherTemplateKeepsItsName' => [
+                'code' => '<?php
+                    interface Service {}
+
+                    /** @template V */
+                    final class Bag {
+                        /** @var list<V> */
+                        private array $values = [];
+
+                        /** @param V $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+
+                        /** @return class-string-map<S as Service, V> */
+                        public function getMap(): array {
+                            return [];
+                        }
+                    }
+
+                    /** @param class-string-map<T as Service, T> $map */
+                    function takesServices(array $map): void {}
+
+                    function f(): void {
+                        $bag = new Bag();
+                        takesServices($bag->getMap());
+                        $bag->add(5);
+                    }',
+                'error_message' => 'subtype of T:class-string-map as Service',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'assignClassStringMapToAnArrayOfAClassTemplate' => [
                 'code' => '<?php
                     /** @template T of object */
