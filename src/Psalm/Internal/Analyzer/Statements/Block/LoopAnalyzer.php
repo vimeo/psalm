@@ -2760,7 +2760,7 @@ final class LoopAnalyzer
                 if ($node->cond) {
                     $operands[] = $node->cond;
                 }
-            } else {
+            } elseif ($node instanceof PhpParser\Node\MatchArm) {
                 foreach ($node->conds ?? [] as $cond) {
                     $operands[] = $cond;
                 }
