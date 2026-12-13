@@ -621,7 +621,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         if ($doc_comment = $node->getDocComment()) {
-            $this->queueClassLikesOfDocblock($doc_comment, true);
+            $this->queueClassLikesOfDocblock($doc_comment);
         }
 
         if (ExpressionIdentifier::isVarWrite($node)) {
@@ -661,10 +661,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     /**
      * Queues the classes named by the `@var` and `@psalm-scope-this` tags of a docblock for scanning
      */
-    private function queueClassLikesOfDocblock(
-        PhpParser\Comment\Doc $doc_comment,
-        bool $visible_functionlikes_only = false,
-    ): void {
+    private function queueClassLikesOfDocblock(PhpParser\Comment\Doc $doc_comment): void
+    {
         $var_comments = [];
 
         $template_types = [];
@@ -675,11 +673,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $template_types = $classlike_storage->template_types ?? [];
         }
 
-        $functionlike_scanners = $visible_functionlikes_only
-            ? $this->getVisibleFunctionLikeNodeScanners()
-            : $this->functionlike_node_scanners;
-
-        foreach ($functionlike_scanners as $functionlike_node_scanner) {
+        foreach ($this->getVisibleFunctionLikeNodeScanners() as $functionlike_node_scanner) {
             $functionlike_storage = $functionlike_node_scanner->storage;
             $template_types += $functionlike_storage->template_types ?? [];
         }
