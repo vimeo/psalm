@@ -5056,10 +5056,33 @@ final class FunctionTemplateTest extends TestCase
                     /**
                      * @template U of T
                      * @template T of ParentI
-                     * @return list<U>
+                     * @return Node<U>
                      */
-                    function chained(): array {
-                        return [];
+                    function chained(): Node {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of ParentI
+                     * @return non-empty-list<T>
+                     */
+                    function nonEmptyList(): array {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Map {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue of ParentI
+                     * @return Map<TKey, TValue>
+                     */
+                    function createMap(): Map {
+                        throw new Exception();
                     }
 
                     /**
@@ -5076,17 +5099,21 @@ final class FunctionTemplateTest extends TestCase
                     $static = Node::create();
                     $function = createNode();
                     $chained = chained();
-                    $parent = createParent();',
+                    $parent = createParent();
+                    $non_empty_list = nonEmptyList();
+                    $map = createMap();',
                 'assertions' => [
                     '$parent===' => 'ParentI',
                     '$with===' => 'Node<ParentI>',
                     '$node===' => 'Node<ParentI>',
                     '$static===' => 'Node<ParentI>',
                     '$function===' => 'Node<ParentI>',
-                    '$chained===' => 'list<ParentI>',
+                    '$chained===' => 'Node<ParentI>',
+                    '$non_empty_list===' => 'non-empty-list<ParentI>',
+                    '$map===' => 'Map<array-key, ParentI>',
                 ],
             ],
-            'templateInNoParameterWithoutInformativeBoundStaysNever' => [
+            'templateInNoParameterStaysNeverInAnArrayOrWithoutBound' => [
                 'code' => '<?php
                     /**
                      * @template TKey of array-key
@@ -5098,11 +5125,42 @@ final class FunctionTemplateTest extends TestCase
                     }
 
                     /**
-                     * @template T of object = never
+                     * @template T of object
                      * @return list<T>
                      */
                     function emptyObjects(): array {
                         return [];
+                    }
+
+                    /**
+                     * @template T of object
+                     * @return iterable<T>
+                     */
+                    function iterableObjects(): iterable {
+                        return [];
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    interface Map {}
+
+                    /**
+                     * @template TKey of int|string
+                     * @template TValue of mixed|null
+                     * @return Map<TKey, TValue>
+                     */
+                    function emptyMapObject(): Map {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of object = never
+                     * @return Map<int, T>
+                     */
+                    function neverByDefault(): Map {
+                        throw new Exception();
                     }
 
                     /** @return (func_num_args() is 0 ? "none" : "some") */
@@ -5120,14 +5178,94 @@ final class FunctionTemplateTest extends TestCase
 
                     $map = emptyMap();
                     $objects = emptyObjects();
+                    $iterable = iterableObjects();
+                    $map_object = emptyMapObject();
+                    $never_by_default = neverByDefault();
                     $none = countArgs();
                     $closure = closure();',
                 'assertions' => [
                     '$map===' => 'array<never, never>',
                     '$objects===' => 'array<never, never>',
+                    '$iterable===' => 'iterable<mixed, never>',
+                    '$map_object===' => 'Map<never, never>',
+                    '$never_by_default===' => 'Map<int, never>',
                     '$none===' => "'none'",
                     '$closure===' => 'Closure[never]():int',
                 ],
+            ],
+            'conditionalReturnTypeInheritedByAMethodWithoutDocblock' => [
+                'code' => '<?php
+                    interface Dispatcher {
+                        /** @return ($name is null ? array<string, int> : int) */
+                        public function listeners(?string $name = null): array|int;
+                    }
+
+                    final class SomeDispatcher implements Dispatcher {
+                        #[Override]
+                        public function listeners(?string $name = null): array|int {
+                            return $name === null ? [] : 1;
+                        }
+                    }
+
+                    $omitted = (new SomeDispatcher())->listeners();
+                    $null = (new SomeDispatcher())->listeners(null);',
+                'assertions' => [
+                    '$omitted===' => 'array<string, int>',
+                    '$null===' => 'array<string, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateInNoParameterInheritedByAMethodWithoutDocblock' => [
+                'code' => '<?php
+                    interface ParentI {}
+
+                    /** @template T of ParentI */
+                    interface Node {}
+
+                    interface Factory {
+                        /**
+                         * @template T of ParentI
+                         * @return Node<T>
+                         */
+                        public function create(): Node;
+                    }
+
+                    final class SomeFactory implements Factory {
+                        #[Override]
+                        public function create(): Node {
+                            throw new Exception();
+                        }
+                    }
+
+                    $node = (new SomeFactory())->create();',
+                'assertions' => [
+                    '$node===' => 'Node<ParentI>',
+                ],
+            ],
+            'templateInNoParameterOfAnAssertion' => [
+                'code' => '<?php
+                    final class Foo {
+                        public string $name = "";
+                    }
+
+                    interface Asserter {
+                        /**
+                         * @template T of Foo
+                         * @param mixed $value
+                         * @psalm-assert T $value
+                         */
+                        public function check($value): void;
+                    }
+
+                    function name(Asserter $asserter, Foo|string $value): string {
+                        $asserter->check($value);
+
+                        return $value->name;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'templateOfTheReceiverTypeItDoesNotMatchStaysNever' => [
                 'code' => '<?php

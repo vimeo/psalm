@@ -7,7 +7,12 @@ namespace Psalm\Internal\TypeVisitor;
 use Override;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -33,12 +38,14 @@ final class TemplateTypeCollector extends TypeVisitor
      *     the `T` of `T[K]` count too
      * @param bool $with_bounds whether the templates in the bound (`as`) of a template count too
      * @param bool $with_callable_owned whether the templates a callable type declares count too
+     * @param bool $with_possibly_empty_arrays whether the templates in an array or iterable that may be empty count too
      * @psalm-mutation-free
      */
     public function __construct(
         private readonly bool $with_derived = false,
         private readonly bool $with_bounds = true,
         private readonly bool $with_callable_owned = false,
+        private readonly bool $with_possibly_empty_arrays = true,
     ) {
     }
 
@@ -48,6 +55,15 @@ final class TemplateTypeCollector extends TypeVisitor
     #[Override]
     protected function enterNode(TypeNode $type): ?int
     {
+        if (!$this->with_possibly_empty_arrays
+            && (($type instanceof TArray && !$type instanceof TNonEmptyArray)
+                || ($type instanceof TKeyedArray && !$type->isNonEmpty())
+                || $type instanceof TIterable
+                || $type instanceof TClassStringMap)
+        ) {
+            return self::DONT_TRAVERSE_CHILDREN;
+        }
+
         if (($type instanceof TTemplateParam
                 || $type instanceof TTemplateParamClass
                 || $type instanceof TConditional

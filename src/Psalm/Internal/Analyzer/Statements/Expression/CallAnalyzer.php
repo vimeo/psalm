@@ -655,6 +655,11 @@ abstract class CallAnalyzer
                     $method_storage = clone $method_storage;
                     $method_storage->template_types = $documenting_method_storage->template_types;
                     $method_storage->template_defaults = $documenting_method_storage->template_defaults;
+
+                    // the inherited return type uses them too
+                    if ($method_storage->return_type === $method_storage->signature_return_type) {
+                        $method_storage->return_type = $documenting_method_storage->return_type;
+                    }
                 }
             }
 

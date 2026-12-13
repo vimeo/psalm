@@ -20,18 +20,17 @@ use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
-use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_key_first;
 use function array_keys;
 use function count;
-use function in_array;
 use function reset;
 use function strtolower;
 
@@ -297,7 +296,7 @@ final class TemplateDefaults
      * Binds the templates the call left uninferred and without a default to their bound, when
      *  - the bound uses templates and the call inferred them all (`TKey of key-of<TArr>` with `TArr` taken from an
      *    argument or from the receiver), or
-     *  - no argument can infer the template, and its bound says something about it ({@see self::isInformativeBound()}).
+     *  - no argument can infer the template ({@see self::getReturnOnlyTemplates()}).
      *
      * The other uninferred templates stay unbound, and are `never` in the return type.
      *
@@ -309,7 +308,7 @@ final class TemplateDefaults
         Codebase $codebase,
     ): void {
         $pending = [];
-        $inferable_templates = null;
+        $return_only_templates = null;
 
         foreach ($storage->template_types ?? [] as $template_name => $type_map) {
             $defining_id = array_key_first($type_map);
@@ -329,16 +328,9 @@ final class TemplateDefaults
             }
 
             if ($used_templates === []) {
-                // `func_num_args()` and the like get their value with the return type
-                if (in_array($template_name, FunctionLikeDocblockScanner::SPECIAL_RETURN_TEMPLATES, true)
-                    || !self::isInformativeBound($type_map[$defining_id])
-                ) {
-                    continue;
-                }
+                $return_only_templates ??= self::getReturnOnlyTemplates($storage);
 
-                $inferable_templates ??= self::getInferableTemplates($storage);
-
-                if (isset($inferable_templates[$template_name][$defining_id])) {
+                if (!isset($return_only_templates[$template_name])) {
                     continue;
                 }
             }
@@ -385,54 +377,69 @@ final class TemplateDefaults
     }
 
     /**
-     * Whether a template that no argument can infer stands for its bound. `mixed` is no bound, `array-key` is the one
-     * every array key needs (`@return array<TKey, TValue>`), and the bound of a purity template is no type.
+     * The templates of the return or `@psalm-this-out` type that no argument or receiver can infer, so that stand for
+     * their bound. None if one of them has no bound: `Map<array-key, never>` is neither the bound nor an empty map.
      *
-     * @psalm-mutation-free
-     */
-    private static function isInformativeBound(Union $bound): bool
-    {
-        if ($bound->isMixed() || $bound->isArrayKey()) {
-            return false;
-        }
-
-        foreach ($bound->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TCapabilities) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * The templates an argument or the receiver can infer: those of the `@param` and `@psalm-if-this-is` types, and
-     * those the bounds of these use (`TValue` for a `TBox of Box<TValue>` parameter)
+     * A template only found in arrays that may be empty (`list<T>`) is not one of them: a function that returns a
+     * `list<T>` for any `T` returns an empty list.
      *
-     * @return array<string, array<string, true>>
+     * @return array<string, true>
      * @psalm-impure
      */
-    private static function getInferableTemplates(FunctionLikeStorage $storage): array
+    private static function getReturnOnlyTemplates(FunctionLikeStorage $storage): array
     {
-        $collector = new TemplateTypeCollector(true);
+        $output_collector = new TemplateTypeCollector(true, with_possibly_empty_arrays: false);
+        $input_collector = new TemplateTypeCollector(true);
+
+        if ($storage->return_type !== null) {
+            $output_collector->traverse($storage->return_type);
+        }
+
+        if ($storage instanceof MethodStorage) {
+            if ($storage->self_out_type !== null) {
+                $output_collector->traverse($storage->self_out_type);
+            }
+
+            if ($storage->if_this_is_type !== null) {
+                $input_collector->traverse($storage->if_this_is_type);
+            }
+        }
 
         foreach ($storage->params as $param) {
             if ($param->type !== null) {
-                $collector->traverse($param->type);
+                $input_collector->traverse($param->type);
             }
         }
 
-        if ($storage instanceof MethodStorage && $storage->if_this_is_type !== null) {
-            $collector->traverse($storage->if_this_is_type);
+        $templates = [];
+
+        foreach ($output_collector->getTemplateTypes() as $template) {
+            $bound = $storage->template_types[$template->param_name][$template->defining_class] ?? null;
+
+            if ($bound !== null
+                && !isset($storage->template_defaults[$template->param_name])
+                && !Capabilities::isPurityType($bound)
+                && !FunctionLikeDocblockScanner::isGeneratedTemplate($template->param_name)
+            ) {
+                $templates[$template->param_name] = $bound;
+            }
         }
 
-        $inferable_templates = [];
-
-        foreach ($collector->getTemplateTypes() as $template) {
-            $inferable_templates[$template->param_name][$template->defining_class] = true;
+        foreach ($input_collector->getTemplateTypes() as $template) {
+            unset($templates[$template->param_name]);
         }
 
-        return $inferable_templates;
+        $return_only_templates = [];
+
+        foreach ($templates as $template_name => $bound) {
+            if ($bound->hasMixed()) {
+                return [];
+            }
+
+            $return_only_templates[$template_name] = true;
+        }
+
+        return $return_only_templates;
     }
 
     /**

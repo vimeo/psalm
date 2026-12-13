@@ -423,34 +423,37 @@ function f(Option $option): void {
 }
 ```
 
-If no parameter uses the template and it has no default, a call gives it its constraint, or `never` if it has none (or `array-key`):
+If no parameter uses the template and it has no default, a call gives it its constraint. It gives `never` if a template has no constraint, or if the template is only used in an array that may be empty:
 
 ```php
 <?php
+/** @template T of Countable */
+interface Box {}
+
 interface Factory {
+    /**
+     * @template T of Countable
+     * @return Box<T>
+     */
+    public function box(): Box;
+
+    /**
+     * @template T of Countable = never
+     * @return Box<T>
+     */
+    public function emptyBox(): Box;
+
     /**
      * @template T of Countable
      * @return list<T>
      */
-    public function countables(): array;
-
-    /**
-     * @template T of Countable = never
-     * @return list<T>
-     */
-    public function noCountables(): array;
-
-    /**
-     * @template T
-     * @return list<T>
-     */
-    public function none(): array;
+    public function emptyList(): array;
 }
 
 function f(Factory $factory): void {
-    $factory->countables(); // list<Countable>
-    $factory->noCountables(); // list<never>, accepted as a list of any type
-    $factory->none(); // list<never>
+    $factory->box(); // Box<Countable>
+    $factory->emptyBox(); // Box<never>
+    $factory->emptyList(); // array<never, never>
 }
 ```
 

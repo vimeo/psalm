@@ -105,11 +105,22 @@ final class FunctionLikeDocblockScanner
     /**
      * The tokens of a conditional return type that a generated int template stands for
      */
-    public const SPECIAL_RETURN_TEMPLATES = [
+    private const SPECIAL_RETURN_TEMPLATES = [
         'func_num_args()' => 'TFunctionArgCount',
         'PHP_MAJOR_VERSION' => 'TPhpMajorVersion',
         'PHP_VERSION_ID' => 'TPhpVersionId',
     ];
+
+    /**
+     * Whether a conditional return type created the template for a parameter or for `func_num_args()` and the like
+     *
+     * @psalm-pure
+     */
+    public static function isGeneratedTemplate(string $template_name): bool
+    {
+        return str_starts_with($template_name, 'TGeneratedFromParam')
+            || in_array($template_name, self::SPECIAL_RETURN_TEMPLATES, true);
+    }
 
     private static function scanThrows(
         Codebase $codebase,
