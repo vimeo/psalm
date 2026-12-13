@@ -2458,7 +2458,44 @@ final class FunctionCallReturnTypeFetcher
 
             $args = $stmt->getArgs();
             if ($function_id === 'preg_replace' && count($args) > 2) {
-                $removed_taints |= self::getTaintsRemovedByExclusion($statements_analyzer, $args[0], $args[1]);
+                $first_stmt_type = $statements_analyzer->node_data->getType($args[0]->value);
+                $second_stmt_type = $statements_analyzer->node_data->getType($args[1]->value);
+
+                if ($first_stmt_type
+                    && $second_stmt_type
+                    && $first_stmt_type->isSingleStringLiteral()
+                    && $second_stmt_type->isSingleStringLiteral()
+                ) {
+                    $first_arg_value = $first_stmt_type->getSingleStringLiteral()->value;
+                    $second_arg_value = $second_stmt_type->getSingleStringLiteral()->value;
+
+                    $pattern = substr($first_arg_value, 1, -1);
+                    if (strlen(trim($pattern)) > 0) {
+                        $pattern = trim($pattern);
+                        if ($pattern[0] === '['
+                            && $pattern[1] === '^'
+                            && str_ends_with($pattern, ']')
+                        ) {
+                            $pattern = substr($pattern, 2, -1);
+
+                            // the result holds the replacement too, where `$0` or `\1` puts back what the class removes
+                            if (self::simpleExclusion($pattern, $first_arg_value[0])
+                                && strspn($second_arg_value, self::SIMPLE_REPLACEMENT_CHARACTERS)
+                                    === strlen($second_arg_value)
+                            ) {
+                                $removed_taints |= TaintKind::INPUT_HTML;
+                                $removed_taints |= TaintKind::INPUT_HAS_QUOTES;
+                                $removed_taints |= TaintKind::INPUT_SQL;
+                                // letters, digits and spaces are SQL syntax outside quotes, as in `0 union select`
+                                $removed_taints |= PatternCharacters::getTaintsRemoved(
+                                    $first_arg_value[0] . '^[' . $pattern
+                                        . preg_quote($second_arg_value, $first_arg_value[0])
+                                        . ']*\\z' . substr($first_arg_value, -1),
+                                ) & TaintKind::INPUT_SQL_UNQUOTED;
+                            }
+                        }
+                    }
+                }
             }
 
             // the values formatted after the start of a URL fixing its server can't choose it
@@ -2539,48 +2576,37 @@ final class FunctionCallReturnTypeFetcher
                 }
             }
 
-            $decoder_id = strtolower($function_id);
-            $decoding_path_type = DecodingCalls::getPathType(
-                $statements_analyzer,
-                $decoder_id,
-                $args,
-                $function_storage->params,
-            );
-            $given_back_taints = self::taintUndoneEncoding(
+            if (!self::taintUndoneEncoding(
                 $statements_analyzer,
                 $taint_flow_graph,
-                $decoder_id,
-                $args,
-                $decoding_path_type ?? DecodingCalls::getDeclaredPathType($decoder_id, 'arg'),
-                $function_call_node,
-                $added_taints | $function_storage->added_taints,
-                $removed_taints | $conditionally_removed_taints,
-            );
-
-            if ($given_back_taints !== null) {
-                $arg_removed_taints[0] = $given_back_taints;
-                $decoding_path_type = 'arg';
-            }
-
-            self::taintUsingFlows(
                 $function_storage,
-                $taint_flow_graph,
                 $function_id,
                 $args,
                 $specialization_location,
                 $function_call_node,
-                $codebase->getInputTaints(),
                 $removed_taints | $conditionally_removed_taints,
                 $added_taints,
-                $arg_removed_taints,
-                $position_removed_taints,
-                $arg_position_removed_taints,
-                $arg_restored_taints,
-                $function_id === 'implode' || $function_id === 'join'
-                    ? self::getImplodedListFlows($statements_analyzer, $args)
-                    : [],
-                $decoding_path_type,
-            );
+            )) {
+                self::taintUsingFlows(
+                    $function_storage,
+                    $taint_flow_graph,
+                    $function_id,
+                    $args,
+                    $specialization_location,
+                    $function_call_node,
+                    $codebase->getInputTaints(),
+                    $removed_taints | $conditionally_removed_taints,
+                    $added_taints,
+                    $arg_removed_taints,
+                    $position_removed_taints,
+                    $arg_position_removed_taints,
+                    $arg_restored_taints,
+                    $function_id === 'implode' || $function_id === 'join'
+                        ? self::getImplodedListFlows($statements_analyzer, $args)
+                        : [],
+                    DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params),
+                );
+            }
         }
 
         if (!$stmt->isFirstClassCallable()) {
@@ -2646,79 +2672,39 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
-     * The taints a preg_replace() call removes by replacing every character but those of a literal class
-     * (`[^a-z]`) with a literal text
-     */
-    private static function getTaintsRemovedByExclusion(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Arg $pattern_arg,
-        PhpParser\Node\Arg $replacement_arg,
-    ): int {
-        $pattern_type = $statements_analyzer->node_data->getType($pattern_arg->value);
-        $replacement_type = $statements_analyzer->node_data->getType($replacement_arg->value);
-
-        if (!$pattern_type
-            || !$replacement_type
-            || !$pattern_type->isSingleStringLiteral()
-            || !$replacement_type->isSingleStringLiteral()
-        ) {
-            return 0;
-        }
-
-        $regex = $pattern_type->getSingleStringLiteral()->value;
-        $replacement = $replacement_type->getSingleStringLiteral()->value;
-        $pattern = trim(substr($regex, 1, -1));
-
-        if ($pattern === '' || $pattern[0] !== '[' || $pattern[1] !== '^' || !str_ends_with($pattern, ']')) {
-            return 0;
-        }
-
-        $pattern = substr($pattern, 2, -1);
-
-        // the result holds the replacement too, where `$0` or `\1` puts back what the class removes
-        if (!self::simpleExclusion($pattern, $regex[0])
-            || strspn($replacement, self::SIMPLE_REPLACEMENT_CHARACTERS) !== strlen($replacement)
-        ) {
-            return 0;
-        }
-
-        // letters, digits and spaces are SQL syntax outside quotes, as in `0 union select`
-        return TaintKind::INPUT_HTML
-            | TaintKind::INPUT_HAS_QUOTES
-            | TaintKind::INPUT_SQL
-            | (PatternCharacters::getTaintsRemoved(
-                $regex[0] . '^[' . $pattern . preg_quote($replacement, $regex[0]) . ']*\\z' . substr($regex, -1),
-            ) & TaintKind::INPUT_SQL_UNQUOTED);
-    }
-
-    /**
      * For a call decoding what an encoder just returned (see DecodingCalls::getUndoneEncoding()), what the decoder
-     * gives back is what the string given to the encoder has, whatever the encoder removed: it flows from there
+     * gives back is what the string given to the encoder has, whatever the encoder removed: it flows from there, and
+     * the string decoded gives the rest
      *
      * @param array<int, PhpParser\Node\Arg> $args
-     * @return ?int the taints given back, which the string decoded doesn't give, or null for any other call
+     * @return bool false for any other call
      */
     private static function taintUndoneEncoding(
         StatementsAnalyzer $statements_analyzer,
         TaintFlowGraph $graph,
-        string $decoder_id,
+        FunctionLikeStorage $function_storage,
+        string $function_id,
         array $args,
-        string $decoding_path_type,
+        ?CodeLocation $specialization_location,
         DataFlowNode $function_call_node,
-        int $added_taints,
         int $removed_taints,
-    ): ?int {
+        int $added_taints,
+    ): bool {
+        $decoder_id = strtolower($function_id);
         $encoding = DecodingCalls::getUndoneEncoding($statements_analyzer, $decoder_id, $args);
 
         if ($encoding === null) {
-            return null;
+            return false;
         }
 
         [$encoder_id, $encoder_call] = $encoding;
         $codebase = $statements_analyzer->getCodebase();
         $encoder_storage = $codebase->functions->getStorage($statements_analyzer, $encoder_id);
         $encoder_location = new CodeLocation($statements_analyzer->getSource(), $encoder_call);
-        $given_back_taints = DataFlowGraph::DECODED_TAINTS[$decoding_path_type] ?? TaintKind::ALL;
+
+        $path_type = DecodingCalls::getPathType($statements_analyzer, $decoder_id, $args, $function_storage->params)
+            ?? DecodingCalls::getDeclaredPathType($decoder_id, 'arg');
+        $given_back_taints = DataFlowGraph::DECODED_TAINTS[$path_type] ?? TaintKind::ALL;
 
         $graph->addPath(
             DataFlowNode::getForMethodArgument(
@@ -2731,11 +2717,28 @@ final class FunctionCallReturnTypeFetcher
             ),
             $function_call_node,
             'arg',
-            $added_taints,
+            $added_taints | $function_storage->added_taints,
             ~$given_back_taints | $removed_taints,
         );
 
-        return $given_back_taints;
+        self::addReturnFlow(
+            $function_storage,
+            $graph,
+            $function_id,
+            0,
+            0,
+            'arg',
+            $specialization_location,
+            $function_call_node,
+            $codebase->getInputTaints(),
+            $removed_taints,
+            $added_taints,
+            $given_back_taints,
+            0,
+            self::getRestoredTaints($function_id, $args),
+        );
+
+        return true;
     }
 
     /**
