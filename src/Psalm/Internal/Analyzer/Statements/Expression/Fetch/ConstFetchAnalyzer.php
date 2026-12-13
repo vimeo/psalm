@@ -679,14 +679,40 @@ final class ConstFetchAnalyzer
                     return Type::getString();
 
                 case 'PHP_OS_FAMILY':
-                    return new Union([
-                        new TLiteralString('BSD'),
-                        new TLiteralString('Darwin'),
-                        new TLiteralString('Linux'),
-                        new TLiteralString('Solaris'),
-                        new TLiteralString('Unknown'),
-                        new TLiteralString('Windows'),
-                    ]);
+                    $families = [
+                        TLiteralString::make('BSD'),
+                        TLiteralString::make('Darwin'),
+                        TLiteralString::make('Linux'),
+                        TLiteralString::make('Solaris'),
+                        TLiteralString::make('Unknown'),
+                        TLiteralString::make('Windows'),
+                    ];
+
+                    if ($codebase->analysis_php_version_id >= 8_06_00) {
+                        $families[] = TLiteralString::make('AIX');
+                    }
+
+                    return new Union($families);
+
+                // ints before PHP 7.4, strings since
+                case 'PASSWORD_DEFAULT':
+                case 'PASSWORD_BCRYPT':
+                    if ($codebase->analysis_php_version_id < 7_04_00) {
+                        return new Union([new TLiteralInt(1)]);
+                    }
+                    break;
+
+                case 'PASSWORD_ARGON2I':
+                    if ($codebase->analysis_php_version_id < 7_04_00) {
+                        return new Union([new TLiteralInt(2)]);
+                    }
+                    break;
+
+                case 'PASSWORD_ARGON2ID':
+                    if ($codebase->analysis_php_version_id < 7_04_00) {
+                        return new Union([new TLiteralInt(3)]);
+                    }
+                    break;
 
                 case 'PHP_MAJOR_VERSION':
                 case 'PHP_MINOR_VERSION':

@@ -4031,9 +4031,15 @@ final class FunctionCallTest extends TestCase
             ],
             'passwordGetInfoAlgoIsAnIntBeforePhp74' => [
                 'code' => '<?php
-                    $info = password_get_info("hash");',
+                    $info = password_get_info("hash");
+                    $is_bcrypt = $info["algo"] === PASSWORD_BCRYPT;
+                    $is_default = $info["algo"] === PASSWORD_DEFAULT;
+                    $hash = password_hash("password", PASSWORD_BCRYPT);
+                    $rehash = password_needs_rehash("hash", PASSWORD_DEFAULT);',
                 'assertions' => [
                     '$info===' => 'array{algo: int, algoName: string, options: array<string, mixed>}',
+                    '$is_bcrypt===' => 'bool',
+                    '$is_default===' => 'bool',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '7.3',

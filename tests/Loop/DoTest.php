@@ -1070,7 +1070,7 @@ final class DoTest extends TestCase
                         $b = null;
                     } while ($b === null);',
                 'assertions' => [
-                    '$a===' => 'int',
+                    '$a===' => 'int<0, max>',
                     '$b===' => '5',
                 ],
             ],
