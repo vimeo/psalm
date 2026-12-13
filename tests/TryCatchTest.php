@@ -1769,6 +1769,53 @@ final class TryCatchTest extends TestCase
                         echo $e->getMessage();
                     }',
             ],
+            'variableAssignedAtEveryWayOutOfALoopWhoseTryBodyNeverCompletes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function send(): string {
+                        return 'ok';
+                    }
+
+                    function retry(): string {
+                        for ($i = 0; $i < 3; $i++) {
+                            try {
+                                if (rand(0, 1)) {
+                                    $e = 'n';
+                                    continue;
+                                }
+
+                                return send();
+                            } catch (RuntimeException $_) {
+                                $e = 'caught';
+                            }
+                        }
+
+                        return $e;
+                    }
+
+                    function retryWithAnotherCatch(): string {
+                        foreach ([1, 2] as $_) {
+                            try {
+                                if (rand(0, 1)) {
+                                    $e = 'n';
+                                    continue;
+                                }
+
+                                return send();
+                            } catch (RuntimeException $_) {
+                                $e = 'runtime';
+                            } catch (LogicException $_) {
+                                $e = 'logic';
+                            }
+                        }
+
+                        return $e;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'rethrowInterfaceExceptionWithoutInvalidThrow' => [
                 'code' => '<?php
                     interface CustomThrowable {}
@@ -2953,6 +3000,60 @@ final class TryCatchTest extends TestCase
                     }
                     catch (A $e) {}',
                 'error_message' => 'InvalidCatch',
+            ],
+            'variableAssignedByOnlyOneCatchOfALoopWhoseTryBodyNeverCompletes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function send(): string {
+                        return 'ok';
+                    }
+
+                    function retry(): string {
+                        foreach ([1, 2] as $_) {
+                            try {
+                                if (rand(0, 1)) {
+                                    $e = 'n';
+                                    continue;
+                                }
+
+                                return send();
+                            } catch (RuntimeException $_) {
+                                $e = 'runtime';
+                            } catch (LogicException $_) {
+                                echo 'logic';
+                            }
+                        }
+
+                        return $e;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'variableAssignedByTheCatchOfALoopWhoseTryBodyCompletes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function retry(): string {
+                        foreach ([1, 2] as $_) {
+                            try {
+                                if (rand(0, 1)) {
+                                    $e = 'n';
+                                    continue;
+                                }
+
+                                echo 'completes';
+                            } catch (RuntimeException $_) {
+                                $e = 'caught';
+                            }
+                        }
+
+                        return $e;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'invalidThrowClass' => [
                 'code' => '<?php
