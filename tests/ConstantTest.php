@@ -4370,10 +4370,6 @@ final class ConstantTest extends TestCase
                         return LIBXML_VERSION < 20900 || LIBXML_LOADED_VERSION === "20900";
                     }
 
-                    function gnuLibiconv(): bool {
-                        return ICONV_IMPL === "libiconv" || ICONV_IMPL === "glibc";
-                    }
-
                     function sharedLibrary(): string {
                         return match (PHP_SHLIB_SUFFIX) {
                             "dll" => "Windows",
