@@ -10,6 +10,7 @@ use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 
 use function array_map;
+use function dirname;
 use function filemtime;
 
 use const DIRECTORY_SEPARATOR;
@@ -74,7 +75,8 @@ class ParserCacheProvider
         return $this->libraryStubCache ??= new Cache(
             $this->config,
             self::LIBRARY_STUBS_CACHE_DIRECTORY,
-            [PHP_PARSER_VERSION],
+            // an index another version of Config::getLibraryStubs() made is not read
+            [PHP_PARSER_VERSION, (string) filemtime(dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Config.php')],
             $this->mode,
         );
     }

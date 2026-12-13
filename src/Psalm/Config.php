@@ -553,8 +553,8 @@ final class Config
     public ?string $library_stubs_dir = null;
 
     /**
-     * @var array<string, array<string, array{list<string>, list<lowercase-string>}>> the library stubs of each
-     *     directory, with their class-likes and functions
+     * @var array<string, array<string, array{list<string>, list<lowercase-string>}>> the library stubs of each set of
+     *     stub files, by the hash of their paths and contents, with their class-likes and functions
      */
     private static array $library_stubs = [];
 
@@ -3606,10 +3606,6 @@ final class Config
      */
     private static function getLibraryStubs(string $dir, ?ParserCacheProvider $parser_cache_provider): array
     {
-        if (array_key_exists($dir, self::$library_stubs)) {
-            return self::$library_stubs[$dir];
-        }
-
         $contents = [];
         // scandir() rather than glob(), which doesn't list the files of a phar
         $vendors = is_dir($dir) ? scandir($dir) : false;
@@ -3636,9 +3632,13 @@ final class Config
         }
         $hash = hash_final($hash);
 
+        if (array_key_exists($hash, self::$library_stubs)) {
+            return self::$library_stubs[$hash];
+        }
+
         $cached = $parser_cache_provider?->loadLibraryStubIndex($dir, $hash);
         if ($cached !== null) {
-            return self::$library_stubs[$dir] = $cached;
+            return self::$library_stubs[$hash] = $cached;
         }
 
         $parser = (new ParserFactory())->createForHostVersion();
@@ -3665,7 +3665,7 @@ final class Config
 
         $parser_cache_provider?->saveLibraryStubIndex($dir, $hash, $library_stubs);
 
-        return self::$library_stubs[$dir] = $library_stubs;
+        return self::$library_stubs[$hash] = $library_stubs;
     }
 
     /**
