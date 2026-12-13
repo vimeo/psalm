@@ -1376,7 +1376,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * an edge adds one
      *
      * @return array<string, string|DataFlowNode>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     private function getSourcesOf(int $taints): array
     {
@@ -3050,6 +3050,62 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Where the flow from $predecessor into $sink is reported: at the sink, unless it is where issues aren't reported
+     */
+    private static function getIssueLocation(
+        DataFlowNode $predecessor,
+        DataFlowNode $sink,
+        Config $config,
+    ): ?CodeLocation {
+        if ($sink->code_location
+            && $config->reportIssueInFile('TaintedInput', $sink->code_location->file_path)
+        ) {
+            return $sink->code_location;
+        }
+
+        if ($predecessor->code_location === null) {
+            return null;
+        }
+
+        // the values of an argument (see addArgumentValuesSink() and addArgumentKeySinks()) are reported like a
+        // sink on the argument itself: where the argument comes from, when its parameter is declared where
+        // issues aren't reported (a stub)
+        $argument_location = $predecessor->taintSource?->code_location;
+        $argument_id = $predecessor->unspecialized_id ?? $predecessor->id;
+        if ($argument_location !== null
+            && ($sink->id === $argument_id . '[*]' || str_starts_with($sink->id, $argument_id . "['"))
+            && !$config->reportIssueInFile('TaintedInput', $predecessor->code_location->file_path)
+        ) {
+            return $argument_location;
+        }
+
+        return $predecessor->code_location;
+    }
+
+    /**
+     * Reports secrets $taints passed to a parameter that stack traces print
+     *
+     * @param list<array{location: ?CodeLocation, label: string, entry_path_type: string}> $issue_trace
+     */
+    private static function reportStackTraceFlow(
+        int $taints,
+        CodeLocation $issue_location,
+        array $issue_trace,
+        string $path,
+    ): void {
+        IssueBuffer::maybeAdd(new TaintedStackTrace(
+            'Detected a ' . match (true) {
+                ($taints & TaintKind::USER_SECRET) !== 0 => 'user secret',
+                ($taints & TaintKind::SYSTEM_SECRET) !== 0 => 'system secret',
+                default => 'secret key',
+            } . ' passed to a parameter that stack traces print: mark it #[\\SensitiveParameter]',
+            $issue_location,
+            $issue_trace,
+            $path,
+        ));
+    }
+
+    /**
      * Reports the flow of taints $taints from $predecessor into $sink.
      */
     public function reportTaintedFlow(
@@ -3069,25 +3125,8 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
-        if ($sink->code_location
-            && $config->reportIssueInFile('TaintedInput', $sink->code_location->file_path)
-        ) {
-            $issue_location = $sink->code_location;
-        } elseif ($predecessor->code_location !== null) {
-            $issue_location = $predecessor->code_location;
-
-            // the values of an argument (see addArgumentValuesSink() and addArgumentKeySinks()) are reported like a
-            // sink on the argument itself: where the argument comes from, when its parameter is declared where
-            // issues aren't reported (a stub)
-            $argument_location = $predecessor->taintSource?->code_location;
-            $argument_id = $predecessor->unspecialized_id ?? $predecessor->id;
-            if ($argument_location !== null
-                && ($sink->id === $argument_id . '[*]' || str_starts_with($sink->id, $argument_id . "['"))
-                && !$config->reportIssueInFile('TaintedInput', $issue_location->file_path)
-            ) {
-                $issue_location = $argument_location;
-            }
-        } else {
+        $issue_location = self::getIssueLocation($predecessor, $sink, $config);
+        if ($issue_location === null) {
             return;
         }
 
@@ -3096,16 +3135,7 @@ final class TaintFlowGraph extends DataFlowGraph
             . ' -> ' . $this->getSuccessorPath($sink);
 
         if (DataFlowNode::isStackTrace($sink->id)) {
-            IssueBuffer::maybeAdd(new TaintedStackTrace(
-                'Detected a ' . match (true) {
-                    ($taints & TaintKind::USER_SECRET) !== 0 => 'user secret',
-                    ($taints & TaintKind::SYSTEM_SECRET) !== 0 => 'system secret',
-                    default => 'secret key',
-                } . ' passed to a parameter that stack traces print: mark it #[\\SensitiveParameter]',
-                $issue_location,
-                $issue_trace,
-                $path,
-            ));
+            self::reportStackTraceFlow($taints, $issue_location, $issue_trace, $path);
 
             return;
         }
