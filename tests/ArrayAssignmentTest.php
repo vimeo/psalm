@@ -7208,6 +7208,242 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
             ],
+            'writeUnderTheKeyOfAReplacedListMaybeTakenAgain' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        if (rand(0, 1)) {
+                            $rows = [1];
+                            if (rand(0, 1)) {
+                                $i = array_key_last($rows);
+                            }
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListReplacedInALoopMaybeTakenAgain' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        while (rand(0, 1)) {
+                            $rows = [1];
+                            if (rand(0, 1)) {
+                                $i = array_key_last($rows);
+                            }
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListTakenAgainOnlyBeforeABreak' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        foreach ([1, 2] as $_) {
+                            $rows = [1];
+                            if (rand(0, 1)) {
+                                $i = array_key_last($rows);
+                                break;
+                            }
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListTakenAgainOnlyAfterABreak' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        while (rand(0, 1)) {
+                            $rows = [1];
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            $i = array_key_last($rows);
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListTakenAgainOnlyAfterABreakOutOfASwitch' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        switch (rand(0, 2)) {
+                            case 1:
+                                $rows = [1];
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                                $i = array_key_last($rows);
+                                break;
+                            default:
+                                echo "a";
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListTakenAgainOnlyAfterAContinue' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        while (rand(0, 1)) {
+                            $rows[$i] = 1;
+                            if (rand(0, 1)) {
+                                return $rows;
+                            }
+                            $rows = [1];
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            $i = array_key_last($rows);
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListReplacedWithAnotherIntInABranch' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, array $other): array {
+                        $i = array_key_last($rows);
+                        if ($other !== []) {
+                            $i = count($other);
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListMaybeTakenAgainAfterItsKeyChanged' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        if (!isset($rows[$k])) {
+                            return $rows;
+                        }
+                        $i = array_key_last($rows[$k]);
+                        while (rand(0, 1)) {
+                            $rows[$k][$i] = 1;
+                            $k = $x;
+                            if (rand(0, 1) && isset($rows[$k])) {
+                                $i = array_key_last($rows[$k]);
+                            }
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAReplacedListTakenBeforeAContinue' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, int $n): array {
+                        do {
+                            if ($n > 1) {
+                                $i = array_key_last($rows);
+                                continue;
+                            }
+                            return $rows;
+                        } while (rand(0, 1));
+                        $rows = [1];
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAReplacedListTakenBeforeABreakOutOfASwitch' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, int $n): array {
+                        switch ($n) {
+                            case 1:
+                                if (rand(0, 1)) {
+                                    $i = array_key_last($rows);
+                                    break;
+                                }
+                                return $rows;
+                            default:
+                                return $rows;
+                        }
+                        $rows = [1];
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAReplacedListTakenInACatch' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, int $n): array {
+                        try {
+                            echo intdiv(1, $n);
+                            return $rows;
+                        } catch (ArithmeticError $e) {
+                            $i = array_key_last($rows);
+                        }
+                        $rows = [1];
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
             'writeUnderTheKeysOfTheWrongCoalesceOperand' => [
                 'code' => '<?php
                     /**

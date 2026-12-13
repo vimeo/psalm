@@ -2975,7 +2975,7 @@ final class ArrayAssignmentAnalyzer
         $written_literal_keys = [];
         $literal_keys = [];
 
-        foreach ($vars_in_scope + $context->list_key_bound_lists->getArrayCopy() as $var_id => $_) {
+        foreach ($vars_in_scope + $context->list_key_bound_lists as $var_id => $_) {
             if (!str_starts_with($var_id, $offset_prefix)) {
                 $offset_position = strpos($var_id, '[' . $offset_prefix);
 
