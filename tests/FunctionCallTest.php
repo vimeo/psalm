@@ -4193,6 +4193,94 @@ final class FunctionCallTest extends TestCase
                     '$c' => 'array{fragment?: string, host?: string, pass?: string, path?: string, port?: int, query?: string, scheme?: string, user?: string}|false',
                 ],
             ],
+            'curlGetinfoOption' => [
+                'code' => '<?php
+                    function status(CurlHandle $handle): int
+                    {
+                        return curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+                    }
+
+                    function duration(CurlHandle $handle): float
+                    {
+                        return curl_getinfo($handle, CURLINFO_TOTAL_TIME);
+                    }
+
+                    function effectiveUrl(CurlHandle $handle): string
+                    {
+                        return curl_getinfo($handle, CURLINFO_EFFECTIVE_URL);
+                    }
+
+                    function contentType(CurlHandle $handle): ?string
+                    {
+                        $type = curl_getinfo($handle, CURLINFO_CONTENT_TYPE);
+
+                        return is_string($type) ? $type : null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'curlGetinfoOptionTypes' => [
+                'code' => '<?php
+                    $h = curl_init();
+                    assert($h !== false);
+                    /** @var int $unknown */
+                    $unknown = 0;
+
+                    $redirects = curl_getinfo($h, CURLINFO_REDIRECT_COUNT);
+                    $microseconds = curl_getinfo($h, CURLINFO_TOTAL_TIME_T);
+                    $seconds = curl_getinfo($h, CURLINFO_CONNECT_TIME);
+                    $ip = curl_getinfo($h, CURLINFO_PRIMARY_IP);
+                    $local_ip = curl_getinfo($h, CURLINFO_LOCAL_IP);
+                    $method = curl_getinfo($h, CURLINFO_EFFECTIVE_METHOD);
+                    $url = curl_getinfo($h, CURLINFO_EFFECTIVE_URL);
+                    $content_type = curl_getinfo($h, CURLINFO_CONTENT_TYPE);
+                    $redirect_url = curl_getinfo($h, option: CURLINFO_REDIRECT_URL);
+                    $headers = curl_getinfo($h, CURLINFO_HEADER_OUT);
+                    $cookies = curl_getinfo($h, CURLINFO_COOKIELIST);
+                    $certificates = curl_getinfo($h, CURLINFO_CERTINFO);
+                    $int_or_float = curl_getinfo($h, rand(0, 1) ? CURLINFO_HTTP_CODE : CURLINFO_TOTAL_TIME);
+                    $private = curl_getinfo($h, CURLINFO_PRIVATE);
+                    $int_or_private = curl_getinfo($h, rand(0, 1) ? CURLINFO_HTTP_CODE : CURLINFO_PRIVATE);
+                    $any = curl_getinfo($h, $unknown);
+                    $all = curl_getinfo($h);
+                    $null = curl_getinfo($h, null);
+                    $reordered = curl_getinfo(option: CURLINFO_HTTP_CODE, handle: $h);',
+                'assertions' => [
+                    '$redirects===' => 'int',
+                    '$microseconds===' => 'int',
+                    '$seconds===' => 'float',
+                    '$ip===' => 'string',
+                    '$local_ip===' => 'string',
+                    '$method===' => 'string',
+                    '$url===' => 'false|string',
+                    '$content_type===' => 'false|string',
+                    '$redirect_url===' => 'false|string',
+                    '$headers===' => 'false|string',
+                    '$cookies===' => 'list<string>',
+                    '$certificates===' => 'list<array<string, string>>',
+                    '$int_or_float===' => 'float|int',
+                    '$private===' => 'mixed',
+                    '$int_or_private===' => 'mixed',
+                    '$any===' => 'mixed',
+                    '$all===' => 'mixed',
+                    '$null===' => 'mixed',
+                    '$reordered===' => 'int',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.2',
+            ],
+            'curlGetinfoOptionOfAResource' => [
+                'code' => '<?php
+                    $h = curl_init();
+                    assert($h !== false);
+                    $code = curl_getinfo($h, CURLINFO_HTTP_CODE);',
+                'assertions' => [
+                    '$code===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'triggerUserError' => [
                 'code' => '<?php
                     function mightLeave() : string {
@@ -10594,6 +10682,54 @@ final class FunctionCallTest extends TestCase
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type . ' - ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testCurlGetinfoReportsFalseExceptForTheEffectiveUrl(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->ignore_internal_falsable_issues = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function effectiveUrl(CurlHandle $handle): string {
+                    return curl_getinfo($handle, CURLINFO_EFFECTIVE_URL);
+                }
+
+                function contentType(CurlHandle $handle): string {
+                    return curl_getinfo($handle, CURLINFO_CONTENT_TYPE);
+                }
+
+                function requestHeaders(CurlHandle $handle): string {
+                    return curl_getinfo($handle, CURLINFO_HEADER_OUT);
+                }
+
+                function urlOrContentType(CurlHandle $handle, bool $url): string {
+                    return curl_getinfo($handle, $url ? CURLINFO_EFFECTIVE_URL : CURLINFO_CONTENT_TYPE);
+                }
+
+                function urlOrStatus(CurlHandle $handle, bool $url): string|int {
+                    return curl_getinfo($handle, $url ? CURLINFO_EFFECTIVE_URL : CURLINFO_HTTP_CODE);
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '7: FalsableReturnStatement',
+                '6: InvalidFalsableReturnType',
+                '11: FalsableReturnStatement',
+                '10: InvalidFalsableReturnType',
+                '15: FalsableReturnStatement',
+                '14: InvalidFalsableReturnType',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type,
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
