@@ -8,7 +8,9 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
@@ -31,6 +33,9 @@ use function substr;
  */
 final class ParamPropertyMutationResolver
 {
+    /** What a builtin writes of an object, which has no body telling which properties */
+    public const UNKNOWN_PROPERTY = ['{}' => true];
+
     /**
      * Of the file being analyzed ($resolved_file): a function called by name resolves to the declaration that file
      * sees
@@ -131,7 +136,9 @@ final class ParamPropertyMutationResolver
                     $param_name = self::getParamName($method_storage, $arg);
 
                     $written = match (true) {
-                        $arg === null => self::getThisPropertyMutations($statements_analyzer, $method_storage) ?? [],
+                        $arg === null => self::writesUnknownProperty($method_storage)
+                            ? self::UNKNOWN_PROPERTY
+                            : self::getThisPropertyMutations($statements_analyzer, $method_storage) ?? [],
                         $param_name === null => [],
                         default => self::resolve($statements_analyzer, $method_storage, $resolved)[$param_name] ?? [],
                     };
@@ -144,6 +151,26 @@ final class ParamPropertyMutationResolver
         }
 
         return $mutations;
+    }
+
+    /**
+     * Whether the function is a builtin that changes the objects it is given, as `date_add()`
+     *
+     * @psalm-external-mutation-free
+     */
+    public static function isBuiltinWritingItsArguments(string $function_id): bool
+    {
+        return (ImpureFunctionsList::getCapabilities($function_id) & Capabilities::WRITE_PROPS) !== 0;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function writesUnknownProperty(MethodStorage $storage): bool
+    {
+        return $storage->builtin
+            && !$storage->is_static
+            && ($storage->capabilities & Capabilities::WRITE_THIS_PROPS) !== 0;
     }
 
     /**
@@ -218,13 +245,20 @@ final class ParamPropertyMutationResolver
         $mutations = $found_before;
 
         foreach ($storage->param_calls as [$param_name, $callee_id, $arg]) {
+            if ($arg !== null && self::isBuiltinWritingItsArguments($callee_id)) {
+                $mutations[$param_name] = self::mergeWrites($mutations[$param_name] ?? [], self::UNKNOWN_PROPERTY);
+                continue;
+            }
+
             foreach (self::getCalleeStorages($statements_analyzer, $storage, $callee_id) as $callee_storage) {
                 $callee_param_name = self::getParamName($callee_storage, $arg);
 
                 $written = match (true) {
                     $arg === null => $callee_storage instanceof MethodStorage
                         ? self::mergeWrites(
-                            $callee_storage->this_property_mutations ?? [],
+                            self::writesUnknownProperty($callee_storage)
+                                ? self::UNKNOWN_PROPERTY
+                                : $callee_storage->this_property_mutations ?? [],
                             self::resolveOnce(
                                 $statements_analyzer,
                                 $callee_storage,

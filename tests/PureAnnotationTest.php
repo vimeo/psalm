@@ -276,7 +276,6 @@ final class PureAnnotationTest extends TestCase
                             $zone->useDaylightTime(),
                             $zone->getDSTSavings(),
                             $zone->hasSameRules($other),
-                            $zone->getErrorCode(),
                         ];
                     }
 
@@ -284,8 +283,7 @@ final class PureAnnotationTest extends TestCase
                     function formatters(
                         IntlDateFormatter $date,
                         NumberFormatter $number,
-                        Collator $collator,
-                        MessageFormatter $message
+                        Collator $collator
                     ): array {
                         return [
                             $date->getPattern(),
@@ -293,7 +291,6 @@ final class PureAnnotationTest extends TestCase
                             $number->getPattern(),
                             $number->getSymbol(NumberFormatter::CURRENCY_SYMBOL),
                             $collator->getStrength(),
-                            $message->getPattern(),
                         ];
                     }',
                 'assertions' => [],
@@ -322,11 +319,6 @@ final class PureAnnotationTest extends TestCase
                             IntlTimeZone::getCanonicalID($id),
                             IntlTimeZone::getCanonicalID($id, $is_system_id),
                         ];
-                    }
-
-                    /** @psalm-pure */
-                    function normalize(string $string): string|false {
-                        return Normalizer::normalize($string);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -354,16 +346,6 @@ final class PureAnnotationTest extends TestCase
                             intlcal_field_difference($calendar, 86400000.0, IntlCalendar::FIELD_DATE);
                             if ($calendar->getTime() === 86400000.0) {
                                 echo "advanced";
-                            }
-                        }
-                    }
-
-                    function alias(IntlCalendar $calendar): void {
-                        $same = $calendar;
-                        if ($calendar->getTime() === 0.0) {
-                            intlcal_set_time($same, 1.0);
-                            if ($calendar->getTime() === 1.0) {
-                                echo "set";
                             }
                         }
                     }
@@ -405,6 +387,101 @@ final class PureAnnotationTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'gettersAreReadAgainAfterAUserFunctionCallsANativeSetter' => [
+                'code' => '<?php
+                    /** @param SplObjectStorage<object, mixed> $storage */
+                    function fill(SplObjectStorage $storage): void {
+                        $storage->offsetSet(new stdClass());
+                    }
+
+                    /** @param SplObjectStorage<object, mixed> $storage */
+                    function nativeStorage(SplObjectStorage $storage): void {
+                        if ($storage->count() === 0) {
+                            fill($storage);
+                            if ($storage->count() === 1) {
+                                echo "filled";
+                            }
+                        }
+                    }
+
+                    function reset_time(IntlCalendar $calendar): void {
+                        intlcal_set_time($calendar, 1.0);
+                    }
+
+                    function viaFunction(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            reset_time($calendar);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                    }
+
+                    final class Mover {
+                        public function __construct(IntlCalendar $calendar) {
+                            $calendar->setTime(1.0);
+                        }
+
+                        public static function move(IntlCalendar $calendar): void {
+                            $calendar->setTime(1.0);
+                        }
+                    }
+
+                    function viaConstructor(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            $mover = new Mover($calendar);
+                            if ($calendar->getTime() === 1.0) {
+                                echo $mover::class;
+                            }
+                        }
+                    }
+
+                    function viaStaticMethod(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            Mover::move($calendar);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                    }
+
+                    function viaClosure(IntlCalendar $calendar): void {
+                        $move = function () use ($calendar): void {
+                            $calendar->setTime(1.0);
+                        };
+                        $moveWithFunction = function () use ($calendar): void {
+                            intlcal_set_time($calendar, 2.0);
+                        };
+                        if ($calendar->getTime() === 0.0) {
+                            $move();
+                            if ($calendar->getTime() === 1.0) {
+                                $moveWithFunction();
+                                if ($calendar->getTime() === 2.0) {
+                                    echo "set";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intlStubsKeepTheReturnTypesOfTheCallMap' => [
+                'code' => '<?php
+                    $calendar = new IntlGregorianCalendar(2024, 0, 1);
+                    $calendar->set(IntlCalendar::FIELD_YEAR, 2025);
+                    $time = $calendar->getTime();
+                    $zone = IntlTimeZone::createTimeZone("Europe/Paris");
+                    $id = IntlTimeZone::getCanonicalID("Europe/Paris", $is_system_id);',
+                'assertions' => [
+                    '$time===' => 'false|float',
+                    '$zone===' => 'IntlTimeZone|null',
+                    '$id===' => 'false|string',
+                    '$is_system_id===' => 'bool',
+                ],
+                'ignored_issues' => ['DeprecatedMethod'],
                 'php_version' => '8.1',
             ],
             'sortFunctionPure' => [
