@@ -102,10 +102,6 @@ final class TryAnalyzer
 
                 $try_scope->catch_classes[] = $catch_class;
                 $try_scope->catch_classes_by_catch[$catch_i][] = $catch_class;
-
-                if (in_array(ScopeAnalyzer::ACTION_NONE, $catch_actions[$catch_i], true)) {
-                    $try_scope->continuing_catch_classes[] = $catch_class;
-                }
             }
         }
 
@@ -219,23 +215,6 @@ final class TryAnalyzer
                             $try_exit_context->vars_in_scope[$try_var_id]->parent_nodes + $overwritten_parent_nodes,
                         );
                 }
-            }
-        }
-
-        // what the throwing branches assigned reaches the code after the try only through a catch that goes on, so the
-        // catches take it from their own throws (above), not from the types the try context is built from
-        foreach ($try_scope->post_try_parent_nodes as $try_var_id => $try_parent_nodes) {
-            if ($outer_try_scope !== null) {
-                $outer_try_scope->overwritten_parent_nodes[$try_var_id] = [
-                    ...($outer_try_scope->overwritten_parent_nodes[$try_var_id] ?? []),
-                    ...$try_parent_nodes,
-                ];
-            }
-
-            if (isset($context->vars_in_scope[$try_var_id])) {
-                $context->vars_in_scope[$try_var_id] = $context->vars_in_scope[$try_var_id]->setParentNodes(
-                    $context->vars_in_scope[$try_var_id]->parent_nodes + $try_parent_nodes,
-                );
             }
         }
 

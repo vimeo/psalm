@@ -119,10 +119,10 @@ final class ThrowAnalyzer
         for ($try_scope = $context->try_scope; $try_scope !== null; $try_scope = $try_scope->outer) {
             $var_ids_changed_before_catch += $try_scope->var_ids_changed_before_catch;
 
-            $may_be_caught_by = static fn(string $catch_class): bool
-                => self::mayBeCaughtBy($codebase, $thrown_type, $catch_class);
-
-            if (!array_any($try_scope->catch_classes, $may_be_caught_by)) {
+            if (!array_any(
+                $try_scope->catch_classes,
+                static fn(string $catch_class): bool => self::mayBeCaughtBy($codebase, $thrown_type, $catch_class),
+            )) {
                 $left_try_scopes[] = $try_scope;
                 continue;
             }
@@ -147,15 +147,6 @@ final class ThrowAnalyzer
                 'left_try_scopes' => $left_try_scopes,
             ];
             $left_try_scopes[] = $try_scope;
-
-            if (array_any($try_scope->continuing_catch_classes, $may_be_caught_by)) {
-                foreach ($changed_vars_in_scope as $var_id => $type) {
-                    $try_scope->post_try_parent_nodes[$var_id] = [
-                        ...($try_scope->post_try_parent_nodes[$var_id] ?? []),
-                        ...$type->parent_nodes,
-                    ];
-                }
-            }
 
             $catch_classes = [...$catch_classes, ...$try_scope->catch_classes];
 
