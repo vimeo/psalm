@@ -1590,6 +1590,9 @@ final class TypeVariableTest extends TestCase
                         /** @return Collection<list<T|null>> */
                         public function nullableChunk(): Collection { return new Collection([[...$this->items, null]]); }
 
+                        /** @return Collection<Collection<T>|Collection<int>> */
+                        public function wrapped(): Collection { return new Collection([new Collection($this->items)]); }
+
                         /** @return Collection<array{first?: T}> */
                         public function first(): Collection { return new Collection([[\'first\' => $this->items[0]]]); }
                     }
@@ -1618,6 +1621,9 @@ final class TypeVariableTest extends TestCase
                     /** @param Collection<array{first?: Dog}> $_c */
                     function takesFirstDogs(Collection $_c): void {}
 
+                    /** @param Collection<Collection<Dog>|Collection<int>> $_c */
+                    function takesWrappedDogs(Collection $_c): void {}
+
                     /** @return Collection<list<Dog>> */
                     function chunked(): Collection
                     {
@@ -1630,6 +1636,7 @@ final class TypeVariableTest extends TestCase
                         takesListsOfDogs($c->chunk());
                         takesListsOfNullableDogs($c->nullableChunk());
                         takesFirstDogs($c->first());
+                        takesWrappedDogs($c->wrapped());
                         takesDogs($c);
 
                         $c = new NullableCollection([new Dog()]);
@@ -1648,16 +1655,21 @@ final class TypeVariableTest extends TestCase
                     final class Handler {
                         /**
                          * @param Closure(T|null): void $callback
+                         * @param Closure(T|null): void $fallback
                          * @param T $last
                          */
-                        public function __construct(public Closure $callback, public mixed $last) {}
+                        public function __construct(
+                            public Closure $callback,
+                            public Closure $fallback,
+                            public mixed $last,
+                        ) {}
                     }
 
                     /** @param Handler<Dog|null> $_h */
                     function takesNullableHandler(Handler $_h): void {}
 
                     function f(): void {
-                        takesNullableHandler(new Handler(function (?Dog $_): void {}, new Dog()));
+                        takesNullableHandler(new Handler(function (?Dog $_): void {}, function (?Dog $_): void {}, new Dog()));
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -4919,6 +4931,37 @@ final class TypeVariableTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:18:38 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'invariantArgumentWiderThanOneOfTheConstructorCallbacks' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param Closure(T): void $callback
+                         * @param Closure(T|null): void $fallback
+                         * @param T $last
+                         */
+                        public function __construct(
+                            public Closure $callback,
+                            public Closure $fallback,
+                            public mixed $last,
+                        ) {}
+                    }
+
+                    /** @param Handler<Animal> $_h */
+                    function takesAnimalHandler(Handler $_h): void {}
+
+                    function f(): void {
+                        $h = new Handler(function (Dog $_): void {}, function (?Dog $_): void {}, new Dog());
+                        takesAnimalHandler($h);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:24:44 - Type Animal should be a subtype of Dog',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
