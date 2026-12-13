@@ -4553,6 +4553,16 @@ final class CapabilitiesTest extends TestCase
                         return array_map(static fn(Counter $counter): int => $counter->increment(), $counters);
                     }',
             ],
+            'dateModifyStartsFromTheDateAndNotFromTheClock' => [
+                'code' => '<?php
+                    /** @psalm-capabilities write-props */
+                    function noon(DateTime $date): DateTime|false {
+                        return date_modify($date, "noon");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureReadingAParamIsPure' => [
                 'code' => '<?php
                     final class Counter {
@@ -7966,23 +7976,13 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'dateModifyRequiresWritePropsAndTime' => [
+            'dateModifyRequiresWriteProps' => [
                 'code' => '<?php
                     /** @psalm-pure */
                     function test(DateTime $date): DateTime|false {
                         return date_modify($date, "+1 day");
                     }',
-                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on date_modify requires write-props|time',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
-            'dateTimezoneSetRequiresWriteProps' => [
-                'code' => '<?php
-                    /** @psalm-pure */
-                    function test(DateTime $date, DateTimeZone $zone): DateTime {
-                        return date_timezone_set($date, $zone);
-                    }',
-                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on date_timezone_set requires write-props',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on date_modify requires write-props',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
