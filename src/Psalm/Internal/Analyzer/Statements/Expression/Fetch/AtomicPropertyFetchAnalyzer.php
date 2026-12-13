@@ -417,6 +417,9 @@ final class AtomicPropertyFetchAnalyzer
                 && $intersection_types !== []
                 && !$class_storage->final
             ) {
+                // $has_valid_fetch_type may already be true for another type of the union
+                $intersection_has_property = false;
+
                 foreach ($intersection_types as $intersection_type) {
                     self::analyze(
                         $statements_analyzer,
@@ -428,14 +431,16 @@ final class AtomicPropertyFetchAnalyzer
                         $stmt_var_type,
                         $intersection_type,
                         $prop_name,
-                        $has_valid_fetch_type,
+                        $intersection_has_property,
                         $invalid_fetch_types,
                         $is_static_access,
                         $missing_in_isset,
                         $class_exists,
                     );
 
-                    if ($has_valid_fetch_type) {
+                    if ($intersection_has_property) {
+                        $has_valid_fetch_type = true;
+
                         return;
                     }
                 }

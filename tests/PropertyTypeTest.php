@@ -9266,6 +9266,26 @@ final class PropertyTypeTest extends TestCase
                 'error_levels' => ['MixedPropertyFetch'],
                 'php_version' => '8.0',
             ],
+            'undefinedPropertyOfAnIntersectionAfterMixed' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+                    }
+                    interface I {}
+
+                    function f(mixed $m, mixed $n, bool $b): void {
+                        if ($n instanceof A && $n instanceof I) {
+                            if ($b) {
+                                $m = $n;
+                            }
+
+                            echo $m->nope;
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => ['MixedArgument', 'MixedAssignment', 'MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
             'possiblyBadFetchOnUnboundedTemplateOrFalse' => [
                 'code' => '<?php
                     /**
