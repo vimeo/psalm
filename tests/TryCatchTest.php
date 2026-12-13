@@ -1190,9 +1190,8 @@ final class TryCatchTest extends TestCase
                             } catch (LogicException) {
                             }
                         } catch (RuntimeException) {
-                            if ($step === "download") {
-                                echo "The download failed";
-                            }
+                            /** @psalm-check-type-exact $step = "done"|"download"|"start" */
+                            echo $step;
                         }
                     }
                     PHP,
