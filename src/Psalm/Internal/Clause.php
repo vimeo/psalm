@@ -33,6 +33,7 @@ use Stringable;
 
 use function array_diff_key;
 use function array_keys;
+use function assert;
 use function count;
 use function hash;
 use function implode;
@@ -301,6 +302,8 @@ final class Clause implements Stringable
         if (count($clause_strings) > 1) {
             return '(' . implode(') || (', $clause_strings) . ')';
         }
+
+        assert(!empty($clause_strings));
 
         return reset($clause_strings);
     }

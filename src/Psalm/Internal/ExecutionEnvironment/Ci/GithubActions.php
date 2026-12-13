@@ -12,6 +12,7 @@ use Psalm\Internal\ExecutionEnvironment\Repository;
 use Psalm\SourceControl\Git\CommitInfo;
 use Psalm\SourceControl\Git\GitInfo;
 
+use function assert;
 use function file_get_contents;
 use function in_array;
 use function json_decode;
@@ -59,6 +60,7 @@ final class GithubActions implements CiProvider
         $event_path = $env->get(self::EVENT_PATH);
         if ($event_path !== null) {
             $event_json = file_get_contents($event_path);
+            assert($event_json !== false);
             /** @var array */
             $event_data = json_decode($event_json, true, 512, JSON_THROW_ON_ERROR);
 

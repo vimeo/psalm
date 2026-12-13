@@ -35,6 +35,7 @@ use UnexpectedValueException;
 use function array_filter;
 use function array_key_exists;
 use function array_slice;
+use function assert;
 use function basename;
 use function class_exists;
 use function count;
@@ -412,6 +413,7 @@ final class CliUtils
         }
         try {
             $composer_file_contents = file_get_contents($composer_json_path);
+            assert($composer_file_contents !== false);
             $composer_json = json_decode($composer_file_contents, true, 512, JSON_THROW_ON_ERROR);
         } catch (JsonException $e) {
             fwrite(
@@ -948,6 +950,7 @@ final class CliUtils
         }
 
         $config_file_contents = file_get_contents($config_file);
+        assert($config_file_contents !== false);
 
         if ($config->error_baseline) {
             $amended_config_file_contents = (string) preg_replace(
