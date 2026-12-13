@@ -213,12 +213,13 @@ final class PsalmRestarter extends XdebugHandler
             if ($file_cache === '' && $this->file_cache_directory !== null
                 && self::isUsableDirectory($this->file_cache_directory)
             ) {
-                $file_cache = $settings['file_cache'] = $this->file_cache_directory;
+                $file_cache = $this->file_cache_directory;
             }
 
-            // without it, a file cache would keep running the code of Psalm, a plugin or an autoloader as it was
-            // before an update
+            // XdebugHandler only keeps a file cache set in a php.ini file. Without validate_timestamps, a file cache
+            // would keep running the code of Psalm, a plugin or an autoloader as it was before an update
             if ($file_cache !== '') {
+                $settings['file_cache'] = $file_cache;
                 $settings['validate_timestamps'] = 1;
             }
         }
