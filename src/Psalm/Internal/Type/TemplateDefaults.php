@@ -22,6 +22,7 @@ use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
@@ -397,9 +398,59 @@ final class TemplateDefaults
      *
      * @psalm-pure
      */
-    public static function isLeftToBound(Union $type_argument, Union $bound): bool
+    public static function isLeftToBound(Union $type_argument, Union $bound, ?string $class_name = null): bool
     {
-        return $type_argument->getId() === $bound->getId() && $bound->getTemplateTypes() !== [];
+        if ($type_argument->getId() === $bound->getId() && $bound->getTemplateTypes() !== []) {
+            return true;
+        }
+
+        return $class_name !== null && self::isBoundOfTemplatesFilledIn($type_argument, $bound, $class_name);
+    }
+
+    /**
+     * Whether a type argument is the bound with each of its templates replaced by what it was filled with, which holds
+     * the templates of the class: `Node<Edge<N>>` for `N of Node<E>`, `E of Edge<N>` of the class `Graph`. A written
+     * argument holds none of them, so it is checked.
+     *
+     * @psalm-pure
+     */
+    private static function isBoundOfTemplatesFilledIn(Union $type_argument, Union $bound, string $class_name): bool
+    {
+        if (!$type_argument->isSingleAtomic() || !$bound->isSingleAtomic()) {
+            return false;
+        }
+
+        $argument_atomic = $type_argument->getSingleAtomic();
+        $bound_atomic = $bound->getSingleAtomic();
+
+        if ($bound_atomic instanceof TTemplateParam) {
+            foreach ($type_argument->getTemplateTypes() as $template) {
+                if ($template->defining_class === $class_name) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if ($bound_atomic instanceof TGenericObject) {
+            if (!$argument_atomic instanceof TGenericObject
+                || $argument_atomic->value !== $bound_atomic->value
+                || count($argument_atomic->type_params) !== count($bound_atomic->type_params)
+            ) {
+                return false;
+            }
+
+            foreach ($bound_atomic->type_params as $i => $bound_param) {
+                if (!self::isLeftToBound($argument_atomic->type_params[$i], $bound_param, $class_name)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $argument_atomic->getId() === $bound_atomic->getId();
     }
 
     /**
