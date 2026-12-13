@@ -464,6 +464,11 @@ final class SwitchCaseAnalyzer
     ): ?bool {
         $statements_analyzer->analyze($case_stmts, $case_context);
 
+        if ($case_context->isUnreachableForThis()) {
+            $case_exit_type = 'return_throw';
+            $case_context->has_returned = true;
+        }
+
         foreach ($case_scope->references_in_scope_at_breaks as $references_in_scope_at_break) {
             $context->detachReferencesReboundWhere($references_in_scope_at_break, $statements_analyzer, $case->stmts);
         }

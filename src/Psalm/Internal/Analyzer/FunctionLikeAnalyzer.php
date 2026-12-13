@@ -431,6 +431,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $statements_analyzer = new StatementsAnalyzer($this, $type_provider, true);
+        $statements_analyzer->collects_initializations = $context->collect_initializations;
 
         // A method can be analyzed again to collect the properties it initializes, in the context of a
         // class calling or inheriting it (see CallAnalyzer::collectSpecialInformation()): its parameters stay those of
@@ -863,8 +864,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $statements_analyzer->addSuppressedIssues([
                 'DocblockTypeContradiction',
                 'InvalidReturnStatement',
+                'NoValue',
+                'ParadoxicalCondition',
+                'RedundantCast',
+                'RedundantCastGivenDocblockType',
                 'RedundantCondition',
                 'RedundantConditionGivenDocblockType',
+                'RedundantFunctionCall',
+                'RedundantFunctionCallGivenDocblockType',
                 'TypeDoesNotContainNull',
                 'TypeDoesNotContainType',
                 'LoopInvalidation',

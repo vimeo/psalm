@@ -121,6 +121,12 @@ final class ExpressionAnalyzer
             return true;
         }
 
+        if ($context->isUnreachableForThis()) {
+            $statements_analyzer->node_data->setType($stmt, Type::getNever());
+
+            return true;
+        }
+
         $codebase = $statements_analyzer->getCodebase();
         $event_dispatcher = $codebase->config->eventDispatcher;
 

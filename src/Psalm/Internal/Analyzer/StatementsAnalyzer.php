@@ -225,6 +225,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the context after $cli_instance_guard was narrowed to the command line */
     public bool $cli_instance_guarded = false;
 
+    /** Whether the code is followed to collect the properties the constructor of a class initialises */
+    public bool $collects_initializations = false;
+
     /**
      * Tracks bounds for the type variables minted while these statements are
      * analyzed. Shared with the enclosing function-like's statements analyzer
@@ -383,6 +386,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
 
             foreach ($stmts as $stmt) {
+                if ($context->isUnreachableForThis()) {
+                    break;
+                }
+
                 try {
                     if (Perf\Collector::$enabled) {
                         $perf_outer_child_ns = Perf\Collector::$child_ns;
