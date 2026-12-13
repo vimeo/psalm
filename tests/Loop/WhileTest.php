@@ -3019,6 +3019,22 @@ final class WhileTest extends TestCase
                         return $z;
                     }',
             ],
+            'whileAlwaysEnteredVarAssignedBeforeTheContinueOfABodyEndingInAReturn' => [
+                'code' => '<?php
+                    function f(): int {
+                        $i = 0;
+                        while ($i < 3) {
+                            $i++;
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            return 2;
+                        }
+
+                        return $z;
+                    }',
+            ],
             'whileAlwaysEnteredVarDefinedBeforeIsAssignedBeforeContinue' => [
                 'code' => '<?php
                     $v = "s";
@@ -3528,6 +3544,7 @@ final class WhileTest extends TestCase
                     }
                 PHP,
                 'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
             ],
             'variableOnlyDefinedInAWhileLeftByABreakIsNotNarrowedByTheCondition' => [
                 'code' => <<<'PHP'
@@ -3544,6 +3561,7 @@ final class WhileTest extends TestCase
                     }
                 PHP,
                 'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
             ],
             'variableAssignedInTheRightOperandOfAnAndInTheWhileConditionIsPossiblyUndefined' => [
                 'code' => '<?php
