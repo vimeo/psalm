@@ -3527,7 +3527,28 @@ final class TypeVariableTest extends TestCase
                     function untyped(): Collection { return tap(new Dog(), function ($_): void {}); }
 
                     /** @return Collection<Animal> */
-                    function named(): Collection { return tap(callback: function (Animal $_): void {}, value: new Dog()); }',
+                    function named(): Collection { return tap(callback: function (Animal $_): void {}, value: new Dog()); }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param callable(R): void $first
+                     * @param callable(R): void $second
+                     * @return Collection<R>
+                     */
+                    function tapTwice(mixed $value, callable $first, callable $second): Collection
+                    {
+                        $first($value);
+                        $second($value);
+
+                        return new Collection([$value]);
+                    }
+
+                    /** @return Collection<Animal> */
+                    function typedThenUntyped(): Collection
+                    {
+                        return tapTwice(new Dog(), function (Animal $_): void {}, function ($_): void {});
+                    }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
