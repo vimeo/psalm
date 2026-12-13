@@ -2270,3 +2270,25 @@ function class_implements($object_or_class, bool $autoload = true)
 function class_uses($object_or_class, bool $autoload = true)
 {
 }
+
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_BUILD = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_MAJOR = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_MINOR = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_PLATFORM = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_PRODUCTTYPE = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_SP_MAJOR = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_SP_MINOR = 0;
+/** @var int<0, max> */
+const PHP_WINDOWS_VERSION_SUITEMASK = 0;
+const PHP_WINDOWS_NT_DOMAIN_CONTROLLER = 2;
+const PHP_WINDOWS_NT_SERVER = 3;
+const PHP_WINDOWS_NT_WORKSTATION = 1;
+const PHP_WINDOWS_EVENT_CTRL_C = 0;
+const PHP_WINDOWS_EVENT_CTRL_BREAK = 1;
