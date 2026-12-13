@@ -211,6 +211,16 @@ abstract class Report
     abstract public function create(): string;
 
     /**
+     * The report in parts that make up create() when put together, for a report too long to build as one string
+     *
+     * @return iterable<string>
+     */
+    public function createParts(): iterable
+    {
+        yield $this->create();
+    }
+
+    /**
      * @return array<string, self::TYPE_*>
      * @psalm-pure
      */
