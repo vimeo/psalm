@@ -1167,6 +1167,26 @@ final class AssertAnnotationTest extends TestCase
                     }
                     PHP,
             ],
+            'assertionOfABuiltinThatReturnsZeroHoldsAfterLeavingWhereItReturnsFalse' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(string $a, string $b): string {
+                        if (strpos($a, 'x') === false) {
+                            return '';
+                        }
+
+                        /** @psalm-check-type-exact $a = non-empty-string */;
+
+                        if (false === stripos($b, 'x') || rand(0, 1)) {
+                            return '';
+                        }
+
+                        /** @psalm-check-type-exact $b = non-empty-string */;
+
+                        return substr($a, strpos($a, 'x')) . substr($b, stripos($b, 'x'));
+                    }
+                    PHP,
+            ],
             'assertionOfAUserFunctionThatReturnsZeroHoldsWhenItIsComparedToFalse' => [
                 'code' => <<<'PHP'
                     <?php

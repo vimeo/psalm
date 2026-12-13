@@ -3201,6 +3201,317 @@ final class FunctionCallTest extends TestCase
                     '$elements' => 'non-empty-list<string>',
                 ],
             ],
+            'explodeOfStringFoundToContainTheSeparatorHasTwoParts' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace Ns;
+
+                    /** @param list{string, string} $pair */
+                    function pair(array $pair): void {
+                        echo $pair[1];
+                    }
+
+                    function contains(string $line): void {
+                        if (!str_contains($line, ":")) {
+                            return;
+                        }
+
+                        pair(explode(":", $line, 2));
+                    }
+
+                    function position(string $line): void {
+                        if (strpos($line, ":") === false) {
+                            return;
+                        }
+
+                        [, $value] = explode(":", $line, 2);
+                        echo $value;
+                    }
+
+                    function truthyPosition(string $line): string {
+                        return strpos($line, ":") ? explode(":", $line, 2)[1] : "";
+                    }
+
+                    function falsyPosition(string $line): string {
+                        if (!strpos($line, ":")) {
+                            return "";
+                        }
+
+                        return explode(":", $line, 2)[1];
+                    }
+
+                    function positionOnTheRight(string $line): string {
+                        if (false === strpos($line, ":", 1) || rand(0, 1)) {
+                            return "";
+                        }
+
+                        return explode(":", $line, 2)[1];
+                    }
+
+                    function asserted(string $line): string {
+                        assert(str_contains($line, ":"));
+
+                        return explode(":", $line, 2)[1];
+                    }
+
+                    function remembered(string $line): string {
+                        $has_value = str_contains($line, ":");
+
+                        return $has_value ? explode(":", $line, 2)[1] : "";
+                    }
+
+                    function explodedBefore(string $line): string {
+                        echo explode(":", $line, 2)[0];
+
+                        return str_contains($line, ":") ? explode(":", $line, 2)[1] : "";
+                    }
+
+                    function eachBranch(string $line): string {
+                        if (rand(0, 1)) {
+                            assert(str_contains($line, ":"));
+                        } else {
+                            assert(strpos($line, ":") !== false);
+                        }
+
+                        return explode(":", $line, 2)[1];
+                    }
+
+                    function loop(string $line): string {
+                        while (str_contains($line, ":")) {
+                            [, $line] = explode(":", $line, 2);
+                        }
+
+                        return $line;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'explodeOfStringFoundToContainTheSeparatorKeepsTheTypeOfTheParts' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Reference {
+                        public const SEPARATOR = "::";
+                        public string $symbol = "";
+                    }
+
+                    /**
+                     * @param lowercase-string $lowercase
+                     * @param non-empty-string $separator
+                     * @param int<2, 5> $limit
+                     * @param array{line: string} $item
+                     */
+                    function f(
+                        string $s,
+                        string $lowercase,
+                        string $separator,
+                        int $limit,
+                        array $item,
+                        Reference $reference,
+                    ): void {
+                        if (str_contains($s, ":")) {
+                            $parts = explode(":", $s);
+                            /** @psalm-check-type-exact $parts = list{string, string, ...<string>} */;
+                            $named = explode(string: $s, separator: ":");
+                            /** @psalm-check-type-exact $named = list{string, string, ...<string>} */;
+                            $three = explode(":", $s, 3);
+                            /** @psalm-check-type-exact $three = list{0: string, 1: string, 2?: string} */;
+                            $limited = explode(":", $s, $limit)[1];
+                            /** @psalm-check-type-exact $limited = string */;
+                        }
+
+                        if (str_contains($lowercase, ":")) {
+                            $two = explode(":", $lowercase, 2);
+                            /** @psalm-check-type-exact $two = list{lowercase-string, lowercase-string} */;
+                        }
+
+                        if (str_contains($s, $separator)) {
+                            $variable = explode($separator, $s, 2);
+                            /** @psalm-check-type-exact $variable = list{string, string} */;
+                        }
+
+                        if (str_contains($item["line"], ":")) {
+                            $of_item = explode(":", $item["line"], 2);
+                            /** @psalm-check-type-exact $of_item = list{string, string} */;
+                        }
+
+                        if (str_contains($reference->symbol, Reference::SEPARATOR)) {
+                            $of_property = explode("::", $reference->symbol, 2);
+                            /** @psalm-check-type-exact $of_property = list{string, string} */;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'explodeMayHaveOnePartWhereTheCheckSaysNothingOfTheString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function checks(string $s): void {
+                        if (str_contains($s, ":")) {
+                            $negative_limit = explode(":", $s, -1);
+                            /** @psalm-check-type-exact $negative_limit = list<string> */;
+                            $limit_of_one = explode(":", $s, 1);
+                            /** @psalm-check-type-exact $limit_of_one = list{string} */;
+                            $other_separator = explode(";", $s, 2);
+                            /** @psalm-check-type-exact $other_separator = list{0: string, 1?: string} */;
+                        } else {
+                            $not_contained = explode(":", $s, 2);
+                            /** @psalm-check-type-exact $not_contained = list{0: string, 1?: string} */;
+                        }
+
+                        $after = explode(":", $s, 2);
+                        /** @psalm-check-type-exact $after = list{0: string, 1?: string} */;
+
+                        if (stripos($s, "a") !== false) {
+                            $other_case = explode("a", $s, 2);
+                            /** @psalm-check-type-exact $other_case = list{0: string, 1?: string} */;
+                        }
+
+                        if (str_contains($s, "a") || str_contains($s, "b")) {
+                            $one_of_two = explode("a", $s, 2);
+                            /** @psalm-check-type-exact $one_of_two = list{0: string, 1?: string} */;
+                        }
+
+                        if (strpos($s, ":") === false && rand(0, 1)) {
+                            return;
+                        }
+
+                        $not_always_checked = explode(":", $s, 2);
+                        /** @psalm-check-type-exact $not_always_checked = list{0: string, 1?: string} */;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'explodeMayHaveOnePartAfterTheStringOrTheSeparatorChanged' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Reference {
+                        public string $symbol = "";
+
+                        public function reset(): void {
+                            $this->symbol = "";
+                        }
+                    }
+
+                    function replace(string &$s): void {
+                        $s = "";
+                    }
+
+                    function assigned(string $s, string $other): void {
+                        assert(str_contains($s, ":"));
+                        $s = $other;
+                        $parts = explode(":", $s, 2);
+                        /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
+                    }
+
+                    /**
+                     * @param non-empty-string $separator
+                     * @param non-empty-string $other
+                     */
+                    function separatorAssigned(string $s, string $separator, string $other): void {
+                        $contains = str_contains($s, $separator);
+
+                        if ($contains) {
+                            $separator = $other;
+                            $parts = explode($separator, $s, 2);
+                            /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
+                        }
+                    }
+
+                    /**
+                     * @param non-empty-string $separator
+                     * @param non-empty-string $other
+                     */
+                    function separatorAssignedBeforeTheResultIsTested(
+                        string $s,
+                        string $separator,
+                        string $other,
+                    ): void {
+                        $contains = str_contains($s, $separator);
+                        $separator = $other;
+
+                        if ($contains) {
+                            $parts = explode($separator, $s, 2);
+                            /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
+                        }
+                    }
+
+                    function assignedInTheCondition(string $s, string $other): void {
+                        if (str_contains($s, ":") && ($s = $other) !== "") {
+                            $parts = explode(":", $s, 2);
+                            /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
+                        }
+                    }
+
+                    function assignedInABranch(string $s, string $other): void {
+                        assert(str_contains($s, ":"));
+
+                        if (rand(0, 1)) {
+                            $s = $other;
+                        }
+
+                        $parts = explode(":", $s, 2);
+                        /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
+                    }
+
+                    function assignedByReference(string $s, string $other): void {
+                        assert(str_contains($s, ":"));
+                        $reference = &$s;
+                        $reference = $other;
+                        $parts = explode(":", $s, 2);
+                        /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
+                    }
+
+                    function passedByReference(string $s): void {
+                        assert(str_contains($s, ":"));
+                        replace($s);
+                        $parts = explode(":", $s, 2);
+                        /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
+                    }
+
+                    function assignedLaterInTheLoop(string $s, string $other): void {
+                        assert(str_contains($s, ":"));
+
+                        while (rand(0, 1)) {
+                            $parts = explode(":", $s, 2);
+                            /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
+                            $s = $other;
+                        }
+                    }
+
+                    function changedByAMethod(Reference $reference): void {
+                        assert(str_contains($reference->symbol, ":"));
+                        $reference->reset();
+                        $parts = explode(":", $reference->symbol, 2);
+                        /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'stringsCheckedForSeveralNeedlesAreNotContradictory' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(string $s): int {
+                        if (str_contains($s, "a")) {
+                            return str_contains($s, "b") && str_contains($s, "c") ? 1 : 2;
+                        } elseif (str_contains($s, "b")) {
+                            return 3;
+                        }
+
+                        return strpos($s, "c") === false && strpos($s, "d") === false ? 4 : 5;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'explodeWithLiteralNonEmptyDelimiter' => [
                 'code' => '<?php
                     /**
