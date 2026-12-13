@@ -112,6 +112,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_filter;
+use function array_find;
 use function array_keys;
 use function array_map;
 use function array_pop;
@@ -257,10 +258,18 @@ final class ArrayFetchAnalyzer
                 || !$context->vars_in_scope[$keyed_array_var_id]->isNullable()
                 || self::wasReadOnThisPath($keyed_array_var_id, $context))
         ) {
-            // a value read from the item is there, whether or not the array has the item
-            $stmt_type = $context->vars_in_scope[$keyed_array_var_id]->setProperties([
-                'possibly_missing_offset' => false,
-            ]);
+            $stmt_type = $context->vars_in_scope[$keyed_array_var_id];
+
+            if ($stmt_type->possibly_missing_offset) {
+                // a value read from the item is there, whether or not the array has the item
+                $stmt_type = $stmt_type->setProperties(['possibly_missing_offset' => false]);
+
+                if ($context->inside_isset) {
+                    $stmt_type = $stmt_type->getBuilder()->addType(new TNull())->freeze();
+                } else {
+                    $context->vars_in_scope[$keyed_array_var_id] = $stmt_type;
+                }
+            }
 
             self::taintArrayFetch(
                 $statements_analyzer,
@@ -922,6 +931,8 @@ final class ArrayFetchAnalyzer
      * @param array<string, DataFlowNode> $offset_call_nodes
      * @param-out array<string, DataFlowNode> $offset_call_nodes the nodes of what the methods called to read an item
      *      of an object return
+     * @param bool $has_array_access set to whether some type of the array has offsets
+     * @param-out bool $has_array_access
      */
     public static function getArrayAccessTypeGivenOffset(
         StatementsAnalyzer $statements_analyzer,
@@ -935,6 +946,7 @@ final class ArrayFetchAnalyzer
         ?Union $replacement_type = null,
         bool $by_reference = false,
         array &$offset_call_nodes = [],
+        bool &$has_array_access = false,
     ): Union {
         $offset_type = $offset_type_original->getBuilder();
 
@@ -1109,6 +1121,7 @@ final class ArrayFetchAnalyzer
             ) {
                 $bound_type = $type->as;
                 $bound_offset_type = $offset_type->freeze();
+                $bound_has_array_access = false;
 
                 $array_access_type = Type::combineUnionTypes(
                     $array_access_type,
@@ -1124,9 +1137,11 @@ final class ArrayFetchAnalyzer
                         $replacement_type,
                         $by_reference,
                         $offset_call_nodes,
+                        $bound_has_array_access,
                     ),
                 );
 
+                $has_array_access = $has_array_access || $bound_has_array_access;
                 $has_valid_expected_offset = true;
 
                 continue;
@@ -1147,6 +1162,7 @@ final class ArrayFetchAnalyzer
                         $by_reference,
                     );
 
+                    $has_array_access = true;
                     $has_valid_expected_offset = true;
 
                     continue;
@@ -1154,6 +1170,15 @@ final class ArrayFetchAnalyzer
 
                 $type = $type->as->getSingleAtomic();
                 $original_type = $type;
+            }
+
+            // the offsets of `object{a: int}&ArrayAccess` are those of the ArrayAccess
+            if ($type instanceof TObjectWithProperties) {
+                $type = array_find(
+                    $type->extra_types,
+                    static fn(Atomic $part): bool => $part instanceof TNamedObject
+                        && self::isIndexableObject($codebase, $part, !$in_assignment && !$context->inside_unset),
+                ) ?? $type;
             }
 
             if ($type instanceof TNull) {
@@ -1245,6 +1270,8 @@ final class ArrayFetchAnalyzer
             }
 
             if ($type instanceof TString) {
+                $has_array_access = true;
+
                 self::handleArrayAccessOnString(
                     $statements_analyzer,
                     $codebase,
@@ -1298,7 +1325,7 @@ final class ArrayFetchAnalyzer
             } elseif (!$array_type->hasMixed()) {
                 $non_array_types[] = (string)$type;
 
-                if ($type instanceof TNamedObject) {
+                if ($type instanceof TNamedObject || $type instanceof TObject) {
                     $non_indexable_object_types[] = (string)$type;
                 }
             }
@@ -3156,6 +3183,8 @@ final class ArrayFetchAnalyzer
         bool $is_written_into,
         array &$offset_call_nodes,
     ): void {
+        $has_array_access = true;
+
         $codebase = $statements_analyzer->getCodebase();
         if (strtolower($type->value) === 'simplexmlelement'
             || ($codebase->classExists($type->value, null, $context)
@@ -3434,8 +3463,6 @@ final class ArrayFetchAnalyzer
             if ($outer_receiver_type !== null) {
                 $statements_analyzer->node_data->setType($stmt->var, $outer_receiver_type);
             }
-
-            $has_array_access = true;
 
             if (!isset($suppressed_issues['PossiblyNullReference'])
                 && ($context->inside_isset || $context->inside_unset)
