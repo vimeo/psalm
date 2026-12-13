@@ -962,6 +962,137 @@ final class InArrayTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayWithoutDuplicatesOfANonEmptyListIsNotEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<non-empty-string> $groups
+                     * @return non-empty-list<non-empty-string>
+                     */
+                    function strict(array $groups): array {
+                        $unique = [];
+                        foreach ($groups as $group) {
+                            if (in_array($group, $unique, true)) {
+                                continue;
+                            }
+                            $unique[] = $group;
+                        }
+                        return $unique;
+                    }
+
+                    /**
+                     * @param non-empty-list<non-empty-string> $groups
+                     * @return non-empty-list<non-empty-string>
+                     */
+                    function loose(array $groups): array {
+                        $unique = [];
+                        foreach ($groups as $group) {
+                            if (!in_array($group, $unique)) {
+                                $unique[] = $group;
+                            }
+                        }
+                        return $unique;
+                    }',
+            ],
+            'arrayHoldingAValueIsNotEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $strict
+                     * @param list<string> $loose
+                     * @param list<mixed> $mixed
+                     */
+                    function test(array $strict, array $loose, array $mixed, string $needle): void {
+                        if (in_array($needle, $strict, true)) {
+                            /** @psalm-check-type-exact $strict = non-empty-list<string> */
+                            echo count($strict);
+                        }
+
+                        if (in_array(strrev($needle), $loose)) {
+                            /** @psalm-check-type-exact $loose = non-empty-list<string> */
+                            echo count($loose);
+                        }
+
+                        if (in_array($needle, $mixed, true)) {
+                            /** @psalm-check-type-exact $mixed = non-empty-list<mixed> */
+                            echo count($mixed);
+                        }
+                    }',
+            ],
+            'arrayNotHoldingAValueMayBeEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $strict
+                     * @param list<string> $loose
+                     * @param "a"|"b"|"c" $needle
+                     * @param list{"a", ...<"b">} $shape
+                     */
+                    function test(array $strict, array $loose, string $needle, array $shape, ?int $i): void {
+                        if (!in_array($needle, $strict, true)) {
+                            /** @psalm-check-type-exact $strict = list<string> */
+                            echo count($strict);
+                        }
+
+                        if (in_array($needle, $loose) || $i === null) {
+                            /** @psalm-check-type-exact $loose = list<string> */
+                            echo count($loose);
+                        } else {
+                            /** @psalm-check-type-exact $loose = list<string> */
+                            /** @psalm-check-type-exact $i = int */
+                            echo $i;
+                        }
+
+                        if (!in_array($needle, $shape, true)) {
+                            /** @psalm-check-type-exact $needle = "b"|"c" */
+                            echo $needle;
+                        }
+                    }',
+            ],
+            'arrayChangedAfterHoldingAValueMayBeEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $popped
+                     * @param list<string> $shifted
+                     * @param list<string> $assigned
+                     */
+                    function test(array $popped, array $shifted, array $assigned, string $needle): void {
+                        if (in_array($needle, $popped, true) && array_pop($popped) === $needle) {
+                            /** @psalm-check-type-exact $popped = list<string> */
+                            echo count($popped);
+                        }
+
+                        while (in_array($needle, $shifted)) {
+                            array_shift($shifted);
+                        }
+                        /** @psalm-check-type-exact $shifted = list<string> */
+
+                        $found = in_array($needle, $assigned, true);
+                        $assigned = explode(",", $needle, -1);
+                        if ($found) {
+                            /** @psalm-check-type-exact $assigned = list<string> */
+                            echo count($assigned);
+                        }
+                    }',
+            ],
+            'twoValuesInTheSameArrayAreNotRedundant' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function test(array $list, string $a, string $b): void {
+                        if (in_array($a, $list, true) && in_array($b, $list, true)) {
+                            echo 1;
+                        }
+
+                        if (in_array($a, $list)) {
+                            if (in_array($b, $list)) {
+                                echo 2;
+                            }
+                        } elseif (in_array($b, $list)) {
+                            echo 3;
+                        }
+
+                        if ($list !== [] && in_array($a, $list)) {
+                            echo 4;
+                        }
+                    }',
+            ],
             'inArrayDoesNotOverNarrowWhenNeedleNotSingletonOrStrictUnknown' => [
                 'code' => '<?php
                     /**
@@ -1187,6 +1318,42 @@ final class InArrayTest extends TestCase
                         takesNonEmptyStrings($arr);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arrayWithoutDuplicatesOfAListMayBeEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param list<non-empty-string> $groups
+                     * @return non-empty-list<non-empty-string>
+                     */
+                    function unique(array $groups): array {
+                        $unique = [];
+                        foreach ($groups as $group) {
+                            if (in_array($group, $unique, true)) {
+                                continue;
+                            }
+                            $unique[] = $group;
+                        }
+                        return $unique;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'arrayWithoutDuplicatesNorAnIgnoredValueMayBeEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<non-empty-string> $groups
+                     * @return non-empty-list<non-empty-string>
+                     */
+                    function unique(array $groups): array {
+                        $unique = [];
+                        foreach ($groups as $group) {
+                            if ($group === "x" || in_array($group, $unique, true)) {
+                                continue;
+                            }
+                            $unique[] = $group;
+                        }
+                        return $unique;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'notInAListAlwaysHoldingTheValueIsImpossible' => [
                 'code' => '<?php
