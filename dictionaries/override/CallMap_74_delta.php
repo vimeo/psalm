@@ -31,7 +31,7 @@ return array (
     ),
     'sqlite3stmt::getsql' => 
     array (
-      0 => 'string',
+      0 => 'false|string',
       'expanded=' => 'bool',
     ),
   ),

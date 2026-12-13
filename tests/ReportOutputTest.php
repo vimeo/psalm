@@ -15,15 +15,23 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\Issue\PluginIssue;
 use Psalm\IssueBuffer;
 use Psalm\Report;
+use Psalm\Report\CheckstyleReport;
+use Psalm\Report\ConsoleReport;
 use Psalm\Report\JsonReport;
 use Psalm\Report\ReportOptions;
+use Psalm\Report\SarifReport;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use UnexpectedValueException;
 
 use function array_column;
+use function array_merge;
+use function array_values;
 use function assert;
+use function count;
 use function file_get_contents;
+use function implode;
 use function ini_set;
+use function iterator_to_array;
 use function json_decode;
 use function mb_check_encoding;
 use function ob_end_clean;
@@ -461,6 +469,35 @@ final class ReportOutputTest extends TestCase
             EOF,
             IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $console_report_options),
         );
+    }
+
+    /**
+     * The console and JSON reports come one issue at a time, the others in one part: together they make
+     * create()
+     */
+    public function testReportPartsMakeUpWhatItCreates(): void
+    {
+        $this->analyzeFileForReport();
+
+        $issues_data = array_merge(...array_values(IssueBuffer::getIssuesData()));
+        $report_options = new ReportOptions();
+        $report_options->use_color = false;
+        $pretty_options = clone $report_options;
+        $pretty_options->pretty = true;
+
+        foreach ([
+            [new ConsoleReport($issues_data, [], $report_options), count($issues_data)],
+            // the opening bracket goes with the first issue, the closing one with the line break
+            [new JsonReport($issues_data, [], $report_options), count($issues_data) + 1],
+            [new JsonReport($issues_data, [], $pretty_options), count($issues_data) + 1],
+            [new SarifReport($issues_data, [], $pretty_options), 1],
+            [new CheckstyleReport($issues_data, [], $report_options), 1],
+        ] as [$report, $part_count]) {
+            $parts = iterator_to_array($report->createParts(), false);
+
+            $this->assertCount($part_count, $parts);
+            $this->assertSame($report->create(), implode('', $parts));
+        }
     }
 
     public function testConsoleReportNoSnippet(): void
