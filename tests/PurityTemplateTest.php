@@ -4233,6 +4233,16 @@ final class PurityTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'intlTimeZoneDisplayNameWithoutLocaleReadsTheDefaultLocale' => [
+                'code' => '<?php
+                    /** @psalm-mutation-free */
+                    function name(IntlTimeZone $zone): string|false {
+                        return $zone->getDisplayName();
+                    }',
+                'error_message' => 'method IntlTimeZone::getDisplayName requires read-globals',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'intlCalendarGetNowReadsTheClock' => [
                 'code' => '<?php
                     /** @psalm-pure */

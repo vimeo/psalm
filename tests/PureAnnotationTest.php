@@ -276,6 +276,7 @@ final class PureAnnotationTest extends TestCase
                             $zone->useDaylightTime(),
                             $zone->getDSTSavings(),
                             $zone->hasSameRules($other),
+                            $zone->getDisplayName(false, IntlTimeZone::DISPLAY_LONG, "en"),
                         ];
                     }
 
@@ -466,6 +467,81 @@ final class PureAnnotationTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nativeSetterKeepsThePropertiesOfUserCode' => [
+                'code' => '<?php
+                    function reset_date(DateTime $date): void {
+                        date_timestamp_set($date, 1);
+                    }
+
+                    function set_date(DateTime $date): void {
+                        $date->setTimestamp(1);
+                    }
+
+                    final class Direct extends DateTime {
+                        public string $name;
+                        public function __construct() {
+                            parent::__construct();
+                            $this->name = "a";
+                            date_timestamp_set($this, 1);
+                        }
+                    }
+
+                    final class ViaFunction extends DateTime {
+                        public string $name;
+                        public function __construct() {
+                            parent::__construct();
+                            $this->name = "a";
+                            reset_date($this);
+                        }
+                    }
+
+                    final class ViaMethod extends DateTime {
+                        public string $name;
+                        public ?string $label = null;
+                        public function __construct() {
+                            parent::__construct();
+                            $this->name = "a";
+                            set_date($this);
+                        }
+                    }
+
+                    function label(ViaMethod $date): string {
+                        if ($date->label === null) {
+                            return "";
+                        }
+                        set_date($date);
+                        return $date->label;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'builtinThatMayDoAnythingIsNotKnownToChangeItsArguments' => [
+                'code' => '<?php
+                    final class Label {
+                        public ?string $text = null;
+
+                        /** @psalm-mutation-free */
+                        public function getText(): ?string {
+                            return $this->text;
+                        }
+                    }
+
+                    function dump_label(Label $label): void {
+                        call_user_func("var_dump", $label);
+                    }
+
+                    function text(Label $label): string {
+                        if ($label->getText() === null) {
+                            return "";
+                        }
+                        dump_label($label);
+                        return $label->getText();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ForbiddenCode'],
                 'php_version' => '8.1',
             ],
             'intlStubsKeepTheReturnTypesOfTheCallMap' => [

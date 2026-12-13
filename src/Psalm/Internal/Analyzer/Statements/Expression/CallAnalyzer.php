@@ -440,7 +440,7 @@ abstract class CallAnalyzer
     }
 
     /**
-     * Forgets what is known of the objects a builtin function changes
+     * Forgets what the methods of the objects a builtin function changes returned
      *
      * @param list<PhpParser\Node\Arg> $args
      */
@@ -462,11 +462,8 @@ abstract class CallAnalyzer
             );
 
             if ($arg_var_id !== null) {
-                self::forgetWrittenProperties(
-                    $statements_analyzer,
-                    $context,
-                    $arg_var_id,
-                    ParamPropertyMutationResolver::UNKNOWN_PROPERTY,
+                $context->forgetMethodResultsDependingOn(
+                    $arg_var_id . '->' . ParamPropertyMutationResolver::UNKNOWN_PROPERTY,
                 );
             }
         }
@@ -526,6 +523,12 @@ abstract class CallAnalyzer
     ): void {
         foreach ($mutations as $name => $writes_property) {
             $property_id = $var_id . '->' . $name;
+
+            if ($name === ParamPropertyMutationResolver::UNKNOWN_PROPERTY) {
+                // a builtin changes what the methods return, not the properties user code declares
+                $context->forgetMethodResultsDependingOn($property_id);
+                continue;
+            }
 
             if ($writes_property) {
                 $context->forgetAssignedProperty($property_id);
