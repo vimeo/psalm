@@ -1217,7 +1217,18 @@ final class ArrayAccessTest extends TestCase
 
                 function coalesce(int $i): ?string { $s = "ab"; return $s[$i] ?? null; }
 
-                function checked(int $i): bool { $s = "ab"; return isset($s[$i]); }',
+                function checked(int $i): bool { $s = "ab"; return isset($s[$i]); }
+
+                function longerStringLast(bool $b): string { $s = $b ? "ab" : "abcd"; return $s[3]; }
+
+                function longerStringFirst(bool $b): string { $s = $b ? "abcd" : "ab"; return $s[3]; }
+
+                function maybeEmpty(bool $b, int $i): string { $s = $b ? "" : "ab"; return $s[$i]; }
+
+                /** @param array-key $i */
+                function arrayKey(string $s, $i): string { return $s[$i]; }
+
+                function mixedOffsetOfAnyString(string $s, mixed $i): string { return $s[$i]; }',
         );
         $this->analyzeFile($file_path, new Context());
 
@@ -1253,6 +1264,11 @@ final class ArrayAccessTest extends TestCase
                 '35 InvalidArrayOffset: ' . $cannot_access . 'a float' . $expecting,
                 '35 ' . $mixed_argument,
                 '37 MixedArrayOffset: ' . $cannot_access . 'mixed offset',
+                '46 PossiblyInvalidArrayOffset: ' . $cannot_access . "offset value of '3', expecting -2|-1|0|1",
+                '48 PossiblyInvalidArrayOffset: ' . $cannot_access . "offset value of '3', expecting -2|-1|0|1",
+                '50 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a int offset, expecting never',
+                '53 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a array-key offset, expecting int',
+                '55 MixedArrayOffset: ' . $cannot_access . 'mixed offset',
             ],
             $messages,
         );

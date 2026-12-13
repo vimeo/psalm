@@ -1490,7 +1490,7 @@ final class ArrayFetchAnalyzer
         $offset_type_original = $offset_type->freeze();
 
         if ($array_access_type === null) {
-            // shouldn’t happen, but don’t crash
+            // no part of the type can be read at this offset
             return Type::getMixed();
         }
 
@@ -3537,8 +3537,6 @@ final class ArrayFetchAnalyzer
                 $array_access_type,
                 Type::getSingleLetter(),
             );
-        } else {
-            $array_access_type = Type::getMixed();
         }
     }
 
