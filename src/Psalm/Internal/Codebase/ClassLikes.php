@@ -52,7 +52,12 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TLiteralFloat;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Union;
 use ReflectionClass;
 use ReflectionProperty;
@@ -3225,6 +3230,24 @@ final class ClassLikes
         }
     }
 
+    /**
+     * PHP converts the int value of a constant declared float (and not int) to a float
+     *
+     * @psalm-pure
+     */
+    private function convertIntForFloatConstant(Atomic $atomic, ?Union $signature_type): Atomic
+    {
+        if (!$atomic instanceof TInt
+            || $signature_type === null
+            || !$signature_type->hasFloat()
+            || $signature_type->hasInt()
+        ) {
+            return $atomic;
+        }
+
+        return $atomic instanceof TLiteralInt ? new TLiteralFloat((float) $atomic->value) : new TFloat();
+    }
+
     private function getConstantType(
         ClassLikeStorage $class_like_storage,
         string $constant_name,
@@ -3271,7 +3294,7 @@ final class ClassLikes
 
                 /** @psalm-suppress InaccessibleProperty Lazy resolution */
                 $constant_storage->inferred_type = new Union(
-                    [$resolved_atomic],
+                    [$this->convertIntForFloatConstant($resolved_atomic, $constant_storage->signature_type)],
                     ['from_calculation' => $resolved_from_calculation],
                 );
 
