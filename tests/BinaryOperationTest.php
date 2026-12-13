@@ -3230,6 +3230,49 @@ final class BinaryOperationTest extends TestCase
                          onlyZeroOrPlusMinusOne($a <=> $b);
                      }',
             ],
+            'spaceshipOfLiterals' => [
+                'code' => '<?php
+                    $ints = 1 <=> 2;
+                    $mixed = 2.5 <=> 2;
+                    $strings = "b" <=> "a";
+                    $numeric = "1e3" <=> "1000";
+                    $other = 1 <=> "a";
+                    $union = 1 <=> rand(0, 1);
+
+                    class A {
+                        public const ORDER = 1 <=> 2;
+                    }
+                    $constant = A::ORDER;',
+                'assertions' => [
+                    '$ints===' => '-1',
+                    '$mixed===' => '1',
+                    '$strings===' => '1',
+                    '$numeric===' => '0',
+                    '$other===' => '-1|0|1',
+                    '$union===' => '-1|0|1',
+                    '$constant===' => '-1',
+                ],
+            ],
+            'spaceshipOfStringsEndingWithWhitespaceBeforePhp8' => [
+                'code' => '<?php
+                    $a = "1 " <=> "01";
+                    $b = "01" <=> "1 ";',
+                'assertions' => [
+                    '$a===' => '-1|0|1',
+                    '$b===' => '-1|0|1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'spaceshipOfStringsEndingWithWhitespaceSincePhp8' => [
+                'code' => '<?php
+                    $a = "1 " <=> "01";',
+                'assertions' => [
+                    '$a===' => '0',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'notAlwaysPositiveBitOperations' => [
                 'code' => '<?php
 
@@ -3991,6 +4034,33 @@ final class BinaryOperationTest extends TestCase
                     '$c===' => 'string',
                 ],
                 'ignored_issues' => ['MixedOperand'],
+            ],
+            'unaryOperatorsOfLiteralStrings' => [
+                'code' => '<?php
+                    $int = +"12";
+                    $negative = -"12";
+                    $float = +"1.5";
+                    $overflow = -"9223372036854775808";
+                    $string = +(string) getenv("A");
+
+                    class A {
+                        public const PLUS = +"12";
+                        public const MINUS = -"12";
+                        public const BOOL = +true;
+                    }
+                    $plus = A::PLUS;
+                    $minus = A::MINUS;
+                    $bool = A::BOOL;',
+                'assertions' => [
+                    '$int===' => '12',
+                    '$negative===' => '-12',
+                    '$float===' => 'float(1.5)',
+                    '$overflow===' => 'float(-9.223372036854776E+18)',
+                    '$string===' => 'float|int',
+                    '$plus===' => '12',
+                    '$minus===' => '-12',
+                    '$bool===' => 'int',
+                ],
             ],
             'unaryMinusOverflows' => [
                 'code' => <<<'PHP'

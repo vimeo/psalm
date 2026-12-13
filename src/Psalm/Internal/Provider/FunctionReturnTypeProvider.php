@@ -55,6 +55,7 @@ use Psalm\Internal\Provider\ReturnTypeProvider\ImplodeReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\InArrayReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\IniGetReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\IteratorToArrayReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\LiteralArgumentsReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\MbInternalEncodingReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\MbStrtolowerReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\MinMaxReturnTypeProvider;
@@ -164,6 +165,7 @@ final class FunctionReturnTypeProvider
         $this->registerClass(HashReturnTypeProvider::class);
         $this->registerClass(MbStrtolowerReturnTypeProvider::class);
         $this->registerClass(IniGetReturnTypeProvider::class);
+        $this->registerClass(LiteralArgumentsReturnTypeProvider::class);
     }
 
     /**
