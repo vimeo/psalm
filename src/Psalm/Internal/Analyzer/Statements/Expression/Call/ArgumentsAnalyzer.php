@@ -3126,6 +3126,7 @@ final class ArgumentsAnalyzer
                 $method_id && (str_contains($method_id, '::') || !InternalCallMapHandler::inCallMap($method_id)),
                 $check_null_ref,
                 $out_type_holds_value,
+                $function_param !== null && $function_param->may_keep_reference,
             );
         }
 

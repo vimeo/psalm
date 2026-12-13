@@ -2568,6 +2568,7 @@ final class AssignmentAnalyzer
         bool $constrain_type = true,
         bool $prevent_null = false,
         bool $out_type_holds_value = false,
+        bool $may_keep_reference = false,
     ): void {
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
@@ -2749,7 +2750,8 @@ final class AssignmentAnalyzer
         if ($var_id) {
             $var_not_in_scope = false;
 
-            if (!$by_ref_type->hasMixed() && $constrain_type) {
+            // what is assigned later is also written where the function-like keeps the reference
+            if (!$by_ref_type->hasMixed() && $constrain_type && $may_keep_reference) {
                 $context->byref_constraints[$var_id] = new ReferenceConstraint($by_ref_type);
             }
 

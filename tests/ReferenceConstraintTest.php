@@ -661,6 +661,120 @@ final class ReferenceConstraintTest extends TestCase
                       $a = 5;
                     }',
             ],
+            'variablePassedByReferenceIsReassignedAfterTheCall' => [
+                'code' => '<?php
+                    function setBool(?bool &$result): void {
+                        $result = false;
+                    }
+
+                    function setString(?string &$result): void {
+                        $result = "";
+                    }
+
+                    setBool($hello);
+                    $hello = "";
+                    setString($hello);',
+            ],
+            'variablePassedByReferenceToAMethodIsReassignedAfterTheCall' => [
+                'code' => '<?php
+                    abstract class A {
+                        public function __construct(int &$i) {
+                            $i++;
+                        }
+
+                        abstract public function setInt(int &$i): void;
+
+                        public static function setStaticInt(int &$i): void {
+                            $i = 1;
+                        }
+                    }
+
+                    function f(A $a): void {
+                        $x = 0;
+                        $a->setInt($x);
+                        $x = "a";
+                        echo $x;
+
+                        $y = 0;
+                        A::setStaticInt($y);
+                        $y = "a";
+                        echo $y;
+
+                        $z = 0;
+                        new class($z) extends A {
+                            public function setInt(int &$i): void {}
+                        };
+                        $z = "a";
+                        echo $z;
+                    }',
+            ],
+            'variablePassedByReferenceInABranchIsReassignedAfterIt' => [
+                'code' => '<?php
+                    function setInt(int &$i): void {
+                        $i = 1;
+                    }
+
+                    function inIf(bool $b): void {
+                        $x = 0;
+                        if ($b) {
+                            setInt($x);
+                            echo $x;
+                            return;
+                        }
+                        $x = "a";
+                        echo $x;
+                    }
+
+                    function inElseIf(bool $b, bool $c): void {
+                        $x = 0;
+                        if ($b) {
+                            echo 1;
+                        } elseif ($c) {
+                            setInt($x);
+                        } else {
+                            setInt($x);
+                        }
+                        $x = "a";
+                        echo $x;
+                    }
+
+                    function inLoop(): void {
+                        $x = "a";
+                        while (rand(0, 1)) {
+                            echo $x;
+                            $x = 0;
+                            setInt($x);
+                            $x = "b";
+                        }
+                    }',
+            ],
+            'variablePassedByReferenceToAFunctionUsingAReferenceLocallyIsReassigned' => [
+                'code' => '<?php
+                    final class Holder {
+                        public int $value = 0;
+
+                        public function set(int &$i): int {
+                            $this->value = $i;
+
+                            $alias = &$i;
+                            $alias = 1;
+
+                            $items = [&$i];
+                            $items[0] = 2;
+
+                            $add = function () use (&$i): void {
+                                $i = 3;
+                            };
+                            $add();
+
+                            return $this->value;
+                        }
+                    }
+
+                    $x = 0;
+                    (new Holder())->set($x);
+                    $x = "a";',
+            ],
             'dontAllowByRefVarToBeAltered' => [
                 'code' => '<?php
                     /**
@@ -2137,6 +2251,103 @@ final class ReferenceConstraintTest extends TestCase
                     $bar = null;',
                 'error_message' => 'ReferenceConstraintViolation',
             ],
+            'referenceKeptInAStaticPropertyLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $i = 0;
+
+                        public static function keep(int &$i): void {
+                            self::$i = &$i;
+                        }
+                    }
+
+                    $x = 5;
+                    A::keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:21',
+            ],
+            'referenceKeptInAnArrayLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, array{int}> */
+                        public array $items = [];
+
+                        public function keep(int &$i): void {
+                            $this->items["a"] = [&$i];
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+            ],
+            'referenceKeptInAReturnedClosureLimitsTheVariable' => [
+                'code' => '<?php
+                    /** @return Closure(): int */
+                    function keep(int &$i): Closure {
+                        return function () use (&$i): int {
+                            return $i;
+                        };
+                    }
+
+                    $x = 5;
+                    $get = keep($x);
+                    $x = "a";
+                    echo $get();',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:21',
+            ],
+            'referenceKeptFromAVariadicParameterLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<int> */
+                        public array $items = [];
+
+                        public function keep(int &...$i): void {
+                            $this->items = $i;
+                        }
+                    }
+
+                    $x = 5;
+                    $y = 5;
+                    (new A())->keep($x, $y);
+                    $y = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:21',
+            ],
+            'referenceKeptInAPromotedPropertyLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public int &$i) {}
+                    }
+
+                    $x = 5;
+                    $a = new A(i: $x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:21',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptStillLimitsTheVariableAfterAnotherCall' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 0;
+
+                        public function keep(int &$i): void {
+                            $this->i = &$i;
+                        }
+                    }
+
+                    /** @param int|string $i */
+                    function read(&$i): void {
+                        echo $i;
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    read($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:21',
+            ],
             'contradictoryReferenceConstraints' => [
                 'code' => '<?php
                     class A {
@@ -2328,7 +2539,7 @@ final class ReferenceConstraintTest extends TestCase
                         public int $i = 0;
                     }
 
-                    function takesInt(int &$i): void {}
+                    function takesInt(int &$i): void { $GLOBALS["kept"] = &$i; }
 
                     function f(A $a, bool $b, bool $c): void {
                         $x = &$a->i;
@@ -2349,7 +2560,7 @@ final class ReferenceConstraintTest extends TestCase
                         public int $i = 0;
                     }
 
-                    function takesInt(int &$i): void {}
+                    function takesInt(int &$i): void { $GLOBALS["kept"] = &$i; }
 
                     function f(A $a, bool $b, bool $c): void {
                         $x = 0;
@@ -2370,7 +2581,7 @@ final class ReferenceConstraintTest extends TestCase
                         public int $i = 0;
                     }
 
-                    function takesInt(int &$i): void {}
+                    function takesInt(int &$i): void { $GLOBALS["kept"] = &$i; }
 
                     /** @param list<int> $list */
                     function f(A $a, bool $b, array $list): void {
@@ -2395,7 +2606,7 @@ final class ReferenceConstraintTest extends TestCase
                         public int $i = 0;
                     }
 
-                    function takesInt(int &$i): void {}
+                    function takesInt(int &$i): void { $GLOBALS["kept"] = &$i; }
 
                     function f(A $a, bool $b): void {
                         $x = 0;
