@@ -35290,6 +35290,24 @@ final class TaintTest extends TestCase
                     proc_open(["powershell", "-ExecutionPolicy", "Bypass", "-Command", "echo", (string) $_GET["input"]], [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
+            'taintProcOpenStringGivenToAParameterTakingCommandLists' => [
+                'code' => '<?php
+                    /** @param string|array<string> $command */
+                    function run($command): void {
+                        proc_open($command, [], $pipes);
+                    }
+                    run((string) $_GET["input"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenArrayGivenToAParameterTakingCommandStrings' => [
+                'code' => '<?php
+                    /** @param string|array<string> $command */
+                    function run($command): void {
+                        proc_open($command, [], $pipes);
+                    }
+                    run(["a" => (string) $_GET["input"]]);',
+                'error_message' => 'TaintedShell',
+            ],
             'taintProcOpenProgramBeforeACommandOfAShell' => [
                 'code' => '<?php
                     function run(string $value): void {
