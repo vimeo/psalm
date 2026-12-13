@@ -2988,6 +2988,31 @@ final class TryCatchTest extends TestCase
                     PHP,
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'catchSeesAVariableAssignedInABranchThatCallsAndReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function upload(string $path): void {
+                        if (!is_readable($path)) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function import(string $path): string {
+                        try {
+                            if ($path !== '') {
+                                $reason = 'upload of ' . $path;
+                                upload($path);
+                                return 'done';
+                            }
+                        } catch (RuntimeException) {
+                            return $reason;
+                        }
+
+                        return 'nothing';
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'finallySeesANullTheTryOverwritesLater' => [
                 'code' => <<<'PHP'
                     <?php

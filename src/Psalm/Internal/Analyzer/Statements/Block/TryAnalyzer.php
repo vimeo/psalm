@@ -306,6 +306,10 @@ final class TryAnalyzer
                         $type,
                         $codebase,
                     );
+                } elseif (preg_match('/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/', $var_id) === 1) {
+                    // a variable the body assigns only in a branch that returns
+                    $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
+                    $catch_context->vars_possibly_in_scope[$var_id] = true;
                 }
             }
 
