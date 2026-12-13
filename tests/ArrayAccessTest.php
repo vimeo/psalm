@@ -3356,6 +3356,19 @@ final class ArrayAccessTest extends TestCase
                 ],
                 'ignored_issues' => ['PossiblyInvalidArrayOffset'],
             ],
+            'offsetOfATemplateWithSeveralTypesWithoutOffsetsAndAStringIsTheOffsetOfTheString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T|string $s
+                     * @return non-empty-string
+                     */
+                    function f($s): string {
+                        return $s[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
             'offsetAssignedInElseKeepsItsTypeAfterTheIf' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $o */
@@ -5914,6 +5927,39 @@ final class ArrayAccessTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'offsetOfATemplateWithSeveralTypesWithoutOffsetsAndAStringIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T|string $s
+                     */
+                    function f($s): string {
+                        return $s[0];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
+            ],
+            'offsetWrittenToATemplateWithSeveralTypesWithoutOffsetsAndAnArrayIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T|array<string, int> $s
+                     */
+                    function f($s): void {
+                        $s[\'k\'] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
+            ],
+            'offsetOfATemplateWithSeveralTypesWithoutOffsetsIsInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T $s
+                     */
+                    function f($s): void {
+                        echo $s[0];
+                    }',
+                'error_message' => 'InvalidArrayAccess',
             ],
             'offsetOfALiteralAndARangePartlyInsideTheKeysOfAShape' => [
                 'code' => '<?php
