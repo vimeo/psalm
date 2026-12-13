@@ -130,15 +130,13 @@ foreach (glob(__DIR__."/../../dictionaries/autogen/CallMap_*.php") as $file) {
         ];
     }
     if (isset($baseMaps[$version]['file_get_contents']['flags='])) {
-        unset($baseMaps[$version]['file_get_contents']['flags=']);
-        $baseMaps[$version]['file_get_contents']['use_include_path='] = 'bool';
-    }
-    if (isset($baseMaps[$version]['date_time_set'])) {
-        foreach ($baseMaps[$version]['date_time_set'] as &$t) {
-            if ($t === 'mixed') {
-                $t = 'int';
-            }
-        } unset($t);
+        // renamed in place: the order of the parameters matters
+        $entry = $baseMaps[$version]['file_get_contents'];
+        $entry['flags='] = 'bool';
+        $baseMaps[$version]['file_get_contents'] = array_combine(
+            str_replace('flags=', 'use_include_path=', array_keys($entry)),
+            $entry,
+        );
     }
 
     foreach ($baseMaps[$version] as $func => &$ret) {
