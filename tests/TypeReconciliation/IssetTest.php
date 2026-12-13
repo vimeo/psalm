@@ -3600,6 +3600,71 @@ final class IssetTest extends TestCase
                         /** @psalm-check-type-exact $k = array{port: int} */;
                     }',
             ],
+            'itemThatMayBeMissingIsSetWhereItsNestedOffsetIs' => [
+                'code' => '<?php
+                    /** @param array<string, array{port: int}> $a */
+                    function checkedAgain(array $a): void {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        }
+
+                        if (isset($a["k"]["port"])) {
+                            $k = $a["k"] ?? null;
+                            /** @psalm-check-type-exact $k = array{port: int} */;
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function leftWhereItIsNot(array $a): int {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        }
+
+                        if (!isset($a["k"]["port"])) {
+                            return 0;
+                        }
+
+                        $k = $a["k"] ?? [];
+
+                        return $k["port"];
+                    }
+
+                    /** @param list<array{port: int}> $a */
+                    function atAVariableKeyOfAList(array $a, int $i): void {
+                        if (isset($a[$i]["port"])) {
+                            echo "set";
+                        }
+
+                        if (isset($a[$i]["port"])) {
+                            $k = $a[$i] ?? null;
+                            /** @psalm-check-type-exact $k = array{port: int} */;
+                        }
+                    }',
+            ],
+            'itemThatMayBeMissingIsSetOnceRead' => [
+                'code' => '<?php
+                    /** @param array<string, array{port: int}> $a */
+                    function itsNestedOffset(array $a): void {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        }
+
+                        echo $a["k"]["port"];
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{port: int} */;
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function itself(array $a): void {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        }
+
+                        echo count($a["k"]);
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{port: int} */;
+                    }',
+            ],
             'coalesceOnAnOffsetKeepsTheTypeOfTheArrayItReads' => [
                 'code' => '<?php
                     /** @param list<mixed> $l */
