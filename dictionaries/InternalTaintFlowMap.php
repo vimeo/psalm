@@ -67,7 +67,12 @@ return [
     'fscanf' => ['stream'],
     'parse_ini_string' => ['ini_string' => 'unserialization'],
     // standard: variables and serialization
+    // as (bool), (float) and (int) do, whose result doesn't hold what the elements of an array do
+    'boolval' => ['value' => 'bool-cast-of-array'],
+    'doubleval' => ['value' => 'float-cast-of-array'],
+    'floatval' => ['value' => 'float-cast-of-array'],
     'get_object_vars' => ['object'],
+    'intval' => ['value' => 'int-cast-of-array'],
     'serialize' => ['value' => 'serialization'],
     'unserialize' => ['data' => 'unserialization'],
     // standard: misc

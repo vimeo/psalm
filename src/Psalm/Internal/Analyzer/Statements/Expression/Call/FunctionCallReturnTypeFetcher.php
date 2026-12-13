@@ -2033,8 +2033,9 @@ final class FunctionCallReturnTypeFetcher
         );
         $graph->addNode($return_node);
 
-        $removed_taints = InternalCallMapHandler::getReturnRemovedTaints($function_id);
         $input_taints = $statements_analyzer->getCodebase()->getInputTaints();
+        $removed_taints = InternalCallMapHandler::getReturnRemovedTaints($function_id)
+            | $stmt_type->getTaintsToRemove($input_taints);
 
         $args = $stmt->getArgs();
         $call_path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $params);
