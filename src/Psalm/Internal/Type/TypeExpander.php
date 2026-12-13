@@ -457,6 +457,15 @@ final class TypeExpander
             return [new TTypeVariable($return_type->name, $return_type->bounds, $return_type->from_docblock)];
         }
 
+        if ($evaluate_class_constants && $return_type instanceof TNamedObject) {
+            $constant = ConstFetchAnalyzer::getDocblockConstant($codebase, $return_type);
+
+            // $return_type stays the class where only a class can be, e.g. in `class-string<Foo>`
+            if ($constant !== null) {
+                return self::expandGlobalConstant($codebase, $constant);
+            }
+        }
+
         if ($return_type instanceof TNamedObject
             || $return_type instanceof TTemplateParam
         ) {
@@ -663,30 +672,9 @@ final class TypeExpander
         }
 
         if ($return_type instanceof TGlobalConstant) {
-            if ($evaluate_class_constants) {
-                $const_types = ConstFetchAnalyzer::getGlobalConstTypesByWildcard($codebase, $return_type->const_name);
-
-                if ($const_types === [] && $return_type->fallback_const_name !== null) {
-                    $const_types = ConstFetchAnalyzer::getGlobalConstTypesByWildcard(
-                        $codebase,
-                        $return_type->fallback_const_name,
-                    );
-                }
-
-                $const_atomic_types = [];
-
-                foreach ($const_types as $const_type) {
-                    foreach ($const_type->getAtomicTypes() as $const_atomic_type) {
-                        $const_atomic_types[] = $const_atomic_type;
-                    }
-                }
-
-                if ($const_atomic_types !== []) {
-                    return $const_atomic_types;
-                }
-            }
-
-            return [$return_type];
+            return $evaluate_class_constants
+                ? self::expandGlobalConstant($codebase, $return_type)
+                : [$return_type];
         }
 
         if ($return_type instanceof TPropertiesOf) {
@@ -2027,6 +2015,31 @@ final class TypeExpander
             null,
             $all_sealed ? null : [Type::getString(), Type::getMixed()],
         )];
+    }
+
+    /**
+     * @return non-empty-list<Atomic>
+     */
+    private static function expandGlobalConstant(Codebase $codebase, TGlobalConstant $constant): array
+    {
+        $const_types = ConstFetchAnalyzer::getGlobalConstTypesByWildcard($codebase, $constant->const_name);
+
+        if ($const_types === [] && $constant->fallback_const_name !== null) {
+            $const_types = ConstFetchAnalyzer::getGlobalConstTypesByWildcard(
+                $codebase,
+                $constant->fallback_const_name,
+            );
+        }
+
+        $const_atomic_types = [];
+
+        foreach ($const_types as $const_type) {
+            foreach ($const_type->getAtomicTypes() as $const_atomic_type) {
+                $const_atomic_types[] = $const_atomic_type;
+            }
+        }
+
+        return $const_atomic_types !== [] ? $const_atomic_types : [$constant];
     }
 
     /**
