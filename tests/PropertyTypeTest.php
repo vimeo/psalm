@@ -2013,22 +2013,6 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
             ],
-            'offsetWriteInitializesAnUninitializedMixedPropertyDocumentedAsAnArray' => [
-                'code' => '<?php
-                    final class Bag
-                    {
-                        /** @var array<string, string>|ArrayAccess<string, string> */
-                        public mixed $values;
-
-                        public function __construct(string $name)
-                        {
-                            $this->values["name"] = $name;
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'propertyNamedByOneOfSeveralLiteralsHasTheTypeOfEach' => [
                 'code' => '<?php
                     final class A {
@@ -8635,6 +8619,22 @@ final class PropertyTypeTest extends TestCase
                     {
                         /** @var ArrayObject<int, string>|string */
                         public ArrayObject|string $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values[] = $name;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteToAnUninitializedMixedPropertyDocumentedAsAnObject' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var ArrayObject<int, string> */
+                        public mixed $values;
 
                         public function __construct(string $name)
                         {

@@ -29,7 +29,6 @@ use Psalm\Issue\PossiblyInvalidPropertyFetch;
 use Psalm\Issue\PossiblyNullPropertyFetch;
 use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
-use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
@@ -562,20 +561,6 @@ final class InstancePropertyFetchAnalyzer
         return $has_interface;
     }
 
-    /**
-     * PHP creates an uninitialized property when an offset of it is written if its native type accepts an array, unless
-     * it is readonly
-     *
-     * @psalm-mutation-free
-     */
-    private static function isCreatedByOffsetWrite(PropertyStorage $storage, Union $type): bool
-    {
-        $native_type = $storage->signature_type ?? $type;
-
-        return !$storage->native_readonly
-            && ($native_type->hasArray() || $native_type->hasIterable() || $native_type->hasMixed());
-    }
-
     private static function handleScopedProperty(
         Context $context,
         string $var_id,
@@ -629,9 +614,11 @@ final class InstancePropertyFetchAnalyzer
                 && !$context->inside_unset
             ) {
                 if ($context->inside_isset
+                    // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
                     || ($in_assignment
+                        && ($stmt_type->hasArray() || $stmt_type->hasIterable())
                         && $codebase->properties->hasStorage($property_id)
-                        && self::isCreatedByOffsetWrite($codebase->properties->getStorage($property_id), $stmt_type)
+                        && !$codebase->properties->getStorage($property_id)->native_readonly
                     )
                     || ($context->inside_assignment
                         && isset($context->vars_in_scope[$var_id])
