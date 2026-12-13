@@ -7841,6 +7841,24 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'bareTemplateWrittenForATemplateBoundedByAnotherTemplateIsStillChecked' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {
+                        /** @param Graph<Node<N>, Edge<N>> $graph */
+                        public function f(Graph $graph): void {}
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+            ],
             'writtenTypeArgumentsOfTemplatesBoundedByEachOtherAreStillChecked' => [
                 'code' => '<?php
                     /** @template E */

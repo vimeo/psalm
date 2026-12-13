@@ -404,7 +404,9 @@ final class TemplateDefaults
             return true;
         }
 
-        return $class_name !== null && self::isBoundOfTemplatesFilledIn($type_argument, $bound, $class_name);
+        return $class_name !== null
+            && $bound->getTemplateTypes() !== []
+            && self::isBoundOfTemplatesFilledIn($type_argument, $bound, $class_name);
     }
 
     /**
@@ -424,6 +426,11 @@ final class TemplateDefaults
         $bound_atomic = $bound->getSingleAtomic();
 
         if ($bound_atomic instanceof TTemplateParam) {
+            // the other template filled in holds its bound, never the bare template of the class
+            if ($argument_atomic instanceof TTemplateParam) {
+                return false;
+            }
+
             foreach ($type_argument->getTemplateTypes() as $template) {
                 if ($template->defining_class === $class_name) {
                     return true;
