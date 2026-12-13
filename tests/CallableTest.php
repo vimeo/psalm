@@ -297,6 +297,16 @@ final class CallableTest extends TestCase
                     '$result===' => 'int|null',
                 ],
             ],
+            'offsetOfACallableIsTheItemOfACallableArray' => [
+                'code' => '<?php
+                    /** @param callable $handler */
+                    function items($handler): void {
+                        /** @psalm-suppress PossiblyInvalidArrayAccess */
+                        $class = $handler[0];
+                        /** @psalm-check-type-exact $class = class-string|object */
+                        echo $class::class;
+                    }',
+            ],
             'callableArrayOfAMethodTag' => [
                 'code' => '<?php
                     /**
@@ -8469,6 +8479,38 @@ final class CallableTest extends TestCase
                     foo("bar");',
                 'error_message' => 'PossiblyInvalidArgument',
                 'error_levels' => ['InvalidReturnType'],
+            ],
+            'offsetOfACallableIsPossiblyInvalidArrayAccess' => [
+                'code' => '<?php
+                    /** @param callable $handler */
+                    function label($handler): string {
+                        return $handler[1];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Cannot access array value on non-array variable $handler of type callable',
+            ],
+            'methodCallOnACallableIsPossiblyInvalidMethodCall' => [
+                'code' => '<?php
+                    /** @param callable $handler */
+                    function bind($handler): void {
+                        $handler->bindTo(null);
+                    }',
+                'error_message' => 'PossiblyInvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:35 - Cannot call method on possible callable',
+            ],
+            'offsetAssignmentOnACallableIsInvalid' => [
+                'code' => '<?php
+                    /** @param callable $handler */
+                    function set($handler): void {
+                        $handler[0] = 1;
+                    }',
+                'error_message' => 'InvalidArrayAssignment',
+            ],
+            'methodCallOnACallableStringIsInvalid' => [
+                'code' => '<?php
+                    /** @param callable-string $handler */
+                    function call($handler): void {
+                        $handler->foo();
+                    }',
+                'error_message' => 'InvalidMethodCall',
             ],
             'callableMissingRequiredMultipleParams' => [
                 'code' => '<?php

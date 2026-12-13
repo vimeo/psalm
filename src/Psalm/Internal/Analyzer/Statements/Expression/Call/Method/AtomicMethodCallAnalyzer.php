@@ -922,6 +922,12 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             default:
                 $result->invalid_method_call_types[] = (string)$lhs_type_part;
+
+                // a callable may be a Closure: it is only possibly not an object
+                if ($lhs_type_part::class === TCallable::class) {
+                    $result->has_valid_method_call_type = true;
+                }
+
                 return;
         }
     }

@@ -1167,6 +1167,13 @@ final class ArrayFetchAnalyzer
                 ) ?? $type;
             }
 
+            // a callable may be a `[class or object, method]` array: it is only possibly not one
+            if ($type::class === TCallable::class && !$in_assignment && !$array_type->hasMixed()) {
+                $non_array_types[] = (string) $type;
+                $type = Atomic::create('callable-array');
+                $original_type = $type;
+            }
+
             if ($type instanceof TNull) {
                 if ($array_type->ignore_nullable_issues) {
                     continue;
