@@ -3432,6 +3432,7 @@ final class TaintTest extends TestCase
 
         foreach ([
             '$f = new Coll(["o" => new Box("b")]); fillBox($f); $x = $f->get("o"); if ($x) { echo $x->get(); }',
+            '$b = new Box("ab"); setBox($b); $y = strrev($b->get()); echo $y;',
             '$f = made(); fill($f); $x = $f->get("k"); echo (string) $x;',
             'echo (string) filled();',
             '$f = new Coll(["a" => "b"]); fill($f); foreach ($f->all() as $x) { $y = $x; echo $y; }',
@@ -3506,6 +3507,7 @@ final class TaintTest extends TestCase
             function fillObject(object $c): void { if ($c instanceof Coll) { $c->add("k", (string) $_GET["x"]); } }
             function fillArray(Coll $c): void { $c->add("k", ["b" => (string) $_GET["x"], (string) $_GET["x"] => 1]); }
             function fillBox(Coll $c): void { $b = $c->get("o"); if ($b instanceof Box) { $b->set($_GET["x"]); } }
+            function setBox(Box $b): void { $b->set((string) $_GET["x"]); }
             function made() { return new Coll(["a" => "b"]); }
             function filled() { $f = new Coll(["a" => "b"]); fill($f); return $f->get("k"); }
             /** @param Coll<int> $c */
@@ -5857,8 +5859,8 @@ final class TaintTest extends TestCase
                     $others = ["k" => (string) $_GET["a"], "b" => "c"];
                     asort($others);
                     echo $others["b"];
-                    $ordered = ["a", (string) $_GET["a"]];
-                    echo merge([]) . array_slice($ordered, 1, null, true)[0];
+                    $ordered = ["a", "b", (string) $_GET["a"]];
+                    echo merge([]) . array_slice($ordered, 1, null, true)[1];
                     $pairs = [[(string) $_GET["a"], "x"], ["b", "c"]];
                     usort($pairs, fn(array $a, array $b): int => 0);
                     echo $pairs[1][1];',
@@ -5870,6 +5872,12 @@ final class TaintTest extends TestCase
 
                     echo implode("", array_map(fn(string $a, string $b): string => $a, ["a"], ...matrix()));
                     echo implode("", array_map(fn(string ...$row): string => "x", ...matrix()));',
+            ],
+            'arraySliceKeepsTheElementsOfAListApart' => [
+                'code' => '<?php // --taint-analysis
+                    $l = ["a", (string) $_GET["a"], "c"];
+                    echo array_slice($l, 1)[1];
+                    echo implode("", array_slice($l, 0, 1));',
             ],
             'builtinsPutNamedArraysUnderOtherKeys' => [
                 'code' => '<?php // --taint-analysis
@@ -5913,6 +5921,13 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
                     echo implode("", array_merge(...$lists));',
+            ],
+            'spreadKeepsTheItemsAtKnownKeysApart' => [
+                'code' => '<?php
+                    $a = ["safe" => "lit", "bad" => (string) $_GET["x"]];
+                    $r = [...$a];
+                    echo $r["safe"];',
+                'php_version' => '8.1',
             ],
             'noTaintOfStrvalAndImplodeOfObjectsWhoseToStringEscapesTheirProperty' => [
                 'code' => '<?php // --taint-analysis
@@ -35020,6 +35035,30 @@ final class TaintTest extends TestCase
                     $b = ["safe", ...explode(",", (string) $_GET["a"])];
                     echo $b[1];',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughSpreadOfAnArrayWithAMaybeMissingTaintedItemAndAStringKey' => [
+                'code' => '<?php
+                    function f(bool $cond, string $safe): void {
+                        $a = ["named" => $safe, 3 => "x"];
+                        if ($cond) {
+                            $a[5] = (string) $_GET["b"];
+                        }
+                        $r = [...$a];
+                        echo $r[1];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfAnArrayOfUnknownKeysBesideATaintedItem' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a): void {
+                        $a[] = (string) $_GET["b"];
+                        $r = [...$a, "k" => (string) $_GET["c"]];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintThroughForeachOverSpread' => [
                 'code' => '<?php

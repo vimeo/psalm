@@ -103,6 +103,14 @@ final class TypeChecker extends TypeVisitor
     private array $checked_positions = [];
 
     /**
+     * The names that are constants, by object id: those of a union, as e.g. a `class-string` or an intersection only
+     * holds classes
+     *
+     * @var array<int, true>
+     */
+    private array $constants = [];
+
+    /**
      * In the bound of a method's template, the position a contravariant template is checked in: Hack checks the
      * bound (`@template U of T`) as an input position of the method, wherever the method's template is used.
      * A covariant template is still checked where the method's template is used, as it always was
@@ -184,7 +192,15 @@ final class TypeChecker extends TypeVisitor
             $this->checkCallableTemplateDefaults($type);
         }
 
-        if ($type instanceof TNamedObject) {
+        if (!$type instanceof Atomic) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof TNamedObject
+                    && ConstFetchAnalyzer::getDocblockConstant($this->source->getCodebase(), $atomic_type) !== null
+                ) {
+                    $this->constants[spl_object_id($atomic_type)] = true;
+                }
+            }
+        } elseif ($type instanceof TNamedObject) {
             $param_variances = $this->checkNamedObject($type);
 
             if ($type instanceof TGenericObject && $param_variances !== null) {
@@ -387,6 +403,10 @@ final class TypeChecker extends TypeVisitor
                 $this->source->getFilePath(),
                 $this->context,
             );
+        }
+
+        if (isset($this->constants[spl_object_id($atomic)])) {
+            return null;
         }
 
         if (!isset($this->phantom_classes[strtolower($atomic->value)])) {

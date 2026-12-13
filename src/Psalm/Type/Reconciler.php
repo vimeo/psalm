@@ -2482,8 +2482,12 @@ class Reconciler
                             $new_base_type_candidate = null;
                             $part_has_offset = true;
                             $reads_fallback = false;
-                            // a read of the first offset of a list<T> doesn't report it possibly undefined either
-                            $reads_first_list_offset_as_fallback = !isset($new_assertions[$new_base_key])
+                            // a read of the first offset of a list<T> doesn't report it possibly undefined either,
+                            // and only an assertion about whether the offset is set asks if it is
+                            $reads_first_list_offset_as_fallback = !(
+                                    isset($new_assertions[$new_base_key])
+                                    && ($has_isset || $has_inverted_isset || $has_inverted_key_exists || $has_empty)
+                                )
                                 && !$codebase->config->ensure_array_int_offsets_exist
                                 && AtomicTypeComparator::isLegacyTListLike($existing_key_type_part);
 
