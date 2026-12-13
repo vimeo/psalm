@@ -1372,6 +1372,33 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * The sources of the flows that may carry one of $taints: those of a source that has one, or of all the sources if
+     * an edge adds one
+     *
+     * @return array<string, string|DataFlowNode>
+     * @psalm-external-mutation-free
+     */
+    private function getSourcesOf(int $taints): array
+    {
+        foreach ($this->forward_edges as $destinations) {
+            foreach ($destinations as $path) {
+                if (($path->added_taints & $taints) !== 0) {
+                    return $this->sources;
+                }
+            }
+        }
+
+        $sources = [];
+        foreach ($this->sources as $id => $row) {
+            if (($this->table->getTaints($row) & $taints) !== 0) {
+                $sources[$id] = $row;
+            }
+        }
+
+        return $sources;
+    }
+
+    /**
      * The graph of a forked worker goes back to the main process serialized: hundreds of thousands of nodes and
      * paths on a large code base. Each id is written once, in a list of them, and the nodes, sources, sinks and
      * paths refer to it by its index there, so that after unserialize() the keys of all those arrays share one
@@ -1867,12 +1894,55 @@ final class TaintFlowGraph extends DataFlowGraph
             count($this->specializations),
         );
 
+        // The sinks of the parameters stack traces print (see DataFlowNode::getForStackTrace()) are on every parameter
+        // and take only secrets: resolved with the others, the walk records them in every function-like any flow
+        // enters, and replays them through each of its calls. They are resolved first, by themselves, from the
+        // sources of secrets: only what a secret enters is walked.
+        $sinks = [];
+        $stack_trace_sinks = [];
+        foreach ($this->sinks as $id => $row) {
+            if (DataFlowNode::isStackTrace($id)) {
+                $stack_trace_sinks[$id] = $row;
+            } else {
+                $sinks[$id] = $row;
+            }
+        }
+
+        if ($stack_trace_sinks !== []) {
+            $secret_sources = $this->getSourcesOf(self::STACK_TRACE_SECRETS);
+
+            if ($secret_sources !== []) {
+                gc_mem_caches();
+
+                (new TaintFlowResolution(
+                    $this,
+                    $this->forward_edges,
+                    $this->nodes,
+                    $secret_sources,
+                    $stack_trace_sinks,
+                    $this->specializations,
+                    $this->specialized_calls,
+                    $this->despecialized_calls,
+                    $this->impure_functions,
+                    $this->shared_state,
+                    $this->table,
+                    Config::getInstance(),
+                    $project_analyzer,
+                    $codebase,
+                ))->resolve($progress);
+            }
+
+            unset($secret_sources);
+        }
+
+        unset($stack_trace_sinks);
+
         $resolution = new TaintFlowResolution(
             $this,
             $this->forward_edges,
             $this->nodes,
             $this->sources,
-            $this->sinks,
+            $sinks,
             $this->specializations,
             $this->specialized_calls,
             $this->despecialized_calls,
@@ -1883,6 +1953,8 @@ final class TaintFlowGraph extends DataFlowGraph
             $project_analyzer,
             $codebase,
         );
+
+        unset($sinks);
 
         // the resolution changes its own copy of the edges and of the specializations: kept here too, both would stay
         // in memory for the whole resolution
