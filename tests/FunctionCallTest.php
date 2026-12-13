@@ -1928,7 +1928,7 @@ final class FunctionCallTest extends TestCase
                     '$explicit_null===' => 'non-empty-string',
                     '$dynamic_length===' => 'non-empty-string',
                     '$dynamic_offset===' => 'non-empty-string',
-                    '$literal===' => 'non-empty-string',
+                    '$literal===' => "'ab'",
                     '$zero_length===' => 'string',
                     '$unknown_length===' => 'string',
                     '$not_negative_length===' => 'string',
@@ -1937,7 +1937,7 @@ final class FunctionCallTest extends TestCase
                     '$unknown_offset===' => 'string',
                     '$positive_offset===' => 'string',
                     '$maybe_empty_input===' => 'string',
-                    '$empty_literal===' => 'string',
+                    '$empty_literal===' => "''",
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -2466,8 +2466,8 @@ final class FunctionCallTest extends TestCase
                     $c = $_GET["c"];
                     $c = is_numeric($c) ? abs($c) : null;',
                 'assertions' => [
-                    '$a' => 'int<0, max>',
-                    '$b' => 'float',
+                    '$a===' => '5',
+                    '$b===' => 'float(7.5)',
                     '$c' => 'float|int<0, max>|null',
                 ],
                 'ignored_issues' => ['MixedAssignment', 'MixedArgument'],
@@ -3962,9 +3962,9 @@ final class FunctionCallTest extends TestCase
                     $c = version_compare("5.0.0", "7.0.0", getString());
                 ',
                 'assertions' => [
-                    '$a' => 'int',
-                    '$b' => 'bool',
-                    '$c' => 'bool',
+                    '$a===' => '-1',
+                    '$b===' => 'false',
+                    '$c===' => 'bool',
                 ],
             ],
             'binarySafeStringComparisonReturnsAnyInt' => [
