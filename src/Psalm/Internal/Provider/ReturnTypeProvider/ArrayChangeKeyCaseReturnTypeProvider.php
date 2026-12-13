@@ -99,7 +99,7 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
                 $properties[$key] = $value_type;
             }
 
-            if ($properties !== null) {
+            if ($properties !== null && $properties !== []) {
                 return new Union([TKeyedArray::make($properties, null, null, $array->is_list)]);
             }
         }
@@ -122,6 +122,8 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
 
     /**
      * The keys a result may have: the int keys are kept, a string key has another case
+     *
+     * @psalm-pure
      */
     private static function getKeyTypeWithAnyCase(Union $key_type): Union
     {
