@@ -4866,9 +4866,9 @@ final class ArrayAssignmentTest extends TestCase
                      * @param list<int> $other
                      * @return list<int>
                      */
-                    function f(array $rows, array $other): array {
+                    function f(array $rows, array $other, int $x): array {
                         echo (string) array_key_last($rows);
-                        if (($rows = $other) && ($i = array_key_last($rows)) > 3) {
+                        if (($rows = $other) && ($i = array_key_last($rows)) !== $x) {
                             $rows[$i] = 1;
                         }
 
