@@ -2807,6 +2807,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 </psalm>',
             ),
         );
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
