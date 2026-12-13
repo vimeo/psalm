@@ -162,11 +162,20 @@ namespace {
     }
 
     /**
+     * @template-covariant T of UnitEnum
+     * @extends ReflectionClass<T>
      * @psalm-immutable
      * @since 8.1
      */
     class ReflectionEnum extends ReflectionClass implements Reflector
     {
+        /**
+         * @param T|class-string<T>|enum-string<T> $objectOrClass
+         * @psalm-pure
+         * @psalm-taint-sink callable $objectOrClass
+         */
+        public function __construct(object|string $objectOrClass) {}
+
         public function getBackingType(): ?ReflectionNamedType;
         public function getCase(string $name): ReflectionEnumUnitCase;
         /** @return list<ReflectionEnumUnitCase> */

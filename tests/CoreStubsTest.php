@@ -143,6 +143,28 @@ final class CoreStubsTest extends TestCase
 
             new RecursiveArrayIterator([], RecursiveArrayIterator::CHILD_ARRAYS_ONLY);',
         ];
+        yield 'ReflectionEnum is generic like ReflectionClass' => [
+            'code' => '<?php
+            enum Suit: string
+            {
+                case Hearts = "H";
+            }
+
+            /**
+             * @template T of UnitEnum
+             * @param ReflectionEnum<T> $enum
+             * @return class-string<T>
+             */
+            function enumName(ReflectionEnum $enum): string
+            {
+                return $enum->getName();
+            }
+
+            $name = enumName(new ReflectionEnum(Suit::class));',
+            'assertions' => ['$name===' => 'class-string<Suit>'],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
         yield 'RegexIterator and RecursiveRegexIterator accept INVERT_MATCH as a flag' => [
             'code' => '<?php
             $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/", RegexIterator::GET_MATCH, RegexIterator::INVERT_MATCH);
@@ -817,6 +839,16 @@ final class CoreStubsTest extends TestCase
     #[Override]
     public static function providerInvalidCodeParse(): iterable
     {
+        yield 'ReflectionEnum of a class that is not an enum' => [
+            'code' => '<?php
+            class NotAnEnum {}
+
+            /** @param ReflectionEnum<NotAnEnum> $enum */
+            function f(ReflectionEnum $enum): void {}',
+            'error_message' => 'InvalidTemplateParam',
+            'error_levels' => [],
+            'php_version' => '8.1',
+        ];
         yield 'MultipleIterator is no iterator of the keys and the values of its iterators' => [
             'code' => '<?php
             /** @param Iterator<string, int> $iterator */
