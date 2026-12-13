@@ -47,6 +47,7 @@ final class TernaryAnalyzer
 
         $if_scope = new IfScope();
 
+        $context->calculateClauseNegations();
         $pre_cond_clauses = $context->clauses;
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;

@@ -1932,9 +1932,21 @@ final class Context
     }
 
     /**
+     * Calculates the negations of the clauses, as filterClauses() does with those it keeps: the ones it keeps from now
+     * on are the same objects, which getClausesForNextOperand() tells from the new ones
+     */
+    public function calculateClauseNegations(): void
+    {
+        foreach ($this->clauses as $i => $clause) {
+            $this->clauses[$i] = $clause->calculateNegation();
+        }
+    }
+
+    /**
      * The clauses of this context without those of $previous_clauses about a variable changed since
      * $previous_remove_vars: inside a condition they are only marked as changed (see removeClausesOfVarsChangedIn()),
-     * but they don't hold for the operand evaluated next
+     * but they don't hold for the operand evaluated next. calculateClauseNegations() is called before the clauses are
+     * taken.
      *
      * @param list<Clause> $previous_clauses
      * @param array<string, int> $previous_remove_vars

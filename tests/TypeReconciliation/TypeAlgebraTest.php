@@ -1956,7 +1956,7 @@ final class TypeAlgebraTest extends TestCase
                         return $value === "b";
                     }
 
-                    function f(bool $x, bool $y, bool $z, bool $w): void {
+                    function f(bool $x): void {
                         if ($tag = get("a")) {
                             echo $tag;
                         } elseif (!$x || !($tag = get("b")) || check($tag)) {
@@ -2004,7 +2004,7 @@ final class TypeAlgebraTest extends TestCase
                         return $value === "b";
                     }
 
-                    function f(bool $x, bool $y, bool $z, bool $w): void {
+                    function f(bool $x, bool $y): void {
                         if ($tag = get("a")) {
                             echo $tag;
                         } elseif ((!$x || !($tag = get("b"))) ? $y : check($tag)) {
@@ -2013,6 +2013,22 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anOperandAssigningAnotherVariableDoesNotKeepTheOldClausesInAnOr' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $y): void {
+                        $tag = get("a");
+                        $has = $tag !== null;
+
+                        if (($other = get("c")) === null || ($tag = get("b")) === "b" || ($has && $tag === null)) {
+                            echo 1;
+                        }
+                    }',
             ],
             'anElseifReassigningBothVariablesOfAnAndIsNoParadox' => [
                 'code' => '<?php
@@ -7277,6 +7293,46 @@ final class TypeAlgebraTest extends TestCase
                             echo 1;
                         } elseif (($x && ($tag = get("b")) === "b") ? $y : ($w && check($tag))) {
                             echo 2;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'aVariableReassignedInAnOrAfterAnotherMayBeNullInTheNextOperandOfAnAnd' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function check(string $value): bool {
+                        return $value === "b";
+                    }
+
+                    function f(bool $y): void {
+                        $tag = get("a");
+                        $has = $tag !== null;
+
+                        if ((($other = get("c")) === null || ($tag = get("b")) !== "b") && ($has && check($tag))) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'aVariableReassignedInATernaryConditionAfterAnotherMayBeNullInItsElse' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function check(string $value): bool {
+                        return $value === "b";
+                    }
+
+                    function f(bool $y): void {
+                        $tag = get("a");
+                        $has = $tag !== null;
+
+                        if ((($other = get("c")) === null || ($tag = get("b")) === "b") ? $y : ($has && check($tag))) {
+                            echo 1;
                         }
                     }',
                 'error_message' => 'PossiblyNullArgument',

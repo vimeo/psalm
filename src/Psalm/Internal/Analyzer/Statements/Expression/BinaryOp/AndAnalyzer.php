@@ -69,6 +69,8 @@ final class AndAnalyzer
 
         $pre_assigned_var_ids = $context->assigned_var_ids;
 
+        $context->calculateClauseNegations();
+
         $left_context = clone $context;
         $left_context->inside_logical_operand = true;
 

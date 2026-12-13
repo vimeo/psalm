@@ -86,6 +86,7 @@ final class OrAnalyzer
 
         $post_leaving_if_context = null;
 
+        $context->calculateClauseNegations();
         $pre_left_clauses = $context->clauses;
         $pre_left_remove_vars = $context->parent_remove_vars;
 
@@ -141,22 +142,7 @@ final class OrAnalyzer
 
             IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left);
 
-            foreach ($left_context->vars_in_scope as $var_id => $type) {
-                if (isset($left_context->assigned_var_ids[$var_id])) {
-                    // the left operand always runs: what it assigns replaces what the variable held before
-                    $context->vars_in_scope[$var_id] = $type;
-                } elseif (isset($context->vars_in_scope[$var_id])) {
-                    $context->vars_in_scope[$var_id] = self::getNarrowedMixed(
-                        $codebase,
-                        $type,
-                        $context->vars_in_scope[$var_id],
-                    ) ?? Type::combineUnionTypes(
-                        $context->vars_in_scope[$var_id],
-                        $type,
-                        $codebase,
-                    );
-                }
-            }
+            self::applyVarsOfLeftOperand($context, $left_context, $codebase);
 
             $context->null_array_offsets_read = $left_context->null_array_offsets_read;
 
@@ -823,6 +809,29 @@ final class OrAnalyzer
             || ($a->getId() === $b->getId()
                 && array_keys($a->getAtomicTypes()) === array_keys($b->getAtomicTypes())
                 && $a == $b);
+    }
+
+    /**
+     * Gives a context the types its left operand, analysed in a clone of it, leaves
+     */
+    private static function applyVarsOfLeftOperand(Context $context, Context $left_context, Codebase $codebase): void
+    {
+        foreach ($left_context->vars_in_scope as $var_id => $type) {
+            if (isset($left_context->assigned_var_ids[$var_id])) {
+                // the left operand always runs: what it assigns replaces what the variable held before
+                $context->vars_in_scope[$var_id] = $type;
+            } elseif (isset($context->vars_in_scope[$var_id])) {
+                $context->vars_in_scope[$var_id] = self::getNarrowedMixed(
+                    $codebase,
+                    $type,
+                    $context->vars_in_scope[$var_id],
+                ) ?? Type::combineUnionTypes(
+                    $context->vars_in_scope[$var_id],
+                    $type,
+                    $codebase,
+                );
+            }
+        }
     }
 
     /**
