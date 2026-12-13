@@ -968,7 +968,7 @@ final class ReturnTypeAnalyzer
             if (!$inferred_return_type->ignore_nullable_issues
                 && $inferred_return_type->isNullable()
                 && !$nullable_declared_return_type->isNullable()
-                && !$nullable_declared_return_type->hasMixedTemplate()
+                && !$nullable_declared_return_type->hasUnconstrainedMixedTemplate()
                 && !$nullable_declared_return_type->isVoid()
             ) {
                 if ($codebase->shouldFixIssueType(

@@ -1075,13 +1075,13 @@ trait UnionTrait
      *
      * @psalm-mutation-free
      */
-    public function hasMixedTemplate(): bool
+    public function hasUnconstrainedMixedTemplate(): bool
     {
         foreach ($this->types as $type) {
             // a template intersected with a class is an object
             if ($type instanceof TTemplateParam
                 && !$type->extra_types
-                && ($type->as->hasUnconstrainedMixed() || $type->as->hasMixedTemplate())
+                && ($type->as->hasUnconstrainedMixed() || $type->as->hasUnconstrainedMixedTemplate())
             ) {
                 return true;
             }

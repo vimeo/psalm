@@ -145,7 +145,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function acceptsNull(): bool
     {
-        return parent::acceptsNull() || $this->expected_type->hasMixedTemplate();
+        return parent::acceptsNull() || $this->expected_type->hasUnconstrainedMixedTemplate();
     }
 
     /**
