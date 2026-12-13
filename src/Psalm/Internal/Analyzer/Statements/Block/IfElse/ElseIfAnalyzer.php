@@ -26,7 +26,6 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
-use function array_key_exists;
 use function array_keys;
 use function array_merge;
 use function array_unique;
@@ -283,42 +282,17 @@ final class ElseIfAnalyzer
             );
 
             if ($newly_reconciled_var_ids) {
-                $elseif_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
-                    $elseif_context->clauses,
-                    $newly_reconciled_var_ids,
-                    $elseif_context->vars_in_scope,
+                IfAnalyzer::forgetWhatDependsOnReconciledVars(
                     $statements_analyzer,
-                )[0];
-
-                foreach ($newly_reconciled_var_ids as $changed_var_id => $_) {
-                    foreach ($elseif_context->vars_in_scope as $var_id => $_) {
-                        if (Reconciler::dependsOnNarrowedVar(
-                            $statements_analyzer->getCodebase(),
-                            $var_id,
-                            $changed_var_id,
-                            $elseif_context->vars_in_scope,
-                        )
-                            && !array_key_exists($var_id, $newly_reconciled_var_ids)
-                            && !array_key_exists($var_id, $cond_referenced_var_ids)
-                            && !Reconciler::narrowingKeepsDescendant(
-                                $statements_analyzer->getCodebase(),
-                                $types_before[$changed_var_id] ?? null,
-                                $elseif_context->vars_in_scope[$changed_var_id] ?? null,
-                                $changed_var_id,
-                                $var_id,
-                            )
-                        ) {
-                            Reconciler::updateDependentVarOfBranch(
-                                $statements_analyzer->getCodebase(),
-                                $elseif_context,
-                                $var_id,
-                                $changed_var_id,
-                            );
-                        }
-                    }
-                }
+                    $elseif_context,
+                    $newly_reconciled_var_ids,
+                    $types_before,
+                    $cond_referenced_var_ids,
+                );
             }
         }
+
+        $old_elseif_context = clone $elseif_context;
 
         $pre_stmts_assigned_var_ids = $elseif_context->assigned_var_ids;
         $elseif_context->assigned_var_ids = [];
@@ -485,10 +459,12 @@ final class ElseIfAnalyzer
             $if_scope->negated_clauses = [];
         }
 
-        // Track references set in the elseif to make sure they aren't reused later
-        $outer_context->updateReferencesPossiblyFromConfusingScope(
-            $elseif_context,
+        IfAnalyzer::trackReferencesOfBranch(
             $statements_analyzer,
+            $outer_context,
+            $old_elseif_context,
+            $elseif_context,
+            $has_ending_statements,
         );
 
         return null;

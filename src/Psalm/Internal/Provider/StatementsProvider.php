@@ -504,7 +504,6 @@ final class StatementsProvider
                 $stmts = $existing_statements;
             } else {
                 try {
-                    /** @var list<Stmt> */
                     $stmts = $parser->parse($file_contents, $error_handler) ?: [];
                 } catch (Throwable) {
                     $stmts = [];
@@ -514,7 +513,6 @@ final class StatementsProvider
             }
         } else {
             try {
-                /** @var list<Stmt> */
                 $stmts = $parser->parse($file_contents, $error_handler) ?: [];
             } catch (Throwable) {
                 $stmts = [];
