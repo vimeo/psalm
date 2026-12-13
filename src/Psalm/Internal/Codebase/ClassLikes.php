@@ -118,6 +118,7 @@ use const T_WHITESPACE;
  *     array<string, int-mask-of<self::KIND_*>>,
  *     array<lowercase-string, string>,
  *     array<string, bool>,
+ *     array<lowercase-string, true>,
  * }
  */
 final class ClassLikes
@@ -196,6 +197,13 @@ final class ClassLikes
      * @var array<string, bool>
      */
     private array $existing_classlike_aliases = [];
+
+    /**
+     * The names declared under `if (false)`, see FileStorage::$never_declared_classlikes
+     *
+     * @var array<lowercase-string, true>
+     */
+    private array $never_declared_classlikes = [];
 
     /**
      * @var array<string, PhpParser\Node\Stmt\Trait_>
@@ -790,6 +798,38 @@ final class ClassLikes
     }
 
     /**
+     * @param lowercase-string $fq_class_name_lc
+     * @psalm-external-mutation-free
+     */
+    public function addNeverDeclaredClassLike(string $fq_class_name_lc): void
+    {
+        $this->never_declared_classlikes[$fq_class_name_lc] = true;
+    }
+
+    /**
+     * Whether the class-like of the name is declared under `if (false)`, and class_alias() gives the name to another
+     * one that Psalm knows
+     *
+     * @psalm-mutation-free
+     */
+    public function isReplacedByAlias(string $name): bool
+    {
+        return isset($this->never_declared_classlikes[strtolower($name)]) && $this->getUnAliasedName($name) !== $name;
+    }
+
+    /**
+     * Whether the name is a class_alias() that a declaration under `if (false)` documents as deprecated
+     *
+     * @psalm-capabilities read-props
+     */
+    public function isDeprecatedAlias(string $name): bool
+    {
+        return $this->isReplacedByAlias($name)
+            && $this->classlike_storage_provider->has($name)
+            && $this->classlike_storage_provider->get($name)->deprecated;
+    }
+
+    /**
      * Whether class_alias() gives a class the name
      *
      * @psalm-mutation-free
@@ -806,17 +846,36 @@ final class ClassLikes
             return $alias_name;
         }
 
-        $alias_name_lc = strtolower($alias_name);
-        if ($this->existing_classlikes_lc[$alias_name_lc] ?? false) {
-            return $alias_name;
-        }
+        $name = $alias_name;
+        $never_declared_name = null;
+        $seen_names = [];
 
-        $result = $this->classlike_aliases_map[$alias_name_lc] ?? $alias_name;
-        if ($result === $alias_name) {
-            return $result;
-        }
+        do {
+            $name_lc = strtolower($name);
 
-        return $this->getUnAliasedName($result);
+            if ($this->existing_classlikes_lc[$name_lc] ?? false) {
+                if (!isset($this->never_declared_classlikes[$name_lc])) {
+                    return $name;
+                }
+
+                $never_declared_name = $name;
+            }
+
+            $seen_names[$name_lc] = true;
+            $aliased_name = $this->classlike_aliases_map[$name_lc] ?? null;
+
+            if ($aliased_name === null) {
+                // the declaration under `if (false)` says more than the alias of an unknown class
+                return $never_declared_name ?? $name;
+            }
+
+            $name = $aliased_name;
+        } while (!isset($seen_names[strtolower($name)]));
+
+        // aliases of each other, in branches that don't run together
+        return $this->existing_classlikes_lc[strtolower($alias_name)] ?? false
+            ? $alias_name
+            : $never_declared_name ?? $alias_name;
     }
 
     public function consolidateAnalyzedData(Methods $methods, ?Progress $progress, bool $find_unused_code): void
@@ -883,6 +942,7 @@ final class ClassLikes
             }
             if ($classlike_storage->location
                 && $this->config->isInProjectDirs($classlike_storage->location->file_path)
+                && !$this->isReplacedByAlias($fq_class_name_lc)
             ) {
                 if (!$classlike_storage->is_trait) {
                     if ($find_unused_code) {
@@ -3140,6 +3200,7 @@ final class ClassLikes
             $this->classlike_kinds_lc[$fq_class_name_lc],
             $this->classlike_kinds[$fq_class_name],
             $this->trait_nodes[$fq_class_name_lc],
+            $this->never_declared_classlikes[$fq_class_name_lc],
         );
 
         $this->scanner->removeClassLike($fq_class_name_lc);
@@ -3157,6 +3218,7 @@ final class ClassLikes
             $this->classlike_kinds,
             $this->classlike_aliases_map,
             $this->existing_classlike_aliases,
+            $this->never_declared_classlikes,
         ];
     }
 
@@ -3172,6 +3234,7 @@ final class ClassLikes
             $classlike_kinds,
             $classlike_aliases_map,
             $existing_classlike_aliases,
+            $never_declared_classlikes,
         ] = $thread_data;
 
         $this->existing_classlikes_lc = self::mergeThreadData($existing_classlikes_lc, $this->existing_classlikes_lc);
@@ -3182,6 +3245,7 @@ final class ClassLikes
             $existing_classlike_aliases,
             $this->existing_classlike_aliases,
         );
+        $this->never_declared_classlikes += $never_declared_classlikes;
     }
 
     /**

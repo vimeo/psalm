@@ -2858,6 +2858,18 @@ final class UnusedCodeTest extends TestCase
 
                     echo make(A::class);',
             ],
+            'declarationThatNeverRunsReplacedByAClassAlias' => [
+                'code' => '<?php
+                    if (false) {
+                        class OldName {
+                            public function unused(): void {}
+                        }
+                    }
+                    final class NewName {}
+                    class_alias(NewName::class, OldName::class);
+                    new OldName();',
+                'ignored_issues' => ['TypeDoesNotContainType', 'UnusedConstructorCall'],
+            ],
             'usedAbstractConstructorInstantiatedFromSelfClassString' => [
                 'code' => '<?php
                     /** @psalm-consistent-constructor */

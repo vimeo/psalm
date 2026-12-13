@@ -346,6 +346,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     /**
      * Reports a reference to a class deprecated or internal to other code, from outside that class
      *
+     * @param PhpParser\Node $class_node how the code names the class, maybe by an alias deprecated on its own
      * @param bool $uses_class false when the reference only names the class (`Foo::class`), which, like a type,
      *                         does not use code internal to another namespace
      * @return bool whether the class is deprecated and referenced from outside it
@@ -355,6 +356,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         Context $context,
         ClassLikeStorage $storage,
         string $fq_class_name,
+        PhpParser\Node $class_node,
         CodeLocation $code_location,
         bool $uses_class = true,
     ): bool {
@@ -362,7 +364,18 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        if ($storage->deprecated) {
+        $deprecated = $storage->deprecated;
+
+        if (!$deprecated && $class_node instanceof PhpParser\Node\Name) {
+            $written_name = self::getFQCLNFromNameObject($class_node, $statements_analyzer->getAliases());
+
+            if ($statements_analyzer->getCodebase()->classlikes->isDeprecatedAlias($written_name)) {
+                $deprecated = true;
+                $fq_class_name = $written_name;
+            }
+        }
+
+        if ($deprecated) {
             IssueBuffer::maybeAdd(
                 $storage->is_interface
                     ? new DeprecatedInterface(
@@ -397,7 +410,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        return $storage->deprecated;
+        return $deprecated;
     }
 
     /**

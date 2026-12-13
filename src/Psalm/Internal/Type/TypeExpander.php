@@ -1509,8 +1509,14 @@ final class TypeExpander
         } elseif ($parent_class && $return_type_lc === 'parent') {
             $return_type = $return_type->setValue($parent_class);
         } else {
-            $new_value = $codebase->classlikes->getUnAliasedName($return_type->value);
+            $written_value = $return_type->value;
+            $new_value = $codebase->classlikes->getUnAliasedName($written_value);
             $return_type = $return_type->setValue($new_value);
+
+            if ($new_value !== $written_value && $return_type->text === null) {
+                /** @psalm-suppress InaccessibleProperty setValue() just cloned the type */
+                $return_type->text = '\\' . $written_value;
+            }
         }
 
         return $return_type;

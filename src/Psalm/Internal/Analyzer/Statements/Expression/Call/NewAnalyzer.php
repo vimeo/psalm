@@ -761,6 +761,7 @@ final class NewAnalyzer extends CallAnalyzer
             $context,
             $storage,
             $fq_class_name,
+            $stmt->class,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         );
 

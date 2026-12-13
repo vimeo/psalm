@@ -127,6 +127,13 @@ final class FileStorage
     public array $classlike_aliases = [];
 
     /**
+     * The class-likes the file declares under `if (false)`, for the tools that read the code: PHP never declares them
+     *
+     * @var array<lowercase-string, true>
+     */
+    public array $never_declared_classlikes = [];
+
+    /**
      * The names a class_alias() call of the file gives a class, whatever it aliases, and even in code psalm skips
      *
      * @var array<lowercase-string, true>
