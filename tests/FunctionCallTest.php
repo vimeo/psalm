@@ -7,11 +7,13 @@ namespace Psalm\Tests;
 use Override;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -9442,6 +9444,48 @@ final class FunctionCallTest extends TestCase
                     . "\n  extra key ['child']['age']",
             ],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
+    public function testArgumentsAfterAnInvalidPassByReferenceAreStillChecked(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(int &$a, int $b, string $c): void {}
+
+                /**
+                 * @template T
+                 * @param list<T> $list
+                 * @param T $item
+                 * @param-out list<T> $list
+                 */
+                function append(array &$list, $item, int $times): void {}
+
+                f(1);
+                f(1, "x", "y");
+                append([], 1);',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '12: InvalidPassByReference - Parameter 1 of f expects a variable',
+                '12: TooFewArguments - Too few arguments for f - expecting b to be passed',
+                '12: TooFewArguments - Too few arguments for f - expecting c to be passed',
+                '13: InvalidPassByReference - Parameter 1 of f expects a variable',
+                '13: InvalidScalarArgument - Argument 2 of f expects int, but \'x\' provided',
+                '14: InvalidPassByReference - Parameter 1 of append expects a variable',
+                '14: TooFewArguments - Too few arguments for append - expecting times to be passed',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type . ' - ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 

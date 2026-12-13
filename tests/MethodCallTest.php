@@ -72,6 +72,57 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testMissingArgumentIsReportedOnceOnAnInstanceMethod(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                class A {
+                    public function m(int $a, int $b): void {}
+                    public static function s(int $a, int $b): void {}
+                    public function __invoke(int $a, int $b): void {}
+                    public function byRef(int &$a, int $b): void {}
+                }
+                class B {
+                    public function m(int $x, int $y): void {}
+                }
+
+                function f(A $a, A|B $union): void {
+                    $a->m(1);
+                    A::s(1);
+                    $a->m();
+                    $a->m(b: 1);
+                    $a(1);
+                    $union->m(1);
+                    $a->byRef(1);
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '13: TooFewArguments - Too few arguments for A::m - expecting b to be passed',
+                '14: TooFewArguments - Too few arguments for A::s - expecting b to be passed',
+                '15: TooFewArguments - Too few arguments for A::m - expecting a to be passed',
+                '15: TooFewArguments - Too few arguments for A::m - expecting b to be passed',
+                '16: TooFewArguments - Too few arguments for A::m - expecting a to be passed',
+                '17: TooFewArguments - Too few arguments for A::__invoke - expecting b to be passed',
+                '18: TooFewArguments - Too few arguments for B::m - expecting y to be passed',
+                '18: TooFewArguments - Too few arguments for A::m - expecting b to be passed',
+                '19: InvalidPassByReference - Parameter 1 of A::byRef expects a variable',
+                '19: TooFewArguments - Too few arguments for A::byRef - expecting b to be passed',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type . ' - ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testConstructorOverloadReportsBothIssuesOfTheLastDeclaredSignature(): void
     {
         $this->testConfig->throw_exception = false;
