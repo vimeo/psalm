@@ -1208,6 +1208,155 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'initializationCheckInWakeupOfAnImmutableClass' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-immutable
+                     */
+                    final class Some {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function __wakeup(): void {
+                            if (false === isset($this->locale)) {
+                                $this->locale = "";
+                            }
+                        }
+
+                        public function getLocale(): string {
+                            return $this->locale;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'initializationCheckInUnserialize' => [
+                'code' => '<?php
+                    final class Some {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function __unserialize(array $data): void {
+                            if (!isset($this->locale)) {
+                                $this->locale = (string) ($data["locale"] ?? "");
+                            }
+                        }
+
+                        public function getLocale(): string {
+                            return $this->locale;
+                        }
+                    }',
+            ],
+            'initializationCheckInUnserializeOfSerializable' => [
+                'code' => '<?php
+                    final class Some implements Serializable {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function serialize(): string {
+                            return $this->locale;
+                        }
+
+                        public function unserialize($data): void {
+                            if (!isset($this->locale)) {
+                                $this->locale = $data;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax', 'DeprecatedInterface', 'MissingParamType'],
+            ],
+            'readonlyPropertyInitializedInWakeup' => [
+                'code' => '<?php
+                    final class Some {
+                        private readonly string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function __wakeup(): void {
+                            if (!isset($this->locale)) {
+                                $this->locale = "";
+                            }
+                        }
+
+                        public function getLocale(): string {
+                            return $this->locale;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+                'php_version' => '8.1',
+            ],
+            'propertyReadInWakeupWithoutACheck' => [
+                'code' => '<?php
+                    final class Some {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function __wakeup(): void {
+                            echo $this->locale;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'untypedPropertyBeforePhp74' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var int */
+                        public $foo = 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.3',
+            ],
+            'typedPropertyInPhp74' => [
+                'code' => '<?php
+                    final class A {
+                        public int $foo = 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'propertyOfAnArgumentKeptByACycleOfCallsThatWritesNothing' => [
+                'code' => '<?php
+                    final class Obj {
+                        public ?int $p = null;
+                    }
+
+                    function test(): int {
+                        $o = new Obj();
+                        $o->p = 5;
+                        n($o);
+
+                        return $o->p;
+                    }
+
+                    function n(Obj $a): void {
+                        n2($a);
+                    }
+
+                    function n2(Obj $a): void {
+                        if ($a->p === 100) {
+                            n($a);
+                        }
+                    }',
+            ],
             'objectAnalyzedOnceUnderOneOfSeveralNames' => [
                 'code' => '<?php
                     final class A {
@@ -1305,6 +1454,198 @@ final class PropertyTypeTest extends TestCase
                     '$i===' => '1',
                     '$j===' => '1',
                 ],
+            ],
+            'intAssignedToAFloatPropertyIsConvertedToFloat' => [
+                'code' => '<?php
+                    final class Invoice {
+                        public float $total = 0.0;
+                        public ?float $discount = null;
+                        public static float $sum = 0.0;
+                    }
+
+                    /**
+                     * @param int<1, 3> $range
+                     * @param list<int> $list
+                     */
+                    function f(Invoice $i, int $int, ?int $nullable, int $range, array $list): void {
+                        $i->total = 0;
+                        /** @psalm-check-type-exact $i->total = 0.0 */;
+                        $i->total = $int;
+                        /** @psalm-check-type-exact $i->total = float */;
+                        $i->total = $range;
+                        /** @psalm-check-type-exact $i->total = 1.0|2.0|3.0 */;
+                        [$i->total] = [4];
+                        /** @psalm-check-type-exact $i->total = 4.0 */;
+                        foreach ($list as $i->total) {
+                            /** @psalm-check-type-exact $i->total = float */;
+                        }
+                        $i->discount = $nullable;
+                        /** @psalm-check-type-exact $i->discount = float|null */;
+                        Invoice::$sum = 5;
+                        /** @psalm-check-type-exact Invoice::$sum = 5.0 */;
+                        Invoice::$sum = $int;
+                        /** @psalm-check-type-exact Invoice::$sum = float */;
+                    }',
+            ],
+            'intAssignedToAFloatPropertyIsNotAContradictionOfItsFloatValue' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class Invoice {
+                        private float $total = 0.0;
+
+                        public function reset(int $count): void {
+                            $this->total = $count;
+
+                            if ($this->total === 0.0) {
+                                echo "zero";
+                            }
+                        }
+                    }',
+            ],
+            'intOfATemplateAssignedToAFloatPropertyIsConvertedToFloat' => [
+                'code' => '<?php
+                    final class Box {
+                        public float $value = 0.0;
+                    }
+
+                    /**
+                     * @template T of int
+                     * @param T $int
+                     */
+                    function f(Box $box, int $int): void {
+                        $box->value = $int;
+                        /** @psalm-check-type-exact $box->value = float */;
+                    }',
+            ],
+            'otherTypesOfATemplateAssignedToAFloatPropertyStayOfTheTemplate' => [
+                'code' => '<?php
+                    final class Box {
+                        public float|DateTime|null $value = null;
+                    }
+
+                    /**
+                     * @template T of int|DateTime
+                     * @param T $v
+                     * @return T|null
+                     */
+                    function f(Box $box, int|DateTime $v): int|DateTime|null {
+                        $box->value = $v;
+
+                        if (is_float($box->value)) {
+                            return null;
+                        }
+
+                        return $box->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfATemplateAssignedToAFloatPropertyIsRemovedByANullCheck' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?float $value = null;
+                    }
+
+                    /**
+                     * @template T of int|null
+                     * @param T $v
+                     */
+                    function f(Box $box, ?int $v): float {
+                        $box->value = $v;
+
+                        return $box->value ?? 1.0;
+                    }',
+            ],
+            'intAssignedToAPropertyOfOneOfSeveralClassesIsConvertedForTheFloatOne' => [
+                'code' => '<?php
+                    final class FloatBox {
+                        /** @var float|ArrayObject<int, int> */
+                        public float|ArrayObject $value = 0.0;
+                    }
+
+                    final class IntBox {
+                        /** @var int|ArrayObject<int, int> */
+                        public int|ArrayObject $value = 0;
+                    }
+
+                    /** @param int|ArrayObject<int, int> $v */
+                    function f(FloatBox|IntBox $a, IntBox|FloatBox $b, int|ArrayObject $v): void {
+                        $a->value = $v;
+                        /** @psalm-check-type-exact $a->value = int|float|ArrayObject<int, int> */;
+                        $b->value = $v;
+                        /** @psalm-check-type-exact $b->value = int|float|ArrayObject<int, int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'intWrittenToAFloatPropertyPassedByReferenceIsConvertedToFloat' => [
+                'code' => '<?php
+                    final class Box {
+                        public float $value = 0.0;
+                        public static float $sum = 0.0;
+                    }
+
+                    /** @param-out int $x */
+                    function reset_to_one(float &$x): void {
+                        $x = 1;
+                    }
+
+                    function f(Box $box): void {
+                        reset_to_one($box->value);
+                        /** @psalm-check-type-exact $box->value = float */;
+                        reset_to_one(Box::$sum);
+                        /** @psalm-check-type-exact Box::$sum = float */;
+                    }',
+            ],
+            'intAssignedToAFloatUnionPropertyIsConvertedToFloat' => [
+                'code' => '<?php
+                    final class Box {
+                        public float|string $value = "";
+                    }
+
+                    function f(Box $box, int|string $v): void {
+                        $box->value = $v;
+                        /** @psalm-check-type-exact $box->value = float|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'intAssignedToAPropertyOfAFloatOrAGenericObjectIsConvertedToFloat' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var float|ArrayObject<int, int> */
+                        public float|ArrayObject $value = 0.0;
+                    }
+
+                    /** @param int|ArrayObject<int, int> $v */
+                    function f(Box $box, int|ArrayObject $v): void {
+                        $box->value = $v;
+                        /** @psalm-check-type-exact $box->value = float|ArrayObject<int, int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'intAssignedToAPropertyThatTakesAnIntStaysAnInt' => [
+                'code' => '<?php
+                    final class Box {
+                        public int|float $native = 0.0;
+                        /** @var float */
+                        public $docblock = 0.0;
+                    }
+
+                    $box = new Box();
+                    $box->native = 1;
+                    /** @psalm-check-type-exact $box->native = 1 */;
+                    $box->docblock = 1;
+                    /** @psalm-check-type-exact $box->docblock = 1 */;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'objectOfAPropertyAssignedFromItsValueIsEvaluatedOnce' => [
                 'code' => '<?php
@@ -2982,6 +3323,176 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RedundantPropertyInitializationCheck', 'RedundantCondition'],
+            ],
+            'propertyReadOnlyWhereANegatedIssetDoesNotHoldMayBeLeftUninitialisedByAReturnOfConstructor' => [
+                'code' => '<?php
+                    final class Canary {
+                        public function cancel(): void {}
+                    }
+
+                    final class Response {
+                        private Canary $canary;
+
+                        public function __construct(bool $pushed) {
+                            if ($pushed) {
+                                return;
+                            }
+
+                            $this->canary = new Canary();
+                        }
+
+                        public function a(): void {
+                            if (!isset($this->canary)) {
+                                echo "none";
+                            } else {
+                                $this->canary->cancel();
+                            }
+                        }
+
+                        public function b(): ?Canary {
+                            return !isset($this->canary) ? null : $this->canary;
+                        }
+
+                        public function c(): void {
+                            if (!isset($this->canary)) {
+                                return;
+                            }
+
+                            $this->canary->cancel();
+                        }
+
+                        public function d(): void {
+                            !isset($this->canary) || $this->canary->cancel();
+                        }
+
+                        public function e(bool $skip): void {
+                            if ($skip || !isset($this->canary)) {
+                                echo "none";
+                            } elseif (rand(0, 1)) {
+                                $this->canary->cancel();
+                            }
+                        }
+
+                        public function f(bool $skip): void {
+                            if (!isset($this->canary) or $skip) {
+                                return;
+                            }
+
+                            $this->canary->cancel();
+                        }
+
+                        public function g(bool $log): void {
+                            if (!isset($this->canary)) {
+                                return;
+                            } elseif ($log) {
+                                echo "set";
+                            } else {
+                                echo "quiet";
+                            }
+
+                            $this->canary->cancel();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantPropertyInitializationCheck', 'RedundantCondition', 'TypeDoesNotContainType'],
+            ],
+            'propertyReadOnlyWhereEmptyDoesNotHoldMayBeLeftUninitialisedByAReturnOfConstructor' => [
+                'code' => '<?php
+                    final class Canary {
+                        public function cancel(): void {}
+                    }
+
+                    final class Response {
+                        private Canary $canary;
+
+                        public function __construct(bool $pushed) {
+                            if ($pushed) {
+                                return;
+                            }
+
+                            $this->canary = new Canary();
+                        }
+
+                        public function a(): void {
+                            if (!empty($this->canary)) {
+                                $this->canary->cancel();
+                            }
+                        }
+
+                        public function b(): void {
+                            if (empty($this->canary)) {
+                                return;
+                            }
+
+                            $this->canary->cancel();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantPropertyInitializationCheck', 'RedundantCondition', 'TypeDoesNotContainType'],
+            ],
+            'propertyReadOnlyWhereIssetHoldsInAWhileOrALogicalAndMayBeLeftUninitialisedByAReturnOfConstructor' => [
+                'code' => '<?php
+                    final class Canary {
+                        public function cancel(): void {}
+                    }
+
+                    final class Response {
+                        private Canary $canary;
+
+                        public function __construct(bool $pushed) {
+                            if ($pushed) {
+                                return;
+                            }
+
+                            $this->canary = new Canary();
+                        }
+
+                        public function a(): void {
+                            if (isset($this->canary) and rand(0, 1)) {
+                                $this->canary->cancel();
+                            }
+                        }
+
+                        public function b(): void {
+                            while (isset($this->canary)) {
+                                $this->canary->cancel();
+                            }
+                        }
+
+                        public function c(): void {
+                            isset($this->canary) and $this->canary->cancel();
+                        }
+
+                        public function d(): void {
+                            !isset($this->canary) or $this->canary->cancel();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantPropertyInitializationCheck', 'RedundantCondition', 'TypeDoesNotContainType'],
+            ],
+            'propertyReadOnlyThroughACoalesceAssignmentMayBeLeftUninitialisedByAReturnOfConstructor' => [
+                'code' => '<?php
+                    final class Canary {
+                        public function cancel(): void {}
+                    }
+
+                    final class Response {
+                        private Canary $canary;
+
+                        public function __construct(bool $pushed) {
+                            if ($pushed) {
+                                return;
+                            }
+
+                            $this->canary = new Canary();
+                        }
+
+                        public function a(): Canary {
+                            return $this->canary ??= new Canary();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantPropertyInitializationCheck', 'RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'propertyInitialisedBeforeEveryReturnOfConstructor' => [
                 'code' => '<?php
@@ -6949,6 +7460,152 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'initializationCheckInAMethodCalledAfterTheConstructor' => [
+                'code' => '<?php
+                    final class Some {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function reset(): void {
+                            if (!isset($this->locale)) {
+                                $this->locale = "";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantPropertyInitializationCheck',
+            ],
+            'initializationCheckInAMethodNamedUnserializeOfAClassThatIsNotSerializable' => [
+                'code' => '<?php
+                    final class Cache {
+                        private array $items;
+
+                        public function __construct() {
+                            $this->items = [];
+                        }
+
+                        public function unserialize(string $s): void {
+                            if (!isset($this->items)) {
+                                $this->items = [];
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantPropertyInitializationCheck',
+            ],
+            'initializationCheckInClone' => [
+                'code' => '<?php
+                    final class Some {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function __clone() {
+                            if (!isset($this->locale)) {
+                                $this->locale = "";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantPropertyInitializationCheck',
+            ],
+            'propertyOfAnArgumentWrittenThroughACycleOfCallsResolvedFromAnotherMemberFirst' => [
+                'code' => '<?php
+                    final class Obj {
+                        public ?int $p = null;
+                    }
+
+                    function test(): int {
+                        f();
+                        $o = new Obj();
+                        $o->p = 5;
+                        g($o);
+
+                        return $o->p;
+                    }
+
+                    function f(?Obj $a = null): void {
+                        if ($a) {
+                            g($a);
+                            h($a);
+                        }
+                    }
+
+                    function g(Obj $a): void {
+                        f($a);
+                    }
+
+                    function h(Obj $a): void {
+                        $a->p = null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'propertyOfAVariableAClosureCapturesWrittenThroughACycleOfCalls' => [
+                'code' => '<?php
+                    final class Obj {
+                        public ?int $p = null;
+                    }
+
+                    function test(): int {
+                        f();
+                        $o = new Obj();
+                        $o->p = 5;
+                        $c = function () use ($o): void {
+                            g($o);
+                        };
+                        $c();
+
+                        return $o->p;
+                    }
+
+                    function f(?Obj $a = null): void {
+                        if ($a) {
+                            g($a);
+                            h($a);
+                        }
+                    }
+
+                    function g(Obj $a): void {
+                        f($a);
+                    }
+
+                    function h(Obj $a): void {
+                        $a->p = null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'propertyOfAnArgumentWrittenThroughACycleOfCallsThatPassesItAsAnotherParam' => [
+                'code' => '<?php
+                    final class Obj {
+                        public ?int $p = null;
+                    }
+
+                    function test(): int {
+                        $o = new Obj();
+                        $o->p = 5;
+                        f($o, new Obj(), true);
+
+                        return $o->p;
+                    }
+
+                    function f(Obj $a, Obj $b, bool $c): void {
+                        if ($c) {
+                            g($a);
+                        }
+                        k($b);
+                    }
+
+                    function g(Obj $x): void {
+                        f(new Obj(), $x, false);
+                    }
+
+                    function k(Obj $a): void {
+                        $a->p = null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
             'intersectionOfClassConstantsWithNoCommonValueAsAPropertyType' => [
                 'code' => '<?php
                     namespace App;
@@ -8376,6 +9033,83 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Property A::$foo does not have a ' .
                     'declared type - consider int|null',
             ],
+            'missingPropertyTypeOfALiteralDefaultAndARangeOfItsTypeIsItsType' => [
+                'code' => '<?php
+                    /** @return int<10, max> */
+                    function big(): int {
+                        return 10;
+                    }
+
+                    final class Offset {
+                        private $offset = 0;
+
+                        public function stop(): void {
+                            $this->offset = big();
+                        }
+
+                        public function reset(): void {
+                            $this->offset = null;
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Property Offset::$offset does not have a ' .
+                    'declared type - consider int|null',
+            ],
+            'missingPropertyTypeOfANestedLiteralDefaultAndARangeOfItsTypeIsItsType' => [
+                'code' => '<?php
+                    /** @return int<10, max> */
+                    function big(): int {
+                        return 10;
+                    }
+
+                    final class Offsets {
+                        private $offsets = [0];
+
+                        public function stop(): void {
+                            $this->offsets = [big()];
+                        }
+
+                        public function reset(): void {
+                            $this->offsets = null;
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Property Offsets::$offsets does not have a ' .
+                    'declared type - consider list{int}|null',
+            ],
+            'missingPropertyTypeOfADefaultThatIsAConstantOfAnotherClass' => [
+                'code' => '<?php
+                    final class Other {
+                        const FOO = 5;
+                    }
+
+                    final class A {
+                        public $foo = Other::FOO;
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Property A::$foo does not have a ' .
+                    'declared type - consider int',
+            ],
+            'missingPropertyTypeOfAnEnumCaseDefaultKeepsTheDefault' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    final class Hand {
+                        public $suit = Suit::Hearts;
+
+                        public function change(): void {
+                            $this->suit = Suit::Spades;
+                        }
+
+                        public function clear(): void {
+                            $this->suit = null;
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - Property Hand::$suit does not have a ' .
+                    'declared type - consider enum(Suit::Hearts)|enum(Suit::Spades)|null',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'badAssignment' => [
                 'code' => '<?php
                     class A {
@@ -8388,6 +9122,21 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'isIntOnAFloatPropertyAssignedAnInt' => [
+                'code' => '<?php
+                    final class Invoice {
+                        private float $total = 0.0;
+
+                        public function reset(): void {
+                            $this->total = 0;
+
+                            if (is_int($this->total)) {
+                                echo "never printed";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'badStaticAssignment' => [
                 'code' => '<?php
@@ -8503,6 +9252,66 @@ final class PropertyTypeTest extends TestCase
                     $a = rand(0, 5) > 3 ? "hello" : new stdClass;
                     echo $a->foo;',
                 'error_message' => 'PossiblyInvalidPropertyFetch',
+            ],
+            'possiblyBadFetchOnMixedOrFalse' => [
+                'code' => '<?php
+                    function fetch(mixed $user, bool $forbidden): void {
+                        if ($forbidden) {
+                            $user = false;
+                        }
+
+                        echo $user->name;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+                'error_levels' => ['MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'undefinedPropertyOfAnIntersectionAfterMixed' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+                    }
+                    interface I {}
+
+                    function f(mixed $m, mixed $n, bool $b): void {
+                        if ($n instanceof A && $n instanceof I) {
+                            if ($b) {
+                                $m = $n;
+                            }
+
+                            echo $m->nope;
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => ['MixedArgument', 'MixedAssignment', 'MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'undefinedPropertyOfAnIntersectionAmongPossibleNames' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+                    }
+                    interface I {}
+
+                    /** @param A&I $x */
+                    function f(bool $b, $x): void {
+                        $name = $b ? "a" : "nope";
+                        echo $x->$name;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'possiblyBadFetchOnUnboundedTemplateOrFalse' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|false $user
+                     */
+                    function fetch($user): void {
+                        echo $user->name;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+                'error_levels' => ['MixedPropertyFetch'],
             ],
             'mixedPropertyFetch' => [
                 'code' => '<?php
@@ -8781,6 +9590,152 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyReadWhereANegatedIssetHoldsIsReportedAtAReturnOfConstructor' => [
+                'code' => '<?php
+                    final class Canary {
+                        public function cancel(): void {}
+                    }
+
+                    final class Response {
+                        private Canary $canary;
+
+                        public function __construct(bool $pushed) {
+                            if ($pushed) {
+                                return;
+                            }
+
+                            $this->canary = new Canary();
+                        }
+
+                        public function a(): void {
+                            if (!isset($this->canary)) {
+                                $this->canary->cancel();
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck', 'TypeDoesNotContainType', 'MixedMethodCall'],
+            ],
+            'propertyReadAfterANegatedIssetThatDoesNotLeaveIsReportedAtAReturnOfConstructor' => [
+                'code' => '<?php
+                    final class Canary {
+                        public function cancel(): void {}
+                    }
+
+                    final class Response {
+                        private Canary $canary;
+
+                        public function __construct(bool $pushed) {
+                            if ($pushed) {
+                                return;
+                            }
+
+                            $this->canary = new Canary();
+                        }
+
+                        public function a(): void {
+                            if (!isset($this->canary)) {
+                                echo "none";
+                            }
+
+                            $this->canary->cancel();
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck', 'TypeDoesNotContainType'],
+            ],
+            'propertyReadInTheElseOfAnIssetAndAnotherConditionIsReportedAtAReturnOfConstructor' => [
+                'code' => '<?php
+                    final class Canary {
+                        public function cancel(): void {}
+                    }
+
+                    final class Response {
+                        private Canary $canary;
+
+                        public function __construct(bool $pushed) {
+                            if ($pushed) {
+                                return;
+                            }
+
+                            $this->canary = new Canary();
+                        }
+
+                        public function a(bool $skip): void {
+                            if (!isset($this->canary) && $skip) {
+                                return;
+                            }
+
+                            $this->canary->cancel();
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck', 'TypeDoesNotContainType'],
+            ],
+            'propertyWrittenIntoByACoalesceAssignmentIsReportedAtAReturnOfConstructor' => [
+                'code' => '<?php
+                    final class Canary {
+                        public ?int $count = null;
+
+                        public function cancel(): void {}
+                    }
+
+                    final class Response {
+                        private Canary $canary;
+
+                        public function __construct(bool $pushed) {
+                            if ($pushed) {
+                                return;
+                            }
+
+                            $this->canary = new Canary();
+                        }
+
+                        public function a(): bool {
+                            return isset($this->canary);
+                        }
+
+                        public function b(): void {
+                            $this->canary->count ??= 1;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck', 'TypeDoesNotContainType'],
+            ],
+            'propertyReadAfterALoopThatANegatedIssetContinuesIsReportedAtAReturnOfConstructor' => [
+                'code' => '<?php
+                    final class Canary {
+                        public ?int $count = null;
+
+                        public function cancel(): void {}
+                    }
+
+                    final class Response {
+                        private Canary $canary;
+
+                        public function __construct(bool $pushed) {
+                            if ($pushed) {
+                                return;
+                            }
+
+                            $this->canary = new Canary();
+                        }
+
+                        public function a(): void {
+                            foreach ([1, 2] as $_) {
+                                if (!isset($this->canary)) {
+                                    continue;
+                                }
+
+                                $this->canary->cancel();
+                            }
+
+                            $this->canary->cancel();
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck', 'TypeDoesNotContainType'],
             ],
             'propertyReadUnconditionallyInATraitIsReportedAtAReturnOfConstructor' => [
                 'code' => '<?php
@@ -10293,6 +11248,26 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'InaccessibleProperty',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'typedPropertyBeforePhp74' => [
+                'code' => '<?php
+                    final class A {
+                        public int $foo = 0;
+                    }',
+                'error_message' => 'ParseError - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - '
+                    . 'Typed properties are only available in PHP 7.4 and later, but A::$foo uses one',
+                'error_levels' => [],
+                'php_version' => '7.3',
+            ],
+            'typedStaticPropertyInTraitBeforePhp74' => [
+                'code' => '<?php
+                    trait T {
+                        private static ?string $name = null;
+                    }',
+                'error_message' => 'ParseError - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:40 - '
+                    . 'Typed properties are only available in PHP 7.4 and later, but T::$name uses one',
+                'error_levels' => [],
+                'php_version' => '7.3',
             ],
             'promotedPropertyBeforePhp8' => [
                 'code' => '<?php

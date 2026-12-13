@@ -22,6 +22,7 @@ use Psalm\Internal\Provider\FunctionReturnTypeProvider;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use UnexpectedValueException;
@@ -203,11 +204,39 @@ final class Functions
     }
 
     /**
+     * Whether a function is a native one with several signatures, of which its storage has only the first
+     */
+    public function hasSeveralSignatures(string $function_id, FunctionStorage $storage): bool
+    {
+        return $storage->builtin
+            && !$this->hasStubbedFunction($function_id)
+            && count(InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? []) > 1;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
         self::$stubbed_functions[strtolower($function_id)] = $storage;
+    }
+
+    /**
+     * The global functions of the storage of a file that was scanned again become those of its new storage
+     *
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function replaceGlobalFunctions(FileStorage $replaced, FileStorage $file_storage): void
+    {
+        foreach ($replaced->functions as $function_id => $storage) {
+            $function_id_lc = strtolower($function_id);
+
+            if (isset($file_storage->functions[$function_id])
+                && (self::$stubbed_functions[$function_id_lc] ?? null) === $storage
+            ) {
+                self::$stubbed_functions[$function_id_lc] = $file_storage->functions[$function_id];
+            }
+        }
     }
 
     /**

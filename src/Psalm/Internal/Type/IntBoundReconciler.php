@@ -107,6 +107,8 @@ final class IntBoundReconciler extends Reconciler
             ? $assertion->value + ($is_min ? 1 : -1)
             : $assertion->value;
 
+        // every integer is within PHP_INT_MIN and PHP_INT_MAX
+        $int_bound = $is_min ? PHP_INT_MIN : PHP_INT_MAX;
         $redundant = true;
 
         if ($assertion->doesFilterNullOrFalse() &&
@@ -124,7 +126,7 @@ final class IntBoundReconciler extends Reconciler
             } elseif ($atomic_type instanceof TIntRange) {
                 $range_bound = $is_min ? $atomic_type->min_bound : $atomic_type->max_bound;
 
-                if ($range_bound !== null && ($is_min ? $range_bound >= $bound : $range_bound <= $bound)) {
+                if ($is_min ? ($range_bound ?? $int_bound) >= $bound : ($range_bound ?? $int_bound) <= $bound) {
                     // if the whole range is within the bound, the check is redundant
                 } elseif ($atomic_type->contains($bound)) {
                     // if the range contains the bound, the range must be adapted
@@ -147,6 +149,8 @@ final class IntBoundReconciler extends Reconciler
                     $redundant = false;
                     $existing_var_type->removeType($atomic_type->getKey());
                 }
+            } elseif ($atomic_type instanceof TInt && $bound === $int_bound) {
+                // any integer is within the bound
             } elseif ($atomic_type instanceof TInt) {
                 $redundant = false;
                 $existing_var_type->removeType($atomic_type->getKey());
