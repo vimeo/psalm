@@ -2606,6 +2606,51 @@ final class UnusedCodeTest extends TestCase
 
                     array_map(function($i) { echo $i;}, $a);',
             ],
+            'builtinFunctionsWithSideEffectsAreNotUnused' => [
+                'code' => '<?php
+                    function nextDay(DateTime $date, DateInterval $interval): void {
+                        date_modify($date, "+1 day");
+                        date_add($date, $interval);
+                        date_timestamp_set($date, 0);
+                    }
+
+                    function save(mysqli $connection, mysqli_stmt $statement, int $id): void {
+                        mysqli_stmt_bind_param($statement, "i", $id);
+                        mysqli_stmt_execute($statement);
+                        mysqli_commit($connection);
+                    }
+
+                    function secondRow(mysqli_result $result): ?array {
+                        mysqli_fetch_row($result);
+                        return mysqli_fetch_row($result);
+                    }
+
+                    function format(NumberFormatter $formatter): void {
+                        numfmt_set_pattern($formatter, "#");
+                        locale_set_default("fr");
+                    }
+
+                    function secondWord(string $text): string {
+                        strtok($text, " ");
+                        return (string) strtok(" ");
+                    }
+
+                    function write(XMLWriter $writer): void {
+                        xmlwriter_start_element($writer, "a");
+                        xmlwriter_text($writer, "b");
+                        xmlwriter_end_element($writer);
+                    }
+
+                    nextDay(new DateTime(), new DateInterval("P1D"));
+                    save(new mysqli(), new mysqli_stmt(new mysqli(), "SELECT ?"), 1);
+                    $result = mysqli_query(new mysqli(), "SELECT 1");
+                    if ($result instanceof mysqli_result) {
+                        echo count(secondRow($result) ?? []);
+                    }
+                    format(new NumberFormatter("en", 1));
+                    echo secondWord("a b");
+                    write(new XMLWriter());',
+            ],
             'classOnlyInstantiatedInAClosureOfAnotherClass' => [
                 'code' => '<?php
                     final class Item {
