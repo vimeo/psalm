@@ -6282,6 +6282,29 @@ final class IssetTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'issetOnPropertyOfANullableObjectThatNeverHasAValueIsStillContradictory' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @param Box<never>|null $box */
+                    function f(?Box $box): void {
+                        if (isset($box->value)) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:29 - Docblock-defined type null for $box->value is never isset',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'issetOnPropertyOfMemberWithMagicGetterOfUnion' => [
                 'code' => '<?php
                     class A {

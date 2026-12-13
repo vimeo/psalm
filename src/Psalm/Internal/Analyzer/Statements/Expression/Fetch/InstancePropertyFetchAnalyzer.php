@@ -236,26 +236,24 @@ final class InstancePropertyFetchAnalyzer
 
         $statements_analyzer->countMixed($context, false);
 
-        $reads_null_receiver = false;
+        $may_be_null = $stmt_var_type->isNullable() && !$stmt_var_type->ignore_nullable_issues;
 
-        if ($stmt_var_type->isNullable() && !$stmt_var_type->ignore_nullable_issues) {
-            // we can only be sure that the variable is possibly null if we know the var_id
-            if (!$context->inside_isset && $stmt->name instanceof PhpParser\Node\Identifier) {
-                // the null of a `?->` short-circuit is added to the result below, it is not a fetch on null
-                if (!$receiver_state->isNullOnlyByShortCircuit()) {
-                    IssueBuffer::maybeAdd(
-                        new PossiblyNullPropertyFetch(
-                            'Cannot get property on possibly null variable '
-                            . ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var)
-                            . ' of type ' . $stmt_var_type,
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-            } else {
-                $reads_null_receiver = $receiver_state === NullsafeChainState::None;
-            }
+        // we can only be sure that the variable is possibly null if we know the var_id
+        if ($may_be_null
+            && !$context->inside_isset
+            && $stmt->name instanceof PhpParser\Node\Identifier
+            // the null of a `?->` short-circuit is added to the result below, it is not a fetch on null
+            && !$receiver_state->isNullOnlyByShortCircuit()
+        ) {
+            IssueBuffer::maybeAdd(
+                new PossiblyNullPropertyFetch(
+                    'Cannot get property on possibly null variable '
+                    . ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var)
+                    . ' of type ' . $stmt_var_type,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
         }
 
         if ($prop_names === [] || $prop_names === ['']) {
@@ -351,13 +349,14 @@ final class InstancePropertyFetchAnalyzer
         // a member of the union (or a name) that has no such property gives null to isset(), whatever the others give,
         // and so does an object that may be null or not set; a property none of them declares stays unknown
         if ((($missing_in_isset && (!$stmt_var_type->isSingleAtomic() || count($prop_names) > 1))
-                || ($context->inside_isset && $stmt_var_type->possibly_undefined)
-                || $reads_null_receiver)
+                || ($context->inside_isset
+                    && ($stmt_var_type->possibly_undefined
+                        || ($may_be_null && $receiver_state === NullsafeChainState::None))))
             && $stmt_type
             && !$stmt_type->isNullable()
             && !$stmt_type->hasMixed()
         ) {
-            $stmt_type = $stmt_type->getBuilder()->addType(new TNull)->freeze();
+            $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
         }
 
