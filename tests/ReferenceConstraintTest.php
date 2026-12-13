@@ -1337,6 +1337,50 @@ final class ReferenceConstraintTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'byRefConstraintWithinTheReferencedPropertyAfterANarrowerOne' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int|string $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (is_int($r)) {
+                                fillInt($r);
+                            }
+                            if (rand(0, 1)) {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWiderThanAPropertyNoLongerReferenced' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            $local = 1;
+                            $r = &$local;
+                            fillInt($r);
+                            if (rand(0, 1)) {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticVariableThatIsNeverWrittenHasTheTypeOfItsInitializer' => [
                 'code' => '<?php
                     function make(): stdClass {
@@ -2333,6 +2377,91 @@ final class ReferenceConstraintTest extends TestCase
                                 echo 1;
                             } else {
                                 fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWiderThanTheReferencedPropertyAfterACallOfItsType' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            fillInt($r);
+                            if (rand(0, 1)) {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWiderThanTheReferencedPropertyAfterAnIfOfItsType' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (rand(0, 1)) {
+                                fillInt($r);
+                            }
+                            if (rand(0, 1)) {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintOfAnElseWiderThanTheReferencedPropertyAfterAnIfOfItsType' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (rand(0, 1)) {
+                                fillInt($r);
+                            } else {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWiderThanTheReferencedPropertyAfterANarrowerOne' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillScalar(int|string|bool &$i): void { $i = true; }
+
+                    class A {
+                        public int|string $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (is_int($r)) {
+                                fillInt($r);
+                            }
+                            if (rand(0, 1)) {
+                                fillScalar($r);
                             }
                         }
                     }',

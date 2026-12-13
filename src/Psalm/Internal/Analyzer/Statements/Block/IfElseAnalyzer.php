@@ -975,8 +975,8 @@ final class IfElseAnalyzer
     /**
      * Applies to what follows the if the constraints one of its blocks leaves on the variables it passes by reference.
      *
-     * Of two constraints one of which contains the other, the narrowest is kept. A declared type does not give way
-     * to a wider one: the call may leave in the reference a value that type does not allow.
+     * Of two constraints one of which contains the other, the narrowest is kept. A type wider than the one declared for
+     * what the variable is a reference to still conflicts with it: the call may leave in it a value it can't hold.
      */
     public static function mergeByRefConstraints(
         StatementsAnalyzer $statements_analyzer,
@@ -1002,8 +1002,13 @@ final class IfElseAnalyzer
                 || UnionTypeComparator::isContainedBy($codebase, $constraint->type, $outer_constraint->type)
             ) {
                 $outer_context->byref_constraints[$var_id] = $constraint;
-            } elseif ($outer_constraint->is_declared
-                || !UnionTypeComparator::isContainedBy($codebase, $outer_constraint->type, $constraint->type)
+            } elseif (!UnionTypeComparator::isContainedBy($codebase, $outer_constraint->type, $constraint->type)
+                || ($outer_constraint->declared_type
+                    && !UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $constraint->type,
+                        $outer_constraint->declared_type,
+                    ))
             ) {
                 IssueBuffer::maybeAdd(
                     new ConflictingReferenceConstraint(

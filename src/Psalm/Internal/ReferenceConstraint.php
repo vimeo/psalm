@@ -21,8 +21,8 @@ final class ReferenceConstraint
      * @param bool $widen_literals false for a declared type, whose literals limit what the reference may hold
      * @param list<string> $referenced_properties the properties (or items of properties) the variable is a reference
      *                                           to one of
-     * @param bool $is_declared whether the type is the one declared for what the variable is a reference to, and not
-     *                          that of a parameter it was passed to
+     * @param ?Union $declared_type the type declared for what the variable is a reference to, which still limits it
+     *                              once it was passed to a parameter of another type
      * @psalm-capabilities read-props
      * @psalm-suppress ImpureMethodCall only mutates the builder it creates
      */
@@ -30,7 +30,7 @@ final class ReferenceConstraint
         ?Union $type = null,
         bool $widen_literals = true,
         public array $referenced_properties = [],
-        public bool $is_declared = false,
+        public ?Union $declared_type = null,
     ) {
         if ($type && !$widen_literals) {
             $this->type = $type;
