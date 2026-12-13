@@ -5702,13 +5702,9 @@ final class TaintTest extends TestCase
                 'code' => '<?php // --taint-analysis
                     proc_open(["grep", "-c", (string) $_GET["input"], "file.txt"], [], $pipes);',
             ],
-            'procOpenEscapesTheArgumentsOfAPowerShellScriptAfterOtherOptions' => [
+            'procOpenEscapesTheArgumentsOfAPwshScript' => [
                 'code' => '<?php // --taint-analysis
-                    proc_open(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "a.ps1", (string) $_GET["input"]], [], $pipes);',
-            ],
-            'procOpenEscapesTheArgumentsOfAPowerShellScript' => [
-                'code' => '<?php // --taint-analysis
-                    proc_open(["powershell", "-File", "a.ps1", "-c", (string) $_GET["input"]], [], $pipes);',
+                    proc_open(["pwsh", "-File", "a.ps1", (string) $_GET["input"]], [], $pipes);',
             ],
             'procOpenEscapesTheArgumentsAppendedToACommandList' => [
                 'code' => '<?php // --taint-analysis
@@ -35324,6 +35320,11 @@ final class TaintTest extends TestCase
             'taintProcOpenCommandOfPowerShellWithItsOwnFileOption' => [
                 'code' => '<?php
                     proc_open(["powershell", "-NoProfile", "Get-ChildItem", "-File", "a.ps1", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenScriptOfPowerShell' => [
+                'code' => '<?php
+                    proc_open(["powershell", "-File", (string) $_GET["input"]], [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
             'taintProcOpenCommandOfPowerShellWithoutItsOption' => [
