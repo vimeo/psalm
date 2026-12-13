@@ -231,7 +231,6 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             if ($function_call_type->hasCallableType()) {
                 $closure_types = $function_call_type->getClosureTypes() ?: $function_call_type->getCallableTypes();
                 $closure_atomic_type = reset($closure_types);
-                assert($closure_atomic_type !== false);
 
                 $closure_atomic_type = CallableTemplates::atBounds(
                     $statements_source->getCodebase(),

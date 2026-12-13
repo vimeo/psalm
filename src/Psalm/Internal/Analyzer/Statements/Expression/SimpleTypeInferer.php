@@ -36,7 +36,6 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 use ReflectionProperty;
 
-use function assert;
 use function count;
 use function is_string;
 use function strtolower;
@@ -367,22 +366,23 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ClassConstFetch) {
+            $class_name = $stmt->class instanceof PhpParser\Node\Name ? $stmt->class->toString() : null;
+
             if ($stmt->class instanceof PhpParser\Node\Name
                 && $stmt->name instanceof PhpParser\Node\Identifier
-                && $stmt->class->getParts() !== ['static']
-                && $stmt->class->getParts() !== ['parent']
-                && ($stmt->class->getParts() !== ['self'] || $fq_classlike_name !== null)
+                && $class_name !== 'static'
+                && $class_name !== 'parent'
+                && ($class_name !== 'self' || $fq_classlike_name !== null)
             ) {
                 if (isset($existing_class_constants[$stmt->name->name])
                     && $existing_class_constants[$stmt->name->name]->type
                 ) {
-                    if ($stmt->class->getParts() === ['self']) {
+                    if ($class_name === 'self') {
                         return $existing_class_constants[$stmt->name->name]->type;
                     }
                 }
 
-                if ($stmt->class->getParts() === ['self']) {
-                    assert($fq_classlike_name !== null);
+                if ($class_name === 'self') {
                     $const_fq_class_name = $fq_classlike_name;
                 } else {
                     $const_fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(

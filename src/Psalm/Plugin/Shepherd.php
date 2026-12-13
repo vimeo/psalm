@@ -24,7 +24,6 @@ use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_values;
-use function assert;
 use function curl_error;
 use function curl_exec;
 use function curl_getinfo;
@@ -274,7 +273,6 @@ final class Shepherd implements AfterAnalysisInterface
 
         // Prepare new cURL resource
         $ch = curl_init($endpoint);
-        assert($ch !== false);
         // Reporting is best-effort and must not stall the analysis result.
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
         curl_setopt($ch, CURLOPT_TIMEOUT, 30);
