@@ -6006,25 +6006,40 @@ final class ClassTemplateTest extends TestCase
 
                     takesInts(new SomeCollection([1, 2, 3]));',
             ],
-            'nullReturnAgainstTemplatedTypeSilent' => [
+            'nullReturnedForATemplateThatTakesNull' => [
                 'code' => '<?php
-                    /** @template T as array|object|string */
-                    class Cache9 {
-                        /** @var T|null */
-                        private $item = null;
-
+                    /**
+                     * @template T
+                     * @template TNullable of ?stdClass
+                     * @template TNested of T
+                     * @template TNestedNullable of TNullable
+                     */
+                    final class Cache {
                         /** @return T */
-                        public function getItem(bool $flag): array|object|string|null
-                        {
-                            if ($flag) {
-                                return null;
-                            }
-                            return $this->item;
+                        public function unbounded() {
+                            return null;
+                        }
+
+                        /** @return TNullable */
+                        public function nullable() {
+                            return null;
+                        }
+
+                        /** @return TNested */
+                        public function nested() {
+                            return null;
+                        }
+
+                        /** @return TNestedNullable */
+                        public function nestedNullable() {
+                            return null;
+                        }
+
+                        /** @return stdClass|T */
+                        public function inAUnion() {
+                            return null;
                         }
                     }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
             ],
             'partialGenericTypeFillsTemplateDefaults' => [
                 'code' => '<?php
@@ -8462,6 +8477,58 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:34 - Argument 1 of type expects string, but callable[impure](State):(T:AlmostFooMap as mixed)&Foo provided',
+            ],
+            'possiblyNullReturnedForATemplateBoundedByObject' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Registry {
+                        /** @param array<string, T> $services */
+                        public function __construct(private array $services) {}
+
+                        /** @return T */
+                        public function get(string $name) {
+                            return $this->services[$name] ?? null;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullReturnedForATemplateWithANullableNativeReturnType' => [
+                'code' => '<?php
+                    /** @template T as array|object|string */
+                    class Cache9 {
+                        /** @var T|null */
+                        private $item = null;
+
+                        /** @return T */
+                        public function getItem(bool $flag): array|object|string|null
+                        {
+                            if ($flag) {
+                                return null;
+                            }
+                            return $this->item;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'templateBoundedByObjectNotReturnedOnEveryPath' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Registry {
+                        /** @var T|null */
+                        private $service = null;
+
+                        /** @return T */
+                        public function get() {
+                            if ($this->service !== null) {
+                                return $this->service;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidNullableReturnType',
             ],
             'templateWithNoReturn' => [
                 'code' => '<?php
