@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Storage\Assertion\InArray;
@@ -223,6 +224,11 @@ final class Clause implements Stringable
                     $comparand = $assertion->comparand;
                 } elseif ($assertion instanceof InArray || $assertion instanceof NotInArray) {
                     $comparand = $assertion->haystack;
+
+                    // `$a[$k]` is another array once `$k` changes (see Algebra::getTruthsFromFormula())
+                    if ($comparand !== null && ExpressionIdentifier::dependsOnVar($comparand, $var_id)) {
+                        return true;
+                    }
                 } else {
                     continue;
                 }
