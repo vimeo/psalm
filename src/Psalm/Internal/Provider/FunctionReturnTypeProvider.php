@@ -21,6 +21,7 @@ use Psalm\Internal\Provider\ReturnTypeProvider\ArrayFirstLastReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayFlipReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayIntersectKeyReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayKeyFirstLastReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\ArrayKeysValuesReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMergeReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayPadReturnTypeProvider;
@@ -108,6 +109,7 @@ final class FunctionReturnTypeProvider
         $this->registerClass(ArrayIntersectKeyReturnTypeProvider::class);
         $this->registerClass(ArrayDiffKeyReturnTypeProvider::class);
         $this->registerClass(ArrayKeyFirstLastReturnTypeProvider::class);
+        $this->registerClass(ArrayKeysValuesReturnTypeProvider::class);
         $this->registerClass(ArrayMapReturnTypeProvider::class);
         $this->registerClass(ArrayMergeReturnTypeProvider::class);
         $this->registerClass(ArrayPadReturnTypeProvider::class);
