@@ -40,6 +40,7 @@ use function array_values;
 use function in_array;
 use function is_string;
 use function preg_match;
+use function str_starts_with;
 use function strpbrk;
 use function strpos;
 use function strtolower;
@@ -777,6 +778,22 @@ final class TryAnalyzer
                     $finally_context->vars_in_scope,
                     $finally_context->assigned_var_ids,
                 );
+
+                foreach ($try_context->finally_scope->returns as [$return_source, $return_vars, $return_possibly]) {
+                    foreach ($finally_context->assigned_var_ids as $var_id => $_) {
+                        if (str_starts_with($var_id, '$this->') && isset($finally_context->vars_in_scope[$var_id])) {
+                            $return_vars[$var_id] = $finally_context->vars_in_scope[$var_id];
+                        }
+                    }
+
+                    if ($context->finally_scope !== null) {
+                        $context->finally_scope->returns[] = [$return_source, $return_vars, $return_possibly];
+                    } else {
+                        $return_source->addReturnVars($return_vars, $return_possibly);
+                    }
+                }
+
+                $try_context->finally_scope->returns = [];
 
                 $finally_has_returned = $finally_context->has_returned;
 

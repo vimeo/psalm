@@ -330,6 +330,14 @@ abstract class CallAnalyzer
 
                 $context->calling_method_id = $old_calling_method_id;
 
+                // the properties the method initialized are assigned by the call (a finally block hands them to the
+                // returns of the constructor it runs for)
+                foreach ($context->vars_in_scope as $var => $type) {
+                    if (str_starts_with($var, '$this->') && $type->initialized && !isset($local_vars_in_scope[$var])) {
+                        $context->assigned_var_ids[$var] ??= 0;
+                    }
+                }
+
                 foreach ($local_vars_in_scope as $var => $type) {
                     $context->vars_in_scope[$var] = $type;
                 }
