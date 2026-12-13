@@ -1107,6 +1107,26 @@ final class MatchTest extends TestCase
                 /** @param "a"|"b"|"c" $s */
                 function g(string $s): void {
                     echo match ($s) { "a", "a" => 1, default => 2 };
+                }
+
+                function h(mixed $m, ?string $n, bool $b): void {
+                    echo match ($m) { null, null => 1, default => 2 };
+                    echo match ($m) { false, true, false => 1, default => 2 };
+                    echo match ($m) { Suit::Hearts, Suit::Spades, Suit::Hearts => 1, default => 2 };
+                    echo match ($n) { null, "a", null => 1, default => 2 };
+                    echo match ($b) { true, true => 1, default => 2 };
+                }
+
+                /**
+                 * @param int<0, 5> $i
+                 * @param "a" $a
+                 */
+                function i(int $i, string $s, bool $b, string $a): void {
+                    echo match ($i) { 0, 1, 0 => 1, default => 2 };
+                    $x = $b ? "a" : "b";
+                    echo match ($s) { "a", $x => 1, default => 2 };
+                    echo match ($s) { "a", $a => 1, default => 2 };
+                    echo match (true) { $s === "a", $s === "b" => 1, default => 2 };
                 }',
         );
 
@@ -1120,6 +1140,12 @@ final class MatchTest extends TestCase
                 '8:50 ParadoxicalCondition',
                 '9:56 TypeDoesNotContainType',
                 '16:44 DocblockTypeContradiction',
+                '20:45 ParadoxicalCondition',
+                '21:52 ParadoxicalCondition',
+                '22:67 ParadoxicalCondition',
+                '23:50 TypeDoesNotContainNull',
+                '24:45 TypeDoesNotContainType',
+                '32:45 DocblockTypeContradiction',
             ],
             array_values(array_unique(array_map(
                 static fn(IssueData $issue): string => "$issue->line_from:$issue->column_from $issue->type",

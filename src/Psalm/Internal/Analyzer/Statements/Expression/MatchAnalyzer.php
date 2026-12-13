@@ -12,6 +12,8 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\AssertionReconciler;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
@@ -27,12 +29,16 @@ use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
+use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -244,8 +250,10 @@ final class MatchAnalyzer
             return false;
         }
 
-        foreach ($stmt->arms as $arm) {
-            self::checkRepeatedValues($statements_analyzer, $arm->conds ?? [], $subject_type_before_arms);
+        if (!$is_match_on_a_bool) {
+            foreach ($stmt->arms as $arm) {
+                self::checkRepeatedValues($statements_analyzer, $arm->conds ?? [], $subject_type_before_arms);
+            }
         }
 
         if ($switch_var_id && $last_arm->conds !== null && $last_arm->conds !== []) {
@@ -435,8 +443,8 @@ final class MatchAnalyzer
     }
 
     /**
-     * Reports the values an arm lists twice. When the type of the subject contains the value itself, the first
-     * comparison excludes it and the second one is already reported as impossible.
+     * Reports the values an arm lists twice, unless the type of the subject can exclude the value: the analysis of the
+     * second comparison reported it as impossible then
      *
      * @param array<PhpParser\Node\Expr> $conds
      */
@@ -450,7 +458,7 @@ final class MatchAnalyzer
         foreach ($conds as $cond) {
             $cond_type = $statements_analyzer->node_data->getType($cond);
 
-            if (!$cond_type?->isSingle()) {
+            if (!$cond_type?->isSingleAtomic() || $cond_type->from_docblock) {
                 continue;
             }
 
@@ -459,23 +467,47 @@ final class MatchAnalyzer
             if (!$value instanceof TLiteralInt
                 && !$value instanceof TLiteralString
                 && !$value instanceof TLiteralFloat
+                && !$value instanceof TEnumCase
+                && !$value instanceof TNull
+                && !$value instanceof TTrue
+                && !$value instanceof TFalse
             ) {
                 continue;
             }
 
             $key = $value->getKey();
 
-            if (isset($values[$key]) && !isset($subject_type?->getAtomicTypes()[$key])) {
-                IssueBuffer::maybeAdd(
-                    new ParadoxicalCondition(
-                        $value->getId() . ' is already one of the values of this match arm',
-                        new CodeLocation($statements_analyzer->getSource(), $cond),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
+            if (!isset($values[$key])) {
+                $values[$key] = true;
+                continue;
             }
 
-            $values[$key] = true;
+            if ($subject_type) {
+                $other_values = AssertionReconciler::reconcile(
+                    new IsNotIdentical($value),
+                    $subject_type,
+                    null,
+                    $statements_analyzer,
+                    false,
+                    [],
+                );
+
+                if (!UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $statements_analyzer->getCodebase(),
+                    $other_values,
+                    $cond_type,
+                )) {
+                    continue;
+                }
+            }
+
+            IssueBuffer::maybeAdd(
+                new ParadoxicalCondition(
+                    $value->getId() . ' is already one of the values of this match arm',
+                    new CodeLocation($statements_analyzer->getSource(), $cond),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
         }
     }
 
@@ -491,16 +523,16 @@ final class MatchAnalyzer
         PhpParser\Node\Expr $match_condition,
         array $attributes,
     ): PhpParser\Node\Expr {
-        $count = count($conds);
+        $middle = intdiv(count($conds), 2);
+        $left = array_slice($conds, 0, $middle);
+        $right = array_slice($conds, $middle);
 
         // each condition of a chain excludes the values of all those before it: halves keep a long one from taking
         // quadratically many exclusions
-        if ($count > 8) {
-            $middle = intdiv($count, 2);
-
+        if ($middle > 4 && $left !== [] && $right !== []) {
             return new VirtualBooleanOr(
-                self::getArmCondition(array_slice($conds, 0, $middle), $match_condition, $attributes),
-                self::getArmCondition(array_slice($conds, $middle), $match_condition, $attributes),
+                self::getArmCondition($left, $match_condition, $attributes),
+                self::getArmCondition($right, $match_condition, $attributes),
                 $attributes,
             );
         }
