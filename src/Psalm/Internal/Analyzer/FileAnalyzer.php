@@ -474,7 +474,8 @@ class FileAnalyzer extends SourceAnalyzer
             }
 
             // this can happen when stubbing
-            if (!$this->codebase->classExists($stmt->name->name)
+            if (!ClassLikeAnalyzer::isReservedClassName($stmt->name->name, $this->codebase)
+                && !$this->codebase->classExists($stmt->name->name)
                 && !$this->codebase->classlikes->enumExists($stmt->name->name)
             ) {
                 return;
@@ -499,9 +500,13 @@ class FileAnalyzer extends SourceAnalyzer
             }
 
             // this can happen when stubbing
-            if (!$this->codebase->interfaceExists($stmt->name->name)
-                || !$this->isStorageDeclaration($stmt, $stmt->name->name)
+            if (!ClassLikeAnalyzer::isReservedClassName($stmt->name->name, $this->codebase)
+                && !$this->codebase->interfaceExists($stmt->name->name)
             ) {
+                return;
+            }
+
+            if (!$this->isStorageDeclaration($stmt, $stmt->name->name)) {
                 return;
             }
 
@@ -515,8 +520,10 @@ class FileAnalyzer extends SourceAnalyzer
 
     private function isStorageDeclaration(PhpParser\Node\Stmt\ClassLike $stmt, string $fq_class_name): bool
     {
-        return ClassLikeAnalyzer::isStorageDeclaration(
-            $this->codebase->classlike_storage_provider->get($fq_class_name),
+        $classlike_storage_provider = $this->codebase->classlike_storage_provider;
+
+        return $classlike_storage_provider->has($fq_class_name) && ClassLikeAnalyzer::isStorageDeclaration(
+            $classlike_storage_provider->get($fq_class_name),
             $stmt,
             $this->file_path,
         );
