@@ -644,9 +644,11 @@ final class IfAnalyzer
         }
 
         foreach ($possibly_redefined_vars as $var_id => $type) {
+            // what the condition of an elseif assigned is a new value, not a narrowed one from before the if
             if (!isset($possibly_assigned_var_ids[$var_id])
                 && !isset($assigned_in_conditional_var_ids[$var_id])
                 && isset($newly_reconciled_var_ids[$var_id])
+                && !isset($if_scope->elseif_cond_assigned_var_ids[$var_id])
             ) {
                 unset($possibly_redefined_vars[$var_id]);
             } elseif (isset($outer_context->vars_in_scope[$var_id])
