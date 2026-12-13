@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -25,11 +26,13 @@ use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\ConditionalTaintSources;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
+use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
@@ -456,6 +459,36 @@ final class FunctionCallReturnTypeFetcher
         'array_search' => true,
     ];
 
+    // functions that return false almost only for an argument that makes no sense: the code can check that false,
+    // and it is never reported when it doesn't
+    private const RARELY_FALSE_FUNCTIONS = [
+        'collator_compare' => true,
+        'collator_get_locale' => true,
+        'collator_get_sort_key' => true,
+        'getrusage' => true,
+        'idate' => true,
+        'image_type_to_extension' => true,
+        'intlcal_get_actual_maximum' => true,
+        'intlcal_get_actual_minimum' => true,
+        'intltz_count_equivalent_ids' => true,
+        'intltz_get_equivalent_id' => true,
+        'locale_get_display_language' => true,
+        'locale_get_display_name' => true,
+        'locale_get_display_region' => true,
+        'locale_get_display_script' => true,
+        'locale_get_display_variant' => true,
+        'mhash' => true,
+        'numfmt_get_locale' => true,
+        'pspell_suggest' => true,
+        'resourcebundle_locales' => true,
+        'swoole_timer_after' => true,
+        'swoole_timer_tick' => true,
+        'tidy_get_opt_doc' => true,
+        'tidy_parse_string' => true,
+        'tidy_repair_string' => true,
+        'xml_parse_into_struct' => true,
+    ];
+
     /**
      * @psalm-capabilities read-props
      */
@@ -465,10 +498,12 @@ final class FunctionCallReturnTypeFetcher
         TCallable $callmap_callable,
     ): Union {
         $stmt_type = $callmap_callable->return_type ?: Type::getMixed();
+        $function_id = strtolower($function_id);
 
         if (!isset(self::ALWAYS_FALSABLE_FUNCTIONS[$function_id])
             && $stmt_type->isFalsable()
-            && $codebase->config->ignore_internal_falsable_issues
+            && ($codebase->config->ignore_internal_falsable_issues
+                || isset(self::RARELY_FALSE_FUNCTIONS[$function_id]))
         ) {
             $stmt_type = $stmt_type->setProperties(['ignore_falsable_issues' => true]);
         }
@@ -548,6 +583,7 @@ final class FunctionCallReturnTypeFetcher
         $target = self::getCallableTarget($statements_analyzer, $callable_id);
 
         self::taintBuiltinCallableSinks($statements_analyzer, $graph, $stmt, $callable_id, $target[0] ?? null);
+        self::taintCallableShellCommand($statements_analyzer, $graph, $stmt, $callable_id, $target[0] ?? null);
 
         if ($target === null) {
             // a closure: what its body returns (which a return type it declares doesn't hold), from what its
@@ -724,6 +760,43 @@ final class FunctionCallReturnTypeFetcher
 
                 foreach ($statements_analyzer->node_data->getType($arg)->parent_nodes ?? [] as $parent_node) {
                     $graph->addPath($parent_node, $sink_node, 'arg');
+                }
+            }
+        }
+    }
+
+    /**
+     * The command given to a callable that runs one (see ShellCommandTaints)
+     */
+    private static function taintCallableShellCommand(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $callable_id,
+        ?FunctionLikeStorage $storage,
+    ): void {
+        if (!ShellCommandTaints::runsCommand($callable_id)) {
+            return;
+        }
+
+        $args = $stmt->getArgs();
+        $params = $storage->params ?? InternalCallMapHandler::getCallablesFromCallMap($callable_id)[0]->params ?? [];
+
+        foreach ($params as $i => $param) {
+            foreach (self::callableArgIndices($params, $args, $i) as $arg_index) {
+                $arg = $args[$arg_index];
+                $arg_type = $statements_analyzer->node_data->getType($arg->value) ?? Type::getMixed();
+
+                foreach ($arg_type->parent_nodes as $parent_node) {
+                    ShellCommandTaints::addArgumentSink(
+                        $graph,
+                        $callable_id,
+                        $param,
+                        $arg_type,
+                        $parent_node,
+                        new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                        $arg->unpack,
+                    );
                 }
             }
         }
@@ -1065,6 +1138,16 @@ final class FunctionCallReturnTypeFetcher
             }
 
             $graph->addArgumentKeySinks($param_node, $param->key_sinks);
+
+            ShellCommandTaints::addArgumentSink(
+                $graph,
+                $target_id,
+                $param,
+                Type::getMixed(),
+                $param_node,
+                $callable_location,
+                false,
+            );
 
             $graph->addPath($argument_node, $param_node, 'arg');
 
@@ -2033,8 +2116,9 @@ final class FunctionCallReturnTypeFetcher
         );
         $graph->addNode($return_node);
 
-        $removed_taints = InternalCallMapHandler::getReturnRemovedTaints($function_id);
         $input_taints = $statements_analyzer->getCodebase()->getInputTaints();
+        $removed_taints = InternalCallMapHandler::getReturnRemovedTaints($function_id)
+            | $stmt_type->getTaintsToRemove($input_taints);
 
         $args = $stmt->getArgs();
         $call_path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $params);
@@ -2045,11 +2129,18 @@ final class FunctionCallReturnTypeFetcher
                     continue;
                 }
 
+                $arg_path_type = $call_path_type ?? $path_type;
+                if (str_ends_with($arg_path_type, TaintFlowGraph::ARRAY_CONVERSION_SUFFIX)
+                    && CastAnalyzer::getArrayConversionSuffix($arg_type) === ''
+                ) {
+                    $arg_path_type = substr($arg_path_type, 0, -strlen(TaintFlowGraph::ARRAY_CONVERSION_SUFFIX));
+                }
+
                 foreach ($arg_type->parent_nodes as $parent_node) {
                     $graph->addPath(
                         $parent_node,
                         $return_node,
-                        $call_path_type ?? $path_type,
+                        $arg_path_type,
                         0,
                         $removed_taints | $arg_type->getTaintsToRemove($input_taints),
                         0,
@@ -2575,25 +2666,37 @@ final class FunctionCallReturnTypeFetcher
                 }
             }
 
-            self::taintUsingFlows(
-                $function_storage,
+            if (!self::taintUndoneEncoding(
+                $statements_analyzer,
                 $taint_flow_graph,
+                $function_storage,
                 $function_id,
                 $args,
                 $specialization_location,
                 $function_call_node,
-                $codebase->getInputTaints(),
                 $removed_taints | $conditionally_removed_taints,
                 $added_taints,
-                $arg_removed_taints,
-                $position_removed_taints,
-                $arg_position_removed_taints,
-                $arg_restored_taints,
-                $function_id === 'implode' || $function_id === 'join'
-                    ? self::getImplodedListFlows($statements_analyzer, $args)
-                    : [],
-                DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params),
-            );
+            )) {
+                self::taintUsingFlows(
+                    $function_storage,
+                    $taint_flow_graph,
+                    $function_id,
+                    $args,
+                    $specialization_location,
+                    $function_call_node,
+                    $codebase->getInputTaints(),
+                    $removed_taints | $conditionally_removed_taints,
+                    $added_taints,
+                    $arg_removed_taints,
+                    $position_removed_taints,
+                    $arg_position_removed_taints,
+                    $arg_restored_taints,
+                    $function_id === 'implode' || $function_id === 'join'
+                        ? self::getImplodedListFlows($statements_analyzer, $args)
+                        : [],
+                    DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params),
+                );
+            }
         }
 
         if (!$stmt->isFirstClassCallable()) {
@@ -2656,6 +2759,72 @@ final class FunctionCallReturnTypeFetcher
         }
 
         return $function_call_node;
+    }
+
+    /**
+     * For a call decoding what an encoder just returned (see DecodingCalls::getUndoneEncoding()), what the decoder
+     * gives back is what the string given to the encoder has, whatever the encoder removed: it flows from there, and
+     * the string decoded gives the rest
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @return bool false for any other call
+     */
+    private static function taintUndoneEncoding(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        FunctionLikeStorage $function_storage,
+        string $function_id,
+        array $args,
+        ?CodeLocation $specialization_location,
+        DataFlowNode $function_call_node,
+        int $removed_taints,
+        int $added_taints,
+    ): bool {
+        $encoding = DecodingCalls::getUndoneEncoding($statements_analyzer, $function_id, $args);
+
+        if ($encoding === null) {
+            return false;
+        }
+
+        [$encoder_id, $encoder_call] = $encoding;
+        $codebase = $statements_analyzer->getCodebase();
+        $encoder_storage = $codebase->functions->getStorage($statements_analyzer, $encoder_id);
+        $encoder_location = new CodeLocation($statements_analyzer->getSource(), $encoder_call);
+
+        $path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params)
+            ?? DecodingCalls::getDeclaredPathType($function_id, 'arg');
+        $given_back_taints = DataFlowGraph::DECODED_TAINTS[$path_type] ?? TaintKind::ALL;
+
+        $graph->addPath(
+            DataFlowNode::getForMethodArgument(
+                $encoder_id,
+                0,
+                $encoder_storage,
+                TaintFlowGraph::isCallSpecialized($graph, $codebase, $encoder_storage, $encoder_location)
+                    ? $encoder_location
+                    : null,
+            ),
+            $function_call_node,
+            'arg',
+            $added_taints | $function_storage->added_taints,
+            ~$given_back_taints | $removed_taints,
+        );
+
+        self::taintUsingFlows(
+            $function_storage,
+            $graph,
+            $function_id,
+            $args,
+            $specialization_location,
+            $function_call_node,
+            $codebase->getInputTaints(),
+            $removed_taints,
+            $added_taints,
+            [$given_back_taints],
+            call_path_type: 'arg',
+        );
+
+        return true;
     }
 
     /**

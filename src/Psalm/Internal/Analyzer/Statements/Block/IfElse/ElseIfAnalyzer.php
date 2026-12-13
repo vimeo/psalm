@@ -14,21 +14,18 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfScope;
-use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Issue\ConflictingReferenceConstraint;
-use Psalm\IssueBuffer;
 use Psalm\Type\Reconciler;
 
 use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
-use function array_key_exists;
 use function array_keys;
 use function array_merge;
 use function array_unique;
@@ -159,14 +156,16 @@ final class ElseIfAnalyzer
         }
 
         // the clauses the condition's own assignments added are about the new value
-        $entry_clauses = [
-            ...$entry_clauses,
-            ...IfConditionalAnalyzer::getClausesAddedByCondition(
-                $elseif->cond,
-                $pre_conditional_context->clauses,
-                $elseif_context->clauses,
-            ),
-        ];
+        if ($if_conditional_scope->if_context_follows_cond) {
+            $entry_clauses = [
+                ...$entry_clauses,
+                ...IfConditionalAnalyzer::getClausesAddedByCondition(
+                    $elseif->cond,
+                    $pre_conditional_context->clauses,
+                    $elseif_context->clauses,
+                ),
+            ];
+        }
 
         // this will see whether any of the clauses in set A conflict with the clauses in set B
         AlgebraAnalyzer::checkForParadox(
@@ -283,42 +282,17 @@ final class ElseIfAnalyzer
             );
 
             if ($newly_reconciled_var_ids) {
-                $elseif_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
-                    $elseif_context->clauses,
-                    $newly_reconciled_var_ids,
-                    $elseif_context->vars_in_scope,
+                IfAnalyzer::forgetWhatDependsOnReconciledVars(
                     $statements_analyzer,
-                )[0];
-
-                foreach ($newly_reconciled_var_ids as $changed_var_id => $_) {
-                    foreach ($elseif_context->vars_in_scope as $var_id => $_) {
-                        if (Reconciler::dependsOnNarrowedVar(
-                            $statements_analyzer->getCodebase(),
-                            $var_id,
-                            $changed_var_id,
-                            $elseif_context->vars_in_scope,
-                        )
-                            && !array_key_exists($var_id, $newly_reconciled_var_ids)
-                            && !array_key_exists($var_id, $cond_referenced_var_ids)
-                            && !Reconciler::narrowingKeepsDescendant(
-                                $statements_analyzer->getCodebase(),
-                                $types_before[$changed_var_id] ?? null,
-                                $elseif_context->vars_in_scope[$changed_var_id] ?? null,
-                                $changed_var_id,
-                                $var_id,
-                            )
-                        ) {
-                            Reconciler::updateDependentVarOfBranch(
-                                $statements_analyzer->getCodebase(),
-                                $elseif_context,
-                                $var_id,
-                                $changed_var_id,
-                            );
-                        }
-                    }
-                }
+                    $elseif_context,
+                    $newly_reconciled_var_ids,
+                    $types_before,
+                    $cond_referenced_var_ids,
+                );
             }
         }
+
+        $old_elseif_context = clone $elseif_context;
 
         $pre_stmts_assigned_var_ids = $elseif_context->assigned_var_ids;
         $elseif_context->assigned_var_ids = [];
@@ -342,34 +316,13 @@ final class ElseIfAnalyzer
         $elseif_context->possibly_assigned_var_ids =
             $pre_stmts_possibly_assigned_var_ids + $new_stmts_possibly_assigned_var_ids;
 
-        $if_scope->references_rebound_in_blocks
-            += $outer_context->mergeConstraintsOfReferencesReboundIn($elseif_context, $elseif->stmts, $codebase);
-
-        foreach ($elseif_context->byref_constraints as $var_id => $byref_constraint) {
-            if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
-                continue;
-            }
-
-            if (isset($outer_context->byref_constraints[$var_id])
-                && ($outer_constraint_type = $outer_context->byref_constraints[$var_id]->type)
-                && $byref_constraint->type
-                && !UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $byref_constraint->type,
-                    $outer_constraint_type,
-                )
-            ) {
-                IssueBuffer::maybeAdd(
-                    new ConflictingReferenceConstraint(
-                        'There is more than one pass-by-reference constraint on ' . $var_id,
-                        new CodeLocation($statements_analyzer, $elseif, $outer_context->include_location, true),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                $outer_context->byref_constraints[$var_id] = $byref_constraint;
-            }
-        }
+        IfElseAnalyzer::mergeByRefConstraints(
+            $statements_analyzer,
+            $outer_context,
+            $elseif_context,
+            $if_scope,
+            $elseif,
+        );
 
         $final_actions = ScopeAnalyzer::getControlActions(
             $elseif->stmts,
@@ -506,10 +459,12 @@ final class ElseIfAnalyzer
             $if_scope->negated_clauses = [];
         }
 
-        // Track references set in the elseif to make sure they aren't reused later
-        $outer_context->updateReferencesPossiblyFromConfusingScope(
-            $elseif_context,
+        IfAnalyzer::trackReferencesOfBranch(
             $statements_analyzer,
+            $outer_context,
+            $old_elseif_context,
+            $elseif_context,
+            $has_ending_statements,
         );
 
         return null;
