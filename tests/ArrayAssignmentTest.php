@@ -5189,6 +5189,33 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nestedWritesAroundAnIfUnderAForgottenKeyKeepTheirKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Row {
+                        public int $id = 0;
+                        public function load(): string {
+                            return (string) $this->id++;
+                        }
+                    }
+
+                    /** @param list<Row> $rows */
+                    function f(array $rows): void {
+                        $names = [];
+                        foreach ($rows as $row) {
+                            $names[$row->id]["first"] = "a";
+                            $last = $row->load();
+                            if ($last === "1") {
+                                echo "one";
+                            }
+                            $names[$row->id]["last"] = $last;
+                        }
+                        foreach ($names as $name) {
+                            echo $name["last"];
+                        }
+                    }
+                PHP,
+            ],
             'arrayCreatedByANestedAssignmentInALoopIsNotEmpty' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5359,6 +5386,87 @@ final class ArrayAssignmentTest extends TestCase
                     }
                 PHP,
             ],
+            'appendInOneShapeKeepsTheShapesOfTheOtherItemsApart' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, array{t: 'a', v: int, l: list<int>}|array{t: 'b', v: string, l: list<int>}> $rows */
+                    function f(array $rows, string $k): void
+                    {
+                        $rows[$k]['l'][] = 1;
+
+                        foreach ($rows as $row) {
+                            if ($row['t'] === 'a') {
+                                echo $row['v'] + 1;
+                            }
+                            if ($row['l'] === []) {
+                                echo 'empty';
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'appendUnderAnUnknownKeyOfASealedShapeAddsANonEmptyList' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array{a: list<int>, b: non-empty-list<int>} */
+                    function getShape(): array {
+                        return ['a' => [], 'b' => [1]];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+                    $a = getShape();
+                    $a[$k][] = 1;
+                PHP,
+                'assertions' => [
+                    '$a===' => 'array{a: list<int>, b: non-empty-list<int>, ...<string, non-empty-list<int>>}',
+                ],
+            ],
+            'appendAfterTheKeyChangedKeepsTheItemOfTheFormerKeyPossiblyEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, non-empty-list<int>> $a */
+                    function f(array $a, string $k, string $j): void
+                    {
+                        $a[$k] = [];
+                        $k = $j;
+                        if (!isset($a[$k])) {
+                            return;
+                        }
+                        $a[$k][] = 1;
+
+                        foreach ($a as $l) {
+                            if ($l === []) {
+                                echo 'empty';
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'appendAfterAnAppendToAnotherItemKeepsThatItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+                    /** @var int $v */
+                    $v = 1;
+
+                    $a = [];
+                    $a[$k][] = $v;
+                    $a[$j][] = $v;
+                    $a[$k][] = $v;
+
+                    $b = [];
+                    $b[$k][] = $v;
+                    $b = [$j => [$v]];
+                    $b[$k][] = $v;
+                PHP,
+                'assertions' => [
+                    '$a===' => 'non-empty-array<string, non-empty-list<int>>',
+                    '$b===' => 'non-empty-array<string, list{0: int, 1?: int, ...<int>}>',
+                ],
+            ],
             'appendToOneItemOfAnArrayInitializedWithEmptyArraysDoesNotFillTheOthers' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5391,6 +5499,8 @@ final class ArrayAssignmentTest extends TestCase
                     $lists = [];
                     $shapes = [];
                     $deep = [];
+                    $empty = [];
+                    $coalesce = [];
                     $elseif = [];
                     $else = [];
                     foreach (getRows() as [$k, $j, $v]) {
@@ -5408,6 +5518,16 @@ final class ArrayAssignmentTest extends TestCase
                             $deep[$k][$j] = [];
                         }
                         $deep[$k][$j][] = $v;
+
+                        if (empty($empty[$k])) {
+                            $empty[$k] = [];
+                        }
+                        $empty[$k][] = $v;
+
+                        if (!($coalesce[$k] ?? null)) {
+                            $coalesce[$k] = [];
+                        }
+                        $coalesce[$k][] = $v;
 
                         if (isset($elseif[$k])) {
                             echo 'known';
@@ -5428,7 +5548,9 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [
                     '$lists===' => 'array<string, non-empty-list<int>>',
                     '$shapes===' => 'array<string, array{items: non-empty-list<int>, total: 0}>',
-                    '$deep===' => 'array<string, non-empty-array<string, list<int>>>',
+                    '$deep===' => 'array<string, non-empty-array<string, non-empty-list<int>>>',
+                    '$empty===' => 'array<string, non-empty-list<int>>',
+                    '$coalesce===' => 'array<string, non-empty-list<int>>',
                     '$elseif===' => 'array<string, list{0: int, 1?: int, ...<int>}>',
                     '$else===' => 'array<string, non-empty-list<int>>',
                 ],
@@ -5533,7 +5655,7 @@ final class ArrayAssignmentTest extends TestCase
                     '$c===' => 'non-empty-list<list{0?: 1}>',
                     '$d===' => 'array{a: list{0?: 1}, ...<string, list{0?: 1}>}',
                     '$e===' => 'array{a: list{0?: 1}, ...<string, list{1}>}',
-                    '$f===' => 'non-empty-array<int, non-empty-array<string, array{c?: true}>>',
+                    '$f===' => 'non-empty-array<int, array<string, array{c?: true}>>',
                     '$o===' => 'non-empty-array<string, list{0?: 1}>',
                 ],
             ],

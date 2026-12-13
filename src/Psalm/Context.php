@@ -585,11 +585,11 @@ final class Context
 
     /**
      * The type an array had before the first write under a computed key, by the written item (`$a[$k]`), with the id
-     * of the type the last such write gave the array, and the variable id of the array. A later write under the key
-     * combines with it while the item stays known and the array keeps that type.
+     * of the type the last such write gave the array, the variable id of the array and $parent_remove_vars then. A
+     * later write under the key combines with it while isItemOfItsLastWrite() and the array keeps that type.
      *
      * @internal
-     * @var array<string, array{Union, string, string}>
+     * @var array<string, array{Union, string, string, array<string, int>}>
      */
     public array $arrays_before_item_writes = [];
 
@@ -1645,6 +1645,39 @@ final class Context
         return $bound_var_ids;
     }
 
+    /**
+     * Whether the item (`$a[$k]`) is still the one the last write recorded in $arrays_before_item_writes wrote to: it
+     * is known since, or neither it nor its key was stamped in $parent_remove_vars. The write in progress stamps the
+     * array too. Assigning the array or the key drops the record, see removeDescendents()
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isItemOfItsLastWrite(string $item_var_id): bool
+    {
+        if (!isset($this->arrays_before_item_writes[$item_var_id])) {
+            return false;
+        }
+
+        if (isset($this->vars_in_scope[$item_var_id]) && !$this->vars_in_scope[$item_var_id]->possibly_undefined) {
+            return true;
+        }
+
+        $stamps = $this->arrays_before_item_writes[$item_var_id][3];
+
+        foreach ($this->parent_remove_vars as $var_id => $stamp) {
+            if (($stamps[$var_id] ?? null) !== $stamp
+                && ($var_id === $item_var_id
+                    || (!str_starts_with($item_var_id, $var_id)
+                        && ExpressionIdentifier::dependsOnVar($item_var_id, $var_id)))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public function removeVarFromConflictingClauses(
         string $remove_var_id,
         ?Union $new_type = null,
@@ -2061,6 +2094,12 @@ final class Context
                 : $new_type,
             $statements_analyzer,
         );
+
+        foreach ($this->arrays_before_item_writes as $item_var_id => $_) {
+            if (ExpressionIdentifier::dependsOnVar($item_var_id, $remove_var_id)) {
+                unset($this->arrays_before_item_writes[$item_var_id]);
+            }
+        }
 
         $removed_any = false;
 
