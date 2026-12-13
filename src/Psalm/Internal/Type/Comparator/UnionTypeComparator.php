@@ -471,7 +471,7 @@ final class UnionTypeComparator
                 && self::isEachFormOfCallableContainedBy(
                     $codebase,
                     $input_type_part,
-                    $container_type,
+                    $container_type_parts,
                     $union_comparison_result,
                     $allow_interface_equality,
                     $allow_float_int_equality,
@@ -988,19 +988,26 @@ final class UnionTypeComparator
     }
 
     /**
-     * A callable is a function name, an array or an object, each maybe in another part of the container
+     * A callable is a function name, an array or an object, each maybe in another part of the container. The
+     * callable parts of the container are left out: they take a string or an array without checking the signature
+     *
+     * @param list<Atomic> $container_parts
      */
     private static function isEachFormOfCallableContainedBy(
         Codebase $codebase,
         TCallable $input,
-        Union $container,
+        array $container_parts,
         ?TypeComparisonResult $comparison_result,
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): bool {
         $forms = AtomicParts::split($input, new TObject(), $codebase);
+        $other_parts = array_filter(
+            $container_parts,
+            static fn(Atomic $container_part): bool => !$container_part instanceof TCallable,
+        );
 
-        if ($forms === null) {
+        if ($forms === null || !$other_parts) {
             return false;
         }
 
@@ -1009,7 +1016,7 @@ final class UnionTypeComparator
         if (!self::isContainedBy(
             $codebase,
             new Union($forms),
-            $container,
+            new Union($other_parts),
             false,
             false,
             $forms_result,
@@ -1019,7 +1026,13 @@ final class UnionTypeComparator
             return false;
         }
 
-        $comparison_result?->addTypeVariableBounds($forms_result);
+        if ($comparison_result) {
+            $comparison_result->addTypeVariableBounds($forms_result);
+
+            if ($forms_result->callable_by_reference_mismatch) {
+                $comparison_result->callable_by_reference_mismatch = true;
+            }
+        }
 
         return true;
     }
@@ -1127,7 +1140,7 @@ final class UnionTypeComparator
                 && self::isEachFormOfCallableContainedBy(
                     $codebase,
                     $input_type_part,
-                    $container_type,
+                    self::getTypeParts($codebase, $container_type),
                     null,
                     false,
                     false,

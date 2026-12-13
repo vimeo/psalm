@@ -7416,6 +7416,90 @@ final class CallableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'callableOfAnotherSignatureThanTheCallableBesideObject' => [
+                'code' => '<?php
+                    /** @param (callable(string): int)|object $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable(int): string $c */
+                    function give(mixed $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableOfAnotherSignatureThanTheCallableBesideStringAndObject' => [
+                'code' => '<?php
+                    /** @param (callable(string): int)|string|object $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable(int): string $c */
+                    function give(mixed $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableOfAnotherSignatureThanTheCallableOfAnAliasBesideObject' => [
+                'code' => '<?php
+                    /** @psalm-type CallableOrObject = (callable(string): int)|object */
+                    final class Types {}
+
+                    /** @psalm-import-type CallableOrObject from Types */
+                    final class Taker {
+                        /** @param CallableOrObject $c */
+                        public function take(mixed $c): void {}
+                    }
+
+                    /** @param callable(int): string $c */
+                    function give(callable $c): void {
+                        (new Taker())->take($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableOfUnknownSignatureForTheCallableBesideAClass' => [
+                'code' => '<?php
+                    /** @param (callable(string): int)|Countable $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable $c */
+                    function give(mixed $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'impureCallableForAPureCallableBesideObject' => [
+                'code' => '<?php
+                    /** @param pure-callable|object $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable(int): string $c */
+                    function give(mixed $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableTakingItsArgumentByReferenceForTheObjectOfTheUnion' => [
+                'code' => '<?php
+                    /** @param string|array|callable-object(int): void $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable(int&): void $c */
+                    function give(mixed $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'CallableByReferenceMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'intBesideACallableThatFitsTheUnionOfItsForms' => [
                 'code' => '<?php
                     /** @param string|array|object $c */
