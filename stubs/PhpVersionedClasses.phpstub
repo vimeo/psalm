@@ -170,7 +170,7 @@ namespace {
     class ReflectionEnum extends ReflectionClass implements Reflector
     {
         /**
-         * @param T|class-string<T>|enum-string<T> $objectOrClass
+         * @param T|class-string<T>|enum-string<T>|string $objectOrClass
          * @psalm-pure
          * @psalm-taint-sink callable $objectOrClass
          */

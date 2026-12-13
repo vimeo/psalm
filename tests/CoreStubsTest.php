@@ -165,6 +165,20 @@ final class CoreStubsTest extends TestCase
             'ignored_issues' => [],
             'php_version' => '8.1',
         ];
+        yield 'ReflectionEnum takes a string, also one checked with enum_exists' => [
+            'code' => '<?php
+            function f(string $name): bool
+            {
+                if (enum_exists($name)) {
+                    return (new ReflectionEnum($name))->isBacked();
+                }
+
+                return (new ReflectionEnum($name))->isBacked();
+            }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
         yield 'RegexIterator and RecursiveRegexIterator accept INVERT_MATCH as a flag' => [
             'code' => '<?php
             $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/", RegexIterator::GET_MATCH, RegexIterator::INVERT_MATCH);
