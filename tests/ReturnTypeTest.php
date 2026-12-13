@@ -2555,6 +2555,73 @@ final class ReturnTypeTest extends TestCase
                     }
                     PHP,
             ],
+            'returnByReferenceArrayItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Registry {
+                        /** @var array<string, list<int>> */
+                        private array $lists = ['a' => [1]];
+
+                        /** @return list<int> */
+                        public function &get(string $key): array {
+                            return $this->lists[$key];
+                        }
+                    }
+                    PHP,
+            ],
+            'returnByReferenceCallOfAFunctionThatReturnsAReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Query {
+                        /** @var array<string, int> */
+                        private array $range = ['start' => 1];
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        public static function &shared(): array {
+                            /** @var array $shared */
+                            static $shared = [];
+                            return $shared;
+                        }
+                    }
+
+                    function &free(): array {
+                        /** @var array $free */
+                        static $free = [];
+                        return $free;
+                    }
+
+                    final class PagedQuery extends Query {
+                        /** @return array<string, int> */
+                        #[\Override]
+                        public function &getRange(): array {
+                            return parent::getRange();
+                        }
+
+                        public function &viaStatic(): array {
+                            return Query::shared();
+                        }
+
+                        public function &viaMethod(): array {
+                            return $this->getRange();
+                        }
+
+                        public function &viaNullsafe(?Query $query): array {
+                            return $query?->getRange();
+                        }
+
+                        public function &viaFunction(): array {
+                            return free();
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullReference', 'NullableReturnStatement', 'InvalidNullableReturnType'],
+                'php_version' => '8.3',
+            ],
             'returnedReferenceAssignmentExpressionHasType' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4645,6 +4712,23 @@ final class ReturnTypeTest extends TestCase
                     class Foo {
                         public function &foo(): iterable {
                             return [] + [1, 2];
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceCallOfAFunctionThatReturnsAValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Query {
+                        private array $range = ['start' => 1];
+
+                        public function byValue(): array {
+                            return $this->range;
+                        }
+
+                        public function &byReference(): array {
+                            return $this->byValue();
                         }
                     }
                     PHP,

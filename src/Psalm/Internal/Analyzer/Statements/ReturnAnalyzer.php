@@ -316,6 +316,10 @@ final class ReturnAnalyzer
                 && !($stmt->expr instanceof PhpParser\Node\Expr\Variable
                     || $stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
                     || $stmt->expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                    || $stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+                    // the result of a call keeps being a reference if the function returns one
+                    || ($stmt->expr instanceof PhpParser\Node\Expr\CallLike
+                        && $statements_analyzer->node_data->getType($stmt->expr)?->by_ref)
                 )
             ) {
                 IssueBuffer::maybeAdd(
