@@ -401,6 +401,7 @@ final class Reflection
         }
 
         $storage = new FunctionStorage();
+        $storage->pure = true;
 
         if ($callmap_callable !== null
             && $callmap_callable->params !== null
@@ -423,11 +424,14 @@ final class Reflection
             ) : $reflection_function->getReturnType())) {
                 $storage->return_type = self::getPsalmTypeFromReflectionType($reflection_return_type);
             }
+
+            // a function newer than the analysed PHP version is impure on the terms of the ones the callmap has
+            // (see Functions::isCallMapFunctionPure()): known impure, or returning nothing
+            $storage->pure = !ImpureFunctionsList::isImpure($function_id)
+                && !($storage->return_type !== null && $storage->return_type->isVoid());
         } else {
             return null;
         }
-
-        $storage->pure = true;
 
         $storage->required_param_count = 0;
 
