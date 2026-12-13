@@ -10,12 +10,9 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TString;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
-use function array_all;
 use function array_key_first;
 use function count;
 use function strlen;
@@ -115,14 +112,7 @@ final class ShellCommandTaints
                 }
 
                 // what the flows don't tell apart, the type may: a program pushed first isn't under a known key
-                if ($program === null
-                    || $program->possibly_undefined
-                    || !array_all(
-                        $program->getAtomicTypes(),
-                        static fn(Atomic $type): bool => $type instanceof TLiteralString
-                            || ($type instanceof TString && $type->is_php_binary),
-                    )
-                ) {
+                if ($program === null || $program->possibly_undefined || !$program->allStringLiterals()) {
                     $paths["arrayvalue-fetch-'0'"] = TaintKind::INPUT_SHELL;
                 }
 
