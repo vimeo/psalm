@@ -1550,7 +1550,10 @@ final class LoopAnalyzer
         // what the condition wrote is the value the loop is left with, whether or not its being false narrows it
         foreach ($changed_var_ids + $overridden_var_ids as $var_id => $_) {
             if (isset($vars_in_scope_reconciled[$var_id])
-                && isset($context->vars_in_scope[$var_id])
+                && (isset($context->vars_in_scope[$var_id])
+                    // a property the body forgot (a call may have written it) is read by the condition again
+                    || str_contains($var_id, '->')
+                    || str_contains($var_id, '::$'))
             ) {
                 $context->vars_in_scope[$var_id] = isset($skipped_write_var_ids[$var_id])
                     ? Type::combineUnionTypes(

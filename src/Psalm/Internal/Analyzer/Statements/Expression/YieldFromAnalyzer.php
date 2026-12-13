@@ -107,6 +107,8 @@ final class YieldFromAnalyzer
             $statements_analyzer->node_data->setType($stmt, $yield_from_type ?: Type::getMixed());
         }
 
+        ObjectHandOffAnalyzer::forgetWhatMayChangeWhileSuspended($statements_analyzer, $context);
+
         $context->inside_call = $was_inside_call;
 
         return true;

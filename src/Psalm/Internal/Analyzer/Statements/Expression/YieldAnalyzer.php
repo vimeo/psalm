@@ -196,6 +196,8 @@ final class YieldAnalyzer
             }
         }
 
+        ObjectHandOffAnalyzer::forgetWhatMayChangeWhileSuspended($statements_analyzer, $context);
+
         if ($yield_type) {
             $expression_type = $expression_type->getBuilder()->substitute($expression_type, $yield_type)->freeze();
         }
