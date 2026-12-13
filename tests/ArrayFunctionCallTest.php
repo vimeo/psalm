@@ -609,6 +609,51 @@ final class ArrayFunctionCallTest extends TestCase
                     '$d===' => "non-empty-array<'k'|int, 'x'|int>",
                 ],
             ],
+            'arrayMapOfAFirstClassCallableOfAFunctionWithATypeComputedFromItsTemplates' => [
+                'code' => '<?php
+                    /** @var list<array<string, int>> $lists */
+                    $lists = $_GET["x"];
+
+                    $values = array_map(array_values(...), $lists);
+                    $keys = array_map(array_keys(...), $lists);
+                    $first = array_map(array_key_first(...), $lists);
+
+                    $callable = array_values(...);
+                    $viaVariable = array_map($callable, $lists);',
+                'assertions' => [
+                    '$values===' => 'list<list<int>>',
+                    '$keys===' => 'list<list<string>>',
+                    '$first===' => 'list<null|string>',
+                    '$viaVariable===' => 'list<list<int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableOfAUserFunctionWithAConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return (T is non-empty-array ? non-empty-list<value-of<T>> : list<value-of<T>>)
+                     */
+                    function values(array $a): array {
+                        return array_values($a);
+                    }
+
+                    /** @var non-empty-list<int> $ne */
+                    $ne = $_GET["x"];
+                    /** @var list<int> $maybeEmpty */
+                    $maybeEmpty = $_GET["y"];
+
+                    $nonEmpty = array_map(values(...), [$ne]);
+                    $any = array_map(values(...), [$maybeEmpty]);',
+                'assertions' => [
+                    '$nonEmpty===' => 'list{non-empty-list<int>}',
+                    '$any===' => 'list{list<int>}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayMapClosureParamsOfSeveralArrays' => [
                 'code' => '<?php
                     /**
