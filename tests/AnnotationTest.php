@@ -3510,6 +3510,15 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:6:21 - Found duplicated @param or prefixed @param tag in docblock for dupVariadic',
             ],
+            'methodParameterWithAnUnclosedGenericIsUnterminated' => [
+                'code' => '<?php
+                    /**
+                     * @method void bad(int|array<int $x)
+                     */
+                    final class M {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:33 - bad(int|array<int $x) is not a valid method: Unterminated bracket',
+            ],
             'returnTypeEndingInACommaInsideABracketIsUnterminated' => [
                 'code' => '<?php
                     /** @return array<int, string, */
