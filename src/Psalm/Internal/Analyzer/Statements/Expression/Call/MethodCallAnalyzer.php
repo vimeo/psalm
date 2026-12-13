@@ -31,7 +31,6 @@ use Psalm\Issue\PossiblyFalseReference;
 use Psalm\Issue\PossiblyInvalidMethodCall;
 use Psalm\Issue\PossiblyNullReference;
 use Psalm\Issue\PossiblyUndefinedMethod;
-use Psalm\Issue\TooFewArguments;
 use Psalm\Issue\TooManyArguments;
 use Psalm\Issue\UndefinedInterfaceMethod;
 use Psalm\Issue\UndefinedMagicMethod;
@@ -464,19 +463,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if ($result->too_few_arguments && $result->too_few_arguments_method_ids) {
-            $error_method_id = $result->too_few_arguments_method_ids[0];
-
-            IssueBuffer::maybeAdd(
-                new TooFewArguments(
-                    'Too few arguments for method ' . $error_method_id . ' saw ' . count($stmt->getArgs()),
-                    new CodeLocation($source, $stmt->name),
-                    (string) $error_method_id,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
         $stmt_type = $result->return_type;
 
         // `$a?->b->c()` short-circuits the whole chain, so null from the nullsafe hop survives the call
@@ -500,6 +486,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             // a method of a receiver that is never is not known: the call is never, but nothing says it exits
             if ($stmt_type->isNever() && !$class_type->isNever()) {
                 $context->has_returned = true;
+                ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
             }
         }
 

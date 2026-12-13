@@ -623,6 +623,123 @@ final class ListTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'arrayOfOtherValuesGivenToAListIsInvalid' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array<int, string> $names */
+                    function test(array $names): void {
+                        loadByIds($names);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayWithStringKeysGivenToAListIsInvalid' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param non-empty-array<string, int> $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeWithStringKeysGivenToAListIsInvalid' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    function test(): void {
+                        loadByIds(["first" => 1, "second" => 2]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeWithAStringKeyAmongIntKeysGivenToAListIsInvalid' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array{0: int, a: int} $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayOfTheValuesOfAListGivenToItIsACoercion' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array<int, int> $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arrayWithAnyKeysAndTheValuesOfAListGivenToItIsACoercion' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array<array-key, int> $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'shapeWithIntKeysOutOfOrderGivenToAListIsACoercion' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array{1: int, 0: int} $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arrayWithKeysThatMayBeIntsGivenToAListIsACoercion' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array<""|int, int> $ids */
+                    function test(array $ids): void {
+                        loadByIds($ids);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'listGivenToAListShapeIsACoercion' => [
+                'code' => '<?php
+                    /** @param list{int, int} $pair */
+                    function takesPair(array $pair): void {}
+
+                    /** @param non-empty-list<int> $ids */
+                    function test(array $ids): void {
+                        takesPair($ids);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arrayOfOtherValuesGivenToANonEmptyListIsInvalid' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $ids */
+                    function loadByIds(array $ids): void {}
+
+                    /** @param array<int, string> $names */
+                    function test(array $names): void {
+                        loadByIds($names);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeWithStringKeysReturnedAsAListIsInvalid' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function ids(): array {
+                        return ["first" => 1, "second" => 2];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'destructuredNullableListIntoATypedProperty' => [
                 'code' => '<?php
                     final class P {
