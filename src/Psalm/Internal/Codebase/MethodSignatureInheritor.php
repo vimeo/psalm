@@ -19,6 +19,7 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_intersect_key;
+use function str_starts_with;
 use function strtolower;
 
 /**
@@ -122,6 +123,16 @@ final class MethodSignatureInheritor
                 }
             }
         }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isGeneratedParamTemplate(Union $type): bool
+    {
+        $atomic = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+
+        return $atomic instanceof TTemplateParam && str_starts_with($atomic->param_name, 'TGeneratedFromParam');
     }
 
     /**
@@ -418,7 +429,11 @@ final class MethodSignatureInheritor
             foreach ($candidate_ids as $method_id) {
                 $overridden_param = $this->codebase->methods->getStorage($method_id)->params[$i] ?? null;
 
-                if ($overridden_param !== null && $overridden_param->type && $overridden_param->has_docblock_type) {
+                // the template a conditional return type makes of the parameter documents it as well
+                if ($overridden_param !== null
+                    && $overridden_param->type
+                    && ($overridden_param->has_docblock_type || self::isGeneratedParamTemplate($overridden_param->type))
+                ) {
                     $documenting_params[$method_id->fq_class_name] = [$method_id, $overridden_param];
                 }
             }
