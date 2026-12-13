@@ -7966,6 +7966,89 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'dateModifyRequiresWritePropsAndTime' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(DateTime $date): DateTime|false {
+                        return date_modify($date, "+1 day");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on date_modify requires write-props|time',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'dateTimezoneSetRequiresWriteProps' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(DateTime $date, DateTimeZone $zone): DateTime {
+                        return date_timezone_set($date, $zone);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on date_timezone_set requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'numfmtSetPatternRequiresWriteProps' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(NumberFormatter $formatter): bool {
+                        return numfmt_set_pattern($formatter, "#");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on numfmt_set_pattern requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'ftpDeleteRequiresIo' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param resource $ftp
+                     */
+                    function test($ftp): bool {
+                        return ftp_delete($ftp, "a.txt");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - The context is pure but function call on ftp_delete requires io',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mysqliFetchRowRequiresIo' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(mysqli_result $result): array|null|false {
+                        return mysqli_fetch_row($result);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on mysqli_fetch_row requires io',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'mysqliStmtBindParamRequiresIoButNotWriteRefsForALocal' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(mysqli_stmt $statement, int $id): bool {
+                        return mysqli_stmt_bind_param($statement, "i", $id);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on mysqli_stmt_bind_param requires io',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'strtokRequiresGlobals' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(string $text): string|false {
+                        return strtok($text, " ");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on strtok requires read-globals|write-globals',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'xmlParseIsImpure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(XMLParser $parser): int {
+                        return xml_parse($parser, "<a/>");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on xml_parse requires impure',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'writeThisPropsDoesNotIncludeReadProps' => [
                 'code' => '<?php
                     final class Obj {
