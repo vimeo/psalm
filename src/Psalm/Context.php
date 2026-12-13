@@ -1934,6 +1934,8 @@ final class Context
     /**
      * Calculates the negations of the clauses, as filterClauses() does with those it keeps: the ones it keeps from now
      * on are the same objects, which getClausesForNextOperand() tells from the new ones
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function calculateClauseNegations(): void
     {
