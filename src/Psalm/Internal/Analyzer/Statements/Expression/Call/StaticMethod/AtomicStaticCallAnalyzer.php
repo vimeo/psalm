@@ -1010,6 +1010,7 @@ final class AtomicStaticCallAnalyzer
             $context,
             $class_storage,
             $fq_class_name,
+            $stmt->class,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         );
 

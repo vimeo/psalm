@@ -207,6 +207,7 @@ final class TypeHintResolver
         if ($hint instanceof PhpParser\Node\Identifier) {
             $fq_type_string = $hint->name;
         } elseif ($hint instanceof PhpParser\Node\Name\FullyQualified) {
+            $type_string = $hint->toCodeString();
             $fq_type_string = (string)$hint;
 
             $codebase->scanner->queueClassLikeForScanning($fq_type_string);

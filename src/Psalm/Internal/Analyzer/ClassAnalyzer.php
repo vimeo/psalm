@@ -2063,7 +2063,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $trait_storage->trait_used = true;
 
-            if ($trait_storage->deprecated) {
+            if ($trait_storage->deprecated || $codebase->classlikes->isDeprecatedAlias($fq_trait_name)) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedTrait(
                         'Trait ' . $fq_trait_name . ' is deprecated'
@@ -2997,7 +2997,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
 
             try {
-                $interface_storage = $classlike_storage_provider->get($fq_interface_name);
+                $interface_storage = $classlike_storage_provider->get(
+                    $codebase->classlikes->getUnAliasedName($fq_interface_name),
+                );
             } catch (InvalidArgumentException) {
                 return false;
             }
@@ -3031,7 +3033,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         foreach ($storage->class_implements as $fq_interface_name_lc => $fq_interface_name) {
             try {
-                $interface_storage = $classlike_storage_provider->get($fq_interface_name_lc);
+                $interface_storage = $classlike_storage_provider->get(
+                    $codebase->classlikes->getUnAliasedName($fq_interface_name_lc),
+                );
             } catch (InvalidArgumentException) {
                 return false;
             }
@@ -3090,7 +3094,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if ($interface_storage->deprecated) {
+            if ($interface_storage->deprecated || $codebase->classlikes->isDeprecatedAlias($fq_interface_name)) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedInterface(
                         $fq_interface_name . ' is marked deprecated',
