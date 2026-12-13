@@ -8,7 +8,6 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
-use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
@@ -22,7 +21,6 @@ use Psalm\Type\Reconciler;
 
 use function array_diff_key;
 use function array_intersect_key;
-use function array_key_exists;
 use function array_keys;
 use function array_merge;
 use function count;
@@ -128,39 +126,13 @@ final class ElseAnalyzer
                 }
             }
 
-            $else_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
-                $else_context->clauses,
-                $changed_var_ids,
-                $else_context->vars_in_scope,
+            IfAnalyzer::forgetWhatDependsOnReconciledVars(
                 $statements_analyzer,
-            )[0];
-
-            foreach ($changed_var_ids as $changed_var_id => $_) {
-                foreach ($else_context->vars_in_scope as $var_id => $_) {
-                    if (Reconciler::dependsOnNarrowedVar(
-                        $statements_analyzer->getCodebase(),
-                        $var_id,
-                        $changed_var_id,
-                        $else_context->vars_in_scope,
-                    )
-                        && !array_key_exists($var_id, $changed_var_ids)
-                        && !Reconciler::narrowingKeepsDescendant(
-                            $codebase,
-                            $original_context->vars_in_scope[$changed_var_id] ?? null,
-                            $else_context->vars_in_scope[$changed_var_id] ?? null,
-                            $changed_var_id,
-                            $var_id,
-                        )
-                    ) {
-                        Reconciler::updateDependentVarOfBranch(
-                            $statements_analyzer->getCodebase(),
-                            $else_context,
-                            $var_id,
-                            $changed_var_id,
-                        );
-                    }
-                }
-            }
+                $else_context,
+                $changed_var_ids,
+                $original_context->vars_in_scope,
+                [],
+            );
         }
 
         $old_else_context = clone $else_context;

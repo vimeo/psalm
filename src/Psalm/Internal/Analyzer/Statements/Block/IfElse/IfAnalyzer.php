@@ -137,40 +137,13 @@ final class IfAnalyzer
             }
 
             if ($changed_var_ids) {
-                $if_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
-                    $if_context->clauses,
-                    $changed_var_ids,
-                    $if_context->vars_in_scope,
+                self::forgetWhatDependsOnReconciledVars(
                     $statements_analyzer,
-                )[0];
-
-                foreach ($changed_var_ids as $changed_var_id => $_) {
-                    foreach ($if_context->vars_in_scope as $var_id => $_) {
-                        if (Reconciler::dependsOnNarrowedVar(
-                            $statements_analyzer->getCodebase(),
-                            $var_id,
-                            $changed_var_id,
-                            $if_context->vars_in_scope,
-                        )
-                            && !array_key_exists($var_id, $changed_var_ids)
-                            && !array_key_exists($var_id, $cond_referenced_var_ids)
-                            && !Reconciler::narrowingKeepsDescendant(
-                                $statements_analyzer->getCodebase(),
-                                $types_before[$changed_var_id] ?? null,
-                                $if_context->vars_in_scope[$changed_var_id] ?? null,
-                                $changed_var_id,
-                                $var_id,
-                            )
-                        ) {
-                            Reconciler::updateDependentVarOfBranch(
-                                $statements_analyzer->getCodebase(),
-                                $if_context,
-                                $var_id,
-                                $changed_var_id,
-                            );
-                        }
-                    }
-                }
+                    $if_context,
+                    $changed_var_ids,
+                    $types_before,
+                    $cond_referenced_var_ids,
+                );
             }
 
             $if_scope->if_cond_changed_var_ids = $changed_var_ids;
@@ -404,6 +377,54 @@ final class IfAnalyzer
         );
 
         return null;
+    }
+
+    /**
+     * After the condition of a branch narrowed some variables, removes the clauses it settled and updates the other
+     * variables that depend on them
+     *
+     * @param array<string, bool> $reconciled_var_ids
+     * @param array<string, Union> $types_before
+     * @param array<string, bool> $cond_referenced_var_ids
+     */
+    public static function forgetWhatDependsOnReconciledVars(
+        StatementsAnalyzer $statements_analyzer,
+        Context $branch_context,
+        array $reconciled_var_ids,
+        array $types_before,
+        array $cond_referenced_var_ids,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $branch_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
+            $branch_context->clauses,
+            $reconciled_var_ids,
+            $branch_context->vars_in_scope,
+            $statements_analyzer,
+        )[0];
+
+        foreach ($reconciled_var_ids as $changed_var_id => $_) {
+            foreach ($branch_context->vars_in_scope as $var_id => $_) {
+                if (Reconciler::dependsOnNarrowedVar(
+                    $codebase,
+                    $var_id,
+                    $changed_var_id,
+                    $branch_context->vars_in_scope,
+                )
+                    && !array_key_exists($var_id, $reconciled_var_ids)
+                    && !array_key_exists($var_id, $cond_referenced_var_ids)
+                    && !Reconciler::narrowingKeepsDescendant(
+                        $codebase,
+                        $types_before[$changed_var_id] ?? null,
+                        $branch_context->vars_in_scope[$changed_var_id] ?? null,
+                        $changed_var_id,
+                        $var_id,
+                    )
+                ) {
+                    Reconciler::updateDependentVarOfBranch($codebase, $branch_context, $var_id, $changed_var_id);
+                }
+            }
+        }
     }
 
     /**
