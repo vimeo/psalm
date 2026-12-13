@@ -341,6 +341,186 @@ final class MethodMutationMemoTest extends TestCase
                     'PossiblyInvalidPropertyAssignmentValue somefile.php:33 $this->i with declared type \'int\' cannot be assigned possibly different type \'int|string\'',
                 ],
             ],
+            'classOfThis' => [
+                ['somefile.php' => '<?php
+                    interface Marker {}
+
+                    final class Kind {
+                        /**
+                         * @param class-string $class
+                         * @return ($class is class-string<Marker> ? int : string)
+                         */
+                        public static function of(string $class): int|string {
+                            return is_a($class, Marker::class, true) ? 1 : "s";
+                        }
+                    }
+
+                    abstract class Base {
+                        protected int|string $p;
+
+                        public function __construct() {
+                            $this->p = Kind::of($this::class);
+                        }
+                    }
+
+                    final class First extends Base implements Marker {
+                        private int $i;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->i = $this->p;
+                        }
+                    }
+
+                    final class Second extends Base {
+                        private int $i;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->i = $this->p;
+                        }
+                    }'],
+                [
+                    'InvalidPropertyAssignmentValue somefile.php:36 $this->i with declared type \'int\' cannot be assigned type \'string\'',
+                    'PossiblyInvalidPropertyAssignmentValue somefile.php:27 $this->i with declared type \'int\' cannot be assigned possibly different type \'int|string\'',
+                    'PossiblyInvalidPropertyAssignmentValue somefile.php:36 $this->i with declared type \'int\' cannot be assigned possibly different type \'int|string\'',
+                ],
+            ],
+            'thisReturnedByACall' => [
+                ['somefile.php' => '<?php
+                    interface Marker {}
+
+                    final class Kind {
+                        /** @return ($o is Marker ? int : string) */
+                        public static function of(object $o): int|string {
+                            return $o instanceof Marker ? 1 : "s";
+                        }
+                    }
+
+                    abstract class Base {
+                        protected int|string $p;
+
+                        public function __construct() {
+                            $this->p = Kind::of($this->identity());
+                        }
+
+                        protected function identity(): static {
+                            return $this;
+                        }
+                    }
+
+                    final class First extends Base implements Marker {
+                        private int $i;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->i = $this->p;
+                        }
+                    }
+
+                    final class Second extends Base {
+                        private int $i;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->i = $this->p;
+                        }
+                    }'],
+                [
+                    'InvalidPropertyAssignmentValue somefile.php:37 $this->i with declared type \'int\' cannot be assigned type \'string\'',
+                    'PossiblyInvalidPropertyAssignmentValue somefile.php:28 $this->i with declared type \'int\' cannot be assigned possibly different type \'int|string\'',
+                    'PossiblyInvalidPropertyAssignmentValue somefile.php:37 $this->i with declared type \'int\' cannot be assigned possibly different type \'int|string\'',
+                ],
+            ],
+            'assertionOfAnInterface' => [
+                ['somefile.php' => '<?php
+                    interface Strings {
+                        /** @psalm-assert-if-true string $this->x */
+                        public function ready(): bool;
+                    }
+
+                    interface Ints {
+                        /** @psalm-assert-if-true int $this->x */
+                        public function ready(): bool;
+                    }
+
+                    abstract class Base {
+                        protected mixed $x = null;
+
+                        public function __construct() {
+                            if (!$this->ready()) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        public function ready(): bool {
+                            return true;
+                        }
+                    }
+
+                    final class First extends Base implements Strings {
+                        private string $s;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->s = $this->x;
+                        }
+                    }
+
+                    final class Second extends Base implements Ints {
+                        private string $s;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->s = $this->x;
+                        }
+                    }'],
+                [
+                    'InvalidPropertyAssignmentValue somefile.php:40 $this->s with declared type \'string\' cannot be assigned type \'int\'',
+                    'MixedAssignment somefile.php:31 Unable to determine the type that $this->s is being assigned to',
+                    'MixedAssignment somefile.php:40 Unable to determine the type that $this->s is being assigned to',
+                ],
+            ],
+            'arrayOfAKnownSize' => [
+                ['somefile.php' => '<?php
+                    abstract class Base {
+                        /** @var non-empty-array<int> */
+                        protected array $items = [1];
+                        protected int $n = 0;
+
+                        public function __construct() {
+                            $this->n = count($this->items);
+                        }
+                    }
+
+                    final class First extends Base {
+                        private int $q;
+
+                        public function __construct() {
+                            if (count($this->items) !== 2) {
+                                throw new RuntimeException();
+                            }
+                            parent::__construct();
+                            $this->q = 1;
+                        }
+                    }
+
+                    final class Second extends Base {
+                        private int $q;
+
+                        public function __construct() {
+                            if (count($this->items) !== 3) {
+                                throw new RuntimeException();
+                            }
+                            parent::__construct();
+
+                            if ($this->n === 3) {
+                                $this->q = 1;
+                            }
+                        }
+                    }'],
+                [],
+            ],
             'templateArguments' => [
                 ['somefile.php' => '<?php
                     /** @template T */

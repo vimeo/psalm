@@ -9,14 +9,19 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
 use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Assertion;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\Possibilities;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 use WeakMap;
 
 use function array_keys;
+use function array_map;
 use function array_pop;
 use function count;
 use function implode;
@@ -40,9 +45,10 @@ use function substr;
  * its own class: the subclasses of a base class all analyse the same constructor again. What differs between two
  * such analyses, and how it is handled:
  * - the members the bodies look up by name, on any object or through `static::`, and the magic methods: the entry
- *   holds what each resolves to on the class of `$this` (getFingerprint()), with the `$this->` properties the
- *   assertions of those methods name;
- * - `$this` as a value (passed, returned, compared, `instanceof static`, `get_class()`...): not remembered;
+ *   holds what each resolves to on the class of `$this` (getFingerprint()), with the assertions of those methods,
+ *   whose `$this->` properties join the names;
+ * - `$this` as a value (passed, returned, compared, `instanceof static`, `get_class()`, the result of a method
+ *   returning `static`...): not remembered;
  * - the templates (a generic `$this`), pseudo members and mixins of the class of `$this`: refused, but the template
  *   arguments it gives its ancestors are part of the fingerprint;
  * - types and issues naming the class of `$this` or a class between it and the method's class: not remembered;
@@ -59,6 +65,7 @@ use function substr;
  *     methods: array<string, true>,
  *     properties: array<string, true>,
  *     constants: array<string, true>,
+ *     values?: array<string, true>,
  *     ...
  * }
  */
@@ -88,6 +95,7 @@ final class MethodMutationMemo
      *     methods: array<string, true>,
      *     properties: array<string, true>,
      *     constants: array<string, true>,
+     *     values: array<string, true>,
      *     escaped: bool,
      *     issues: list<array{CodeIssue, array<string>, bool}>
      * }>
@@ -171,7 +179,7 @@ final class MethodMutationMemo
         $known_properties = self::getKnownProperties($codebase, $this_context);
 
         foreach (self::$entries[$key] as $entry) {
-            if (self::getFingerprint($this_storage, $entry) !== $entry['fingerprint']
+            if (self::getFingerprint($codebase, $this_storage, $entry) !== $entry['fingerprint']
                 || self::getInputSignature(
                     $this_context->vars_in_scope,
                     $this_context->vars_possibly_in_scope,
@@ -216,6 +224,7 @@ final class MethodMutationMemo
             'methods' => [],
             'properties' => [],
             'constants' => [],
+            'values' => [],
             'escaped' => false,
             'issues' => [],
         ];
@@ -252,6 +261,7 @@ final class MethodMutationMemo
             $outer['methods'] += $recording['methods'];
             $outer['properties'] += $recording['properties'];
             $outer['constants'] += $recording['constants'];
+            $outer['values'] += $recording['values'];
             $outer['escaped'] = $outer['escaped'] || $recording['escaped'];
             $outer['issues'] = [...$outer['issues'], ...$recording['issues']];
             self::$recordings[] = $outer;
@@ -268,23 +278,26 @@ final class MethodMutationMemo
             return;
         }
 
-        // what the assertions of the methods, theirs or inherited, say about `$this` reads the properties they name
-        $assertions_resolver = new AssertionsFromInheritanceResolver($codebase);
-
-        foreach ($recording['methods'] as $method_name => $_) {
+        // the value of a call returning `static` is an object of the class of `$this`
+        foreach ($recording['values'] as $method_name => $_) {
             $declaring_method_id = $this_storage->declaring_method_ids[$method_name] ?? null;
+            $return_type = $declaring_method_id === null
+                ? null
+                : $codebase->methods->getStorage($declaring_method_id)->return_type;
 
-            if ($declaring_method_id === null) {
-                continue;
+            if ($return_type !== null) {
+                $static_visitor = new ContainsStaticVisitor();
+                $static_visitor->traverse($return_type);
+
+                if ($static_visitor->matches()) {
+                    return;
+                }
             }
+        }
 
-            $method_storage = $codebase->methods->getStorage($declaring_method_id);
-
-            foreach ([
-                ...$assertions_resolver->resolve($method_storage, $this_storage),
-                ...$assertions_resolver->resolveIfTrue($method_storage, $this_storage),
-                ...$assertions_resolver->resolveIfFalse($method_storage, $this_storage),
-            ] as $assertion) {
+        // what the assertions of the methods say about `$this` reads the properties they name
+        foreach ($recording['methods'] as $method_name => $_) {
+            foreach (self::getAssertions($codebase, $this_storage, $method_name) as $assertion) {
                 if (is_string($assertion->var_id) && str_starts_with($assertion->var_id, '$this->')) {
                     $rest = substr($assertion->var_id, 7);
                     $recording['properties'][substr($rest, 0, strcspn($rest, '-['))] = true;
@@ -355,7 +368,7 @@ final class MethodMutationMemo
             'methods' => $recording['methods'],
             'properties' => $recording['properties'],
             'constants' => $recording['constants'],
-            'fingerprint' => self::getFingerprint($this_storage, $recording),
+            'fingerprint' => self::getFingerprint($codebase, $this_storage, $recording),
             'input' => $input,
             'vars' => $vars,
             'possibly' => $possibly,
@@ -492,7 +505,7 @@ final class MethodMutationMemo
         self::$names ??= new WeakMap();
 
         if (!self::$names->offsetExists($stmt)) {
-            $names = ['methods' => [], 'properties' => [], 'constants' => []];
+            $names = ['methods' => [], 'properties' => [], 'constants' => [], 'values' => []];
             self::$names[$stmt] = self::collectNames($stmt->stmts ?? [], $names, self::returnsThis($stmt))
                 ? $names
                 : null;
@@ -506,6 +519,7 @@ final class MethodMutationMemo
             $recording['methods'] += $names['methods'];
             $recording['properties'] += $names['properties'];
             $recording['constants'] += $names['constants'];
+            $recording['values'] += $names['values'] ?? [];
         }
 
         self::$recordings[] = $recording;
@@ -537,9 +551,14 @@ final class MethodMutationMemo
      *
      * @param Names $names
      * @param bool $returns_this whether the method can return `$this`
+     * @param bool $discarded whether the value of the node is not used
      */
-    private static function collectNames(mixed $node, array &$names, bool $returns_this): bool
-    {
+    private static function collectNames(
+        mixed $node,
+        array &$names,
+        bool $returns_this,
+        bool $discarded = false,
+    ): bool {
         if (is_array($node)) {
             foreach (array_keys($node) as $offset) {
                 if (!self::collectNames($node[$offset], $names, $returns_this)) {
@@ -552,6 +571,10 @@ final class MethodMutationMemo
 
         if (!$node instanceof PhpParser\Node) {
             return true;
+        }
+
+        if ($node instanceof PhpParser\Node\Stmt\Expression) {
+            return self::collectNames($node->expr, $names, $returns_this, true);
         }
 
         if ($node instanceof PhpParser\Node\Expr\Variable) {
@@ -583,6 +606,10 @@ final class MethodMutationMemo
                 $names['properties'][$member->name] = true;
             } else {
                 $names['methods'][strtolower($member->name)] = true;
+
+                if (!$discarded) {
+                    $names['values'][strtolower($member->name)] = true;
+                }
             }
 
             if (!$node->var instanceof PhpParser\Node\Expr\Variable || $node->var->name !== 'this') {
@@ -612,11 +639,15 @@ final class MethodMutationMemo
             if ($is_static || !$node->class instanceof PhpParser\Node\Name) {
                 if ($node instanceof PhpParser\Node\Expr\StaticCall) {
                     $names['methods'][strtolower($member->name)] = true;
+
+                    if (!$discarded) {
+                        $names['values'][strtolower($member->name)] = true;
+                    }
                 } elseif ($node instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
                     $names['properties'][$member->name] = true;
                 } elseif ($member->name === 'class') {
-                    // the class of `$this`
-                    return !$is_static;
+                    // `static::class` is the class of `$this`
+                    return !$is_static && self::collectNames($node->class, $names, $returns_this);
                 } else {
                     $names['constants'][$member->name] = true;
                 }
@@ -702,9 +733,9 @@ final class MethodMutationMemo
      * What the names resolve to on the class of `$this`
      *
      * @param Names $names
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function getFingerprint(ClassLikeStorage $storage, array $names): string
+    private static function getFingerprint(Codebase $codebase, ClassLikeStorage $storage, array $names): string
     {
         $methods = $names['methods'];
         $properties = $names['properties'];
@@ -734,6 +765,14 @@ final class MethodMutationMemo
         foreach ($methods as $method_name => $_) {
             $fingerprint .= ';' . $method_name . '=' . (string) ($storage->declaring_method_ids[$method_name] ?? '')
                 . '/' . (string) ($storage->appearing_method_ids[$method_name] ?? '');
+
+            // the assertions a class inherits from its interfaces too
+            foreach (self::getAssertions($codebase, $storage, $method_name) as $assertion) {
+                $fingerprint .= ',' . $assertion->var_id . ':' . implode('|', array_map(
+                    static fn(Assertion $rule): string => (string) $rule,
+                    $assertion->rule,
+                ));
+            }
         }
 
         foreach ($properties as $property_name => $_) {
@@ -754,6 +793,30 @@ final class MethodMutationMemo
     }
 
     /**
+     * The assertions a call of the method on an object of the class makes, its own and those it inherits
+     *
+     * @return list<Possibilities>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function getAssertions(Codebase $codebase, ClassLikeStorage $storage, string $method_name): array
+    {
+        $declaring_method_id = $storage->declaring_method_ids[$method_name] ?? null;
+
+        if ($declaring_method_id === null) {
+            return [];
+        }
+
+        $method_storage = $codebase->methods->getStorage($declaring_method_id);
+        $assertions_resolver = new AssertionsFromInheritanceResolver($codebase);
+
+        return [
+            ...$assertions_resolver->resolve($method_storage, $storage),
+            ...$assertions_resolver->resolveIfTrue($method_storage, $storage),
+            ...$assertions_resolver->resolveIfFalse($method_storage, $storage),
+        ];
+    }
+
+    /**
      * A key telling apart the unions an analysis can tell apart
      *
      * @psalm-pure
@@ -764,6 +827,13 @@ final class MethodMutationMemo
 
         foreach ($type->getAtomicTypes() as $atomic) {
             $key .= $atomic->from_docblock ? 'd' : '-';
+        }
+
+        $sizes_collector = new KnownArraySizesCollector();
+        $sizes_collector->traverse($type);
+
+        foreach ($sizes_collector->getSizes() as [$count, $min_count]) {
+            $key .= '#' . ($count ?? '') . ',' . ($min_count ?? '');
         }
 
         return $key . '|' . ($type->from_docblock ? 'd' : '')
