@@ -2700,9 +2700,10 @@ final class TypeCombiner
                     // the keys of a list merged with other ints are no keys of it, except 0: a write under it, even
                     // in an empty list, keeps a list
                     match (true) {
-                        $range->min_bound === 0 && $range->max_bound === 0
+                        $last->min_bound === 0 && $max_bound === 0
                             => $last->dependent_list_key ?? $range->dependent_list_key,
                         $last->min_bound === 0 && $last->max_bound === 0 => $range->dependent_list_key,
+                        $range->min_bound === 0 && $range->max_bound === 0,
                         $range->dependent_list_key === $last->dependent_list_key => $last->dependent_list_key,
                         default => null,
                     },
