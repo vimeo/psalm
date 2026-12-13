@@ -78,6 +78,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_key_last;
 use function array_values;
 use function count;
 use function explode;
@@ -85,6 +86,7 @@ use function implode;
 use function in_array;
 use function is_string;
 use function ltrim;
+use function max;
 use function preg_match;
 use function preg_match_all;
 use function preg_quote;
@@ -358,6 +360,7 @@ final class FunctionCallReturnTypeFetcher
                     $function_id,
                     $callmap_callable,
                     $stmt_type,
+                    $context,
                 );
 
                 // the keyed stores of a builtin without storage, like those of an extension not loaded
@@ -2033,6 +2036,7 @@ final class FunctionCallReturnTypeFetcher
         string $function_id,
         TCallable $callmap_callable,
         Union &$stmt_type,
+        Context $context,
     ): void {
         if (!$graph = $statements_analyzer->getTaintFlowGraphWithSuppressed()) {
             return;
@@ -2073,38 +2077,37 @@ final class FunctionCallReturnTypeFetcher
 
         $args = $stmt->getArgs();
         $call_path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $params);
+        $last_param = $params !== [] ? $params[array_key_last($params)] : null;
         foreach ($flows as $offset => $path_type) {
+            $param = $params[$offset] ?? ($last_param && $last_param->is_variadic ? $last_param : null);
             foreach (self::callableArgIndices($params, $args, $offset) as $arg_offset) {
                 $arg_type = $statements_analyzer->node_data->getType($args[$arg_offset]->value);
                 if ($arg_type === null) {
                     continue;
                 }
 
-                $arg_path_type = $call_path_type ?? $path_type;
-                $parent_nodes = $arg_type->parent_nodes;
-                if (str_ends_with($arg_path_type, TaintFlowGraph::ARRAY_CONVERSION_SUFFIX)) {
-                    $value_type = $arg_type;
-
-                    // an unpacked argument gives the parameter its items: they are what is converted
-                    if ($args[$arg_offset]->unpack) {
-                        $item_node = DataFlowNode::getForAssignment(
-                            $function_id . ' unpacked argument',
-                            new CodeLocation($statements_analyzer->getSource(), $args[$arg_offset]->value),
-                        );
-                        $graph->addNode($item_node);
-                        foreach ($parent_nodes as $parent_node) {
-                            $graph->addPath($parent_node, $item_node, 'arrayvalue-fetch');
-                        }
-                        $parent_nodes = [$item_node];
-                        $value_type = self::getUnpackedItemType($arg_type);
-                    }
-
-                    if (CastAnalyzer::getArrayConversionSuffix($value_type) === '') {
-                        $arg_path_type = substr($arg_path_type, 0, -strlen(TaintFlowGraph::ARRAY_CONVERSION_SUFFIX));
+                if ($args[$arg_offset]->unpack && $param !== null) {
+                    $arg_type = ArgumentAnalyzer::getUnpackedArgumentElement(
+                        $statements_analyzer,
+                        $args[$arg_offset]->value,
+                        $arg_type,
+                        $param,
+                        max(0, $offset - $arg_offset),
+                        $context,
+                    );
+                    if ($arg_type === null) {
+                        continue;
                     }
                 }
 
-                foreach ($parent_nodes as $parent_node) {
+                $arg_path_type = $call_path_type ?? $path_type;
+                if (str_ends_with($arg_path_type, TaintFlowGraph::ARRAY_CONVERSION_SUFFIX)
+                    && CastAnalyzer::getArrayConversionSuffix($arg_type) === ''
+                ) {
+                    $arg_path_type = substr($arg_path_type, 0, -strlen(TaintFlowGraph::ARRAY_CONVERSION_SUFFIX));
+                }
+
+                foreach ($arg_type->parent_nodes as $parent_node) {
                     $graph->addPath(
                         $parent_node,
                         $return_node,
@@ -2137,26 +2140,6 @@ final class FunctionCallReturnTypeFetcher
         }
 
         $stmt_type = $stmt_type->addParentNodes([$return_node->id => $return_node]);
-    }
-
-    /**
-     * @return Union|null the type of the items an unpacked argument gives, null if it isn't known to be an array
-     * @psalm-capabilities read-props|write-this-props
-     */
-    private static function getUnpackedItemType(Union $type): ?Union
-    {
-        $item_type = null;
-        foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TKeyedArray) {
-                $item_type = Type::combineUnionTypes($item_type, $atomic->getGenericValueType());
-            } elseif ($atomic instanceof TArray) {
-                $item_type = Type::combineUnionTypes($item_type, $atomic->type_params[1]);
-            } else {
-                return null;
-            }
-        }
-
-        return $item_type;
     }
 
     /**

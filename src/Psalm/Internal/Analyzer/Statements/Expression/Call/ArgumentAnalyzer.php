@@ -2479,6 +2479,51 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * The type and taint flow of the element of an unpacked argument that a parameter takes, null if another unpacked
+     * argument can give the parameter its value
+     */
+    public static function getUnpackedArgumentElement(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $unpacked_expr,
+        Union $unpacked_type,
+        FunctionLikeParameter $function_param,
+        int $unpacked_argument_offset,
+        Context $context,
+    ): ?Union {
+        if ($unpacked_type->hasMixed()) {
+            $element_type = $unpacked_type;
+        } elseif ($unpacked_type->hasArray()) {
+            $unpacked_atomic_array = self::getPositionalShape($unpacked_type->getArray());
+            if ($unpacked_atomic_array instanceof TKeyedArray) {
+                $element_type = self::getUnpackedElementType(
+                    $statements_analyzer,
+                    $unpacked_atomic_array,
+                    $function_param,
+                    $unpacked_argument_offset,
+                );
+                if ($element_type === null) {
+                    return null;
+                }
+            } elseif ($unpacked_atomic_array instanceof TClassStringMap) {
+                $element_type = Type::getMixed();
+            } else {
+                $element_type = $unpacked_atomic_array->type_params[1];
+            }
+        } else {
+            $element_type = self::getIterableValueType($statements_analyzer->getCodebase(), $unpacked_type);
+        }
+
+        return self::addUnpackedElementFlow(
+            $statements_analyzer,
+            $unpacked_expr,
+            $element_type,
+            $function_param,
+            $unpacked_argument_offset,
+            $context,
+        );
+    }
+
+    /**
      * The type of the element of an unpacked argument a parameter takes, with a fetch of it from the argument unless it
      * has a flow of its own: an element of an array may be known only from what was given to the whole array, and one
      * of an object comes from iterating it
