@@ -82,21 +82,10 @@ final class AtomicParts
                     : null;
             }
 
-            $string_and_array = [
-                new TCallableString($from_docblock),
-                Atomic::create('callable-array', null, [], [], null, null, null, $from_docblock),
-            ];
+            $parts = self::splitCallable($type);
 
             // as with a class, whether a Traversable may be invokable is up to the comparators
-            return $other instanceof TIterable
-                ? $string_and_array
-                : [
-                    ...$string_and_array,
-                    new TCallableObject(
-                        $from_docblock,
-                        $type->params !== null || $type->return_type !== null ? $type : null,
-                    ),
-                ];
+            return $other instanceof TIterable ? [$parts[0], $parts[1]] : $parts;
         }
 
         return self::getKindParts($type);
@@ -235,6 +224,58 @@ final class AtomicParts
         }
 
         return $split_types;
+    }
+
+    /**
+     * The types of a union, with each iterable and callable replaced by the array and the other types it may be. Next
+     * to an array a callable stays whole, so that the offsets of that array are not reported as missing from the
+     * callable.
+     *
+     * @param non-empty-array<string, Atomic> $types
+     * @return non-empty-array<string, Atomic>
+     */
+    public static function splitIterablesAndCallables(array $types, Codebase $codebase): array
+    {
+        $types = self::splitIterables($types, $codebase);
+
+        if (isset($types['array'])) {
+            return $types;
+        }
+
+        $split_types = [];
+
+        foreach ($types as $key => $type) {
+            if (!$type instanceof TCallable) {
+                $split_types[$key] = $type;
+
+                continue;
+            }
+
+            foreach (self::splitCallable($type) as $part) {
+                $split_types[$part->getKey()] = $part;
+            }
+        }
+
+        return $split_types;
+    }
+
+    /**
+     * The string, the array and the object a callable may be
+     *
+     * @return array{TCallableString, Atomic, TCallableObject}
+     */
+    private static function splitCallable(TCallable $type): array
+    {
+        $from_docblock = $type->from_docblock;
+
+        return [
+            new TCallableString($from_docblock),
+            Atomic::create('callable-array', null, [], [], null, null, null, $from_docblock),
+            new TCallableObject(
+                $from_docblock,
+                $type->params !== null || $type->return_type !== null ? $type : null,
+            ),
+        ];
     }
 
     /**

@@ -911,6 +911,10 @@ final class Scanner
             foreach ($file_storage->classlike_aliases as $aliased_name => $unaliased_name) {
                 $this->codebase->classlikes->addClassAlias($unaliased_name, $aliased_name);
             }
+
+            foreach ($file_storage->never_declared_classlikes as $fq_classlike_name_lc => $_) {
+                $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
+            }
         }
     }
 

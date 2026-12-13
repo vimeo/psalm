@@ -95,7 +95,9 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 }
 
                 try {
-                    $extended_interface_storage = $codebase->classlike_storage_provider->get($extended_interface_name);
+                    $extended_interface_storage = $codebase->classlike_storage_provider->get(
+                        $codebase->classlikes->getUnAliasedName($extended_interface_name),
+                    );
                 } catch (InvalidArgumentException) {
                     continue;
                 }
@@ -132,7 +134,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                     $class_storage,
                     $extended_interface_storage,
                     $code_location,
-                    $class_storage->template_type_extends_count[strtolower($extended_interface_name)] ?? 0,
+                    $class_storage->template_type_extends_count[strtolower($extended_interface_storage->name)] ?? 0,
                 );
             }
         }

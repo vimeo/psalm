@@ -332,6 +332,17 @@ final class Methods
         }
 
         $declaring_class = $this->getDeclaringMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name;
+        $declaring_storage = $this->classlike_storage_provider->get($declaring_class);
+        $pseudo_class = self::getPseudoMethodDeclaringClass($class_storage, $method_id->method_name, false);
+
+        // the tag refines a method its class inherits or takes from a trait, not one declared next to it or, as an
+        // interface gets the tags of its parents, below it
+        if ($pseudo_class !== null
+            && ($pseudo_class === strtolower($declaring_class)
+                || isset($declaring_storage->parent_interfaces[$pseudo_class]))
+        ) {
+            return $params;
+        }
 
         foreach ($params as $offset => $param) {
             $pseudo_type = $pseudo_method->params[$offset]->type ?? null;

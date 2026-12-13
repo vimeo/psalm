@@ -8,6 +8,7 @@ use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
 use Psalm\Storage\Assertion\IsIdentical;
@@ -16,6 +17,7 @@ use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\NonEmptyCountable;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic\Scalar;
@@ -533,6 +535,15 @@ final class Algebra
 
                         $active_truths[$var][count($truths[$var]) - 1] = [$possible_type];
                     }
+
+                    // an array that holds a value isn't empty, while one that doesn't may be: only said here, so that
+                    // the negation of the clause says nothing about the array
+                    if ($possible_type instanceof InArray
+                        && $possible_type->haystack !== null
+                        && $possible_type->haystack[0] !== '*'
+                    ) {
+                        $truths[$possible_type->haystack][] = [new NonEmptyCountable(false)];
+                    }
                 } else {
                     // if there's only one active clause, return all the non-negation clause members ORed together
                     $things_that_can_be_said = array_values($possible_types);
@@ -892,7 +903,6 @@ final class Algebra
                 foreach ($possibilities as $var_possibilities) {
                     if (count($var_possibilities) === 2) {
                         $vals = array_values($var_possibilities);
-                        /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
                         if ($vals[0]->isNegationOf($vals[1])) {
                             continue 2;
                         }

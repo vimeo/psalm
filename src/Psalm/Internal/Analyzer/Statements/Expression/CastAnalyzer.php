@@ -254,72 +254,17 @@ final class CastAnalyzer
                 return false;
             }
 
-            $permissible_atomic_types = [];
-            $all_permissible = false;
+            $stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
-            if ($stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr)) {
+            if ($stmt_expr_type) {
                 $stmt_expr_type = self::resolveOperandType($stmt_expr_type, $statements_analyzer->getCodebase());
 
                 if ($stmt_expr_type->isArray()) {
                     self::handleRedundantCast($stmt_expr_type, $statements_analyzer, $stmt);
                 }
-
-                $all_permissible = true;
-
-                foreach ($stmt_expr_type->getAtomicTypes() as $type) {
-                    if ($type instanceof Scalar) {
-                        $keyed_array = TKeyedArray::make([new Union([$type])], null, null, true);
-                        $permissible_atomic_types[] = $keyed_array;
-                    } elseif ($type instanceof TNull) {
-                        $permissible_atomic_types[] = new TArray([Type::getNever(), Type::getNever()]);
-                    } elseif ($type instanceof TArray
-                        || $type instanceof TKeyedArray
-                    ) {
-                        $permissible_atomic_types[] = $type;
-                    } elseif ($type instanceof TClosure
-                        || ($type instanceof TNamedObject && strtolower($type->value) === 'closure')
-                    ) {
-                        // a closure has no properties: it becomes the only element
-                        $permissible_atomic_types[] = TKeyedArray::make([new Union([$type])], null, null, true);
-                    } elseif ($type instanceof TObjectWithProperties) {
-                        $array_type = $type->properties === []
-                            ? Type::getArrayAtomic()
-                            : TKeyedArray::make(
-                                $type->properties,
-                                null,
-                                [Type::getArrayKey(), Type::getMixed()],
-                            );
-                        $permissible_atomic_types[] = $array_type;
-                    } else {
-                        $all_permissible = false;
-                        break;
-                    }
-                }
             }
 
-            if ($permissible_atomic_types && $all_permissible) {
-                $type = TypeCombiner::combine($permissible_atomic_types);
-            } else {
-                $type = Type::getArray();
-            }
-
-            if ($statements_analyzer->data_flow_graph) {
-                $type = $type->setParentNodes($stmt_expr_type->parent_nodes ?? []);
-
-                // an object gives its properties
-                $properties_node = $stmt_expr_type === null
-                    ? null
-                    : ReceiverPropertyTaints::readAsArray(
-                        $statements_analyzer,
-                        $stmt_expr_type,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        false,
-                    );
-
-                if ($properties_node !== null) {
-                    $type = $type->addParentNodes([$properties_node->id => $properties_node]);
-                }
-            }
+            $type = self::getArrayCastType($statements_analyzer, $stmt_expr_type, $stmt);
 
             $statements_analyzer->node_data->setType($stmt, $type);
 
@@ -522,8 +467,13 @@ final class CastAnalyzer
         }
 
         if ($invalid_casts) {
+            // each type that can't be cast makes one of the numbers
+            $issue_class = $castable_types !== [] || count($valid_numbers) > count($invalid_casts)
+                ? PossiblyInvalidCast::class
+                : InvalidCast::class;
+
             IssueBuffer::maybeAdd(
-                new InvalidCast(
+                new $issue_class(
                     $invalid_casts[0] . ' cannot be cast to ' . $target,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
@@ -558,7 +508,7 @@ final class CastAnalyzer
      *
      * @return list<Atomic>|null
      */
-    private static function castScalarToNumber(Codebase $codebase, Atomic $atomic_type, bool $is_int): ?array
+    public static function castScalarToNumber(Codebase $codebase, Atomic $atomic_type, bool $is_int): ?array
     {
         if ($is_int ? $atomic_type instanceof TInt : $atomic_type instanceof TFloat) {
             return [$atomic_type];
@@ -1329,6 +1279,118 @@ final class CastAnalyzer
         }
 
         return $result_type->setParentNodes($parent_nodes);
+    }
+
+    /**
+     * What `(array) $x` is, for an $operand_type whose templates are resolved
+     */
+    private static function getArrayCastType(
+        StatementsAnalyzer $statements_analyzer,
+        ?Union $operand_type,
+        PhpParser\Node\Expr $stmt,
+    ): Union {
+        $permissible_atomic_types = [];
+
+        foreach ($operand_type?->getAtomicTypes() ?? [] as $type) {
+            if ($type instanceof Scalar) {
+                $permissible_atomic_types[] = TKeyedArray::make([new Union([$type])], null, null, true);
+            } elseif ($type instanceof TNull) {
+                $permissible_atomic_types[] = new TArray([Type::getNever(), Type::getNever()]);
+            } elseif ($type instanceof TArray
+                || $type instanceof TKeyedArray
+            ) {
+                $permissible_atomic_types[] = $type;
+            } elseif ($type instanceof TClosure
+                || ($type instanceof TNamedObject && strtolower($type->value) === 'closure')
+            ) {
+                // a closure has no properties: it becomes the only element
+                $permissible_atomic_types[] = TKeyedArray::make([new Union([$type])], null, null, true);
+            } elseif ($type instanceof TObjectWithProperties) {
+                $permissible_atomic_types[] = $type->properties === []
+                    ? Type::getArrayAtomic()
+                    : TKeyedArray::make(
+                        $type->properties,
+                        null,
+                        [Type::getArrayKey(), Type::getMixed()],
+                    );
+            } else {
+                $permissible_atomic_types = [];
+                break;
+            }
+        }
+
+        $array_type = $permissible_atomic_types
+            ? TypeCombiner::combine($permissible_atomic_types)
+            : Type::getArray();
+
+        if ($statements_analyzer->data_flow_graph) {
+            $array_type = $array_type->setParentNodes($operand_type->parent_nodes ?? []);
+
+            // an object gives its properties
+            $properties_node = $operand_type === null
+                ? null
+                : ReceiverPropertyTaints::readAsArray(
+                    $statements_analyzer,
+                    $operand_type,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    false,
+                );
+
+            if ($properties_node !== null) {
+                $array_type = $array_type->addParentNodes([$properties_node->id => $properties_node]);
+            }
+        }
+
+        return $array_type;
+    }
+
+    /**
+     * What `settype($x, $type_name)` leaves in $x: what the cast of the same name gives, or null if $type_name isn't
+     * a type settype() converts to
+     */
+    public static function getSettypeOutType(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Union $operand_type,
+        PhpParser\Node\Expr $stmt,
+        string $type_name,
+    ): ?Union {
+        $operand_type = self::resolveOperandType($operand_type, $statements_analyzer->getCodebase());
+
+        $type = match (strtolower($type_name)) {
+            'int', 'integer' => self::castNumericAttempt($statements_analyzer, $operand_type, $stmt, 'int'),
+            'float', 'double' => self::castNumericAttempt($statements_analyzer, $operand_type, $stmt, 'float'),
+            'string' => self::castStringAttempt($statements_analyzer, $context, $operand_type, $stmt, true),
+            'bool', 'boolean' => self::stripCastTaints(
+                $statements_analyzer,
+                self::getBoolCastType($operand_type),
+                $stmt,
+                $operand_type->parent_nodes,
+                'bool',
+                $operand_type,
+            ),
+            'array' => self::getArrayCastType($statements_analyzer, $operand_type, $stmt),
+            'object' => self::getObjectCastType($operand_type)->setParentNodes($operand_type->parent_nodes),
+            'null' => Type::getNull(),
+            default => null,
+        };
+
+        if ($type === null || $type->parent_nodes === [] || !($graph = $statements_analyzer->data_flow_graph)) {
+            return $type;
+        }
+
+        // like an assignment of the cast: the variable no longer holds the value it had
+        $settype_node = DataFlowNode::getForAssignment(
+            'settype',
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+        );
+        $graph->addNode($settype_node);
+
+        foreach ($type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $settype_node, '=');
+        }
+
+        return $type->setParentNodes([$settype_node->id => $settype_node]);
     }
 
     /**
