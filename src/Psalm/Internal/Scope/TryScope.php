@@ -7,6 +7,8 @@ namespace Psalm\Internal\Scope;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Union;
 
+use function in_array;
+
 /**
  * Collects what a try body assigned to variables, also inside branches that leave the body by throwing: what a
  * catch can see, and what is seen after the try.
@@ -40,6 +42,14 @@ final class TryScope
     public array $overwritten_parent_nodes = [];
 
     /**
+     * When the catches take every exception, what the variables hold where the body may throw: only a catch that does
+     * not assign them leaves it to a finally
+     *
+     * @var array<string, Union>
+     */
+    public array $caught_types = [];
+
+    /**
      * The classes the catches of the try name, in lowercase
      *
      * @var list<string>
@@ -64,4 +74,13 @@ final class TryScope
      * The try the body of this one is in
      */
     public ?TryScope $outer = null;
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function catchesEveryException(): bool
+    {
+        return in_array('throwable', $this->catch_classes, true)
+            || (in_array('exception', $this->catch_classes, true) && in_array('error', $this->catch_classes, true));
+    }
 }

@@ -673,6 +673,22 @@ final class ArgumentsByNameTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'unpackedTemplateBoundToAListIsPositional' => [
+                'code' => '<?php
+                    /** @arguments-by-name */
+                    function foo(int $a = 0, int $b = 0): void {}
+
+                    /**
+                     * @template T of list<int>
+                     * @param T $list
+                     */
+                    function bar(array $list): void {
+                        foo(...$list);
+                    }',
+                'error_message' => 'Argument for optional parameter $a of foo must be passed by name',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'untypedParameter' => [
                 'code' => '<?php
                     /** @optional-arguments-by-name */
