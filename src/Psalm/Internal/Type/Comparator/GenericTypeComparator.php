@@ -284,6 +284,10 @@ final class GenericTypeComparator
                         && !$contravariant
                         && !$container_param->had_template
                     ) {
+                        foreach ($param_comparison_result->type_variable_upper_bounds as [$_, $upper_bound]) {
+                            $upper_bound->from_invariant_argument = true;
+                        }
+
                         $lower_bounds_before = count($param_comparison_result->type_variable_lower_bounds);
 
                         // Make sure types are basically the same

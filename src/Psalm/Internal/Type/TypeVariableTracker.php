@@ -393,24 +393,17 @@ final class TypeVariableTracker
         $relevant_lower_bounds = self::getRelevantBounds($lower_bounds);
 
         $content_lower_bounds = [];
-        $mirror_lower_bounds = [];
         foreach ($relevant_lower_bounds as $bound) {
-            if ($bound->from_invariant_argument_mirror) {
-                $mirror_lower_bounds[] = $bound;
-            } else {
+            if (!$bound->from_invariant_argument_mirror) {
                 $content_lower_bounds[] = $bound;
             }
         }
 
+        $lower_bounds_to_check = $content_lower_bounds ?: $relevant_lower_bounds;
+
         $has_issue = false;
 
-        // what the variable holds is checked first, so that a requirement it breaks isn't reported again against the
-        // requirements it fits; if it fits them all, they must still fit each other (`Box<Animal>`, then `Box<Dog>`)
-        foreach ([...$content_lower_bounds, ...$mirror_lower_bounds] as $relevant_lower_bound) {
-            if ($has_issue && $content_lower_bounds && $relevant_lower_bound->from_invariant_argument_mirror) {
-                break;
-            }
-
+        foreach ($lower_bounds_to_check as $relevant_lower_bound) {
             if ($relevant_lower_bound->from_constraint_fallback) {
                 // the constraint standing in for an argument that was
                 // rejected as invalid says nothing about the content, and
@@ -456,8 +449,7 @@ final class TypeVariableTracker
                     // there, as the issue the eager template model reported there
                     $lower_bound_is_later = $relevant_lower_bound->recorded_order > $upper_bound->recorded_order
                         && ($relevant_lower_bound->from_argument_value
-                            || $relevant_lower_bound->property_value_id !== null
-                            || $relevant_lower_bound->from_invariant_argument_mirror);
+                            || $relevant_lower_bound->property_value_id !== null);
 
                     if ($union_comparison_result->type_coerced_from_mixed) {
                         // a value that entered the variable as mixed (e.g. `new Box($mixed)`)
@@ -522,6 +514,15 @@ final class TypeVariableTracker
                     IssueBuffer::maybeAdd($issue, $bound_suppressed_issues);
                 }
             }
+        }
+
+        if (!$has_issue && $content_lower_bounds) {
+            $has_issue = self::reportConflictingRequirements(
+                $codebase,
+                $upper_bounds,
+                $fallback_location,
+                $suppressed_issues,
+            );
         }
 
         if (!$has_issue && count($relevant_lower_bounds) > 1) {
@@ -625,41 +626,121 @@ final class TypeVariableTracker
                             ),
                             $suppressed_issues,
                         );
-
-                        continue;
-                    }
-
-                    $union_comparison_result = new TypeComparisonResult();
-
-                    // a type the variable must be (`Handler<Animal>`) is one it may be: not wider than what a callback
-                    // it was constructed with takes (`callable(Dog): void`), or than its constraint
-                    if ($upper_bound->equality_bound_classlike === null
-                        && !UnionTypeComparator::isContainedBy(
-                            $codebase,
-                            $upper_bound_with_equality->type,
-                            $upper_bound->type,
-                            false,
-                            false,
-                            $union_comparison_result,
-                        )
-                        && !$union_comparison_result->type_coerced_from_mixed
-                    ) {
-                        IssueBuffer::maybeAdd(
-                            new IncompatibleTypeParameters(
-                                'Type ' . $upper_bound_with_equality->type->getId()
-                                    . ' should be a subtype of ' . $upper_bound->type->getId(),
-                                ($upper_bound_with_equality->recorded_order > $upper_bound->recorded_order
-                                    ? $upper_bound_with_equality->pos
-                                    : $upper_bound->pos) ?? $fallback_location,
-                            ),
-                            $suppressed_issues
-                                + $upper_bound_with_equality->suppressed_issues
-                                + $upper_bound->suppressed_issues,
-                        );
                     }
                 }
             }
         }
+    }
+
+    /**
+     * Reports an object required to have two different type arguments (`Box<Animal>`, then `Box<Dog>`), or one its
+     * constructor's arguments don't allow (`Box<Animal>` for a callback that only takes a `Dog`), where the later
+     * requirement is. What the object holds may fit them all.
+     *
+     * @param list<TemplateBound> $upper_bounds
+     * @param array<string> $suppressed_issues
+     */
+    private static function reportConflictingRequirements(
+        Codebase $codebase,
+        array $upper_bounds,
+        CodeLocation $fallback_location,
+        array $suppressed_issues,
+    ): bool {
+        $requirements = array_filter(
+            $upper_bounds,
+            static fn(TemplateBound $bound): bool => $bound->from_invariant_argument,
+        );
+        usort(
+            $requirements,
+            static fn(TemplateBound $bound_a, TemplateBound $bound_b): int
+                => $bound_a->recorded_order <=> $bound_b->recorded_order,
+        );
+
+        $earlier_bounds = array_filter(
+            $upper_bounds,
+            static fn(TemplateBound $bound): bool => $bound->from_constructor_argument,
+        );
+        $has_issue = false;
+
+        foreach ($requirements as $requirement) {
+            foreach ($earlier_bounds as $earlier_bound) {
+                $comparison_result = new TypeComparisonResult();
+                $wider = $requirement;
+                $narrower = $earlier_bound;
+
+                // as for a declared type, `Box<1|2>` is accepted as a `Box<int>`
+                $is_compatible = $earlier_bound->type->containsAnyLiteral()
+                    || UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $requirement->type,
+                        $earlier_bound->type,
+                        false,
+                        false,
+                        $comparison_result,
+                    );
+
+                if ($is_compatible && !$earlier_bound->from_constructor_argument) {
+                    $comparison_result = new TypeComparisonResult();
+                    $wider = $earlier_bound;
+                    $narrower = $requirement;
+
+                    $is_compatible = UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $earlier_bound->type,
+                        $requirement->type,
+                        false,
+                        false,
+                        $comparison_result,
+                    );
+                }
+
+                if ($is_compatible) {
+                    continue;
+                }
+
+                $bound_suppressed_issues = $suppressed_issues
+                    + $requirement->suppressed_issues
+                    + $earlier_bound->suppressed_issues;
+
+                if ($comparison_result->type_coerced_from_mixed) {
+                    if ($requirement->from_return_requirement && $comparison_result->type_coerced_from_as_mixed) {
+                        continue;
+                    }
+
+                    $broken_requirement = clone $requirement;
+                    $broken_requirement->type = $narrower->type;
+
+                    self::reportMixedCoercion(
+                        $wider,
+                        $broken_requirement,
+                        false,
+                        $fallback_location,
+                        $bound_suppressed_issues,
+                    );
+                } else {
+                    $message = 'Type ' . $wider->type->getId() . ' should be a subtype of ' . $narrower->type->getId();
+                    $pos = $requirement->pos ?? $fallback_location;
+
+                    if ($comparison_result->type_coerced && $requirement->from_argument_requirement) {
+                        $issue = new ArgumentTypeCoercion($message, $pos);
+                    } elseif ($comparison_result->type_coerced && $requirement->property_requirement_id !== null) {
+                        $issue = new PropertyTypeCoercion($message, $pos, $requirement->property_requirement_id);
+                    } else {
+                        $issue = new IncompatibleTypeParameters($message, $pos);
+                    }
+
+                    IssueBuffer::maybeAdd($issue, $bound_suppressed_issues);
+                }
+
+                $has_issue = true;
+
+                continue 2;
+            }
+
+            $earlier_bounds[] = $requirement;
+        }
+
+        return $has_issue;
     }
 
     /**
@@ -683,9 +764,9 @@ final class TypeVariableTracker
             . ' should be a subtype of ' . $upper_bound->type->getId();
 
         if ($lower_bound_is_later) {
-            $issue = $lower_bound->property_value_id !== null
-                ? new MixedPropertyTypeCoercion($message, $pos, $lower_bound->property_value_id)
-                : new MixedArgumentTypeCoercion($message, $pos);
+            $issue = $lower_bound->from_argument_value
+                ? new MixedArgumentTypeCoercion($message, $pos)
+                : new MixedPropertyTypeCoercion($message, $pos, (string) $lower_bound->property_value_id);
         } elseif ($upper_bound->from_argument_requirement) {
             $issue = new MixedArgumentTypeCoercion($message, $pos);
         } elseif ($upper_bound->from_return_requirement) {
