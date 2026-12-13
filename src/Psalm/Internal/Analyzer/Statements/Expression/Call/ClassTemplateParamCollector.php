@@ -33,6 +33,40 @@ use function array_search;
 final class ClassTemplateParamCollector
 {
     /**
+     * The template params of a call through `__call()`, with those of the object `__call()` runs on, which type what it
+     * writes to the object, next to those of the method called (a method of a mixin of the class)
+     *
+     * @param array<string, array<string, Union>> $class_template_params
+     * @return array<string, array<string, Union>>
+     */
+    public static function addMagicCallParams(
+        Codebase $codebase,
+        array $class_template_params,
+        ClassLikeStorage $class_storage,
+        ?Atomic $lhs_type_part,
+        bool $self_call,
+    ): array {
+        $magic_method_class_storage = $codebase->methods->getClassLikeStorageForMethod(
+            new MethodIdentifier($class_storage->name, '__call'),
+        );
+
+        $magic_call_params = self::collect(
+            $codebase,
+            $magic_method_class_storage,
+            $class_storage,
+            '__call',
+            $lhs_type_part,
+            $self_call,
+        ) ?? [];
+
+        foreach ($magic_call_params as $template_name => $params_by_class) {
+            $class_template_params[$template_name] = $params_by_class + ($class_template_params[$template_name] ?? []);
+        }
+
+        return $class_template_params;
+    }
+
+    /**
      * @param lowercase-string $method_name
      * @return array<string, non-empty-array<string, Union>>|null
      * @psalm-suppress MoreSpecificReturnType

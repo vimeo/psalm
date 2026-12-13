@@ -12,7 +12,6 @@ use PhpParser\Node\Expr\PreDec;
 use PhpParser\Node\Expr\PreInc;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticPropertyFetch;
-use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
@@ -48,6 +47,8 @@ final class IncDecExpressionAnalyzer
         PhpParser\Node\Expr $stmt,
         Context $context,
     ): bool {
+        AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $stmt->var);
+
         // PHP evaluates the keys and the object of the incremented item once, in source order
         $operands = self::getOperands($stmt->var);
 
@@ -139,33 +140,23 @@ final class IncDecExpressionAnalyzer
                 $statements_analyzer->node_data->setType($stmt, $stmt_var_type);
             }
 
-            $var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, null);
+            $assigned_type = AssignmentAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->var,
+                null,
+                $result_type,
+                $context,
+                null,
+                null,
+                $stmt,
+            );
 
-            if ($var_id && isset($context->vars_in_scope[$var_id])) {
-                $context->vars_in_scope[$var_id] = $result_type;
-                if ($context->references_in_scope) {
-                    ArrayAssignmentAnalyzer::updateArraysHoldingBoundItem(
-                        $statements_analyzer,
-                        $context,
-                        $var_id,
-                        new CodeLocation($statements_analyzer, $stmt->var),
-                    );
-                }
+            if ($assigned_type === null) {
+                return false;
+            }
 
-                $codebase = $statements_analyzer->getCodebase();
-
-                if ($codebase->find_unused_variables && $stmt->var instanceof PhpParser\Node\Expr\Variable) {
-                    $context->assigned_var_ids[$var_id] = (int) $stmt->var->getAttribute('startFilePos');
-                    $context->possibly_assigned_var_ids[$var_id] = true;
-                }
-
-                // removes dependent vars from $context
-                $context->removeDescendents(
-                    $var_id,
-                    $context->vars_in_scope[$var_id],
-                    $return_type,
-                    $statements_analyzer,
-                );
+            if ($stmt instanceof PreInc || $stmt instanceof PreDec) {
+                $statements_analyzer->node_data->setType($stmt, $assigned_type);
             }
         } else {
             $fake_right_expr = new VirtualInt(1, $stmt->getAttributes());

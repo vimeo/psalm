@@ -136,6 +136,15 @@ final class InstancePropertyAssignmentAnalyzer
                 // do nothing
             }
 
+            // the default is a value of an untyped property, which the scanner could only infer without other classes
+            $source = $statements_analyzer->getSource();
+            if (!$class_property_type && $source instanceof ClassAnalyzer) {
+                $source->inferred_property_types[$prop_name] = Type::combineUnionTypes(
+                    $assignment_value_type,
+                    $source->inferred_property_types[$prop_name] ?? null,
+                );
+            }
+
             if ($class_property_type) {
                 $class_storage = $codebase->classlike_storage_provider->get($context->self);
 
@@ -653,10 +662,7 @@ final class InstancePropertyAssignmentAnalyzer
     ): bool {
         $codebase = $statements_analyzer->getCodebase();
 
-        $appearing_property_class = $codebase->properties->getAppearingClassForProperty(
-            $property_id,
-            true,
-        );
+        $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
         $can_set_readonly_property = true;
         if ($appearing_property_class) {
@@ -667,6 +673,7 @@ final class InstancePropertyAssignmentAnalyzer
                 && (str_ends_with($context->calling_method_id, '::__construct')
                     || str_ends_with($context->calling_method_id, '::unserialize')
                     || str_ends_with($context->calling_method_id, '::__unserialize')
+                    || str_ends_with($context->calling_method_id, '::__wakeup')
                     || str_ends_with($context->calling_method_id, '::__clone')
                     || $property_storage->allow_private_mutation
                     || $property_var_pure_compatible);
@@ -688,6 +695,7 @@ final class InstancePropertyAssignmentAnalyzer
                 && $codebase->analysis_php_version_id >= 8_06_00
                 && !str_ends_with((string) $context->calling_method_id, '::unserialize')
                 && !str_ends_with((string) $context->calling_method_id, '::__unserialize')
+                && !str_ends_with((string) $context->calling_method_id, '::__wakeup')
                 && !str_ends_with((string) $context->calling_method_id, '::__clone')
             ) {
                 IssueBuffer::maybeAdd(
@@ -1565,9 +1573,10 @@ final class InstancePropertyAssignmentAnalyzer
                             $lhs_type_part,
                             $prop_name,
                         )
-                        && isset($context->vars_in_scope[$var_id])
-                        && !$context->vars_in_scope[$var_id]->isNull()
-                        && !$context->vars_in_scope[$var_id]->possibly_undefined
+                        && ((isset($context->vars_in_scope[$var_id])
+                                && !$context->vars_in_scope[$var_id]->isNull()
+                                && !$context->vars_in_scope[$var_id]->possibly_undefined)
+                            || $context->hasFoundProperty($var_id))
                     ) {
                         return null;
                     }
@@ -1670,77 +1679,75 @@ final class InstancePropertyAssignmentAnalyzer
             $has_magic_setter = true;
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-            if ($var_id || $possible_name_arg !== null) {
-                if (isset($class_storage->pseudo_property_set_types['$' . $prop_name])) {
-                    $class_property_type = TypeExpander::expandUnion(
+            if (isset($class_storage->pseudo_property_set_types['$' . $prop_name])) {
+                $class_property_type = TypeExpander::expandUnion(
+                    $codebase,
+                    $class_storage->pseudo_property_set_types['$' . $prop_name],
+                    $fq_class_name,
+                    $fq_class_name,
+                    $class_storage->parent_class,
+                );
+
+                $localizing_type_part = self::getLocalizingTypePart(
+                    $statements_analyzer,
+                    $codebase,
+                    $context,
+                    $lhs_var_id,
+                    $lhs_type_part,
+                    $fq_class_name,
+                );
+
+                if ($localizing_type_part !== null) {
+                    $class_property_type = AtomicPropertyFetchAnalyzer::localizePropertyType(
                         $codebase,
-                        $class_storage->pseudo_property_set_types['$' . $prop_name],
-                        $fq_class_name,
-                        $fq_class_name,
-                        $class_storage->parent_class,
-                    );
-
-                    $localizing_type_part = self::getLocalizingTypePart(
-                        $statements_analyzer,
-                        $codebase,
-                        $context,
-                        $lhs_var_id,
-                        $lhs_type_part,
-                        $fq_class_name,
-                    );
-
-                    if ($localizing_type_part !== null) {
-                        $class_property_type = AtomicPropertyFetchAnalyzer::localizePropertyType(
-                            $codebase,
-                            $class_property_type,
-                            $localizing_type_part,
-                            $class_storage,
-                            $class_storage,
-                            true,
-                        );
-                    }
-
-                    $has_regular_setter = true;
-
-                    if (!$context->collect_initializations && $possible_name_arg === null) {
-                        self::taintProperty(
-                            $statements_analyzer,
-                            $stmt,
-                            $property_id,
-                            $class_storage,
-                            $assignment_value_type,
-                            $context,
-                        );
-                    }
-
-                    // a value the property can't be read as isn't what a read gives: `__set()` stored something else
-                    $read_type = null;
-                    if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
-                        $declared_read_type = AtomicPropertyFetchAnalyzer::getPseudoPropertyReadType(
-                            $codebase,
-                            $class_storage,
-                            $prop_name,
-                            $lhs_type_part,
-                            null,
-                        );
-
-                        if (!UnionTypeComparator::isContainedBy(
-                            $codebase,
-                            $assignment_value_type,
-                            $declared_read_type,
-                        )) {
-                            $read_type = $declared_read_type;
-                        }
-                    }
-
-                    return new AssignedProperty(
                         $class_property_type,
-                        $property_id,
-                        $assignment_value_type,
-                        $read_type !== null,
-                        $read_type,
+                        $localizing_type_part,
+                        $class_storage,
+                        $class_storage,
+                        true,
                     );
                 }
+
+                $has_regular_setter = true;
+
+                if (!$context->collect_initializations && $possible_name_arg === null) {
+                    self::taintProperty(
+                        $statements_analyzer,
+                        $stmt,
+                        $property_id,
+                        $class_storage,
+                        $assignment_value_type,
+                        $context,
+                    );
+                }
+
+                // a value the property can't be read as isn't what a read gives: `__set()` stored something else
+                $read_type = null;
+                if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
+                    $declared_read_type = AtomicPropertyFetchAnalyzer::getPseudoPropertyReadType(
+                        $codebase,
+                        $class_storage,
+                        $prop_name,
+                        $lhs_type_part,
+                        null,
+                    );
+
+                    if (!UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $assignment_value_type,
+                        $declared_read_type,
+                    )) {
+                        $read_type = $declared_read_type;
+                    }
+                }
+
+                return new AssignedProperty(
+                    $class_property_type,
+                    $property_id,
+                    $assignment_value_type,
+                    $read_type !== null,
+                    $read_type,
+                );
             }
 
             if ($assignment_value
@@ -1777,9 +1784,7 @@ final class InstancePropertyAssignmentAnalyzer
              * If we have an explicit list of all allowed magic properties on the class, and we're
              * not in that list, fall through
              */
-            if (($var_id === null && $possible_name_arg === null)
-                || !$class_storage->hasSealedProperties($codebase->config)
-            ) {
+            if (!$class_storage->hasSealedProperties($codebase->config)) {
                 if (!$context->collect_initializations && $possible_name_arg === null) {
                     self::taintProperty(
                         $statements_analyzer,
@@ -1876,6 +1881,13 @@ final class InstancePropertyAssignmentAnalyzer
             && $codebase->properties->getStorage($property_id)->is_static
         )
         ) {
+            // a property that isset() or property_exists() found is there, declared or not
+            $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
+            if ($property_var_id !== null && $context->hasFoundProperty($property_var_id)) {
+                return null;
+            }
+
             PropertyAccessAnalyzer::reportUndefinedProperty(
                 $statements_analyzer,
                 $stmt,

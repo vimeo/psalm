@@ -32,6 +32,7 @@
         <xs:attribute name="errorBaseline" type="xs:string" />
         <xs:attribute name="maxStringLength" type="xs:string" />
         <xs:attribute name="maxShapedArraySize" type="xs:integer" default="100" />
+        <xs:attribute name="maxDisjointShapes" type="xs:integer" default="8" />
         <xs:attribute name="longScanWarning" type="xs:float" default="10.0" />
         <xs:attribute name="minTypeCoverage" type="TypeCoveragePercentageType" />
         <xs:attribute name="name" type="xs:string" />
@@ -63,6 +64,7 @@
         <xs:attribute name="findUnusedVariablesAndParams" type="xs:boolean" default="false" />
         <xs:attribute name="findUnusedPsalmSuppress" type="xs:boolean" default="false" />
         <xs:attribute name="findUnusedBaselineEntry" type="xs:boolean" default="true" />
+        <xs:attribute name="allowAddBaselineEntries" type="xs:boolean" default="true" />
         <xs:attribute name="findUnusedIssueHandlerSuppression" type="xs:boolean" default="true" />
         <xs:attribute name="hideExternalErrors" type="xs:boolean" default="false" />
         <xs:attribute name="hoistConstants" type="xs:boolean" default="false" />
