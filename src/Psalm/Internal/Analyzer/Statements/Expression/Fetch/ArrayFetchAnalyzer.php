@@ -93,6 +93,7 @@ use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
@@ -111,6 +112,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_any;
 use function array_find;
 use function array_keys;
 use function array_map;
@@ -3480,7 +3482,25 @@ final class ArrayFetchAnalyzer
         )) {
             $expected_offset_types[] = $valid_offset_type->getId();
 
-            $array_access_type = Type::getMixed();
+            // an offset that is valid only in a part of its type reads a character where it is
+            if (array_any(
+                $offset_type->getAtomicTypes(),
+                static fn(Atomic $atomic_offset_type): bool => UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    new Union([$atomic_offset_type]),
+                    $valid_offset_type,
+                    true,
+                ),
+            )) {
+                $has_valid_offset = true;
+
+                $array_access_type = Type::combineUnionTypes(
+                    $array_access_type,
+                    Type::getSingleLetter(),
+                );
+            } else {
+                $array_access_type = Type::getMixed();
+            }
         } else {
             $has_valid_offset = true;
 
@@ -3553,6 +3573,7 @@ final class ArrayFetchAnalyzer
             } elseif ($atomic_offset_type instanceof TString ||
                 $atomic_offset_type instanceof TInt ||
                 $atomic_offset_type instanceof TArrayKey ||
+                $atomic_offset_type instanceof TNumeric ||
                 $atomic_offset_type instanceof TMixed
             ) {
                 $has_valid_absolute_offset = true;

@@ -1966,6 +1966,20 @@ final class ArrayAccessTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'offsetOfAStringThatIsValidInAPartOfItsTypeReadsACharacter' => [
+                'code' => '<?php
+                    /** @var string $text */
+                    $text = $_GET["x"];
+                    /** @var int|false $position */
+                    $position = $_GET["y"];
+
+                    $char = $text[$position];',
+                'assertions' => [
+                    '$char===' => 'non-empty-string',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+                'php_version' => '8.1',
+            ],
             'templateThatIsAnArrayKeyAsAnArrayOffset' => [ // #11477
                 'code' => '<?php
                     /**
@@ -6007,6 +6021,38 @@ final class ArrayAccessTest extends TestCase
                     $x = ["a"];
                     $y = $x["b"];',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'offsetOfAStringThatIsValidInAPartOfItsTypeIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function charAt(string $text, int|false $position): string {
+                        return $text[$position];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfAStringThatIsValidInNoPartOfItsTypeIsInvalid' => [
+                'code' => '<?php
+                    function charAt(string $text, float|false $position): string {
+                        return $text[$position];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'numericOffsetOfAnArrayIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param array<int, string> $items */
+                    function item(array $items, mixed $key): string {
+                        if (!is_numeric($key)) {
+                            return "";
+                        }
+
+                        return $items[$key];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'possiblyInvalidArrayOffsetWithTernaryKeyOutsideIsset' => [
                 'code' => '<?php
