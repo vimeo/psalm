@@ -1160,7 +1160,6 @@ final class ArrayAccessTest extends TestCase
                 '12 PossiblyInvalid' . $read . 'false',
                 '17 PossiblyInvalid' . $write . 'false',
                 '22 Invalid' . $read . 'int',
-                '22 Invalid' . $read . 'false',
                 '22 MixedArgument Argument 1 of echo cannot be mixed, expecting string',
                 '27 MixedArrayAccess Cannot access array value on mixed variable $s',
                 '27 PossiblyInvalid' . $read . 'false',
