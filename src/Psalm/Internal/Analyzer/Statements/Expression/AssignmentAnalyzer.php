@@ -2938,6 +2938,9 @@ final class AssignmentAnalyzer
                 continue;
             }
 
+            $array_access_value_type = ForeachAnalyzer::getArrayAccessValueType($part, $codebase)
+                ?? $array_access_value_type;
+
             $offset_get_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(
                 $codebase,
                 $part,
@@ -2945,18 +2948,16 @@ final class AssignmentAnalyzer
             );
 
             if ($offset_get_type && !$offset_get_type->isMixed()) {
-                // the null of a stub that says it is not meant to be handled (ArrayAccess) is no value of an item
-                if ($offset_get_type->ignore_nullable_issues && $offset_get_type->isNullable()) {
-                    $offset_get_type = $offset_get_type->getBuilder();
-                    $offset_get_type->removeType('null');
-                    $offset_get_type = $offset_get_type->freeze();
+                // the `TValue|null` of ArrayAccess says its null is not meant to be handled: the item is a TValue
+                if ($offset_get_type->ignore_nullable_issues
+                    && $array_access_value_type
+                    && !$array_access_value_type->isMixed()
+                ) {
+                    return $array_access_value_type;
                 }
 
                 return $offset_get_type;
             }
-
-            $array_access_value_type = ForeachAnalyzer::getArrayAccessValueType($part, $codebase)
-                ?? $array_access_value_type;
 
             if ($array_access_value_type && !$array_access_value_type->isMixed()) {
                 return $array_access_value_type;
