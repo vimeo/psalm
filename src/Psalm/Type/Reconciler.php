@@ -4088,7 +4088,7 @@ class Reconciler
     private static function canAddPropertyToShape(Atomic $type): bool
     {
         return $type::class === TObject::class
-            || ($type instanceof TObjectWithProperties && $type->properties !== [] && $type->methods === []);
+            || ($type instanceof TObjectWithProperties && $type->properties !== []);
     }
 
     /**

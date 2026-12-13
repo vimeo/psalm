@@ -183,6 +183,21 @@ final class TypeTest extends TestCase
                         /** @psalm-check-type-exact $o = object{a:string} */;
                     }',
             ],
+            'narrowedPropertyIsAddedToAnObjectShapeWithAMethodToo' => [
+                'code' => '<?php
+                    /** @param object{a: string, b: int} $o */
+                    function takeBoth(object $o): void {
+                        echo $o->a, $o->b;
+                    }
+
+                    /** @param object{a: string} $o */
+                    function takeShape(object $o): void {
+                        if (method_exists($o, "run") && is_int($o->b)) {
+                            takeBoth($o);
+                            $o->run();
+                        }
+                    }',
+            ],
             'narrowedPropertyOfAPlainObjectIsForgottenWhenAssigned' => [
                 'code' => '<?php
                     function takeObject(object $something): void {
