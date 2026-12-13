@@ -2811,8 +2811,18 @@ final class BinaryOperationTest extends TestCase
                     $float = 1.5 == "1.5kg";
                     $negative = "a" > -1;
                     $strict = "a" === 0;
-                    $trailingSpace = "1 " == "1";',
+                    $trailingSpace = "1 " == "1";
+                    $trailingFormFeed = "1\f" == "1";
+                    $roundedFloat = 9007199254740993 == "9007199254740992.0";
+                    $exactInt = 9007199254740993 == "9007199254740992 apples";
+                    $bigFloat = 0 < "1e30";
+                    $exponentWithoutDigits = "5eggs" == 5;',
                 'assertions' => [
+                    '$trailingFormFeed===' => 'bool',
+                    '$roundedFloat===' => 'true',
+                    '$exactInt===' => 'false',
+                    '$bigFloat===' => 'true',
+                    '$exponentWithoutDigits===' => 'true',
                     '$zero===' => 'true',
                     '$prefix===' => 'true',
                     '$float===' => 'true',
@@ -2864,7 +2874,11 @@ final class BinaryOperationTest extends TestCase
                             $is_class = static::class === self::class;
                             /** @psalm-check-type-exact $is_class = bool */;
 
-                            return $is_base && $is_class;
+                            // class names are written in any case: "base" is not "Base"
+                            $is_same_case = base::class === Base::class;
+                            /** @psalm-check-type-exact $is_same_case = bool */;
+
+                            return $is_base && $is_class && $is_same_case;
                         }
                     }
 
@@ -2880,10 +2894,22 @@ final class BinaryOperationTest extends TestCase
                     }
 
                     $windows = DIRECTORY_SEPARATOR === "\\\\";
-                    $int64 = PHP_INT_SIZE === 8;',
+                    $int64 = PHP_INT_SIZE === 8;
+                    // PHP 8.5 warns when NAN is converted to a bool
+                    $nan = NAN == true;',
                 'assertions' => [
                     '$windows===' => 'bool',
                     '$int64===' => 'bool',
+                    '$nan===' => 'bool',
+                ],
+                'ignored_issues' => ['InvalidClass'],
+            ],
+            'comparisonOfAValueWhoseTypeIsStillInferredIsABool' => [
+                'code' => '<?php
+                    $list = new ArrayObject([1]);
+                    $is_one = $list[0] === 1;',
+                'assertions' => [
+                    '$is_one===' => 'bool',
                 ],
             ],
             'comparisonOfAVariableALoopChangesIsABool' => [
@@ -2915,15 +2941,80 @@ final class BinaryOperationTest extends TestCase
                         return $result;
                     }',
             ],
-            'ternaryOfAComparisonWithAKnownResultHasTheTypeOfItsBranch' => [
+            'comparisonOfConstantsInAConditionIsNotReported' => [
                 'code' => '<?php
                     final class Settings {
                         public const LEVEL = 3;
                     }
 
-                    $mode = Settings::LEVEL > 2 ? "verbose" : "quiet";',
+                    function chosen(int $i): string
+                    {
+                        $separator = ",";
+
+                        return Settings::LEVEL > 2 ? "a" . $i : $separator;
+                    }
+
+                    function matched(int $i): string
+                    {
+                        return match (true) {
+                            Settings::LEVEL < 2 => "quiet",
+                            $i > 2 => "loud",
+                            default => "normal",
+                        };
+                    }
+
+                    function matchedFalse(): string
+                    {
+                        return match (false) {
+                            Settings::LEVEL > 2 => "quiet",
+                            default => "loud",
+                        };
+                    }
+
+                    function switched(): string
+                    {
+                        switch (Settings::LEVEL > 2) {
+                            case true:
+                                return "loud";
+                            default:
+                                return "quiet";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'comparisonOfAVariableThatMayBeUndefinedIsABool' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        $one = 1;
+                    }
+
+                    $is_one = $one === 1;
+
+                    try {
+                        echo intdiv(1, rand(0, 1));
+                        $two = 2;
+                    } catch (ArithmeticError $_) {
+                    }
+
+                    $is_two = $two === 2;',
                 'assertions' => [
-                    '$mode===' => '\'verbose\'',
+                    '$is_one===' => 'bool',
+                    '$is_two===' => 'bool',
+                ],
+                'ignored_issues' => ['PossiblyUndefinedGlobalVariable'],
+            ],
+            'comparisonOfMoreLiteralsThanTheLimitIsABool' => [
+                'code' => '<?php
+                    /** @var ' . implode('|', range(1, 30)) . ' */
+                    $low = $GLOBALS["low"];
+                    /** @var ' . implode('|', range(31, 60)) . ' */
+                    $high = $GLOBALS["high"];
+
+                    $smaller = $low < $high;',
+                'assertions' => [
+                    '$smaller===' => 'bool',
                 ],
             ],
             'comparisonOfConstantsInALogicalOperandIsNotReported' => [

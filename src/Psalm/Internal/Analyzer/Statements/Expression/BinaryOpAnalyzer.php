@@ -24,6 +24,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
+use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\ImpureMethodCall;
@@ -61,6 +62,7 @@ use function is_int;
 use function is_nan;
 use function is_numeric;
 use function is_string;
+use function preg_match;
 use function rtrim;
 use function strlen;
 use function strtolower;
@@ -244,12 +246,15 @@ final class BinaryOpAnalyzer
 
             $statements_analyzer->node_data->setType(
                 $stmt,
-                self::getComparisonType(
-                    $stmt,
-                    $stmt_left_type,
-                    $stmt_right_type,
-                    $statements_analyzer->getCodebase()->analysis_php_version_id,
-                ),
+                // a condition is checked from what it asserts of its operands, not from its type
+                $context->inside_conditional
+                    ? Type::getBool()
+                    : self::getComparisonType(
+                        $stmt,
+                        $stmt_left_type,
+                        $stmt_right_type,
+                        $statements_analyzer->getCodebase()->analysis_php_version_id,
+                    ),
             );
 
             IntMaskComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $stmt);
@@ -347,7 +352,6 @@ final class BinaryOpAnalyzer
     /**
      * Whether this is a comparison that gives a bool
      *
-     * @psalm-assert-if-true PhpParser\Node\Expr\BinaryOp $stmt
      * @psalm-pure
      */
     public static function isComparison(PhpParser\Node\Expr $stmt): bool
@@ -413,7 +417,6 @@ final class BinaryOpAnalyzer
     private static function getKnownValues(?Union $type): array
     {
         if ($type === null
-            || $type->possibly_undefined
             || $type->possibly_undefined_from_try
             || $type->isFromTypeVariable()
         ) {
@@ -464,8 +467,8 @@ final class BinaryOpAnalyzer
         if ($analysis_php_version_id < 8_00_00) {
             if (is_string($left) && is_string($right)) {
                 // a string with trailing whitespace is numeric since PHP 8.0 only
-                if (($left !== rtrim($left) && is_numeric($left))
-                    || ($right !== rtrim($right) && is_numeric($right))
+                if (($left !== rtrim($left, " \t\n\r\v\f") && is_numeric($left))
+                    || ($right !== rtrim($right, " \t\n\r\v\f") && is_numeric($right))
                 ) {
                     return null;
                 }
@@ -494,10 +497,9 @@ final class BinaryOpAnalyzer
      */
     private static function getNumberPhp7Compares(string $value): int|float
     {
-        $int = (int) $value;
-        $float = (float) $value;
+        $starts_with_float = preg_match('/^\s*[+-]?(?:\d+\.|\.\d|\d+e[+-]?\d)/i', $value) === 1;
 
-        return (float) $int === $float ? $int : $float;
+        return $starts_with_float ? (float) $value : (LiteralCast::toInt($value) ?? (float) $value);
     }
 
     /**
