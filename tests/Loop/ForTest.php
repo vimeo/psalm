@@ -355,6 +355,19 @@ final class ForTest extends TestCase
                         }
                     }',
             ],
+            'forIntRangeGrowingByACalculationIsWidenedPastTheLiteralsItIsNotComparedWith' => [
+                'code' => '<?php
+                    function f(int $n): int {
+                        $i = 0;
+                        for ($j = 0; $j <= $n; ++$j) {
+                            /** @psalm-check-type-exact $i = int<0, max> */;
+                            $i = (int) $i;
+                            $i += rand(0, 1) & 1;
+                            $a = array_slice([1, 2, 3], 1, 2);
+                        }
+                        return $i;
+                    }',
+            ],
             'forEverVariableIsWhatTheBreaksLeave' => [
                 'code' => '<?php
                     function f(): void {
