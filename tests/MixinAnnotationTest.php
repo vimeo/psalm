@@ -31,6 +31,56 @@ final class MixinAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertiesTheCallOfTheClassWritesForAMethodOfItsMixinKeepTheTemplateParamsOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Builder {
+                        /** @var T|null */
+                        public mixed $b = null;
+
+                        public function read(): int {
+                            $this->b = null;
+                            return 0;
+                        }
+                    }
+
+                    /** @method int pseudo() */
+                    final class PseudoBuilder {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return 0;
+                        }
+                    }
+
+                    /**
+                     * @template X
+                     * @mixin Builder<string>
+                     * @mixin PseudoBuilder
+                     */
+                    final class Host {
+                        /** @var X|null */
+                        public mixed $value = null;
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            $this->value = null;
+                            return 0;
+                        }
+                    }
+
+                    /** @var Host<int> $host */
+                    $host = new Host();
+                    $host->read();
+                    $after_method = $host->value;
+                    $host->pseudo();
+                    $after_pseudo_method = $host->value;',
+                'assertions' => [
+                    '$after_method===' => 'int|null',
+                    '$after_pseudo_method===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertiesAMethodOfTheMixinOfAnInterfaceWritesAreForgotten' => [
                 'code' => '<?php
                     /** @template T of int|string */
@@ -3476,6 +3526,51 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticCallOnAClassStringOfATemplateBindsTheTemplatedMixinOfItsBound' => [
+                'code' => '<?php
+                    final class Builder
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @mixin T
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @template T of Host<Builder>
+                     * @param class-string<T> $class
+                     */
+                    function viaClassString(string $class): int
+                    {
+                        return $class::read();
+                    }
+
+                    /**
+                     * @template T of Host<Builder>
+                     * @param T $host
+                     */
+                    function viaTemplateGetClass(Host $host): int
+                    {
+                        $class = get_class($host);
+                        return $class::read();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallOnAClassStringWithoutTemplateParamsReachesTheMixinOfTheClass' => [
                 'code' => '<?php
                     final class Builder
@@ -3864,6 +3959,42 @@ final class MixinAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'staticCallOnAClassStringOfATemplateDoesNotReachWhatTheMixinLacks' => [
+                'code' => '<?php
+                    final class Builder
+                    {
+                        public function read(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @mixin T
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @template T of Host<Builder>
+                     * @param class-string<T> $class
+                     */
+                    function missing(string $class): void
+                    {
+                        $class::write();
+                    }',
+                'error_message' => 'UndefinedMagicMethod - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:29:25 - Magic method Host::write does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallOnAUnionOfClassStringsIsNotOnlyTheLastMixin' => [
                 'code' => '<?php
                     final class IntMixin {
@@ -4184,6 +4315,7 @@ final class MixinAnnotationTest extends TestCase
 
                     (new A)->foo = "bar";',
                 'error_message' => 'UndefinedDocblockClass',
+                'error_levels' => ['UndefinedMagicPropertyAssignment'],
             ],
             'templatedMixinsOfTheSameClassWithGrowingTypeArgumentsEnd' => [
                 'code' => '<?php

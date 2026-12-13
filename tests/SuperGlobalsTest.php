@@ -124,7 +124,7 @@ final class SuperGlobalsTest extends TestCase
                 $cookies = $_COOKIE;
             ',
             'assertions' => [
-                '$cookies===' => 'array<int|non-empty-string, string>',
+                '$cookies===' => 'array<int|non-empty-string, non-empty-array<int|non-empty-string, array<int|non-empty-string, mixed>|string>|string>',
             ],
         ];
 

@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
@@ -38,6 +39,8 @@ use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\TemplateDefaults;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
 use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
@@ -1889,6 +1892,26 @@ final class ClassLikeNodeScanner
                 $fq_classlike_name,
             );
 
+            /** @var Identifier|IntersectionType|Name|NullableType|UnionType|null $parser_const_type */
+            $parser_const_type = $stmt->type;
+            $signature_type = $parser_const_type === null ? null : TypeHintResolver::resolve(
+                $parser_const_type,
+                new CodeLocation($this->file_scanner, $parser_const_type),
+                $this->codebase,
+                $this->file_storage,
+                $storage,
+                $this->aliases,
+                $this->codebase->analysis_php_version_id,
+            );
+
+            if ($inferred_type) {
+                $inferred_type = InstancePropertyAssignmentAnalyzer::getStoredType(
+                    $this->codebase,
+                    $inferred_type,
+                    $signature_type,
+                );
+            }
+
             $type_location = null;
             if ($var_comment && $var_comment->type !== null) {
                 $const_type = $var_comment->type;
@@ -1953,8 +1976,6 @@ final class ClassLikeNodeScanner
                     $const_type = Type::getMixed();
                 }
             }
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType|null $parser_const_type */
-            $parser_const_type = $stmt->type;
             $storage->constants[$const->name->name] = $constant_storage = new ClassConstantStorage(
                 $const_type,
                 $inferred_type,
@@ -1979,15 +2000,7 @@ final class ClassLikeNodeScanner
                 $suppressed_issues,
                 $description,
                 $since_php_version_id,
-                $parser_const_type === null ? null : TypeHintResolver::resolve(
-                    $parser_const_type,
-                    new CodeLocation($this->file_scanner, $parser_const_type),
-                    $this->codebase,
-                    $this->file_storage,
-                    $storage,
-                    $this->aliases,
-                    $this->codebase->analysis_php_version_id,
-                ),
+                $signature_type,
                 $taint_source_types,
                 $this->getValueConstants($const->value, $fq_classlike_name, $storage->parent_class),
             );
@@ -2239,11 +2252,31 @@ final class ClassLikeNodeScanner
                     $comment,
                     $this->file_scanner,
                     $this->aliases,
-                    !$stmt->isStatic() ? $this->class_template_types : [],
+                    $this->class_template_types,
                     $this->type_aliases,
                 );
 
                 $var_comment = array_pop($var_comments);
+
+                // a static property is one slot for a class and its children, so no binding of a class template
+                // holds for it
+                if ($stmt->isStatic() && $var_comment?->type && $this->class_template_types) {
+                    $bound_type = TemplateInferredTypeReplacer::replace(
+                        $var_comment->type,
+                        new TemplateResult([], $this->class_template_types),
+                        null,
+                    );
+
+                    if ($bound_type->getId() !== $var_comment->type->getId()) {
+                        $storage->docblock_issues[] = new InvalidDocblock(
+                            'A class template cannot be used in the type of a static property: '
+                                . 'the class declaring it shares it with its child classes',
+                            new CodeLocation($this->file_scanner, $stmt, null, true),
+                        );
+
+                        $var_comment->type = $bound_type;
+                    }
+                }
             } catch (IncorrectDocblockException $e) {
                 $storage->docblock_issues[] = new MissingDocblockType(
                     $e->getMessage(),
@@ -2478,6 +2511,23 @@ final class ClassLikeNodeScanner
                 }
 
                 $property_storage->attributes[] = $attribute;
+            }
+
+            // a static property has no constructor to initialize it, so nothing could write it once
+            if ($stmt->isStatic() && $property_storage->readonly && !$property_storage->native_readonly) {
+                $static_readonly_issue = new InvalidDocblock(
+                    'A static property cannot be readonly',
+                    new CodeLocation($this->file_scanner, $stmt, null, true),
+                );
+
+                if (!IssueBuffer::isSuppressedInList(
+                    $static_readonly_issue,
+                    $property_storage->suppressed_issues + $storage->suppressed_issues,
+                )) {
+                    $storage->docblock_issues[] = $static_readonly_issue;
+                }
+
+                $property_storage->readonly = false;
             }
 
             // Process property hooks
