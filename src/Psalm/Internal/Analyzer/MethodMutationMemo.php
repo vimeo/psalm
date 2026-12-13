@@ -609,7 +609,7 @@ final class MethodMutationMemo
 
     /**
      * The storage of the class of `$this`, null when `$this` holds more than a plain object of a class, or the class
-     * has members its declarations don't tell (pseudo members, mixins), or templates
+     * has members its declarations don't tell (pseudo members, mixins), or templates of its own
      */
     private static function getThisStorage(Codebase $codebase, Context $this_context): ?ClassLikeStorage
     {
@@ -628,7 +628,6 @@ final class MethodMutationMemo
         $storage = $codebase->classlike_storage_provider->get($this_atomic->value);
 
         if ($storage->template_types
-            || $storage->template_extended_params
             || $storage->pseudo_methods
             || $storage->pseudo_static_methods
             || $storage->pseudo_property_get_types
@@ -664,6 +663,15 @@ final class MethodMutationMemo
         $fingerprint = ($storage->final ? 'f' : '')
             . ($storage->sealed_properties ? 'p' : '')
             . ($storage->sealed_methods ? 'm' : '');
+
+        // the types of the members of templated ancestors, as the class extends them
+        foreach ($storage->template_extended_params ?? [] as $extended_class => $params) {
+            $fingerprint .= ';<' . $extended_class;
+
+            foreach ($params as $template_name => $type) {
+                $fingerprint .= ',' . $template_name . '=' . $type->getId();
+            }
+        }
 
         foreach ($methods as $method_name => $_) {
             $fingerprint .= ';' . $method_name . '=' . ($storage->declaring_method_ids[$method_name] ?? '')
