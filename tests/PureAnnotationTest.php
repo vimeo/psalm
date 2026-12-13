@@ -505,6 +505,31 @@ final class PureAnnotationTest extends TestCase
                             $this->name = "a";
                             set_date($this);
                         }
+
+                        public function change(): void {
+                            date_timestamp_set($this, 1);
+                        }
+
+                        public function changeViaFunction(): void {
+                            set_date($this);
+                        }
+
+                        public function changed(): string {
+                            if ($this->label === null) {
+                                return "";
+                            }
+                            $this->change();
+                            return $this->label;
+                        }
+                    }
+
+                    function changed(ViaMethod $date): string {
+                        if ($date->label === null) {
+                            return "";
+                        }
+                        $date->change();
+                        $date->changeViaFunction();
+                        return $date->label;
                     }
 
                     function label(ViaMethod $date): string {

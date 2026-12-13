@@ -920,6 +920,9 @@ final class MethodCallPurityAnalyzer
                 $callee_capabilities,
             );
 
+            // a builtin given `$this` changes what the methods return, not the properties user code declares
+            unset($this_property_mutations[ParamPropertyMutationResolver::UNKNOWN_PROPERTY]);
+
             // nothing is known of the properties of a receiver without a var id
             if ($lhs_var_id !== null) {
                 self::resetWrittenProperties(
