@@ -7495,7 +7495,7 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'floatAndIntUnionIsAnInvalidOffsetOfAConstantArray' => [
+            'floatAndIntUnionIsAPossiblyInvalidOffsetOfAConstantArray' => [
                 'code' => '<?php
                     final class A {
                         const S = [1 => "a", 1024 => "b"];
@@ -7505,9 +7505,9 @@ final class FunctionCallTest extends TestCase
                             return self::S[$x];
                         }
                     }',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
             ],
-            'intAndFloatUnionIsAnInvalidOffsetOfAConstantArray' => [
+            'intAndFloatUnionIsAPossiblyInvalidOffsetOfAConstantArray' => [
                 'code' => '<?php
                     final class A {
                         const S = [1 => "a", 1024 => "b"];
@@ -7517,7 +7517,7 @@ final class FunctionCallTest extends TestCase
                             return self::S[$x];
                         }
                     }',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
             ],
             'emptyStringIsNotANonEmptyLowercaseString' => [
                 'code' => '<?php
