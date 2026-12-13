@@ -2192,8 +2192,11 @@ final class TaintFlowResolution
     private function applyPathType(int $open_assignments, int $path_type): int
     {
         [, , $closed_family, $added_family, $foreach_marker, $fetches_elements] = $this->path_type_effects[$path_type];
+        $decodes = $this->path_types[$path_type] === DataFlowGraph::UNSERIALIZATION_PATH_TYPE
+            || $this->path_types[$path_type] === DataFlowGraph::TEXT_UNSERIALIZATION_PATH_TYPE
+            || $this->path_types[$path_type] === DataFlowGraph::DECODING_PATH_TYPE;
 
-        if ($closed_family === -1 && $added_family === -1) {
+        if ($closed_family === -1 && $added_family === -1 && !$decodes) {
             return $open_assignments;
         }
 
@@ -2241,11 +2244,10 @@ final class TaintFlowResolution
             }
         }
 
-        if ($this->path_types[$path_type] === DataFlowGraph::UNSERIALIZATION_PATH_TYPE
-            || $this->path_types[$path_type] === DataFlowGraph::TEXT_UNSERIALIZATION_PATH_TYPE
-        ) {
-            // what is decoded from a string may be an object, whatever the string was given to a function as (see
-            // DataFlowGraph::NON_OBJECT_PATH_TYPE), also as the argument of the call entering the context
+        if ($decodes) {
+            // what is decoded from a string may be an object (unserialize(), json_decode(), simplexml_load_string()),
+            // whatever the string was given to a function as (see DataFlowGraph::NON_OBJECT_PATH_TYPE), also as the
+            // argument of the call entering the context
             $made[self::PROPERTY_FAMILY] = array_values(array_filter(
                 $made[self::PROPERTY_FAMILY],
                 fn(int $assignment): bool => $assignment < 0
@@ -4132,7 +4134,7 @@ final class TaintFlowResolution
         $array_assignments = $made[self::ARRAY_FAMILY];
         $array_left = count($array_assignments) - $closed[self::ARRAY_FAMILY];
 
-        if ($array_left <= 0 || count($made[self::PROPERTY_FAMILY]) > $closed[self::PROPERTY_FAMILY]) {
+        if ($array_left <= 0 || $this->holdsObjectLeft($made[self::PROPERTY_FAMILY], $closed[self::PROPERTY_FAMILY])) {
             return true;
         }
 
@@ -4185,6 +4187,25 @@ final class TaintFlowResolution
     }
 
     /**
+     * Whether open assignments of properties $assignments are left once the $closed innermost are closed, but for
+     * those of a value that holds no object (see DataFlowGraph::NON_OBJECT_PATH_TYPE): they wrap the value in no
+     * object.
+     *
+     * @param list<int> $assignments
+     * @psalm-mutation-free
+     */
+    private function holdsObjectLeft(array $assignments, int $closed): bool
+    {
+        for ($i = count($assignments) - $closed - 1; $i >= 0; $i--) {
+            if ($assignments[$i] < 0 || $this->path_types[$assignments[$i]] !== DataFlowGraph::NON_OBJECT_PATH_TYPE) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether the flows of state $state entering a walk whose flow made no open assignment and closed $closed of
      * theirs of each expression type are anywhere in an array there (see isAnywhereInArray()): what is left of
      * their open assignments is none or overwrites. Only those outside of any context know it.
@@ -4197,7 +4218,7 @@ final class TaintFlowResolution
         [$made, $state_closed] = $this->open_assignments[$this->state_keys[$state] & 0xFFFFFFFF];
 
         if ($state_closed[self::ARRAY_FAMILY] !== self::NO_CALL
-            || count($made[self::PROPERTY_FAMILY]) > $closed[self::PROPERTY_FAMILY]
+            || $this->holdsObjectLeft($made[self::PROPERTY_FAMILY], $closed[self::PROPERTY_FAMILY])
         ) {
             return false;
         }
