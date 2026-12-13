@@ -5887,6 +5887,56 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => ['$a===' => 'int', '$c===' => 'int'],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
+            'offsetOfCallableIsThatOfItsArrayOrString' => [
+                'code' => '<?php
+                    /**
+                     * @param callable $callable
+                     * @param callable(int): string $signature
+                     * @param ?callable $nullable
+                     * @param callable|false $falsable
+                     * @return array{object|string, string, object|string, object|string|null, string}
+                     */
+                    function f($callable, $signature, $nullable, $falsable): array {
+                        return [$callable[0], $callable[1], $signature[0], $nullable[0], $falsable[1]];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyNullArrayAccess'],
+            ],
+            'offsetOfTemplateOfCallableIsThatOfItsArrayOrString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $callable
+                     */
+                    function f($callable): string {
+                        return $callable[1];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'offsetOfCallableOrArrayIsThatOfTheArray' => [
+                'code' => '<?php
+                    /** @param callable|array{a: int} $action */
+                    function f($action): int {
+                        return $action["a"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'offsetWrittenIntoCallable' => [
+                'code' => '<?php
+                    /** @var callable $callable */
+                    $callable[1] = "foo";',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
+            'destructuredCallableGivesItsClassAndMethod' => [
+                'code' => '<?php
+                    /** @var callable $callable */
+                    [$class, $method] = $callable;',
+                'assertions' => ['$class===' => 'class-string|object', '$method===' => 'non-empty-string'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
         ];
     }
 
@@ -6929,6 +6979,43 @@ final class ArrayAccessTest extends TestCase
                         $i[0] = 1;
                     }',
                 'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Cannot access array value on non-array variable $i[0] of type Traversable',
+            ],
+            'arrayAccessOnCallable' => [
+                'code' => '<?php
+                    /** @param callable $handler a [class, method] pair */
+                    function label($handler): string {
+                        return "method " . $handler[1];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:44 - Cannot access array value on non-array variable $handler of type callable-object',
+            ],
+            'issetOfAnOffsetOfACallable' => [
+                'code' => '<?php
+                    function f(callable $handler): bool {
+                        return isset($handler[0]);
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:38 - Cannot access array value on non-array variable $handler of type callable-object',
+            ],
+            'arrayAccessOnCallableWithAnOffsetItsArrayLacks' => [
+                'code' => '<?php
+                    function f(callable $handler): void {
+                        $handler["x"];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+                'error_levels' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'arrayAssignmentOnCallable' => [
+                'code' => '<?php
+                    function f(callable $handler): void {
+                        $handler[0] = "Foo";
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Cannot access array value on non-array variable $handler[0] of type callable-object',
+            ],
+            'destructuredCallable' => [
+                'code' => '<?php
+                    function f(callable $handler): void {
+                        [$class, $method] = $handler;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
             ],
             'arrayKeyCannotBeBool' => [
                 'code' => '<?php
