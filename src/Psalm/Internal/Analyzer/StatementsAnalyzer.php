@@ -174,6 +174,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     private readonly ?string $source_fqcln;
 
+    /**
+     * Whether expressions count in the inferred-type percentage outside initialization passes: not in included files,
+     * or trait methods (they are analysed once per using class). The root file is set before this analyzer is built.
+     */
+    private readonly bool $counts_mixed;
+
     public ?TaintFlowGraph $taint_flow_graph = null;
     public ?VariableUseGraph $variable_use_graph = null;
     public TaintFlowGraph|CombinedFlowGraph|VariableUseGraph|null $data_flow_graph = null;
@@ -253,12 +259,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $this->codebase = $source->getCodebase();
         $this->source_fqcln = $source->getFQCLN();
 
-        $parent_statements_analyzer = $source instanceof FunctionLikeAnalyzer
+        $function_source = $source instanceof FunctionLikeAnalyzer
             ? $source->getSource()
             : null;
 
-        if ($parent_statements_analyzer instanceof self) {
-            $this->type_variable_tracker = $parent_statements_analyzer->type_variable_tracker;
+        $this->counts_mixed = $this->file_path === $source->getRootFilePath()
+            && !$function_source instanceof TraitAnalyzer;
+
+        if ($function_source instanceof self) {
+            $this->type_variable_tracker = $function_source->type_variable_tracker;
             $this->owns_type_variable_tracker = false;
         } else {
             $this->type_variable_tracker = new TypeVariableTracker();
@@ -1636,17 +1645,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * Whether the mixed and non-mixed counts (the inferred-type percentage) include
-     * the expressions analysed here: not in initialization passes, included files,
-     * or trait methods (they are analysed once per using class).
+     * the expressions analysed here (see $counts_mixed)
      *
      * @psalm-mutation-free
      */
     public function shouldCountMixed(Context $context): bool
     {
-        return !$context->collect_initializations
-            && $this->getFilePath() === $this->getRootFilePath()
-            && (!(($parent_source = $this->getSource()) instanceof FunctionLikeAnalyzer)
-                || !$parent_source->getSource() instanceof TraitAnalyzer);
+        return $this->counts_mixed && !$context->collect_initializations;
     }
 
     public function countMixed(Context $context, bool $is_mixed): void
