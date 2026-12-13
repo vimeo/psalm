@@ -17760,6 +17760,13 @@ final class TaintTest extends TestCase
                     echo $name;',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintAVariableTheTypeNameGivenToSettypeAssigns' => [
+                'code' => '<?php // --taint-analysis
+                    $name = "safe";
+                    settype($name, ($name = (string) $_GET["name"]) ? "string" : "string");
+                    echo $name;',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintAnArrayMadeBySettype' => [
                 'code' => '<?php // --taint-analysis
                     $names = (string) $_GET["name"];
