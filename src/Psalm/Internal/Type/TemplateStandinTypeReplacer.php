@@ -3037,6 +3037,21 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * @param array<array-key, Union> $type_params
+     * @psalm-pure
+     */
+    private static function holdsNoTemplates(array $type_params): bool
+    {
+        foreach ($type_params as $type_param) {
+            if ($type_param->getTemplateTypes() !== []) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * @param TGenericObject|TNamedObject|TIterable $input_type_part
      * @param TGenericObject|TNamedObject|TIterable $container_type_part
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -3167,7 +3182,11 @@ final class TemplateStandinTypeReplacer
             $replacement_templates = [];
             $star_templates = [];
 
-            if ($input_template_types) {
+            if ($input_template_types
+                && (!$container_type_part instanceof TGenericObject
+                    || !$container_type_part->remapped_params
+                    || self::holdsNoTemplates($read_type_params))
+            ) {
                 foreach ($input_template_types as $template_name => $_) {
                     if (!isset($input_type_params[$i])) {
                         break;
