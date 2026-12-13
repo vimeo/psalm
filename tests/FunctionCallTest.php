@@ -2371,41 +2371,10 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
-            'idateOfAKnownFormatCannotReturnFalse' => [
-                'code' => '<?php
-                    /** @param "Y"|"m" $known */
-                    function f(string $known): void {
-                        $a = idate($known);
-                        /** @psalm-check-type-exact $a = int */
-                    }
-                    $offset = idate("Z", 0) - idate("Z", 1);
-                    $unknown = idate("!");
-                    $long = idate("Ym");
-                    $iso_year = idate("o");',
-                'assertions' => [
-                    '$offset===' => 'int',
-                    '$unknown===' => 'false|int',
-                    '$long===' => 'false|int',
-                    '$iso_year===' => 'int',
-                ],
-                'ignored_issues' => [],
-                'php_version' => '8.2',
-            ],
-            'idateOfAnIsoFormatCanReturnFalseBeforePhp82' => [
-                'code' => '<?php
-                    $year = idate("Y");
-                    $iso_year = idate("o");',
-                'assertions' => [
-                    '$year===' => 'int',
-                    '$iso_year===' => 'false|int',
-                ],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
             'callMapFunctionsThatFailCanReturnFalseBeforePhp8' => [
                 'code' => '<?php
                     $usage = getrusage();
-                    $year = idate((string) getenv("FORMAT"));
+                    $year = idate("Y");
                     $document = tidy_parse_string("<p>");
                     $file = fopen("php://memory", "r+");
                     $values = $file === false ? null : fscanf($file, "%d");',

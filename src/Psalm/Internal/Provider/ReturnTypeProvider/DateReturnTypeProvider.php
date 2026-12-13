@@ -16,16 +16,12 @@ use Psalm\Type\Union;
 
 use function array_values;
 use function is_numeric;
-use function str_contains;
-use function strlen;
 
 /**
  * @internal
  */
 final class DateReturnTypeProvider implements FunctionReturnTypeProviderInterface
 {
-    private const IDATE_FORMATS = 'BdjhgHGiILmnstUwWyYzZ';
-
     /**
      * @return array<lowercase-string>
      * @psalm-pure
@@ -33,7 +29,7 @@ final class DateReturnTypeProvider implements FunctionReturnTypeProviderInterfac
     #[Override]
     public static function getFunctionIds(): array
     {
-        return ['date', 'gmdate', 'date_format', 'idate'];
+        return ['date', 'gmdate', 'date_format'];
     }
 
     #[Override]
@@ -54,14 +50,6 @@ final class DateReturnTypeProvider implements FunctionReturnTypeProviderInterfac
                     $source->getCodebase()->analysis_php_version_id,
                 )
                 : null;
-        }
-
-        if ($event->getFunctionId() === 'idate') {
-            return isset($call_args[0])
-                && self::isValidIdateFormat(
-                    $source->node_data->getType($call_args[0]->value),
-                    $source->getCodebase()->analysis_php_version_id,
-                ) ? Type::getInt() : null;
         }
 
         $format_type = isset($call_args[0])
@@ -89,30 +77,5 @@ final class DateReturnTypeProvider implements FunctionReturnTypeProviderInterfac
             }
         }
         return $format_type;
-    }
-
-    /**
-     * Whether idate() returns an int for this format: it returns false for the ones it doesn't know.
-     *
-     * @psalm-pure
-     */
-    private static function isValidIdateFormat(?Union $format_type, int $analysis_php_version_id): bool
-    {
-        if ($format_type === null) {
-            return false;
-        }
-
-        $formats = $analysis_php_version_id < 8_02_00 ? self::IDATE_FORMATS : self::IDATE_FORMATS . 'No';
-
-        foreach ($format_type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TLiteralString
-                || strlen($atomic_type->value) !== 1
-                || !str_contains($formats, $atomic_type->value)
-            ) {
-                return false;
-            }
-        }
-
-        return true;
     }
 }

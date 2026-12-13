@@ -456,6 +456,33 @@ final class FunctionCallReturnTypeFetcher
         'array_search' => true,
     ];
 
+    // functions that return false almost only for an argument that makes no sense: the code can check that false,
+    // and it is never reported when it doesn't
+    private const RARELY_FALSE_FUNCTIONS = [
+        'collator_compare' => true,
+        'collator_get_locale' => true,
+        'collator_get_sort_key' => true,
+        'getrusage' => true,
+        'idate' => true,
+        'image_type_to_extension' => true,
+        'intltz_count_equivalent_ids' => true,
+        'intltz_get_equivalent_id' => true,
+        'locale_get_display_language' => true,
+        'locale_get_display_name' => true,
+        'locale_get_display_region' => true,
+        'locale_get_display_script' => true,
+        'locale_get_display_variant' => true,
+        'mhash' => true,
+        'numfmt_get_locale' => true,
+        'odbc_field_precision' => true,
+        'pspell_suggest' => true,
+        'resourcebundle_locales' => true,
+        'tidy_get_opt_doc' => true,
+        'tidy_parse_string' => true,
+        'tidy_repair_string' => true,
+        'xml_parse_into_struct' => true,
+    ];
+
     /**
      * @psalm-capabilities read-props
      */
@@ -468,7 +495,8 @@ final class FunctionCallReturnTypeFetcher
 
         if (!isset(self::ALWAYS_FALSABLE_FUNCTIONS[$function_id])
             && $stmt_type->isFalsable()
-            && $codebase->config->ignore_internal_falsable_issues
+            && ($codebase->config->ignore_internal_falsable_issues
+                || isset(self::RARELY_FALSE_FUNCTIONS[$function_id]))
         ) {
             $stmt_type = $stmt_type->setProperties(['ignore_falsable_issues' => true]);
         }
