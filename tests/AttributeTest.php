@@ -141,6 +141,44 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'getAttributesOfAReceiverWhoseUnionIsHiddenInATemplateOrHasAnUnknownMember' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
+                    final class Command {}
+
+                    /**
+                     * @template T of ReflectionClass|ReflectionProperty
+                     * @param T $reflection
+                     */
+                    function ofATemplate(ReflectionClass|ReflectionProperty $reflection): int
+                    {
+                        return count($reflection->getAttributes(Command::class));
+                    }
+
+                    /**
+                     * @return ($isClass is true ? ReflectionClass<object> : ReflectionProperty)
+                     */
+                    function reflector(bool $isClass): ReflectionClass|ReflectionProperty
+                    {
+                        return $isClass ? new ReflectionClass(Command::class) : new ReflectionProperty(Command::class, "x");
+                    }
+
+                    function ofAConditional(bool $isClass): int
+                    {
+                        return count(reflector($isClass)->getAttributes(Command::class));
+                    }
+
+                    /** @psalm-suppress MixedAssignment, MixedMethodCall, MixedArgument */
+                    function withAnUnknownMember(mixed $unknown, ReflectionProperty $property): int
+                    {
+                        $reflection = rand(0, 1) ? $unknown : $property;
+
+                        return count($reflection->getAttributes(Command::class));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'getAttributesOfAUnionOfAttributeClasses' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_METHOD)]

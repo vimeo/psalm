@@ -31,6 +31,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_key_first;
@@ -503,41 +504,54 @@ final class AttributesAnalyzer
 
     /**
      * Gives the arguments of a `getAttributes()` call on a union of reflectors the targets of all of its members, for
-     * analyzeGetAttributes(), which runs once per member
+     * analyzeGetAttributes(), which runs once per member. A member that is not a known reflector may accept any
+     * attribute, so the call is then not reported.
      *
      * @param array<array-key, Arg|ArgPlaceholder|VariadicPlaceholder> $args
-     * @param array<string, Atomic> $receiver_types
+     * @param array<array-key, Atomic> $receiver_types
      */
     public static function markGetAttributesTargets(array $args, array $receiver_types): void
     {
-        if (count($receiver_types) < 2) {
-            return;
-        }
-
         $targets = 0;
+        $members = 0;
 
-        foreach ($receiver_types as $receiver_type) {
-            if ($receiver_type instanceof TNull) {
-                continue;
-            }
+        self::collectGetAttributesTargets($receiver_types, $targets, $members);
 
-            if (!$receiver_type instanceof TNamedObject) {
-                return;
-            }
-
-            $target = self::getTargetOfGetAttributes($receiver_type->value . '::getattributes');
-
-            if ($target === null) {
-                return;
-            }
-
-            $targets |= $target;
+        if ($members < 2) {
+            return;
         }
 
         foreach ($args as $arg) {
             if ($arg instanceof Arg) {
                 $arg->setAttribute(self::TARGETS_ATTRIBUTE, $targets);
             }
+        }
+    }
+
+    /**
+     * @param array<array-key, Atomic> $types
+     * @psalm-capabilities write-refs
+     */
+    private static function collectGetAttributesTargets(array $types, int &$targets, int &$members): void
+    {
+        foreach ($types as $type) {
+            if ($type instanceof TNull) {
+                continue;
+            }
+
+            if ($type instanceof TTemplateParam) {
+                self::collectGetAttributesTargets($type->as->getAtomicTypes(), $targets, $members);
+
+                continue;
+            }
+
+            $members++;
+
+            $target = $type instanceof TNamedObject
+                ? self::getTargetOfGetAttributes($type->value . '::getattributes')
+                : null;
+
+            $targets |= $target ?? GlobalAttribute::TARGET_ALL;
         }
     }
 }

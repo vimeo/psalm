@@ -254,10 +254,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $lhs_types = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $class_type)->getAtomicTypes();
 
-        if ($stmt->name instanceof PhpParser\Node\Identifier && strtolower($stmt->name->name) === 'getattributes') {
-            AttributesAnalyzer::markGetAttributesTargets($stmt->args, $lhs_types);
-        }
-
         foreach ($lhs_types as $k => $lhs_type_part) {
             if ($lhs_type_part instanceof TConditional) {
                 $lhs_types = array_merge(
@@ -267,6 +263,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 );
                 unset($lhs_types[$k]);
             }
+        }
+
+        if ($stmt->name instanceof PhpParser\Node\Identifier && strtolower($stmt->name->name) === 'getattributes') {
+            AttributesAnalyzer::markGetAttributesTargets($stmt->args, $lhs_types);
         }
 
         $result = new AtomicMethodCallAnalysisResult();
