@@ -1649,6 +1649,16 @@ final class TypeAnnotationTest extends TestCase
                 ',
                 'error_message' => 'InvalidTypeImport',
             ],
+            'malformedImportSourceClassIsALoneBackslash' => [
+                'code' => '<?php
+                    namespace Barrr;
+
+                    /** @psalm-import-type Thing from \ */
+                    class C {}
+                ',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:44 - Invalid import in docblock for Barrr\C, expecting "<TypeName> from <ClassName>", got "Thing from \" instead',
+            ],
             'malformedImportMisspelledFrom' => [
                 'code' => '<?php
                     namespace Barrr;
