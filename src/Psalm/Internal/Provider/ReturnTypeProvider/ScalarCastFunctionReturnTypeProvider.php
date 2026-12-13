@@ -12,12 +12,15 @@ use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type\Union;
 
+use function count;
+
 /**
- * intval() and floatval() cast their argument as (int) and (float) do, so they report what the casts report
+ * intval(), floatval() and boolval() cast their argument as (int), (float) and (bool) do: they give the same types, and
+ * report what (int) and (float) report
  *
  * @internal
  */
-final class NumericCastFunctionReturnTypeProvider implements FunctionReturnTypeProviderInterface
+final class ScalarCastFunctionReturnTypeProvider implements FunctionReturnTypeProviderInterface
 {
     /**
      * @return array<lowercase-string>
@@ -26,7 +29,7 @@ final class NumericCastFunctionReturnTypeProvider implements FunctionReturnTypeP
     #[Override]
     public static function getFunctionIds(): array
     {
-        return ['intval', 'floatval', 'doubleval'];
+        return ['intval', 'floatval', 'doubleval', 'boolval'];
     }
 
     #[Override]
@@ -45,13 +48,16 @@ final class NumericCastFunctionReturnTypeProvider implements FunctionReturnTypeP
 
         $value_type = TypeExpander::expandTemplateKeyOfAndValueOf($statements_source->getCodebase(), $value_type);
 
-        CastAnalyzer::castNumericAttempt(
-            $statements_source,
-            $value_type,
-            $call_args[0]->value,
-            $event->getFunctionId() === 'intval' ? 'int' : 'float',
-        );
+        $cast_type = $event->getFunctionId() === 'boolval'
+            ? CastAnalyzer::getBoolCastType($value_type)
+            : CastAnalyzer::castNumericAttempt(
+                $statements_source,
+                $value_type,
+                $call_args[0]->value,
+                $event->getFunctionId() === 'intval' ? 'int' : 'float',
+            );
 
-        return null;
+        // the base of intval() changes what a string gives
+        return count($call_args) === 1 ? $cast_type->setParentNodes([]) : null;
     }
 }
