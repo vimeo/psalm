@@ -628,6 +628,30 @@ final class Psalm
     }
 
     /**
+     * The absolute path of the directory that keeps Psalm's compiled code, inside the cache directory
+     */
+    public static function getFileCacheDirectory(Config $config): ?string
+    {
+        try {
+            $cache_directory = $config->getCacheDirectory();
+        } catch (RuntimeException) {
+            return null;
+        }
+
+        if ($cache_directory === null) {
+            return null;
+        }
+
+        // getCacheDirectory() creates a relative directory from the base directory
+        $cache_directory = realpath(
+            $config->resolve_from_config_file
+                ? Path::makeAbsolute($cache_directory, $config->base_dir)
+                : $cache_directory,
+        );
+
+        return $cache_directory === false ? null : $cache_directory . DIRECTORY_SEPARATOR . 'opcache';
+    }
+    /**
      * @return Report::TYPE_*
      * @psalm-capabilities read-globals|io
      */
@@ -1072,15 +1096,7 @@ final class Psalm
         $ini_handler = CliUtils::createRestarter('PSALM', false);
         $ini_handler->enableJit = $force_jit;
 
-        try {
-            $cache_directory = $config->getCacheDirectory();
-        } catch (RuntimeException) {
-            $cache_directory = null;
-        }
-        $cache_directory = $cache_directory === null ? false : realpath($cache_directory);
-        if ($cache_directory !== false) {
-            $ini_handler->file_cache_directory = $cache_directory . DIRECTORY_SEPARATOR . 'opcache';
-        }
+        $ini_handler->file_cache_directory = self::getFileCacheDirectory($config);
 
         if (isset($options['disable-extension'])) {
             if (is_array($options['disable-extension'])) {
