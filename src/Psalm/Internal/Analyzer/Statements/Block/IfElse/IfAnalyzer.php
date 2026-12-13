@@ -395,16 +395,37 @@ final class IfAnalyzer
             $outer_context->mergeExceptions($if_context);
         }
 
-        // Track references set in the if to make sure they aren't reused later: after a return or a throw, only a
-        // catch or a finally can reuse those of the body
-        $outer_context->updateReferencesPossiblyFromConfusingScope(
-            $has_ending_statements && !$outer_context->inside_try && !$outer_context->finally_scope
-                ? $old_if_context
-                : $if_context,
+        self::trackReferencesOfBranch(
             $statements_analyzer,
+            $outer_context,
+            $old_if_context,
+            $if_context,
+            $has_ending_statements,
         );
 
         return null;
+    }
+
+    /**
+     * Track references set in a branch to make sure they aren't reused later: after a return or a throw, only a catch
+     * or a finally can reuse those of its body
+     *
+     * @param Context $old_branch_context the branch after its condition, before its body
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function trackReferencesOfBranch(
+        StatementsAnalyzer $statements_analyzer,
+        Context $outer_context,
+        Context $old_branch_context,
+        Context $branch_context,
+        bool $has_ending_statements,
+    ): void {
+        $outer_context->updateReferencesPossiblyFromConfusingScope(
+            $has_ending_statements && !$outer_context->inside_try && !$outer_context->finally_scope
+                ? $old_branch_context
+                : $branch_context,
+            $statements_analyzer,
+        );
     }
 
     /**

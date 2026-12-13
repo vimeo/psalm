@@ -331,13 +331,12 @@ final class ElseAnalyzer
             $outer_context->mergeExceptions($else_context);
         }
 
-        // Track references set in the else to make sure they aren't reused later: after a return or a throw, only a
-        // catch or a finally can reuse those of the body
-        $outer_context->updateReferencesPossiblyFromConfusingScope(
-            $has_ending_statements && !$outer_context->inside_try && !$outer_context->finally_scope
-                ? $old_else_context
-                : $else_context,
+        IfAnalyzer::trackReferencesOfBranch(
             $statements_analyzer,
+            $outer_context,
+            $old_else_context,
+            $else_context,
+            $has_ending_statements,
         );
 
         return null;

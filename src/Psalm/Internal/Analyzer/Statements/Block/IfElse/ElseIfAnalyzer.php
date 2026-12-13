@@ -510,13 +510,12 @@ final class ElseIfAnalyzer
             $if_scope->negated_clauses = [];
         }
 
-        // Track references set in the elseif to make sure they aren't reused later: after a return or a throw, only a
-        // catch or a finally can reuse those of the body
-        $outer_context->updateReferencesPossiblyFromConfusingScope(
-            $has_ending_statements && !$outer_context->inside_try && !$outer_context->finally_scope
-                ? $old_elseif_context
-                : $elseif_context,
+        IfAnalyzer::trackReferencesOfBranch(
             $statements_analyzer,
+            $outer_context,
+            $old_elseif_context,
+            $elseif_context,
+            $has_ending_statements,
         );
 
         return null;
