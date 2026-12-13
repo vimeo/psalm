@@ -1684,6 +1684,61 @@ final class IncludeTest extends TestCase
         );
     }
 
+    public function testVariablesTheIncludedCodeMayReadAreUsed(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->reportUnusedVariables();
+        $codebase->config->throw_exception = false;
+
+        $main = (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php';
+        $template = (string) getcwd() . DIRECTORY_SEPARATOR . 'template.php';
+        $namespaced_template = (string) getcwd() . DIRECTORY_SEPARATOR . 'namespaced_template.php';
+
+        $this->addFile($main, '<?php
+            function render(string $title, array $items): void {
+                $unused = 1;
+                require __DIR__ . "/template.php";
+            }
+
+            function renderNamespaced(string $label): void {
+                require __DIR__ . "/namespaced_template.php";
+            }
+
+            function renderAnything(string $path, int $page): void {
+                /** @psalm-suppress UnresolvableInclude */
+                require $path;
+            }
+
+            function renderMissing(int $page): void {
+                /** @psalm-suppress MissingFile */
+                require __DIR__ . "/missing.php";
+            }');
+        $this->addFile($template, '<?php
+            echo $title;');
+        $this->addFile($namespaced_template, '<?php
+            namespace Templates;
+
+            echo $label;');
+
+        $codebase->scanner->addFilesToShallowScan([$template => $template, $namespaced_template => $namespaced_template]);
+        $codebase->addFilesToAnalyze([$main => $main]);
+        $codebase->scanFiles();
+
+        $file_analyzer = new FileAnalyzer($this->project_analyzer, $main, $codebase->config->shortenFileName($main));
+        $file_analyzer->analyze();
+
+        $this->assertSame(
+            [
+                'UnusedVariable: $unused is never referenced or the value is not used',
+                'UnusedParam: Param items is never referenced in this method',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($main),
+            ),
+        );
+    }
+
     /**
      * Regression test: InterfaceAnalyzer must not crash when storage was
      * overwritten by a class with the same FQCN (e.g. loaded via reflection

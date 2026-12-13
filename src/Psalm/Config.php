@@ -354,7 +354,7 @@ final class Config
     /**
      * @var array<string, class-string<FileScanner>>
      */
-    private array $filetype_scanners = [];
+    protected array $filetype_scanners = [];
 
     /**
      * @var array<string, class-string<FileAnalyzer>>
