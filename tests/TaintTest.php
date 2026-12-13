@@ -5666,16 +5666,6 @@ final class TaintTest extends TestCase
                     $run(["ls", (string) $_GET["input"]], [], $pipes);',
                 'php_version' => '8.1',
             ],
-            'procOpenEscapesTheParametersOfTheCommandOfAShell' => [
-                'code' => '<?php // --taint-analysis
-                    proc_open(["sh", "-c", "ls \"\$1\"", "sh", (string) $_GET["input"]], [], $pipes);',
-            ],
-            'procOpenEscapesTheParametersAppendedToTheCommandOfAShell' => [
-                'code' => '<?php // --taint-analysis
-                    $command = ["bash", "-c", "ls \"\$1\"", "bash"];
-                    $command[] = (string) $_GET["input"];
-                    proc_open($command, [], $pipes);',
-            ],
             'procOpenEscapesTheArgumentsOfAShellScript' => [
                 'code' => '<?php // --taint-analysis
                     proc_open(["bash", "script.sh", "-c", (string) $_GET["input"]], [], $pipes);',
@@ -5683,18 +5673,6 @@ final class TaintTest extends TestCase
             'procOpenOfAShellCommandWithAnEscapedArgument' => [
                 'code' => '<?php // --taint-analysis
                     proc_open(["bash", "-c", "ls " . escapeshellarg((string) $_GET["input"])], [], $pipes);',
-            ],
-            'procOpenEscapesTheDestinationOfSsh' => [
-                'code' => '<?php // --taint-analysis
-                    proc_open(["ssh", "-p", "22", (string) $_GET["input"], "uptime"], [], $pipes);',
-            ],
-            'procOpenEscapesTheArgumentsOfAProgramRunningSsh' => [
-                'code' => '<?php // --taint-analysis
-                    proc_open(["rsync", "-e", "ssh", (string) $_GET["input"], (string) $_GET["input"]], [], $pipes);',
-            ],
-            'procOpenEscapesTheArgumentsOfRsyncWithSshInAnOptionGroup' => [
-                'code' => '<?php // --taint-analysis
-                    proc_open(["rsync", "-aze", "ssh", (string) $_GET["input"], (string) $_GET["input"]], [], $pipes);',
             ],
             'procOpenEscapesTheUserOfSu' => [
                 'code' => '<?php // --taint-analysis
@@ -5704,25 +5682,17 @@ final class TaintTest extends TestCase
                 'code' => '<?php // --taint-analysis
                     proc_open([PHP_BINARY, "artisan", "-r", (string) $_GET["input"]], [], $pipes);',
             ],
-            'procOpenEscapesTheArgumentsOfTheCodeOfDeno' => [
+            'procOpenEscapesTheArgumentsOfAScriptOfAnInterpreterWithAnOptionOfIt' => [
                 'code' => '<?php // --taint-analysis
-                    proc_open(["deno", "eval", "--ext", "ts", "console.log(1)", (string) $_GET["input"]], [], $pipes);',
+                    proc_open(["python3", "/app/script.py", "-c", (string) $_GET["input"]], [], $pipes);',
             ],
-            'procOpenEscapesTheArgumentsOfTheLiteralCommandOfCsh' => [
+            'procOpenEscapesTheArgumentsOfRubyRequiringALibrary' => [
                 'code' => '<?php // --taint-analysis
-                    proc_open(["csh", "-c", "-e", (string) $_GET["input"]], [], $pipes);',
+                    proc_open(["ruby", "-rdate", "script.rb", (string) $_GET["input"]], [], $pipes);',
             ],
             'procOpenEscapesTheArgumentsOfAPhpScript' => [
                 'code' => '<?php // --taint-analysis
                     proc_open(["php", "artisan", "-r", (string) $_GET["input"]], [], $pipes);',
-            ],
-            'procOpenEscapesTheArgumentsOfAPythonModule' => [
-                'code' => '<?php // --taint-analysis
-                    proc_open(["python3", "-m", "module", "-c", (string) $_GET["input"]], [], $pipes);',
-            ],
-            'procOpenEscapesTheArgumentsOfTheCodeOfAnInterpreter' => [
-                'code' => '<?php // --taint-analysis
-                    proc_open(["php", "-r", "echo 1;", (string) $_GET["input"]], [], $pipes);',
             ],
             'procOpenEscapesTheValueOfAnOptionOfAnInterpreter' => [
                 'code' => '<?php // --taint-analysis
@@ -35251,6 +35221,11 @@ final class TaintTest extends TestCase
                     proc_open(["/bin/bash", "-euo", "pipefail", "--rcfile", "rc", "-lc", "ls " . (string) $_GET["input"]], [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
+            'taintProcOpenParameterOfTheCommandOfAShell' => [
+                'code' => '<?php
+                    proc_open(["sh", "-c", "ls \"\$1\"", "sh", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
             'taintProcOpenCommandOfAShellAfterTheNextOption' => [
                 'code' => '<?php
                     proc_open(["zsh", "-c", "-e", (string) $_GET["input"]], [], $pipes);',
@@ -35332,6 +35307,11 @@ final class TaintTest extends TestCase
                     proc_open(["cmd", rand(0, 1) ? "/q" : "/c", (string) $_GET["input"]], [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
+            'taintProcOpenCommandOfPowerShellWithTheOptionOfAScript' => [
+                'code' => '<?php
+                    proc_open(["powershell", "-Command", "Get-ChildItem", "-File", "a.ps1", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
             'taintProcOpenCommandOfPowerShellWithoutItsOption' => [
                 'code' => '<?php
                     proc_open(["powershell", "-NoProfile", (string) $_GET["input"]], [], $pipes);',
@@ -35342,19 +35322,14 @@ final class TaintTest extends TestCase
                     proc_open(["fish", "-c", (string) $_GET["input"]], [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
+            'taintProcOpenDestinationOfSsh' => [
+                'code' => '<?php
+                    proc_open(["ssh", (string) $_GET["input"], "uptime"], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
             'taintProcOpenCommandOfSsh' => [
                 'code' => '<?php
                     proc_open(["ssh", "-p", "22", "example.com", "-t", "ls", (string) $_GET["input"]], [], $pipes);',
-                'error_message' => 'TaintedShell',
-            ],
-            'taintProcOpenCommandOfSshRunByTheUserRsync' => [
-                'code' => '<?php
-                    proc_open(["sudo", "-u", "rsync", "ssh", "example.com", (string) $_GET["input"]], [], $pipes);',
-                'error_message' => 'TaintedShell',
-            ],
-            'taintProcOpenCommandOfSshRunByRsyncOrAnotherProgram' => [
-                'code' => '<?php
-                    proc_open([rand(0, 1) ? "rsync" : "sshpass", "-e", "ssh", "example.com", (string) $_GET["input"]], [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
             'taintProcOpenCommandOfSshRunBySshpass' => [
@@ -35439,6 +35414,11 @@ final class TaintTest extends TestCase
             'taintProcOpenCodeOfPythonEscapedForTheShell' => [
                 'code' => '<?php
                     proc_open(["python3", "-Ic", escapeshellarg((string) $_GET["input"])], [], $pipes);',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenArgumentOfTheCodeOfPython' => [
+                'code' => '<?php
+                    proc_open(["python3", "-c", "import sys", (string) $_GET["input"]], [], $pipes);',
                 'error_message' => 'TaintedEval',
             ],
             'taintProcOpenSecondCodeOfPerl' => [

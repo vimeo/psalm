@@ -35,7 +35,7 @@ Fix the flow at the sink, for the kind of sink:
 | `TaintedUrlScheme` | start the URL with a literal path or origin, or check `str_starts_with($url, 'https://')` |
 | `TaintedRedirect` | redirect to a path of the application or a fixed server, or check against an allow-list |
 | `TaintedShell` | `escapeshellarg()` per argument, or pass an array command to `proc_open()` (not `["bash", "-c", $command]`) |
-| `TaintedEval` | no input in the code: pass it to `php -r`, `python -c` as an argument after the code |
+| `TaintedEval` | no input after the `-r` of `php` or the `-c` of `python`: run a script and pass it the input as an argument |
 | `TaintedFile`, `TaintedInclude` | resolve against a fixed directory and check the result, or map input to a whitelist |
 | `TaintedHeader`, `TaintedCookie` | validate the value against the expected format |
 | `TaintedSSRF` | check the URL's host against an allow-list |

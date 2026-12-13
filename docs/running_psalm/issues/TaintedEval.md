@@ -29,13 +29,13 @@ $name = (string) $_GET["name"];
 
 proc_open(["php", "-r", "echo $name;"], [], $pipes); // TaintedEval
 proc_open(["python3", "-c", "print($name)"], [], $pipes); // TaintedEval
-proc_open(["python3", "-c", "import sys; print(sys.argv[1])", $name], [], $pipes); // no issue
+proc_open(["python3", "script.py", $name], [], $pipes); // no issue
 ```
 
 ## Mitigations
 
 - Don't use `eval`; use data formats (JSON) or an allowlist of operations instead.
-- Pass values to the code given to an interpreter (`php -r`, `python -c`) as arguments after it.
+- Run a script (`python3 script.py`) instead of code given to an interpreter (`python3 -c`), and pass it the values as arguments.
 - If it cannot be avoided, never put user input in the evaluated string.
 
 ## Further resources
