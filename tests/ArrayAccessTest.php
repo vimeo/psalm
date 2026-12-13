@@ -3356,6 +3356,29 @@ final class ArrayAccessTest extends TestCase
                 ],
                 'ignored_issues' => ['PossiblyInvalidArrayOffset'],
             ],
+            'offsetOfLiteralsPartlyOutsideTheKeysOfAShapeIsAValueOfTheShape' => [
+                'code' => '<?php
+                    /** @var array{a: string, b: int} $shape */
+                    $shape = [];
+                    /** @var \'a\'|\'c\' $key */
+                    $key = \'a\';
+                    /** @var list{string, int} $list */
+                    $list = [];
+                    /** @var 1|5 $index */
+                    $index = 1;
+                    /** @var \'a\'|\'b\'|\'c\' $any */
+                    $any = \'a\';
+
+                    $from_shape = $shape[$key];
+                    $from_list = $list[$index];
+                    $from_both = $shape[$any];',
+                'assertions' => [
+                    '$from_shape===' => 'string',
+                    '$from_list===' => 'int',
+                    '$from_both===' => 'int|string',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
             'offsetAssignedInElseKeepsItsTypeAfterTheIf' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $o */
