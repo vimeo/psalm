@@ -343,7 +343,7 @@ final class FormulaGenerator
                 );
             }
 
-            $opposite_comparison = self::getOppositeComparison($conditional->expr);
+            $opposite_comparison = self::getOppositeComparison($conditional->expr, $source);
 
             if ($opposite_comparison !== null) {
                 return self::getFormula(
@@ -1419,7 +1419,7 @@ final class FormulaGenerator
         if (!$negated) {
             // the negations of `empty($a[$b[0]])` and `$a > $b` have clauses their formulas have not
             return self::isEmptyOfOffsetWithoutId($conditional, $this_class_name, $source)
-                || self::getOppositeComparison($conditional) !== null;
+                || self::getOppositeComparison($conditional, $source) !== null;
         }
 
         $formula = self::getFormula(
@@ -1589,10 +1589,23 @@ final class FormulaGenerator
     /**
      * The comparison that holds when an order comparison of two variables is false (`$a <= $b` for `$a > $b`).
      * The bounds the comparison takes from the int type of the other operand can't be negated, so the negation is
-     * the formula of this comparison.
+     * the formula of this comparison. Neither can what a call that isn't false asserts (`strpos($a, 'x') === false`).
      */
-    private static function getOppositeComparison(PhpParser\Node\Expr $conditional): ?PhpParser\Node\Expr\BinaryOp
-    {
+    private static function getOppositeComparison(
+        PhpParser\Node\Expr $conditional,
+        FileSource $source,
+    ): ?PhpParser\Node\Expr\BinaryOp {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+            $false_position = AssertionFinder::hasFalseVariable($conditional, self::getNodeData($source));
+            $call = $false_position === AssertionFinder::ASSIGNMENT_TO_LEFT ? $conditional->right : $conditional->left;
+
+            return $false_position !== null
+                && $call instanceof PhpParser\Node\Expr\CallLike
+                && self::getNodeData($source)?->getIfTrueAssertions($call) !== null
+                    ? new VirtualNotIdentical($conditional->left, $conditional->right, $conditional->getAttributes())
+                    : null;
+        }
+
         if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp
             || !$conditional->left instanceof PhpParser\Node\Expr\Variable
             || !$conditional->right instanceof PhpParser\Node\Expr\Variable

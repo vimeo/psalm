@@ -1577,20 +1577,10 @@ final class Context
     public function hasFoundProperty(string $property_var_id): bool
     {
         $found_id = ExpressionIdentifier::getFoundPropertyId($property_var_id);
+        $found_at = $this->getCheckStamp($found_id);
 
-        if (!isset($this->vars_in_scope[$found_id])) {
+        if ($found_at === null) {
             return false;
-        }
-
-        // the stamp of the check, the oldest one when the branches that reach here each made their own
-        $found_at = null;
-
-        foreach ($this->vars_in_scope[$found_id]->getAtomicTypes() as $stamp) {
-            if (!$stamp instanceof TLiteralInt) {
-                return false;
-            }
-
-            $found_at = $found_at === null ? $stamp->value : min($found_at, $stamp->value);
         }
 
         // an unset() of the property, or of one of the same object when the name of either is in a variable
@@ -1620,6 +1610,57 @@ final class Context
         }
 
         return true;
+    }
+
+    /**
+     * Whether a check showed that $haystack_id contains the needle of $comparand (see
+     * ExpressionIdentifier::getContainedComparand()), and neither changed since
+     *
+     * @psalm-capabilities read-props
+     */
+    public function containsNeedle(string $haystack_id, string $comparand): bool
+    {
+        $contained_id = ExpressionIdentifier::getContainedId($haystack_id, $comparand);
+        $found_at = $contained_id !== null ? $this->getCheckStamp($contained_id) : null;
+
+        if ($contained_id === null || $found_at === null) {
+            return false;
+        }
+
+        foreach ($this->parent_remove_vars as $changed_var_id => $changed_at) {
+            if ($changed_at > $found_at && ExpressionIdentifier::dependsOnVar($contained_id, $changed_var_id)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The stamp of the check recorded under $check_id, the oldest one when the branches that reach here each made
+     * their own. Null when the check may not have been made.
+     *
+     * @psalm-mutation-free
+     */
+    private function getCheckStamp(string $check_id): ?int
+    {
+        $check = $this->vars_in_scope[$check_id] ?? null;
+
+        if ($check === null || $check->possibly_undefined || $check->possibly_undefined_from_try) {
+            return null;
+        }
+
+        $checked_at = null;
+
+        foreach ($check->getAtomicTypes() as $stamp) {
+            if (!$stamp instanceof TLiteralInt) {
+                return null;
+            }
+
+            $checked_at = $checked_at === null ? $stamp->value : min($checked_at, $stamp->value);
+        }
+
+        return $checked_at;
     }
 
     /**

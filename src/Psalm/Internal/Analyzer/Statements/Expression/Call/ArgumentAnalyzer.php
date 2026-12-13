@@ -1688,7 +1688,6 @@ final class ArgumentAnalyzer
                     }
 
                     $parts = explode('::', $input_type_part->value);
-                    /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
                     $potential_method_id = new MethodIdentifier(
                         $parts[0],
                         strtolower($parts[1]),

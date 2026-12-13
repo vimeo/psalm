@@ -1974,7 +1974,6 @@ final class Codebase
                 );
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             [, $symbol_name] = explode('::', $reference->symbol);
 
             //Class Property
@@ -2020,7 +2019,6 @@ final class Codebase
                 return null;
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             [$fq_classlike_name, $const_name] = explode(
                 '::',
                 $reference->symbol,
@@ -2194,7 +2192,6 @@ final class Codebase
                     return $storage->location;
                 }
 
-                /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
                 [$fq_classlike_name, $const_name] = explode(
                     '::',
                     $reference->symbol,
