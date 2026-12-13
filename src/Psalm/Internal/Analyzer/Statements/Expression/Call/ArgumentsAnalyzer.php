@@ -1866,15 +1866,21 @@ final class ArgumentsAnalyzer
 
         // the parameter each argument starts at: an unpacked list of known length consumes several parameters
         $param_offsets = [];
+        // whether no unpacked argument of unknown length comes before the argument
+        $param_offsets_known = [];
         $next_param_offset = 0;
+        $offsets_known = true;
         $args_in_order = $args;
         ksort($args_in_order);
 
         foreach ($args_in_order as $argument_offset => $arg) {
             $param_offsets[$argument_offset] = $next_param_offset;
+            $param_offsets_known[$argument_offset] = $offsets_known;
 
             if ($arg->unpack) {
-                $next_param_offset += self::getUnpackedShape($statements_analyzer, $arg)[1] ?? 0;
+                $unpacked_count = self::getUnpackedShape($statements_analyzer, $arg)[1];
+                $offsets_known = $offsets_known && $unpacked_count !== null;
+                $next_param_offset += $unpacked_count ?? 0;
             } elseif (!$arg->name) {
                 $next_param_offset++;
             }
@@ -2123,6 +2129,7 @@ final class ArgumentsAnalyzer
                     $specialize_taint,
                     $in_call_map,
                     $static_is_called_class,
+                    $param_offsets_known[$argument_offset],
                 );
 
                 if ($argument_matches === false) {

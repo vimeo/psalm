@@ -195,6 +195,7 @@ final class ArgumentAnalyzer
         bool $specialize_taint,
         bool $in_call_map,
         bool $static_is_called_class = false,
+        bool $unpacked_position_known = true,
     ): ?bool {
         if ($arg->getAttribute(self::NOT_PASSED) === true) {
             return null;
@@ -361,6 +362,7 @@ final class ArgumentAnalyzer
             $specialize_taint,
             $in_call_map,
             $static_is_called_class,
+            $unpacked_position_known,
         ) === false) {
             return false;
         }
@@ -453,6 +455,7 @@ final class ArgumentAnalyzer
         bool $specialize_taint,
         bool $in_call_map,
         bool $static_is_called_class,
+        bool $unpacked_position_known,
     ): ?bool {
         if (!$function_param->type) {
             if (!$codebase->infer_types_from_usage && !$statements_analyzer->data_flow_graph) {
@@ -522,6 +525,7 @@ final class ArgumentAnalyzer
                     $function_param,
                     $arg_value_type,
                     $unpacked_argument_offset,
+                    $unpacked_position_known,
                 );
             }
 
@@ -686,6 +690,7 @@ final class ArgumentAnalyzer
         FunctionLikeParameter $function_param,
         Union $arg_value_type,
         int $unpacked_argument_offset,
+        bool $unpacked_position_known,
     ): Union {
         $codebase = $statements_analyzer->getCodebase();
         $arg_type_param = null;
@@ -697,8 +702,13 @@ final class ArgumentAnalyzer
                 if ($arg_atomic_type instanceof TKeyedArray) {
                     $positional_shape = self::getPositionalShape($arg_atomic_type);
 
-                    // the element the parameter takes, as when checking it
+                    // the element the parameter takes, as when checking it, where its position is certain: after
+                    // an unpacked argument of unknown length, or in a shape without an order, any element can be it
                     $arg_type_param = ($positional_shape instanceof TKeyedArray
+                        && ($function_param->is_variadic
+                            || ($unpacked_position_known && $positional_shape->is_list)
+                            || ($codebase->analysis_php_version_id >= 8_00_00
+                                && isset($positional_shape->properties[$function_param->name])))
                         ? self::getUnpackedElementType(
                             $statements_analyzer,
                             $positional_shape,

@@ -40,6 +40,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_slice;
 use function count;
 use function is_string;
 
@@ -63,8 +64,8 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
     {
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
-        // an unpacked argument may give several
-        if (array_any($call_args, static fn(Arg $arg): bool => $arg->unpack)) {
+        // an unpacked argument may give the rows or the value column; one in the place of the index is an unknown one
+        if (array_any(array_slice($call_args, 0, 2), static fn(Arg $arg): bool => $arg->unpack)) {
             return null;
         }
         if (!$statements_source instanceof StatementsAnalyzer
