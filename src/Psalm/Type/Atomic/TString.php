@@ -15,6 +15,15 @@ use Override;
 class TString extends Scalar
 {
     /**
+     * @param bool $is_php_binary whether it may be the value of PHP_BINARY, which the types of the commands running it
+     *                            keep (see InterpreterArguments)
+     */
+    public function __construct(bool $from_docblock = false, public bool $is_php_binary = false)
+    {
+        parent::__construct($from_docblock);
+    }
+
+    /**
      * @param array<lowercase-string, string> $aliased_classes
      * @psalm-pure
      */
