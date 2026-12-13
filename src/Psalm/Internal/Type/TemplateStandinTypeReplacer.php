@@ -34,6 +34,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
@@ -46,6 +47,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\Union;
@@ -227,6 +229,19 @@ final class TemplateStandinTypeReplacer
         // never become part of the type inferred for the other atoms, e.g. `null` for `T|null`
         $other_input_type = $input_type;
         $matched_input_type = null;
+
+        // `bool` is `true|false`: a `false` or `true` atom of the union takes its half, the template the other
+        if ($input_type
+            && $input_type->hasType('bool')
+            && !isset($original_atomic_types['bool'])
+            && isset($original_atomic_types['false']) !== isset($original_atomic_types['true'])
+        ) {
+            $bool_split_input = $input_type->getBuilder();
+            $bool_split_input->removeType('bool');
+            $bool_split_input->addType(isset($original_atomic_types['false']) ? new TTrue() : new TFalse());
+            $input_type = $bool_split_input->freeze();
+            $other_input_type = $input_type;
+        }
 
         if ($input_type && !$input_type->isSingleAtomic()) {
             $new_input_type = $input_type->getBuilder();
