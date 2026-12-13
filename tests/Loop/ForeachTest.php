@@ -251,6 +251,7 @@ final class ForeachTest extends TestCase
                     foreach ($list as $_) {
                         $x = 1;
                     }
+                    /** @psalm-check-type-exact $x? = "s"|1 */;
                     echo $x;
                 }',
         );
@@ -262,8 +263,7 @@ final class ForeachTest extends TestCase
                 'UndefinedVariable 95:26',
                 'MixedArgument 95:26',
                 'PossiblyUndefinedVariable 106:26',
-                'PossiblyUndefinedVariable 160:26',
-                'MixedArgument 160:26',
+                'PossiblyUndefinedVariable 161:26',
             ],
             array_map(
                 static fn(IssueData $issue): string
