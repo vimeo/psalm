@@ -239,7 +239,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        if ($lhs_var_id === '$this') {
+        // a docblock can give `$this` a class that does not exist
+        if ($lhs_var_id === '$this' && $codebase->classlike_storage_provider->has($fq_class_name)) {
             $does_class_exist = true;
         } else {
             $does_class_exist = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(

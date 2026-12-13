@@ -2294,6 +2294,48 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullsafeMethodCallLooselyEqualToNullNarrowsReceiverAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    final class B {
+                        public function test(): int {
+                            return 0;
+                        }
+
+                        public function exec(): void {}
+                    }
+
+                    function a(?B $b): void {
+                        if ($b?->test() == null) {
+                            return;
+                        }
+
+                        $b->exec();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeMixedMethodCallIdenticalToNullNarrowsReceiverAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(): mixed {
+                            return null;
+                        }
+
+                        public function exec(): void {}
+                    }
+
+                    function a(?B $b): void {
+                        if ($b?->m() === null) {
+                            return;
+                        }
+
+                        $b->exec();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nullsafeChainAfterAMixedLinkDoesNotReportTheShortCircuit' => [
                 'code' => '<?php
                     final class B {
@@ -6739,48 +6781,6 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'NullReference',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'nullsafeMethodCallLooselyEqualToNullKeepsPossiblyNullReceiver' => [
-                'code' => '<?php
-                    final class B {
-                        public function test(): int {
-                            return 0;
-                        }
-
-                        public function exec(): void {}
-                    }
-
-                    function a(?B $b): void {
-                        if ($b?->test() == null) {
-                            return;
-                        }
-
-                        $b->exec();
-                    }',
-                'error_message' => 'PossiblyNullReference',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'nullsafeMethodCallAfterAMixedLinkIdenticalToNullDoesNotNarrowTheReceiver' => [
-                'code' => '<?php
-                    final class B {
-                        public function m(): mixed {
-                            return null;
-                        }
-
-                        public function exec(): void {}
-                    }
-
-                    function a(?B $b): void {
-                        if ($b?->m() === null) {
-                            return;
-                        }
-
-                        $b->exec();
-                    }',
-                'error_message' => 'PossiblyNullReference',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
