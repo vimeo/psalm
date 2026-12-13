@@ -15,6 +15,7 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -684,6 +685,17 @@ final class IfConditionalAnalyzer
         PhpParser\Node\Expr $stmt,
         bool $emit_redundant_with_assignation = false,
     ): void {
+        $compared_stmt = $stmt;
+
+        while ($compared_stmt instanceof PhpParser\Node\Expr\BooleanNot) {
+            $compared_stmt = $compared_stmt->expr;
+        }
+
+        // what a comparison asserts of its operands is checked where they are reconciled
+        if (BinaryOpAnalyzer::isComparison($compared_stmt)) {
+            return;
+        }
+
         $type = $statements_analyzer->node_data->getType($stmt);
 
         if ($type !== null) {
