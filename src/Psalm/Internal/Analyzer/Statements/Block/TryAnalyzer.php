@@ -28,6 +28,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_diff;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
@@ -187,7 +188,8 @@ final class TryAnalyzer
 
         $try_context->vars_possibly_in_scope = $context->vars_possibly_in_scope;
         // what was checked before the try does not hold in a catch for a variable the body changed
-        $try_context->parent_remove_vars = $context->parent_remove_vars;
+        $try_scope->addChanges($context->parent_remove_vars);
+        $try_context->parent_remove_vars = $try_scope->parent_remove_vars;
         $try_context->possibly_thrown_exceptions = $context->possibly_thrown_exceptions;
 
         $try_leaves_loop = $context->loop_scope
@@ -568,6 +570,7 @@ final class TryAnalyzer
             } else {
                 // a catch that leaves still runs the finally block, but the code after the try is not reached from it
                 $finally_vars_possibly_in_scope += $catch_context->vars_possibly_in_scope;
+                $try_scope->addChanges($catch_context->parent_remove_vars);
             }
 
             if ($try_context->finally_scope) {
@@ -624,7 +627,17 @@ final class TryAnalyzer
                 $post_try_context->assigned_var_ids = [];
                 $post_try_context->possibly_assigned_var_ids = [];
 
+                $try_scope->addChanges($context->parent_remove_vars);
+                $finally_context->parent_remove_vars = $try_scope->parent_remove_vars;
+
                 $statements_analyzer->analyze($stmt->finally->stmts, $finally_context);
+
+                // the code after the try is not reached from where a throw or a return left it: only what the finally
+                // changed is
+                $finally_context->parent_remove_vars = array_diff_assoc(
+                    $finally_context->parent_remove_vars,
+                    $try_scope->parent_remove_vars,
+                );
 
                 ClosureAnalyzer::addCapturedByRefTypesAfterFinally(
                     $statements_analyzer,

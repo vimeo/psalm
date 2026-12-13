@@ -8,6 +8,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Union;
 
 use function in_array;
+use function max;
 
 /**
  * Collects what a try body assigned to variables, also inside branches that leave the body by throwing: what a
@@ -71,9 +72,27 @@ final class TryScope
     public array $continuing_catch_classes = [];
 
     /**
+     * The latest stamps (see Context::$parent_remove_vars) of the variables changed where the try may be left
+     *
+     * @var array<string, int>
+     */
+    public array $parent_remove_vars = [];
+
+    /**
      * The try the body of this one is in
      */
     public ?TryScope $outer = null;
+
+    /**
+     * @param array<string, int> $parent_remove_vars
+     * @psalm-external-mutation-free
+     */
+    public function addChanges(array $parent_remove_vars): void
+    {
+        foreach ($parent_remove_vars as $var_id => $stamp) {
+            $this->parent_remove_vars[$var_id] = max($stamp, $this->parent_remove_vars[$var_id] ?? 0);
+        }
+    }
 
     /**
      * @psalm-mutation-free
