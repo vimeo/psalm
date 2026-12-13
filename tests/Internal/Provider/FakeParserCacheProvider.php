@@ -73,7 +73,7 @@ final class FakeParserCacheProvider extends ParserCacheProvider
     }
 
     /**
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     #[Override]
     public function saveLibraryStubIndex(string $dir, string $hash, array $index): void
