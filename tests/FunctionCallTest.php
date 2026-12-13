@@ -2753,6 +2753,27 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'dateTimeSetParametersBeforePhp80' => [
+                'code' => '<?php
+                    $date = new DateTime();
+                    $a = date_time_set($date, 10, 30);
+                    $b = date_time_set($date, 10, 30, 15, 500);',
+                'assertions' => [
+                    '$a===' => 'DateTime|false',
+                    '$b===' => 'DateTime|false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'enchantBrokerFreeDictTakesDictionary' => [
+                'code' => '<?php
+                    function f(EnchantDictionary $dictionary): void {
+                        enchant_broker_free_dict($dictionary);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'DeprecatedFunction'],
+                'php_version' => '8.0',
+            ],
             'numberFormatterSetSymbolTakesStringBeforePhp80' => [
                 'code' => '<?php
                     function euro(NumberFormatter $formatter): void {

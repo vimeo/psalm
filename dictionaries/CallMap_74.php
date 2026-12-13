@@ -16273,8 +16273,8 @@ return array (
   ),
   'date_time_set' => 
   array (
-    0 => 'int',
-    'object' => 'int',
+    0 => 'DateTime|false',
+    'object' => 'DateTime',
     'hour' => 'int',
     'minute' => 'int',
     'second=' => 'int',

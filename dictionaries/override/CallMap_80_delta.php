@@ -3188,6 +3188,27 @@ return array (
         'utcOffset=' => 'float|null',
       ),
     ),
+    'date_time_set' => 
+    array (
+      'old' => 
+      array (
+        0 => 'DateTime|false',
+        'object' => 'DateTime',
+        'hour' => 'int',
+        'minute' => 'int',
+        'second=' => 'int',
+        'microseconds=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'DateTime',
+        'object' => 'DateTime',
+        'hour' => 'int',
+        'minute' => 'int',
+        'second=' => 'int',
+        'microsecond=' => 'int',
+      ),
+    ),
     'date_timestamp_set' => 
     array (
       'old' => 

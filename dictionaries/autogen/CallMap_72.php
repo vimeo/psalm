@@ -13041,13 +13041,13 @@ return array (
   ),
   'date_time_set' => 
   array (
-    0 => 'int',
+    0 => 'mixed',
     -2 => 'none',
-    'object' => 'int',
-    'hour' => 'int',
-    'minute' => 'int',
-    'second=' => 'int',
-    'microseconds=' => 'int',
+    'object' => 'mixed',
+    'hour' => 'mixed',
+    'minute' => 'mixed',
+    'second=' => 'mixed',
+    'microseconds=' => 'mixed',
   ),
   'date_timestamp_get' => 
   array (

@@ -138,13 +138,6 @@ foreach (glob(__DIR__."/../../dictionaries/autogen/CallMap_*.php") as $file) {
             $entry,
         );
     }
-    if (isset($baseMaps[$version]['date_time_set'])) {
-        foreach ($baseMaps[$version]['date_time_set'] as &$t) {
-            if ($t === 'mixed') {
-                $t = 'int';
-            }
-        } unset($t);
-    }
 
     foreach ($baseMaps[$version] as $func => &$ret) {
         // Analysis corrections above may replace an entry; preserve its original reflected contract.

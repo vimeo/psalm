@@ -5378,6 +5378,15 @@ return array (
     'zenith=' => 'float|null',
     'utcOffset=' => 'float|null',
   ),
+  'date_time_set' => 
+  array (
+    0 => 'DateTime',
+    'object' => 'DateTime',
+    'hour' => 'int',
+    'minute' => 'int',
+    'second=' => 'int',
+    'microsecond=' => 'int',
+  ),
   'date_timestamp_get' => 
   array (
     0 => 'int',
