@@ -58,6 +58,7 @@ use function array_fill_keys;
 use function array_flip;
 use function array_keys;
 use function array_pop;
+use function array_reverse;
 use function array_slice;
 use function array_unshift;
 use function array_values;
@@ -65,9 +66,11 @@ use function count;
 use function ctype_digit;
 use function end;
 use function explode;
+use function gc_mem_caches;
 use function get_object_vars;
 use function implode;
 use function in_array;
+use function is_string;
 use function ksort;
 use function min;
 use function pack;
@@ -167,6 +170,11 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $sinks = [];
 
     private NodeTable $table;
+
+    /**
+     * Whether the graph keeps its edges once resolved, for --dump-taint-graph to print them
+     */
+    public bool $keep_edges = false;
 
     /**
      * Unspecialized ID => (Specialization key => Specialized ID)
@@ -350,9 +358,10 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The comparisons of secrets followed to them without resolving the taints: first operand => the operand, the id
-     * and row (see NodeTable) of the node of the secret, and the function computing it, if a hash
+     * and row (see NodeTable) of the node of the secret, the function computing it, if a hash, and the nodes the walk
+     * went through from it to the operand, with the types of the paths into them
      *
-     * @var array<string, array{string, string, string|DataFlowNode, string|null}>
+     * @var array<string, array{string, string, string|DataFlowNode, string|null, list<array{string, string}>}>
      */
     private array $compared_secrets = [];
 
@@ -618,6 +627,8 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
         }
+
+        $this->speculative_calls = [];
     }
 
     /**
@@ -875,6 +886,81 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
         }
+    }
+
+    /**
+     * What flows into an element of a property bag (see PropertyBagTaints) loses the taints a value of the type the
+     * array property declares for it can't hold (see Union::getTaintsToRemove()), whichever way it gets there: a write
+     * of the element, a flow of a method setting properties by name, a copy of all the properties of another object...
+     * With `@var array{id: int|string|null, ...<string, mixed>}` on the property bag, the property `id` doesn't carry
+     * what only an array or an object can. Only the paths into that property lose them: the other properties of the
+     * class, and the node of any of its properties (`Class::$*`), keep theirs.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function removeTaintsPropertyTypesCantHold(Codebase $codebase): void
+    {
+        $input_taints = $codebase->getInputTaints();
+        $removed_taints_by_node = [];
+
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            foreach ($destinations as $to_id => $path) {
+                if (!isset($removed_taints_by_node[$to_id])) {
+                    $removed_taints_by_node[$to_id] = self::getTaintsPropertyTypeCantHold(
+                        $codebase,
+                        $to_id,
+                        $input_taints,
+                    );
+                }
+
+                $removed_taints = $removed_taints_by_node[$to_id];
+                if ($removed_taints !== 0 && ($path->removed_taints & $removed_taints) !== $removed_taints) {
+                    $this->forward_edges[$from_id][$to_id] = $this->getPath(
+                        $path->type,
+                        $path->length,
+                        $path->added_taints & ~$removed_taints,
+                        $path->removed_taints | $removed_taints,
+                        $path->restored_taints & ~$removed_taints,
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * The taints of user input that the element of the property bag the node $node_id is of can't hold, given the type
+     * of the array property, if it is the node of such an element (`Class::$name`, `Class::$name inherited`, and their
+     * variants per object or call)
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getTaintsPropertyTypeCantHold(Codebase $codebase, string $node_id, int $input_taints): int
+    {
+        if (preg_match('/^([^ $]+)::\$(\w+)(?: |$)/', $node_id, $matches) !== 1) {
+            return 0;
+        }
+
+        [, $class_name, $property_name] = $matches;
+        if (!$codebase->classlike_storage_provider->has($class_name)) {
+            return 0;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($class_name);
+        if ($class_storage->taint_property_bag === null
+            || ReceiverPropertyTaints::isHeldOutsideBag($codebase, $class_storage, $property_name)
+        ) {
+            return 0;
+        }
+
+        $removed_taints = ReceiverPropertyTaints::getElementTaintsToRemove(
+            $codebase,
+            $class_storage,
+            $class_storage->taint_property_bag,
+            $property_name,
+            $input_taints,
+        );
+
+        return $removed_taints | TaintShadows::of($removed_taints);
     }
 
     /**
@@ -1304,6 +1390,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['forward_edges'],
             $data['call_specialized_dispatches'],
             $data['memory_streams'],
+            $data['keep_edges'],
         );
 
         $ids = [];
@@ -1738,6 +1825,9 @@ final class TaintFlowGraph extends DataFlowGraph
         Perf\Collector::step('taint.prepare.cli_output');
         $this->removeCliOutputTaints($codebase);
 
+        Perf\Collector::step('taint.prepare.property_types');
+        $this->removeTaintsPropertyTypesCantHold($codebase);
+
         Perf\Collector::step('taint.prepare.despecialize');
         $this->despecializeImpureCalls($codebase);
 
@@ -1790,8 +1880,21 @@ final class TaintFlowGraph extends DataFlowGraph
             $codebase,
         );
 
+        // the resolution changes its own copy of the edges and of the specializations: kept here too, both would stay
+        // in memory for the whole resolution
+        if (!$this->keep_edges) {
+            $this->forward_edges = [];
+        }
+
+        $this->specializations = [];
+
         $this->sinks = [];
         $this->sources = [];
+
+        // PHP keeps a page of small values assigned to their size even once all of them are freed. The analysis and
+        // the preparation above leave up to a few hundred MB of such pages, in sizes the walk hardly uses: handed back,
+        // the walk, where the run peaks, reuses them rather than taking new memory
+        gc_mem_caches();
 
         $resolution->resolve($progress);
 
@@ -1956,10 +2059,11 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $compared_hashes = [];
         foreach ($secrets as $id => [$taints, $row, $hash]) {
-            foreach ($this->getOperandsReached($id, $taints, $hash, $operands_of_nodes) as $operand => $is_direct) {
+            $reached = $this->getOperandsReached($id, $taints, $hash, $operands_of_nodes);
+            foreach ($reached as $operand => [$is_direct, $trail]) {
                 if ($is_direct && ($hash === null || $hash['is_secret'])) {
                     $this->compared_secrets[$this->getComparison($operand)]
-                        ??= [$operand, $id, $row, $hash['function'] ?? null];
+                        ??= [$operand, $id, $row, $hash['function'] ?? null, $trail];
                 } elseif ($hash !== null) {
                     $compared_hashes[] = [$operand, $hash];
                 }
@@ -2059,7 +2163,8 @@ final class TaintFlowGraph extends DataFlowGraph
      *
      * @param array{is_secret: bool, ...}|null $hash null for the sources of secrets, whose other flows are resolved
      * @param array<string, non-empty-list<string>> $operands_of_nodes
-     * @return array<string, bool> whether not through a parameter or a property
+     * @return array<string, array{bool, list<array{string, string}>}> whether not through a parameter or a property,
+     *     and the nodes after $start_id a walk reaching it that way went through (see walkSecret())
      * @psalm-mutation-free
      */
     private function getOperandsReached(
@@ -2100,7 +2205,9 @@ final class TaintFlowGraph extends DataFlowGraph
      * parameter without knowing the call (`f#1`) returns to every call, which the walk doesn't follow.
      *
      * @param array<string, non-empty-list<string>> $operands_of_nodes
-     * @return array<string, bool>|null null if there are more than $max_states states
+     * @return array<string, array{bool, list<array{string, string}>}>|null by the operands reached, whether directly
+     *     (see getOperandsReached()) and the nodes after $start_id the first walk reaching it so went through, with the
+     *     types of the paths into them, for the trace of the issue; null if there are more than $max_states states
      * @psalm-mutation-free
      */
     private function walkSecret(
@@ -2112,24 +2219,31 @@ final class TaintFlowGraph extends DataFlowGraph
         int $max_states,
         array $operands_of_nodes,
     ): ?array {
+        /** @var array<string, array{bool, int}> $operands the trail (see $trail) of the walk reaching each */
         $operands = [];
         /** @var array<string, array<string, int>> $visited */
         $visited = [$start_id => ['0' => $taints]];
         $states = 1;
+        // each state: the index of the state it comes from, its node and the type of the path into it
+        /** @var list<array{int, string, string}> $trail */
+        $trail = [[-1, $start_id, '']];
         // the keys of the arrays it is in, the innermost last; the calls entered, as the ids of their return nodes and
         // their specialization keys, the innermost last; the specialization key of the call entered at a parameter
-        /** @var list<array{string, list<string>, int, int, list<array{string, string}>, ?string}> $queue */
-        $queue = [[$start_id, [], $taints, self::FOLLOWED_DIRECTLY, [], null]];
+        /** @var list<array{string, list<string>, int, int, list<array{string, string}>, ?string, int}> $queue */
+        $queue = [[$start_id, [], $taints, self::FOLLOWED_DIRECTLY, [], null, 0]];
 
         while (($state = array_pop($queue)) !== null) {
-            [$id, $keys, $taints, $followed, $calls, $entered_call] = $state;
+            [$id, $keys, $taints, $followed, $calls, $entered_call, $trail_index] = $state;
 
             // a call entered only to follow what it returns doesn't compare what it is given
             foreach ($into_calls || $calls === [] ? $operands_of_nodes[$id] ?? [] : [] as $operand) {
                 foreach ($this->comparison_paths[$operand][$id] as $path_type) {
-                    if (self::getKeysAfter($keys, $path_type, $max_keys) === []) {
-                        $operands[$operand] = ($operands[$operand] ?? false)
-                            || $followed === self::FOLLOWED_DIRECTLY;
+                    $is_direct = $followed === self::FOLLOWED_DIRECTLY;
+
+                    if (self::getKeysAfter($keys, $path_type, $max_keys) === []
+                        && (!isset($operands[$operand]) || ($is_direct && !$operands[$operand][0]))
+                    ) {
+                        $operands[$operand] = [$is_direct, $trail_index];
                     }
                 }
             }
@@ -2169,7 +2283,15 @@ final class TaintFlowGraph extends DataFlowGraph
                     && ($this->isLocalOrReturned($to_id)
                         || ($path->type === 'property-assignment' && isset($this->nodes[$to_id])))
                 ) {
-                    $next[] = [$to_id, $to_keys, $taints & ~$path->removed_taints, $to_followed, $to_calls, null];
+                    $next[] = [
+                        $to_id,
+                        $to_keys,
+                        $taints & ~$path->removed_taints,
+                        $to_followed,
+                        $to_calls,
+                        null,
+                        $path->type,
+                    ];
                 }
             }
 
@@ -2179,12 +2301,12 @@ final class TaintFlowGraph extends DataFlowGraph
                     $to_id = $id . self::SPECIALIZATION_SEPARATOR . $returned_to[1];
 
                     if (in_array($to_id, $this->specializations[$id] ?? [], true)) {
-                        $next[] = [$to_id, $keys, $taints, $followed - 1, array_slice($calls, 0, -1), null];
+                        $next[] = [$to_id, $keys, $taints, $followed - 1, array_slice($calls, 0, -1), null, ''];
                     }
                 } else {
                     // what a function-like returns goes to its specialized calls
                     foreach ($is_in_call ? [] : $this->specializations[$id] ?? [] as $to_id) {
-                        $next[] = [$to_id, $keys, $taints, $followed, $calls, null];
+                        $next[] = [$to_id, $keys, $taints, $followed, $calls, null, ''];
                     }
                 }
             } elseif (!isset($this->forward_edges[$id]) && $followed < self::MAX_FOLLOWED_CALLS) {
@@ -2199,11 +2321,12 @@ final class TaintFlowGraph extends DataFlowGraph
                         $followed,
                         $calls,
                         substr($id, $separator + strlen(self::SPECIALIZATION_SEPARATOR)),
+                        '',
                     ];
                 }
             }
 
-            foreach ($next as [$to_id, $to_keys, $to_taints, $to_followed, $to_calls, $to_entered_call]) {
+            foreach ($next as [$to_id, $to_keys, $to_taints, $to_followed, $to_calls, $to_entered_call, $path_type]) {
                 $visited_key = $to_followed . implode("\0", $to_keys)
                     . "\1" . implode("\0", array_column($to_calls, 1))
                     . "\1" . ($to_entered_call ?? '');
@@ -2218,11 +2341,22 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
 
                 $visited[$to_id][$visited_key] = ($known ?? 0) | $to_taints;
-                $queue[] = [$to_id, $to_keys, $to_taints, $to_followed, $to_calls, $to_entered_call];
+                $trail[] = [$trail_index, $to_id, $path_type];
+                $queue[] = [$to_id, $to_keys, $to_taints, $to_followed, $to_calls, $to_entered_call, count($trail) - 1];
             }
         }
 
-        return $operands;
+        $reached = [];
+        foreach ($operands as $operand => [$is_direct, $index]) {
+            $nodes = [];
+            for (; $index > 0; $index = $trail[$index][0]) {
+                $nodes[] = [$trail[$index][1], $trail[$index][2]];
+            }
+
+            $reached[$operand] = [$is_direct, array_reverse($nodes)];
+        }
+
+        return $reached;
     }
 
     /**
@@ -2413,8 +2547,8 @@ final class TaintFlowGraph extends DataFlowGraph
      * What is sent to the generator of a specialized call goes into its specialization, so that it only
      * reaches that call's body walk.
      *
-     * @param array<string, array<string, true>> $reverse see getReverseEdges()
-     * @param-out array<string, array<string, true>> $reverse
+     * @param array<string, string|array<string, true>> $reverse see getReverseEdges()
+     * @param-out array<string, string|array<string, true>> $reverse
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function linkGeneratorSends(array &$reverse): void
@@ -2549,7 +2683,10 @@ final class TaintFlowGraph extends DataFlowGraph
                     $origins[$id] = [];
                     $call_prefix = $specialization_key === null ? $id . self::SPECIALIZATION_SEPARATOR : null;
 
-                    foreach ($reverse[$id] ?? [] as $from_id => $_) {
+                    $reverse_origins = $reverse[$id] ?? [];
+                    $reverse_origins = is_string($reverse_origins) ? [$reverse_origins => true] : $reverse_origins;
+
+                    foreach ($reverse_origins as $from_id => $_) {
                         if (!isset($reaching[$from_id])) {
                             // a specialization linked during the walk isn't in $reaching
                             $separator = strpos($from_id, self::SPECIALIZATION_SEPARATOR);
@@ -2625,7 +2762,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * receives, or into a specialization of it, so a node that reaches what a generator receives may reach a sent
      * node later: those count from the start.
      *
-     * @param array<string, array<string, true>> $reverse see getReverseEdges()
+     * @param array<string, string|array<string, true>> $reverse see getReverseEdges()
      * @return array<string, true>
      * @psalm-mutation-free
      */
@@ -2648,7 +2785,9 @@ final class TaintFlowGraph extends DataFlowGraph
             $targets = $this->forward_edges[$id] ?? [];
 
             // the specialization links go both ways in $reverse
-            foreach ($reverse[$id] ?? [] as $linked_id => $_) {
+            $linked_ids = $reverse[$id] ?? [];
+
+            foreach (is_string($linked_ids) ? [$linked_ids => true] : $linked_ids as $linked_id => $_) {
                 if (str_starts_with($linked_id, $id . self::SPECIALIZATION_SEPARATOR)
                     || str_starts_with($id, $linked_id . self::SPECIALIZATION_SEPARATOR)
                 ) {
@@ -2671,8 +2810,8 @@ final class TaintFlowGraph extends DataFlowGraph
      * Links $send_node to what is sent to the generators of the function-like with the return node
      * $return_node_id, in the specialization $specialization_key if given.
      *
-     * @param array<string, array<string, true>> $reverse see getReverseEdges()
-     * @param-out array<string, array<string, true>> $reverse
+     * @param array<string, string|array<string, true>> $reverse see getReverseEdges()
+     * @param-out array<string, string|array<string, true>> $reverse
      * @return array<string, string> the nodes that got a new predecessor in $reverse => that predecessor
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -2695,7 +2834,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 null,
             );
 
-            if (!isset($reverse[$unspecialized_id][$sent_node->id])) {
+            if (!self::hasOrigin($reverse, $unspecialized_id, $sent_node->id)) {
                 $new_predecessors[$unspecialized_id] = $sent_node->id;
             }
 
@@ -2705,8 +2844,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $this->addPath($send_node, $sent_node, 'generator-send');
 
-        if (!isset($reverse[$sent_node->id][$send_node->id])) {
-            $reverse[$sent_node->id][$send_node->id] = true;
+        if (!self::hasOrigin($reverse, $sent_node->id, $send_node->id)) {
+            self::addOrigin($reverse, $sent_node->id, $send_node->id);
             $new_predecessors[$sent_node->id] = $send_node->id;
         }
 
@@ -2735,9 +2874,10 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The edges of the graph from their destinations to their origins, with the specialization links (see
-     * linkSpecialization()) in both directions, for linkGeneratorSends() (TaintFlowResolution computes its own).
+     * linkSpecialization()) in both directions, for linkGeneratorSends() (TaintFlowResolution computes its own). A
+     * single origin is kept as its id: most nodes have one, and an array for each would take hundreds of MB.
      *
-     * @return array<string, array<string, true>>
+     * @return array<string, string|array<string, true>>
      * @psalm-capabilities read-props|write-refs
      */
     private function getReverseEdges(): array
@@ -2748,7 +2888,15 @@ final class TaintFlowGraph extends DataFlowGraph
             self::linkSpecialization($reverse, $from_id);
 
             foreach ($destinations as $to_id => $_) {
-                $reverse[$to_id][$from_id] = true;
+                // addOrigin(), inline: once per edge
+                if (!isset($reverse[$to_id])) {
+                    $reverse[$to_id] = $from_id;
+                } elseif (!is_string($reverse[$to_id])) {
+                    $reverse[$to_id][$from_id] = true;
+                } elseif ($reverse[$to_id] !== $from_id) {
+                    $reverse[$to_id] = [$reverse[$to_id] => true, $from_id => true];
+                }
+
                 self::linkSpecialization($reverse, $to_id);
             }
         }
@@ -2757,15 +2905,17 @@ final class TaintFlowGraph extends DataFlowGraph
             $unspecialized_id = $this->table->getUnspecializedId($id, $row);
 
             if ($unspecialized_id !== null) {
-                $reverse[$id][$unspecialized_id] = true;
-                $reverse[$unspecialized_id][$id] = true;
+                self::addOrigin($reverse, $id, $unspecialized_id);
+                self::addOrigin($reverse, $unspecialized_id, $id);
             }
         }
 
         // which call stacks a node is reached with first matters to linkGeneratorSends(), and the graphs of the
         // forked workers are merged in any order
         foreach ($reverse as &$origins) {
-            ksort($origins, SORT_STRING);
+            if (!is_string($origins)) {
+                ksort($origins, SORT_STRING);
+            }
         }
 
         unset($origins);
@@ -2774,10 +2924,39 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records $from_id as an origin of $to_id in $reverse (see getReverseEdges())
+     *
+     * @param array<string, string|array<string, true>> $reverse
+     * @param-out array<string, string|array<string, true>> $reverse
+     * @psalm-capabilities write-refs
+     */
+    private static function addOrigin(array &$reverse, string $to_id, string $from_id): void
+    {
+        if (!isset($reverse[$to_id])) {
+            $reverse[$to_id] = $from_id;
+        } elseif (!is_string($reverse[$to_id])) {
+            $reverse[$to_id][$from_id] = true;
+        } elseif ($reverse[$to_id] !== $from_id) {
+            $reverse[$to_id] = [$reverse[$to_id] => true, $from_id => true];
+        }
+    }
+
+    /**
+     * @param array<string, string|array<string, true>> $reverse see getReverseEdges()
+     * @psalm-pure
+     */
+    private static function hasOrigin(array $reverse, string $to_id, string $from_id): bool
+    {
+        $origins = $reverse[$to_id] ?? null;
+
+        return is_string($origins) ? $origins === $from_id : isset($origins[$from_id]);
+    }
+
+    /**
      * If $id is a specialized node id, records a link between it and its unspecialized base in both directions
      *
-     * @param array<string, array<string, true>> $reverse
-     * @param-out array<string, array<string, true>> $reverse
+     * @param array<string, string|array<string, true>> $reverse
+     * @param-out array<string, string|array<string, true>> $reverse
      * @psalm-capabilities write-refs
      */
     private static function linkSpecialization(array &$reverse, string $id): void
@@ -2790,8 +2969,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $unspecialized_id = substr($id, 0, $pos);
 
-        $reverse[$id][$unspecialized_id] = true;
-        $reverse[$unspecialized_id][$id] = true;
+        self::addOrigin($reverse, $id, $unspecialized_id);
+        self::addOrigin($reverse, $unspecialized_id, $id);
     }
 
     /**
@@ -3075,12 +3254,23 @@ final class TaintFlowGraph extends DataFlowGraph
     private function getTimingComparison(string $comparison): ?array
     {
         if (isset($this->compared_secrets[$comparison])) {
-            [$operand, $secret_id, $row, $function] = $this->compared_secrets[$comparison];
+            [$operand, $secret_id, $row, $function, $trail] = $this->compared_secrets[$comparison];
             $secret = $this->table->decode($secret_id, $row);
+
+            // the trace goes on through the nodes the secret was followed through to the comparison
+            $predecessor = $secret;
+            foreach ($trail as [$id, $path_type]) {
+                $node_row = $this->nodes[$id] ?? $this->sources[$id] ?? null;
+
+                if ($node_row !== null) {
+                    $predecessor = $this->table->decode($id, $node_row)
+                        ->withFlow(0, $predecessor, $path_type === '' ? [] : [$path_type], null);
+                }
+            }
 
             return [
                 $function === null ? 'the secret of ' . self::describe($secret) : 'the result of ' . $function . '()',
-                $secret,
+                $predecessor,
                 $this->table->decode($operand, $this->comparison_operands[$operand]),
             ];
         }

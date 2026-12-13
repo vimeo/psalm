@@ -230,7 +230,7 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         if (FilterUtils::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY)
-            && in_array($first_arg_type_type->value, [INPUT_COOKIE, INPUT_SERVER, INPUT_ENV], true)) {
+            && in_array($first_arg_type_type->value, [INPUT_SERVER, INPUT_ENV], true)) {
             // these globals can never be an array
             return $fails_or_not_set_type;
         }
