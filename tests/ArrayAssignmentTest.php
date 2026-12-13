@@ -5465,6 +5465,7 @@ final class ArrayAssignmentTest extends TestCase
                         $a[$k] = [];
                         $item = &$a[$j];
                         $item = [];
+                        unset($item);
                         $a[$k][] = 1;
 
                         foreach ($a as $l) {
@@ -5474,6 +5475,27 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }
                 PHP,
+            ],
+            'nestedWritesAroundAReferenceToTheItemKeepTheirKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<array{string, int}> */
+                    function getRows(): array {
+                        return [];
+                    }
+
+                    $a = [];
+                    foreach (getRows() as [$k, $v]) {
+                        $a[$k]['n'] = $k;
+                        $item = &$a[$k];
+                        $a[$k]['z'] = $v;
+                        unset($item);
+                        $a[$k]['y'] = $v;
+                    }
+                PHP,
+                'assertions' => [
+                    '$a===' => 'array<string, array{n: string, y: int, z: int}>',
+                ],
             ],
             'nestedWritesAfterAnIfInAnotherIfOrBeforeAnUnrelatedIfFillTheItems' => [
                 'code' => <<<'PHP'

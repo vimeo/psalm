@@ -494,8 +494,6 @@ final class IfElseAnalyzer
             $codebase,
         );
 
-        self::mergeArraysBeforeItemWrites($context, $if_scope->end_contexts, $pre_if_vars, $codebase);
-
         self::addBranchAssignmentOffsets($context, $if_scope);
 
         if (!$stmt->else && !$stmt->elseifs) {
@@ -614,20 +612,27 @@ final class IfElseAnalyzer
                 $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($end_types, $codebase);
             }
         }
+
+        self::mergeArraysBeforeItemWrites(
+            $context,
+            $if_scope->end_contexts,
+            $vars_before_redefinitions,
+            $codebase,
+        );
     }
 
     /**
      * After `if (!isset($a[$k])) { $a[$k] = []; }`, the items of the array but `$a[$k]` are those it had before the
-     * write in the branches that write to the item, and those it has in the other branches. An item known before the
-     * `if` that a branch forgot is not known after it either.
+     * write in the branches that write to the item, and those it has in the other branches. An item known before that a
+     * branch forgot is not known after the `if` either.
      *
      * @param list<Context> $end_contexts
-     * @param array<string, Union> $pre_if_vars
+     * @param array<string, Union> $vars_before
      */
     private static function mergeArraysBeforeItemWrites(
         Context $context,
         array $end_contexts,
-        array $pre_if_vars,
+        array $vars_before,
         Codebase $codebase,
     ): void {
         $array_var_ids = [];
@@ -658,7 +663,7 @@ final class IfElseAnalyzer
                 $array_before = $arrays_before[$i][$item_var_id] ?? $end_context->vars_in_scope[$array_var_id] ?? null;
 
                 if ($array_before === null
-                    || (isset($pre_if_vars[$item_var_id]) && !isset($end_context->vars_in_scope[$item_var_id]))
+                    || (isset($vars_before[$item_var_id]) && !isset($end_context->vars_in_scope[$item_var_id]))
                 ) {
                     continue 2;
                 }

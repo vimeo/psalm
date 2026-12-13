@@ -1648,8 +1648,7 @@ final class Context
     /**
      * Whether the item (`$a[$k]`) is still the one the last write recorded in $arrays_before_item_writes wrote to: it
      * is known since, or neither it nor its key was stamped in $parent_remove_vars. The write in progress stamps the
-     * array too. Assigning the array or the key drops the record, see removeDescendents(). A reference to an item of
-     * the array may write to it without the array being assigned.
+     * array too. Assigning the array or the key drops the record, see removeDescendents()
      *
      * @internal
      * @psalm-mutation-free
@@ -1660,17 +1659,11 @@ final class Context
             return false;
         }
 
-        [,, $array_var_id, $stamps] = $this->arrays_before_item_writes[$item_var_id];
-
-        foreach ($this->references_in_scope as $referenced_var_id) {
-            if (str_starts_with($referenced_var_id, $array_var_id . '[')) {
-                return false;
-            }
-        }
-
         if (isset($this->vars_in_scope[$item_var_id]) && !$this->vars_in_scope[$item_var_id]->possibly_undefined) {
             return true;
         }
+
+        $stamps = $this->arrays_before_item_writes[$item_var_id][3];
 
         foreach ($this->parent_remove_vars as $var_id => $stamp) {
             if (($stamps[$var_id] ?? null) !== $stamp
@@ -2109,8 +2102,12 @@ final class Context
             $statements_analyzer,
         );
 
-        foreach ($this->arrays_before_item_writes as $item_var_id => $_) {
-            if (ExpressionIdentifier::dependsOnVar($item_var_id, $remove_var_id)) {
+        foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
+            if (ExpressionIdentifier::dependsOnVar($item_var_id, $remove_var_id)
+                // another item of the array, which may be written through a reference
+                || (str_starts_with($remove_var_id, $array_var_id . '[')
+                    && !str_starts_with($remove_var_id, $item_var_id))
+            ) {
                 unset($this->arrays_before_item_writes[$item_var_id]);
             }
         }
