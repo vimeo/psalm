@@ -37,7 +37,6 @@ use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
-use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\IssueBuffer;
 use Psalm\Progress\Phase;
@@ -279,9 +278,6 @@ final class Analyzer
         bool $in_copy = false,
     ): void {
         Perf\Collector::stage('analysis.setup');
-
-        // the classes may have changed since the last analysis
-        TypeExpander::clearCache();
 
         $codebase = $project_analyzer->getCodebase();
 
