@@ -5237,7 +5237,7 @@ final class BinaryOperationTest extends TestCase
             ],
             'possiblyInvalidOperandOfAShiftLeftInALoop' => [
                 'code' => '<?php
-                    /** @param int<1, max>|string $x */
+                    /** @param int<1, max>|array $x */
                     function f($x): void {
                         for ($n = 1; $n < 5; $n++) {
                             $_r = $x << $n;
@@ -5250,7 +5250,7 @@ final class BinaryOperationTest extends TestCase
                     function f(string $x, string $s): void {
                         $_r = $x + strlen($s);
                     }',
-                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31',
             ],
             'possiblyInvalidBitwiseNot' => [
                 'code' => '<?php
