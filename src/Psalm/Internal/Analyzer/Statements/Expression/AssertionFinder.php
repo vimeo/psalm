@@ -4791,8 +4791,15 @@ final class AssertionFinder
             return [[$haystack_var_name => [[new HasArrayValue($needle_singleton, $strict)]]]];
         }
 
+        // the assertions on the needle already say it (see Algebra::getTruthsFromFormula())
+        $non_empty_haystack = $haystack_var_name !== null
+            && $second_arg_type->isArray()
+            && !$second_arg_type->isEmptyArray()
+            ? [[$haystack_var_name => [[new NonEmptyCountable(false)]]]]
+            : [];
+
         if (!$strict) {
-            return [];
+            return $non_empty_haystack;
         }
 
         $if_types = [];
@@ -4832,7 +4839,7 @@ final class AssertionFinder
             }
         }
 
-        return $if_types ? [$if_types] : [];
+        return $if_types ? [$if_types] : $non_empty_haystack;
     }
 
     /**
