@@ -26,6 +26,7 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
@@ -121,6 +122,9 @@ final class BitwiseNotAnalyzer
                     $int = $type_part instanceof TLiteralFloat ? LiteralCast::toInt($type_part->value) : null;
                     $type_part = $int === null ? new TInt : new TLiteralInt(~$int);
 
+                    $acceptable_types[] = $type_part;
+                    $has_valid_operand = true;
+                } elseif ($type_part instanceof TMixed) {
                     $acceptable_types[] = $type_part;
                     $has_valid_operand = true;
                 } elseif (!$unacceptable_type) {

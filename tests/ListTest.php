@@ -810,6 +810,19 @@ final class ListTest extends TestCase
                 'error_levels' => ['MixedAssignment'],
                 'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on mixed variable $m',
             ],
+            'destructuredMixedOrIntIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function f(mixed $m, bool $b): void {
+                        if ($b) {
+                            $m = 5;
+                        }
+
+                        [$_a] = $m;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
+                'error_levels' => ['MixedArrayAccess', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'destructuringAPossiblyNonArrayVariableNamesTheSource' => [
                 'code' => '<?php
                     /** @param array<int, int>|Countable $b */

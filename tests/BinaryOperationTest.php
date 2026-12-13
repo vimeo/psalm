@@ -3010,6 +3010,20 @@ final class BinaryOperationTest extends TestCase
                         /** @psalm-check-type-exact $d = int|string */
                     }',
             ],
+            'bitwiseNotOfMixedOrAnIntIsMixed' => [
+                'code' => '<?php
+                    function f(mixed $m, bool $b): void {
+                        if ($b) {
+                            $m = 5;
+                        }
+
+                        $a = ~$m;
+                        /** @psalm-check-type-exact $a = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'decrementedStrings' => [
                 'code' => '<?php
                     $empty = "";
@@ -5148,6 +5162,19 @@ final class BinaryOperationTest extends TestCase
                 'code' => '<?php
                     $a = ~(rand(0, 1) ? 2 : null);',
                 'error_message' => 'PossiblyInvalidOperand',
+            ],
+            'possiblyInvalidBitwiseNotOfMixedOrArray' => [
+                'code' => '<?php
+                    function f(mixed $m, bool $b): void {
+                        if ($b) {
+                            $m = [];
+                        }
+
+                        $_a = ~$m;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.0',
             ],
             'invalidBooleanBitwiseNot' => [
                 'code' => '<?php

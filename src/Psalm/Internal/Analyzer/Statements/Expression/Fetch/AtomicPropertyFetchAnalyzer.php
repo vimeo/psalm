@@ -99,6 +99,8 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if ($lhs_type_part instanceof TMixed) {
+            $has_valid_fetch_type = true;
+
             $property_type = self::getDynamicPropertyType($statements_analyzer, $stmt, $stmt_var_type, $prop_name);
 
             // a property of a value a loop may not have set yet (isset() in its first pass) is such a value
@@ -189,6 +191,7 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if (ExpressionAnalyzer::isMock($lhs_type_part->value)) {
+            $has_valid_fetch_type = true;
             $statements_analyzer->node_data->setType($stmt, Type::getMixed());
             return;
         }
