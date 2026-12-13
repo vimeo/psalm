@@ -567,6 +567,47 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'floatClassConstantOfAnIntValueIsAFloat' => [
+                'code' => '<?php
+                    final class A {
+                        public const float RATE = 1;
+                        public const float DOUBLE = self::RATE * 2;
+                        public const float SUM = Base::ONE + 1;
+                        public const ?float NULLABLE = 3;
+                        public const float NEGATIVE = -2;
+                        public const float ALREADY = 1.5;
+                        public const float|int EITHER = 1;
+                        public const int|float|null MAYBE = 1;
+                        public const int WHOLE = 1;
+                    }
+
+                    final class Base {
+                        public const int ONE = 1;
+                    }
+
+                    $rate = A::RATE;
+                    $double = A::DOUBLE;
+                    $sum = A::SUM;
+                    $nullable = A::NULLABLE;
+                    $negative = A::NEGATIVE;
+                    $already = A::ALREADY;
+                    $either = A::EITHER;
+                    $maybe = A::MAYBE;
+                    $whole = A::WHOLE;',
+                'assertions' => [
+                    '$rate===' => 'float(1)',
+                    '$double===' => 'float(2)',
+                    '$sum===' => 'float(2)',
+                    '$nullable===' => 'float(3)',
+                    '$negative===' => 'float(-2)',
+                    '$already===' => 'float(1.5)',
+                    '$either===' => '1',
+                    '$maybe===' => '1',
+                    '$whole===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'narrowedStaticConstantKeepsItsNativeTypeAfterAnEarlierCondition' => [
                 'code' => '<?php
                     class Native {
