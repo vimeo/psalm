@@ -7,11 +7,13 @@ namespace Psalm\Internal\Analyzer;
 use Attribute as GlobalAttribute;
 use Generator;
 use PhpParser\Node\Arg;
+use PhpParser\Node\ArgPlaceholder;
 use PhpParser\Node\Attribute;
 use PhpParser\Node\AttributeGroup;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Name\FullyQualified;
 use PhpParser\Node\Stmt\Expression;
+use PhpParser\Node\VariadicPlaceholder;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
@@ -25,13 +27,17 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\HasAttributesInterface;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function array_key_first;
 use function array_shift;
 use function assert;
 use function count;
+use function implode;
 use function strtolower;
 
 /**
@@ -39,6 +45,8 @@ use function strtolower;
  */
 final class AttributesAnalyzer
 {
+    private const TARGETS_ATTRIBUTE = 'psalmGetAttributesTargets';
+
     private const TARGET_DESCRIPTIONS = [
         1 => 'class',
         2 => 'function',
@@ -411,30 +419,16 @@ final class AttributesAnalyzer
             return;
         }
 
-        switch ($method_id) {
-            case "ReflectionClass::getattributes":
-                $target = GlobalAttribute::TARGET_CLASS;
-                break;
-            case "ReflectionFunction::getattributes":
-                $target = GlobalAttribute::TARGET_FUNCTION;
-                break;
-            case "ReflectionMethod::getattributes":
-                $target = GlobalAttribute::TARGET_METHOD;
-                break;
-            case "ReflectionProperty::getattributes":
-                $target = GlobalAttribute::TARGET_PROPERTY;
-                break;
-            case "ReflectionClassConstant::getattributes":
-                $target = GlobalAttribute::TARGET_CLASS_CONSTANT;
-                break;
-            case "ReflectionParameter::getattributes":
-                $target = GlobalAttribute::TARGET_PARAMETER;
-                break;
-            default:
-                return;
+        $target = self::getTargetOfGetAttributes($method_id);
+
+        if ($target === null) {
+            return;
         }
 
         $arg = $args[0];
+        // a receiver of several types has the attributes of each of them: the attribute only has to fit one
+        $marked_targets = (int) $arg->getAttribute(self::TARGETS_ATTRIBUTE);
+        $target = $marked_targets !== 0 ? $marked_targets : $target;
         if ($arg->name !== null) {
             for (; !empty($args) && ($arg->name->name ?? null) !== "name"; $arg = array_shift($args));
             if ($arg->name->name ?? null !== "name") {
@@ -471,14 +465,79 @@ final class AttributesAnalyzer
         );
 
         if (($class_attribute_target & $target) === 0) {
+            $descriptions = [];
+
+            foreach (self::TARGET_DESCRIPTIONS as $bit => $description) {
+                if (($target & $bit) === $bit && $bit !== 40) {
+                    $descriptions[] = $description;
+                }
+            }
+
             IssueBuffer::maybeAdd(
                 new InvalidAttribute(
-                    "Attribute {$class_string->value} cannot be used on a "
-                        . self::TARGET_DESCRIPTIONS[$target],
+                    "Attribute {$class_string->value} cannot be used on a " . implode(' or ', $descriptions),
                     $arg_location,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
+        }
+    }
+
+    /**
+     * What `ReflectionFunction::getAttributes()` returns for a closure of a method is the attributes of the method
+     *
+     * @psalm-pure
+     */
+    private static function getTargetOfGetAttributes(string $method_id): ?int
+    {
+        return match ($method_id) {
+            'ReflectionClass::getattributes' => GlobalAttribute::TARGET_CLASS,
+            'ReflectionFunction::getattributes' => GlobalAttribute::TARGET_FUNCTION | GlobalAttribute::TARGET_METHOD,
+            'ReflectionMethod::getattributes' => GlobalAttribute::TARGET_METHOD,
+            'ReflectionProperty::getattributes' => GlobalAttribute::TARGET_PROPERTY,
+            'ReflectionClassConstant::getattributes' => GlobalAttribute::TARGET_CLASS_CONSTANT,
+            'ReflectionParameter::getattributes' => GlobalAttribute::TARGET_PARAMETER,
+            default => null,
+        };
+    }
+
+    /**
+     * Gives the arguments of a `getAttributes()` call on a union of reflectors the targets of all of its members, for
+     * analyzeGetAttributes(), which runs once per member
+     *
+     * @param array<array-key, Arg|ArgPlaceholder|VariadicPlaceholder> $args
+     * @param array<string, Atomic> $receiver_types
+     */
+    public static function markGetAttributesTargets(array $args, array $receiver_types): void
+    {
+        if (count($receiver_types) < 2) {
+            return;
+        }
+
+        $targets = 0;
+
+        foreach ($receiver_types as $receiver_type) {
+            if ($receiver_type instanceof TNull) {
+                continue;
+            }
+
+            if (!$receiver_type instanceof TNamedObject) {
+                return;
+            }
+
+            $target = self::getTargetOfGetAttributes($receiver_type->value . '::getattributes');
+
+            if ($target === null) {
+                return;
+            }
+
+            $targets |= $target;
+        }
+
+        foreach ($args as $arg) {
+            if ($arg instanceof Arg) {
+                $arg->setAttribute(self::TARGETS_ATTRIBUTE, $targets);
+            }
         }
     }
 }
