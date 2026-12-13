@@ -14,15 +14,21 @@ use function count;
 use function extension_loaded;
 use function file_get_contents;
 use function file_put_contents;
+use function getenv;
 use function implode;
 use function in_array;
 use function ini_get;
 use function intdiv;
+use function is_dir;
 use function is_int;
+use function is_writable;
 use function max;
+use function mkdir;
 use function preg_replace;
+use function putenv;
 use function strlen;
 use function strtolower;
+use function trim;
 use function uniqid;
 
 use const PHP_OS_FAMILY;
@@ -71,7 +77,17 @@ final class PsalmRestarter extends XdebugHandler
         'jit_blacklist_side_trace' => 255,
     ];
 
+    /**
+     * PHP reads it when it starts, so it only has an effect on the restarted process
+     */
+    private const HUGE_PAGES_ENV = 'USE_ZEND_ALLOC_HUGE_PAGES';
+
     public bool $enableJit = false;
+
+    /**
+     * Where the restarted process keeps the compiled code of Psalm between runs (opcache.file_cache), if anywhere
+     */
+    public ?string $file_cache_directory = null;
 
     private bool $required = false;
 
@@ -189,6 +205,25 @@ final class PsalmRestarter extends XdebugHandler
         // to tweak it
         $additional_options = $opcache_loaded ? [] : ['-dzend_extension=opcache'];
         $settings = $opcache_loaded ? $this->getOpcacheSettingsToPass() : $this->getEffectiveOpcacheSettings();
+
+        // On Windows, the file cache is turned off below
+        if (PHP_OS_FAMILY !== 'Windows') {
+            $file_cache = self::getOpcacheSetting('file_cache');
+
+            if ($file_cache === '' && $this->file_cache_directory !== null
+                && self::isUsableDirectory($this->file_cache_directory)
+            ) {
+                $file_cache = $this->file_cache_directory;
+            }
+
+            // XdebugHandler only keeps a file cache set in a php.ini file. Without validate_timestamps, a file cache
+            // would keep running the code of Psalm, a plugin or an autoloader as it was before an update
+            if ($file_cache !== '') {
+                $settings['file_cache'] = $file_cache;
+                $settings['validate_timestamps'] = 1;
+            }
+        }
+
         foreach ($settings as $key => $value) {
             $additional_options []= "-dopcache.{$key}={$value}";
         }
@@ -216,7 +251,42 @@ final class PsalmRestarter extends XdebugHandler
         );
         assert(count($command) > 1);
 
+        if (getenv(self::HUGE_PAGES_ENV) === false
+            && self::canUseHugePages(
+                PHP_OS_FAMILY,
+                self::readKernelSetting('/proc/sys/vm/nr_hugepages'),
+                self::readKernelSetting('/proc/sys/vm/nr_overcommit_hugepages'),
+            )
+        ) {
+            putenv(self::HUGE_PAGES_ENV . '=1');
+        }
+
         parent::restart($command);
+    }
+
+    /**
+     * PHP stops with an error where it has no transparent huge pages. On Linux it first takes pages from the hugetlb
+     * pool, if there is one: the kernel kills a forked worker that writes to such a page when the pool is empty.
+     *
+     * @psalm-pure
+     */
+    private static function canUseHugePages(string $os_family, ?string $pool_size, ?string $pool_overcommit): bool
+    {
+        return $os_family === 'Linux' && $pool_size === '0' && $pool_overcommit === '0';
+    }
+
+    private static function isUsableDirectory(string $path): bool
+    {
+        // opcache ignores an opcache.file_cache that isn't the absolute path of a writable directory
+        return (is_dir($path) || @mkdir($path, 0777, true) || is_dir($path)) && is_writable($path);
+    }
+
+    private static function readKernelSetting(string $path): ?string
+    {
+        // is_readable() warns too when open_basedir excludes the path
+        $value = @file_get_contents($path);
+
+        return $value === false ? null : trim($value);
     }
 
     /**
