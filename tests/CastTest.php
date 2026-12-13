@@ -387,15 +387,17 @@ final class CastTest extends TestCase
             'ignored_issues' => [],
             'php_version' => '8.0',
         ];
-        yield 'settypeTakesTheTypeNameInAnyCaseByNameAndFromAConstant' => [
+        yield 'settypeTakesNamesInAnyCaseNamedArgumentsAndConstants' => [
             'code' => '<?php
                 const TARGET = "int";
 
-                function f(string $upper, string $named, string $constant): void {
+                function f(string $upper, string $function, string $named, string $constant): void {
                     settype($upper, "INT");
+                    setType($function, "int");
                     settype(type: "int", var: $named);
                     settype($constant, TARGET);
                     /** @psalm-check-type-exact $upper = int */
+                    /** @psalm-check-type-exact $function = int */
                     /** @psalm-check-type-exact $named = int */
                     /** @psalm-check-type-exact $constant = int */
                 }

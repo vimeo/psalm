@@ -870,6 +870,17 @@ final class ArrayFunctionCallTest extends TestCase
                     }
                     PHP,
             ],
+            'arrayWalkWrittenInAnotherCaseKeepsTheItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $values */
+                    function visit(array $values): void {
+                        Array_Walk($values, static fn(string $value): string => trim($value));
+
+                        /** @psalm-check-type-exact $values = array<string, string> */
+                    }
+                    PHP,
+            ],
             'arrayWalkPreservesKeysListsAndOptionalShapeEntries' => [
                 'code' => <<<'PHP'
                     <?php
