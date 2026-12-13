@@ -117,10 +117,11 @@ final class Populator
     }
 
     /**
-     * @param bool $types_are_shared whether the processes that scanned the files shared the types of their storages
-     *        (see ShutdownScannerTask)
+     * @param bool $share_equal_values whether equal types and id tables share one instance. Before a fork, the memory
+     *        it gives back leaves holes all over the main process, and each analysis worker copies the pages whose
+     *        holes it fills: the scan workers share the types instead (see ShutdownScannerTask).
      */
-    public function populateCodebase(bool $types_are_shared = false): void
+    public function populateCodebase(bool $share_equal_values = true): void
     {
         $this->progress->debug('ClassLikeStorage is populating' . "\n");
         Perf\Collector::step('populate.classlikes');
@@ -214,14 +215,13 @@ final class Populator
 
         Perf\Collector::step('populate.share_types');
 
-        if (!$types_are_shared) {
+        if ($share_equal_values) {
             self::shareEqualTypes(
                 $this->classlike_storage_provider->getNew(),
                 $this->file_storage_provider->getNew(),
             );
+            $this->shareEqualIdTables();
         }
-
-        $this->shareEqualIdTables();
 
         ClassLikeStorageProvider::populated();
         FileStorageProvider::populated();
@@ -229,10 +229,7 @@ final class Populator
 
     /**
      * Types are immutable, and most declared ones repeat (`string`, `?array`, `list<int>`), so the scanned
-     * methods, functions and properties share one instance per type instead of one per declaration.
-     *
-     * Scan workers do it before they send their storages: doing it in the main process leaves holes all over its
-     * memory, and each analysis worker then copies the pages whose holes it fills.
+     * methods, functions and properties share one instance per type instead of one per declaration
      *
      * @param array<string, ClassLikeStorage> $class_storages
      * @param array<string, FileStorage> $file_storages

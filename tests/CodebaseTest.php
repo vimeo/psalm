@@ -316,12 +316,8 @@ final class CodebaseTest extends TestCase
         );
     }
 
-    /**
-     * Its workers share them before they send their storages (see ShutdownScannerTask). The main process doesn't
-     * share them again, since that fragments the memory its analysis workers start from.
-     */
     #[Test]
-    public function aScanWithSeveralThreadsLeavesTheEqualTypesToItsWorkers(): void
+    public function theMainProcessSharesNoEqualTypesWithSeveralThreads(): void
     {
         $this->addFile(
             'somefile.php',
