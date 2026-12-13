@@ -1061,6 +1061,108 @@ final class HackConformanceTranspiledTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'type_variables/conflicting_invariant_arguments' => [
+                // what the constructor was given (Dog) fits both calls, but the object
+                // can't be a Coll<Animal> and a Coll<Dog> at once: addCat() gives it a Cat.
+                'code' => '<?php
+                    abstract class Animal {}
+
+                    final class Dog extends Animal {}
+
+                    final class Cat extends Animal {}
+
+                    /** @template T */
+                    final class Coll {
+                        /**
+                         * @psalm-impure
+                         * @param list<T> $items
+                         */
+                        public function __construct(private array $items) {}
+
+                        /**
+                         * @psalm-impure
+                         * @param T $item
+                         */
+                        public function add($item): void { $this->items[] = $item; }
+                    }
+
+                    /**
+                     * @psalm-impure
+                     * @param Coll<Animal> $animals
+                     */
+                    function addCat(Coll $animals): void { $animals->add(new Cat()); }
+
+                    /**
+                     * @psalm-impure
+                     * @param Coll<Dog> $dogs
+                     */
+                    function takeDogs(Coll $dogs): void {}
+
+                    /** @psalm-impure */
+                    function f(): void {
+                        $c = new Coll([new Dog()]);
+                        addCat($c);
+                        takeDogs($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'type_variables/generic_call_conflicting_arguments' => [
+                // the object a generic call returns can't be a Coll<Animal> and a
+                // Coll<Dog> at once, as the one of a `new`.
+                'code' => '<?php
+                    abstract class Animal {}
+
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Coll {
+                        /**
+                         * @psalm-impure
+                         * @param list<T> $items
+                         */
+                        public function __construct(private array $items) {}
+
+                        /**
+                         * @psalm-impure
+                         * @param T $item
+                         */
+                        public function add($item): void { $this->items[] = $item; }
+                    }
+
+                    /**
+                     * @template TValue
+                     * @psalm-impure
+                     * @param TValue $value
+                     * @return Coll<TValue>
+                     */
+                    function box($value): Coll {
+                        return new Coll([$value]);
+                    }
+
+                    /**
+                     * @psalm-impure
+                     * @param Coll<Animal> $animals
+                     */
+                    function takeAnimals(Coll $animals): void {}
+
+                    /**
+                     * @psalm-impure
+                     * @param Coll<Dog> $dogs
+                     */
+                    function takeDogs(Coll $dogs): void {}
+
+                    /** @psalm-impure */
+                    function f(): void {
+                        $c = box(new Dog());
+                        takeAnimals($c);
+                        takeDogs($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'type_variables/generic_call_invariant_argument' => [
                 // an invariant argument pins the type parameter of the call, as the
                 // function may return the object it was given.
@@ -1144,6 +1246,52 @@ final class HackConformanceTranspiledTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'type_variables/generic_call_wider_than_constraint' => [
+                // the result can be widened, but not past the constraint of the template
+                // of the function.
+                'code' => '<?php
+                    interface Being {}
+
+                    abstract class Animal implements Being {}
+
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Coll {
+                        /**
+                         * @psalm-impure
+                         * @param list<T> $items
+                         */
+                        public function __construct(private array $items) {}
+
+                        /**
+                         * @psalm-impure
+                         * @param T $item
+                         */
+                        public function add($item): void { $this->items[] = $item; }
+                    }
+
+                    /**
+                     * @template TValue of Animal
+                     * @psalm-impure
+                     * @param TValue $value
+                     * @return Coll<TValue>
+                     */
+                    function box($value): Coll {
+                        return new Coll([$value]);
+                    }
+
+                    /**
+                     * @psalm-impure
+                     * @return Coll<Being>
+                     */
+                    function beings(): Coll {
+                        return box(new Dog());
+                    }',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'type_variables/mixed_constructor_inference' => [
                 // the constructor infers TValue from a mixed-valued container, and the
                 // typed lambda parameter then asks for Item: mixed is not Item
@@ -1205,6 +1353,42 @@ final class HackConformanceTranspiledTest extends TestCase
                      * @return A<never>
                      */
                     function f(): A { return new A(5); }',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'type_variables/returned_wider_than_the_callback_allows' => [
+                // the callback only takes a Dog, so the object it was given to can't be
+                // returned as a Handler<Animal>, which would pass it any animal.
+                'code' => '<?php
+                    abstract class Animal {}
+
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @psalm-impure
+                         * @param Closure(T): void $callback
+                         * @param T $last
+                         */
+                        public function __construct(private Closure $callback, private $last) {}
+
+                        /**
+                         * @psalm-impure
+                         * @param T $item
+                         */
+                        public function handle($item): void { $this->last = $item; }
+                    }
+
+                    /**
+                     * @psalm-impure
+                     * @return Handler<Animal>
+                     */
+                    function animals(): Handler {
+                        $h = new Handler(/** @psalm-impure */ function (Dog $_): void {}, new Dog());
+                        return $h;
+                    }',
                 'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
                 'php_version' => '8.3',

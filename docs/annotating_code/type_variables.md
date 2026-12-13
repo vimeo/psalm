@@ -69,7 +69,8 @@ function wrong(Collection $ids): Collection {
 }
 ```
 
-An invariant argument (`@param Collection<R>`) or a `class-string<R>` pins the template instead.
+An invariant argument (`@param Collection<R>`) or a `class-string<R>` pins the template instead, and so does a return
+type that only names it inside another type (`Collection<list<R>>`).
 
 When the surrounding function-like (or the file's global scope) finishes analysis, all
 accumulated bounds for each variable are reconciled with each other; any lower bound

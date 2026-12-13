@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -19,6 +20,8 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_keys;
+use function array_map;
+use function implode;
 use function str_starts_with;
 
 /**
@@ -27,9 +30,10 @@ use function str_starts_with;
 final class ReturnTypeVariables
 {
     /**
-     * A template of the called function-like that its arguments only bind from below may be any wider type: in an
+     * A template of the called function-like that its arguments only bind from below may be any wider type: as an
      * invariant type argument of the object it returns (`Collection<R>`), it stays open to widening, as the templates
-     * of a `new` do. As for them, an argument that nothing can constrain later is pinned.
+     * of a `new` do. As for them, an argument that nothing can constrain later is pinned, and so is a template the
+     * call also gives out in another type (`Pair<R, list<R>>`, `@param-out R`), which widening would not reach.
      *
      * @param FunctionLikeStorage|MethodIdentifier $callee what declares the parameters
      */
@@ -41,7 +45,6 @@ final class ReturnTypeVariables
         TemplateResult $template_result,
     ): Union {
         $codebase = $statements_analyzer->getCodebase();
-        $type_variables = [];
         $atomic_types = [];
         $opened = false;
 
@@ -51,45 +54,36 @@ final class ReturnTypeVariables
             ) {
                 $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
                 $template_names = array_keys($storage->template_types ?? []);
-                $type_params = [];
+                $type_params = $atomic_type->type_params;
 
-                foreach ($atomic_type->type_params as $offset => $type_param) {
-                    if ($storage->getTemplateVariance($offset) === TemplateVariance::Invariant
-                        && $atomic_type->getProjection($offset) === null
+                foreach ($type_params as $offset => $type_param) {
+                    $template = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
+
+                    if ($template instanceof TTemplateParam
+                        && !$template->extra_types
+                        && str_starts_with($template->defining_class, 'fn-')
+                        && isset($template_result->lower_bounds[$template->param_name][$template->defining_class])
                         && isset($template_names[$offset])
-                        && ($templates = $type_param->getTemplateTypes())
+                        && $storage->getTemplateVariance($offset) === TemplateVariance::Invariant
+                        && $atomic_type->getProjection($offset) === null
+                        && !self::isPartOfAnother($template, $atomic_type->type_params)
                         && !isset(
                             NewAnalyzer::getUnconstrainableTemplates($codebase, $storage)[$template_names[$offset]],
                         )
                     ) {
-                        $param_variables = [];
+                        $type_variable = self::getTypeVariable(
+                            $statements_analyzer,
+                            $stmt,
+                            $callee,
+                            $template,
+                            $template_result,
+                        );
 
-                        foreach ($templates as $template) {
-                            $type_variable = $type_variables[$template->param_name][$template->defining_class]
-                                ??= self::getTypeVariable(
-                                    $statements_analyzer,
-                                    $stmt,
-                                    $callee,
-                                    $template,
-                                    $template_result,
-                                ) ?? false;
-
-                            if ($type_variable) {
-                                $param_variables[$template->param_name][$template->defining_class] = $type_variable;
-                            }
-                        }
-
-                        if ($param_variables) {
-                            $type_param = TemplateInferredTypeReplacer::replace(
-                                $type_param,
-                                new TemplateResult([], $param_variables),
-                                $codebase,
-                            );
+                        if ($type_variable) {
+                            $type_params[$offset] = $type_variable;
                             $opened = true;
                         }
                     }
-
-                    $type_params[] = $type_param;
                 }
 
                 $atomic_type = $atomic_type->setTypeParams($type_params);
@@ -101,6 +95,29 @@ final class ReturnTypeVariables
         return $opened ? $return_type->getBuilder()->setTypes($atomic_types)->freeze() : $return_type;
     }
 
+    /**
+     * @param array<Union> $types
+     * @psalm-mutation-free
+     */
+    private static function isPartOfAnother(TTemplateParam $template, array $types): bool
+    {
+        foreach ($types as $type) {
+            if ($type->isSingleAtomic() && $type->getSingleAtomic() instanceof TTemplateParam) {
+                continue;
+            }
+
+            foreach ($type->getTemplateTypes() as $named_template) {
+                if ($named_template->param_name === $template->param_name
+                    && $named_template->defining_class === $template->defining_class
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private static function getTypeVariable(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
@@ -108,14 +125,11 @@ final class ReturnTypeVariables
         TTemplateParam $template,
         TemplateResult $template_result,
     ): ?Union {
-        $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [];
-
-        if (!$bounds
-            || !str_starts_with($template->defining_class, 'fn-')
-            || Capabilities::isPurityType($template->as)
-        ) {
+        if (Capabilities::isPurityType($template->as)) {
             return null;
         }
+
+        $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class];
 
         foreach ($bounds as $bound) {
             // an invariant argument (`Box<R>`) pins the template, and one that didn't bind it says nothing about it
@@ -143,17 +157,43 @@ final class ReturnTypeVariables
             return null;
         }
 
-        $template_result = MethodCallReturnTypeFetcher::withCallerStaticResolved($template_result);
+        foreach ($params as $param) {
+            foreach ($param->out_type?->getTemplateTypes() ?? [] as $out_template) {
+                if ($out_template->param_name === $template->param_name
+                    && $out_template->defining_class === $template->defining_class
+                ) {
+                    return null;
+                }
+            }
+        }
 
-        return NewAnalyzer::mintTypeVariable(
+        $template_result = MethodCallReturnTypeFetcher::withCallerStaticResolved($template_result);
+        $arg_bounds = TemplateStandinTypeReplacer::getMostSpecificBounds(
+            $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? $bounds,
+            $codebase,
+        );
+        $arg_upper_bound = $template_result->upper_bounds[$template->param_name][$template->defining_class] ?? null;
+        $constraint = TemplateInferredTypeReplacer::replace($template->as, $template_result, $codebase);
+
+        // the class of the object may accept more than the template does (`Collection<object>` for an `R of Animal`)
+        if (!$arg_upper_bound && !$constraint->isMixed() && !$template->as->hasTemplate()) {
+            $arg_upper_bound = new TemplateBound($constraint);
+        }
+
+        // a call made on each type of a union, or analyzed again in a loop, gives the same variable for the same
+        // types: a new one each time would add a type to the union it is called on (`$query = $query->map(...)`)
+        $bound_ids = array_map(static fn(TemplateBound $bound): string => $bound->type->getId(), $arg_bounds);
+        $key = $stmt->getStartFilePos() . ':' . $stmt->getEndFilePos()
+            . ':' . $template->defining_class . ':' . $template->param_name
+            . ':' . implode('&', $bound_ids)
+            . ':' . ($arg_upper_bound?->type->getId() ?? '') . ':' . $constraint->getId();
+
+        return $statements_analyzer->type_variable_tracker->call_variables[$key] ??= NewAnalyzer::mintTypeVariable(
             $statements_analyzer,
             $stmt,
-            TemplateStandinTypeReplacer::getMostSpecificBounds(
-                $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? $bounds,
-                $codebase,
-            ),
-            $template_result->upper_bounds[$template->param_name][$template->defining_class] ?? null,
-            TemplateInferredTypeReplacer::replace($template->as, $template_result, $codebase),
+            $arg_bounds,
+            $arg_upper_bound,
+            $constraint,
             false,
         );
     }

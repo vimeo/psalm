@@ -20,7 +20,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\ReturnTypeVariables;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
@@ -810,18 +809,13 @@ final class ExistingAtomicStaticCallAnalyzer
                 ))->traverse($return_type_candidate);
             }
 
-            $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
-                ReturnTypeVariables::open(
-                    $statements_analyzer,
-                    $stmt,
-                    $overload ?? $method_id,
-                    $return_type_candidate,
-                    $template_result,
-                ),
+            $return_type_candidate = MethodCallReturnTypeFetcher::getCallReturnType(
+                $statements_analyzer,
+                $stmt,
+                $return_type_candidate,
                 $template_result,
                 $method_id,
-                count($stmt->getArgs()),
-                $codebase,
+                $overload,
                 $class_storage,
             );
 
