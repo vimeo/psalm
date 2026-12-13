@@ -6559,6 +6559,23 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }
 
+                    $unset_first = getShapes();
+                    foreach ($unset_first as $k => $row) {
+                        if ($row['x'] > 2) {
+                            unset($unset_first[$k]);
+                            continue;
+                        }
+                        if ($row['x'] > 1) {
+                            unset($unset_first[$k]);
+                            break;
+                        }
+                        if ($row['x'] > 0) {
+                            unset($unset_first[$k]);
+                            throw new Exception();
+                        }
+                        $unset_first[$k]['x'] = 2;
+                    }
+
                     $unset_previous = getList();
                     foreach ($unset_previous as $i => $_) {
                         if ($i > 0) {
@@ -6577,8 +6594,48 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [
                     '$assigned===' => 'array<string, array{x: int, y: int}>',
                     '$unset===' => 'array<string, array{x: int, y: int}>',
+                    '$unset_first===' => 'array<string, array{x: int, y: int}>',
                     '$unset_previous===' => 'array<int<0, max>, array{x: int, y: int}>',
                     '$held===' => 'array<string, array{l: array<string, array{x: int, y: int}>}>',
+                ],
+            ],
+            'nestedWriteUnderTheFirstOrTheLastKeyOfAnArrayKeepsTheKeysOfTheItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    use function array_keys as keys;
+
+                    /** @return non-empty-array<string, array{x: int, y: int}> */
+                    function getShapes(): array {
+                        return ['a' => ['x' => 1, 'y' => 1]];
+                    }
+                    /** @return array<string, array{x: int, y: int}> */
+                    function getPossiblyEmptyShapes(): array {
+                        return [];
+                    }
+
+                    $last = getShapes();
+                    $last[array_key_last($last)]['x'] = 1;
+
+                    $first = getShapes();
+                    $first[array_key_first($first)]['x'] = 1;
+
+                    $other = getShapes();
+                    $other[array_key_first($last)]['x'] = 1;
+
+                    $possibly_empty = getPossiblyEmptyShapes();
+                    $possibly_empty[(string) array_key_first($possibly_empty)]['x'] = 1;
+
+                    $alias = getPossiblyEmptyShapes();
+                    foreach (keys($alias) as $k) {
+                        $alias[$k]['x'] = 1;
+                    }
+                PHP,
+                'assertions' => [
+                    '$last===' => 'non-empty-array<string, array{x: int, y: int}>',
+                    '$first===' => 'non-empty-array<string, array{x: int, y: int}>',
+                    '$other===' => 'non-empty-array<string, array{x: int, y?: int}>',
+                    '$possibly_empty===' => 'non-empty-array<string, array{x: int, y?: int}>',
+                    '$alias===' => 'array<string, array{x: int, y: int}>',
                 ],
             ],
             'nestedWriteMayAddTheItemAForeachWasAtToAChangedArray' => [
@@ -6605,6 +6662,15 @@ final class ArrayAssignmentTest extends TestCase
                             $assigned = getShapes();
                         }
                         $assigned[$k]['x'] = 1;
+                    }
+
+                    $assigned_before = getShapes();
+                    foreach ($assigned_before as $k => $_) {
+                        if (rand(0, 1)) {
+                            $assigned_before = getShapes();
+                            continue;
+                        }
+                        $assigned_before[$k]['x'] = 1;
                     }
 
                     $unset = getShapes();
@@ -6651,6 +6717,7 @@ final class ArrayAssignmentTest extends TestCase
                 PHP,
                 'assertions' => [
                     '$assigned===' => 'array<string, array{x: int, y?: int}>',
+                    '$assigned_before===' => 'array<string, array{x: int, y?: int}>',
                     '$unset===' => 'array<string, array{x: int, y?: int}>',
                     '$unset_in_a_loop===' => 'array<string, array{x: int, y?: int}>',
                     '$key_in_a_loop===' => 'array<string, array{x: int, y?: int}>',

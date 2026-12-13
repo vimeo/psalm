@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
@@ -785,9 +786,8 @@ final class ForeachAnalyzer
         $value_expr = $stmt->valueVar;
 
         if ($array_expr instanceof PhpParser\Node\Expr\FuncCall
-            && $array_expr->name instanceof PhpParser\Node\Name
-            && $array_expr->name->toLowerString() === 'array_keys'
             && !$array_expr->isFirstClassCallable()
+            && AssertionFinder::getCalledFunctionId($array_expr, $statements_analyzer) === 'array_keys'
             && isset($array_expr->getArgs()[0])
         ) {
             $array_expr = $array_expr->getArgs()[0]->value;

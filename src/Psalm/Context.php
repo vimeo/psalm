@@ -1770,14 +1770,36 @@ final class Context
      * The loop goes on to its next iteration, at another item: what its body did to the last one alone is over
      *
      * @internal
-     * @param array<string, array{array<string, int>, ?string}> $outer_items the $foreach_items of the scope around
+     * @param Context $outer_context the scope around the loop
      * @param array<string, mixed> $iteration_var_ids the variables the loop assigns as an iteration starts
+     * @param list<array{array<string, int>, array<string, Union>}> $continues what LoopScope::getPathsToNextIteration()
+     *     returns: each with its $parent_remove_vars
+     * @return bool whether the next iteration may start with one item less than the first one did
      * @psalm-external-mutation-free
      */
-    public function moveToNextForeachItems(array $outer_items, array $iteration_var_ids): void
+    public function moveToNextForeachItems(Context $outer_context, array $iteration_var_ids, array $continues): bool
     {
+        if ($this->foreach_items === []) {
+            return false;
+        }
+
+        foreach ($continues as [$stamps]) {
+            foreach ($stamps as $id => $stamp) {
+                if (str_starts_with($id, '#items ')) {
+                    $this->parent_remove_vars[$id] = max($stamp, $this->parent_remove_vars[$id] ?? 0);
+                }
+            }
+        }
+
+        $has_lost_items = false;
+
         foreach ($this->foreach_items as $item_var_id => $item) {
-            if (($outer_items[$item_var_id] ?? null) === $item) {
+            if (($outer_context->foreach_items[$item_var_id] ?? null) === $item) {
+                if ($outer_context->isItemOfForeach($item_var_id) && !$this->isItemOfForeach($item_var_id)) {
+                    unset($this->foreach_items[$item_var_id]);
+                    $has_lost_items = true;
+                }
+
                 continue;
             }
 
@@ -1786,12 +1808,17 @@ final class Context
                     && $var_id !== $item_var_id . '['
                     && self::losesItem($var_id, $item_var_id)
                 ) {
+                    unset($this->foreach_items[$item_var_id]);
+                    $has_lost_items = true;
+
                     continue 2;
                 }
             }
 
             $this->foreach_items[$item_var_id][0] = $this->parent_remove_vars;
         }
+
+        return $has_lost_items;
     }
 
     /**
@@ -2235,6 +2262,11 @@ final class Context
         $this->releaseKeysReleasedIn($nested_context);
 
         foreach ($nested_context->parent_remove_vars as $var_id => $stamp) {
+            // the items a scope that jumps away lost are not lost here (`if (...) { unset($a[$k]); continue; }`)
+            if ($nested_context->has_returned && str_starts_with($var_id, '#items ')) {
+                continue;
+            }
+
             // an older stamp than this context's is one the nested scope was cloned with before a sibling scope
             // changed the variable (an else after its if), not a change of its own
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {

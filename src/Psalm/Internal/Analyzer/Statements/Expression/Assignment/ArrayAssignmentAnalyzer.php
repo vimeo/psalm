@@ -81,6 +81,7 @@ use function assert;
 use function count;
 use function end;
 use function implode;
+use function in_array;
 use function is_int;
 use function is_string;
 use function preg_match;
@@ -2479,10 +2480,6 @@ final class ArrayAssignmentAnalyzer
         $root_var = end($child_stmts)->var;
         $previous_dim_is_append = false;
         $may_create_item = false;
-        // `$a[$k]['n'] += 1` and `$a[$k]['n']++` are written as `$a[$k]['n'] = $a[$k]['n'] + 1`
-        $reads_item = $assign_value instanceof PhpParser\Node\Expr\BinaryOp
-            && !$assign_value instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-            && $assign_value->left === $child_stmts[0];
 
         // First go from the root element up, and go as far as we can to figure out what
         // array types there are
@@ -2545,18 +2542,15 @@ final class ArrayAssignmentAnalyzer
 
             $is_last = $i === count($child_stmts) - 1;
 
-            $is_known_item = self::isKnownItem(
+            $may_create_item = self::mayCreateItem(
                 $statements_analyzer,
                 $context,
                 $child_stmt,
+                $child_stmt_dim_type,
+                $array_type,
                 $full_var_id ? $extended_var_id : null,
-            );
-
-            $may_create_item = !$is_last
-                && !$reads_item
-                && !$is_known_item
-                && $child_stmt_dim_type !== null
-                && self::mayLackItemUnder($array_type, $child_stmt_dim_type, $parent_var_id ?? $root_var_id);
+                $parent_var_id ?? $root_var_id,
+            ) && !self::readsWrittenItem($assign_value, $child_stmts[0]);
 
             // an item that is an object (an ArrayAccess) is written through its offsetSet(), which reads the array
             // holding it
@@ -2658,19 +2652,15 @@ final class ArrayAssignmentAnalyzer
 
         if ($root_var_id
             && $full_var_id
-            && ($child_stmt_var_type = $statements_analyzer->node_data->getType($child_stmt->var))
-            && !$child_stmt_var_type->hasObjectType()
+            && self::assignItem(
+                $statements_analyzer,
+                $context,
+                $child_stmts[0],
+                $root_var_id . implode('', $var_id_additions),
+                $assignment_type,
+            )
         ) {
-            $extended_var_id = $root_var_id . implode('', $var_id_additions);
-
-            if (isset($context->vars_in_scope[$extended_var_id])
-                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
-            ) {
-                $offset_already_existed = true;
-            }
-
-            $context->vars_in_scope[$extended_var_id] = $assignment_type;
-            $context->possibly_assigned_var_ids[$extended_var_id] = true;
+            $offset_already_existed = true;
         }
 
         if (count($child_stmts) > 1
@@ -2695,6 +2685,31 @@ final class ArrayAssignmentAnalyzer
             $current_dim,
             $var_id_additions,
         );
+    }
+
+    /**
+     * Gives the item the type of the written value
+     *
+     * @return bool whether the array is known to have had the item
+     */
+    private static function assignItem(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        string $item_var_id,
+        Union $type,
+    ): bool {
+        if ($statements_analyzer->node_data->getType($stmt->var)?->hasObjectType() !== false) {
+            return false;
+        }
+
+        $existed = isset($context->vars_in_scope[$item_var_id])
+            && !$context->vars_in_scope[$item_var_id]->possibly_undefined;
+
+        $context->vars_in_scope[$item_var_id] = $type;
+        $context->possibly_assigned_var_ids[$item_var_id] = true;
+
+        return $existed;
     }
 
     /**
@@ -2931,6 +2946,76 @@ final class ArrayAssignmentAnalyzer
         $key_atomic_type = $key_type->getSingleAtomic();
 
         return $key_atomic_type instanceof TIntRange && $key_atomic_type->dependent_list_key === $list_var_id;
+    }
+
+    /**
+     * Whether the write may add the item to the array, rather than change the one it has
+     *
+     * @param ?string $extended_var_id the id of the item, when its key has one
+     */
+    private static function mayCreateItem(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        ?Union $key_type,
+        Union $array_type,
+        ?string $extended_var_id,
+        ?string $array_var_id,
+    ): bool {
+        return !self::isKnownItem($statements_analyzer, $context, $stmt, $extended_var_id)
+            && $stmt->dim !== null
+            && $key_type !== null
+            && self::mayLackItemUnder($array_type, $key_type, $array_var_id)
+            && !self::isFirstOrLastKeyOf($statements_analyzer, $stmt->dim, $array_type, $array_var_id);
+    }
+
+    /**
+     * Whether the assignment reads the item first: `$a[$k]['n'] += 1` and `$a[$k]['n']++` are analysed as
+     * `$a[$k]['n'] = $a[$k]['n'] + 1`
+     *
+     * @psalm-mutation-free
+     */
+    private static function readsWrittenItem(
+        ?PhpParser\Node\Expr $assign_value,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+    ): bool {
+        return $assign_value instanceof PhpParser\Node\Expr\BinaryOp
+            && !$assign_value instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            && $assign_value->left === $stmt;
+    }
+
+    /**
+     * Whether the key is `array_key_first($a)` or `array_key_last($a)` for the array `$a`, which has items
+     */
+    private static function isFirstOrLastKeyOf(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $key,
+        Union $array_type,
+        ?string $array_var_id,
+    ): bool {
+        if ($array_var_id === null
+            || !$key instanceof PhpParser\Node\Expr\FuncCall
+            || $key->isFirstClassCallable()
+            || !isset($key->getArgs()[0])
+            || !in_array(
+                AssertionFinder::getCalledFunctionId($key, $statements_analyzer),
+                ['array_key_first', 'array_key_last'],
+                true,
+            )
+            || self::getExtendedVarId($statements_analyzer, $key->getArgs()[0]->value) !== $array_var_id
+        ) {
+            return false;
+        }
+
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNonEmptyArray
+                && !($atomic_type instanceof TKeyedArray && $atomic_type->isNonEmpty())
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
