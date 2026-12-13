@@ -11960,6 +11960,27 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:17',
             ],
+            'setByAParentConstructorOnlyForTheSubclassesOfTheClass' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            if (is_subclass_of($this, Plain::class)) {
+                                $this->setUp();
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    class Plain extends Command {
+                        public string $result;
+
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:13',
+            ],
             'notSetByATraitMethodCalledByItsAliasWhileTheClassOverridesTheName' => [
                 'code' => '<?php
                     trait T {
