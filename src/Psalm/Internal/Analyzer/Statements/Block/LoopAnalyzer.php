@@ -1441,6 +1441,8 @@ final class LoopAnalyzer
             $context->vars_possibly_in_scope = $pre_context->vars_possibly_in_scope;
         }
 
+        $context->mergeVariableChecks($inner_loop_context);
+
         if ($context->collect_exceptions) {
             $context->mergeExceptions($for_context);
             $context->mergeExceptions($inner_loop_context);

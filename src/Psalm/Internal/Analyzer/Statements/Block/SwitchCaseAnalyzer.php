@@ -1354,6 +1354,8 @@ final class SwitchCaseAnalyzer
             }
         }
 
+        $context->mergeVariableChecks($case_context);
+
         if ($context->collect_exceptions) {
             $context->mergeExceptions($case_context);
         }

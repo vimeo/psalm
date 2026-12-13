@@ -2736,6 +2736,82 @@ final class FunctionCallTest extends TestCase
                     '$b===' => '1|2',
                 ],
             ],
+            'extractInABranchDefinesVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string>|null $vars */
+                    function inIf(?array $vars): string {
+                        if (is_array($vars)) {
+                            extract($vars, EXTR_SKIP);
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+
+                    /** @param array<string, string> $vars */
+                    function inElse(bool $flag, array $vars): string {
+                        if ($flag) {
+                            echo 1;
+                        } else {
+                            extract($vars);
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+
+                    /** @param array<string, string> $vars */
+                    function inElseIf(int $flag, array $vars): string {
+                        if ($flag === 1) {
+                            echo 1;
+                        } elseif ($flag === 2) {
+                            extract($vars);
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+
+                    /** @param array<string, string> $vars */
+                    function inForeach(array $vars): string {
+                        foreach ([1, 2] as $_) {
+                            extract($vars, EXTR_SKIP);
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+
+                    /** @param array<string, string> $vars */
+                    function inWhile(array $vars): string {
+                        while (rand(0, 1)) {
+                            extract($vars, EXTR_SKIP);
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+
+                    /** @param array<string, string> $vars */
+                    function inSwitch(int $flag, array $vars): string {
+                        switch ($flag) {
+                            case 1:
+                                extract($vars);
+                                break;
+                            default:
+                                echo 1;
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+
+                    /** @param array<string, string> $vars */
+                    function inTernary(bool $flag, array $vars): string {
+                        $flag ? extract($vars) : 0;
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'extractSkipDefinesAVariableOfAPreviousIteration' => [
                 'code' => '<?php
                     function f(array $xs): void {
@@ -9498,6 +9574,24 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'extractInABranchThatReturnsDoesNotDefineVariablesAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function f(bool $flag, array $vars): string {
+                        if ($flag) {
+                            extract($vars);
+
+                            return 'extracted';
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'extractVarCheckInvalid' => [
                 'code' => '<?php
