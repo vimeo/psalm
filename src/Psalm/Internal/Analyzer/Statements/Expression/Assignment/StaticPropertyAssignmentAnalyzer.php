@@ -281,7 +281,11 @@ final class StaticPropertyAssignmentAnalyzer
 
             if ($var_id) {
                 self::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
-                $context->vars_in_scope[$var_id] = $assignment_value_type;
+                $context->vars_in_scope[$var_id] = InstancePropertyAssignmentAnalyzer::getStoredType(
+                    $codebase,
+                    $assignment_value_type,
+                    $class_storage->properties[$prop_name->name]->signature_type ?? null,
+                );
             }
         }
 

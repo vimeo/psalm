@@ -32,10 +32,16 @@ trait ConsoleIssueFormatter
     {
         $issue_reference = $issue_data->link && !$this->agent_output ? ' (see ' . $issue_data->link . ')' : '';
 
+        $message = self::getMessageWithCwe($issue_data);
+
+        // the link goes with the headline, before the lines that explain a type mismatch
         $issue_string = $this->formatIssueHeader(
             $issue_data,
             $level_label,
-            $this->escapeControlCharacters(self::getMessageWithCwe($issue_data)) . $issue_reference,
+            $issue_data->headline === null
+                ? $this->escapeControlCharacters($message) . $issue_reference
+                : $this->escapeControlCharacters($issue_data->headline) . $issue_reference
+                    . $this->escapeControlCharacters(substr($message, strlen($issue_data->headline))),
         );
 
         if ($issue_data->taint_trace !== null && $issue_data->taint_trace !== []) {
