@@ -7574,6 +7574,33 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'strReplaceSubjectOfAFloatIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(float $price): string { return (string) str_replace(".", ",", $price); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'pregReplaceSubjectOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(int $page): void { preg_replace("/a/", "b", $page); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'templatedDocblockParamOfANativeUnionIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @param array<TKey, string>|string $v
+                     */
+                    function g(array|string $v): void {}
+                    g(1);',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'strReplaceSubjectOfAnObjectIsInvalidArgument' => [
+                'code' => '<?php
+                    function f(stdClass $o): void { str_replace("a", "b", $o); }',
+                'error_message' => 'InvalidArgument',
+            ],
             'hashOptionsSeedIsAnInt' => [
                 'code' => '<?php
                     echo hash("xxh3", "data", false, ["seed" => "42"]);',
