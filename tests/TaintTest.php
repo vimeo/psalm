@@ -13372,6 +13372,48 @@ final class TaintTest extends TestCase
                         echo (string) $query->get("house");
                     }',
             ],
+            'propertySetInTheCopyReturnedToAParameterNarrowedToAnObjectKeepsTheOtherPropertiesApart' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Tag {
+                        public function __construct(public string $name) {}
+                    }
+
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @psalm-immutable
+                     */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$key] -> return */
+                        abstract public function get(string $key): mixed;
+                    }
+
+                    /**
+                     * @property-read string $okrug
+                     * @property-read string $house
+                     * @psalm-taint-specialize
+                     * @psalm-immutable
+                     */
+                    abstract class Query extends Bag {
+                        /** @psalm-flow ($value) -> return->properties[$key] */
+                        public function with(string $key, mixed $value): static {
+                            $query = clone $this;
+                            if ($value instanceof Tag) {
+                                $query->properties[$key] = $value;
+                            }
+                            return $query;
+                        }
+                    }
+
+                    function show(Query $query): void {
+                        $query = $query->with("okrug", new Tag((string) $_GET["x"]))->with("house", new Tag("main"));
+                        $house = $query->get("house");
+                        echo $house instanceof Tag ? $house->name : "";
+                    }',
+            ],
             'propertyBagOfAnObjectTrackedPerInstanceKeepsObjectsApart' => [
                 'code' => '<?php
                     /**
@@ -17742,6 +17784,33 @@ final class TaintTest extends TestCase
 
                     show("https://example.com/", 1);
                     show(new Link((string) $_GET["a"]), 1);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterOfAClosureACallableParameterNarrowedToAClosureIsGiven' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param Closure(string):void|string $callback */
+                    function publish(Closure|string $callback, string $name): void {
+                        if ($callback instanceof Closure) {
+                            $callback($name);
+                        }
+                    }
+
+                    publish(function (string $name): void {
+                        echo $name;
+                    }, (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheReturnOfACallableParameterNarrowedToAClosure' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param Closure():string|string $value */
+                    function show(Closure|string $value): void {
+                        if ($value instanceof Closure) {
+                            echo $value();
+                        }
+                    }
+
+                    show(fn(): string => (string) $_GET["a"]);
+                    show("a");',
                 'error_message' => 'TaintedHtml',
             ],
             'taintThroughTheThisOfAFirstClassCallableOfATaintSpecializedObject' => [

@@ -62,6 +62,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
@@ -75,6 +76,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
@@ -3205,14 +3207,20 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * Whether a parameter may be given both objects and other values
+     * Whether a parameter may be given both objects and other values that can be tainted
      *
      * @psalm-mutation-free
      */
     public static function mayTakeObjectsAndOthers(FunctionLikeParameter $param): bool
     {
         return $param->type === null
-            || (!$param->type->holdsNoObject() && !FunctionCallAnalyzer::isOnlyObjects($param->type));
+            || (!$param->type->holdsNoObject() && array_any(
+                $param->type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => !$atomic instanceof TNamedObject
+                    && !$atomic instanceof TObject
+                    && !$atomic instanceof TNull
+                    && !$atomic instanceof TBool,
+            ));
     }
 
     /**
