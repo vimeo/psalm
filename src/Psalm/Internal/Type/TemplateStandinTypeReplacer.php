@@ -1531,6 +1531,7 @@ final class TemplateStandinTypeReplacer
         Union $input_type,
         int $depth,
         ?int $input_arg_offset,
+        bool $add_lower_bound,
     ): ?Union {
         if (!self::isBoundedByItself($template, $bound, $template_result)) {
             return null;
@@ -1583,7 +1584,8 @@ final class TemplateStandinTypeReplacer
             }
 
             if (UnionTypeComparator::isContainedBy($codebase, $input_type, $candidate_type)) {
-                if ($candidate_type === $joined_type) {
+                // what a callable accepts is not a value of the template
+                if ($candidate_type === $joined_type && !$add_lower_bound) {
                     $template_result->lower_bounds[$template->param_name][$template->defining_class] = [
                         new TemplateBound($joined_type, $depth, $input_arg_offset),
                     ];
@@ -1861,6 +1863,7 @@ final class TemplateStandinTypeReplacer
                     $input_type,
                     $depth,
                     $input_arg_offset,
+                    $add_lower_bound,
                 )) !== null
             ) {
                 $as = $own_bound;
@@ -2064,7 +2067,10 @@ final class TemplateStandinTypeReplacer
             $generic_param = $input_type->getBuilder();
             $bound_part_is_generic = false;
 
-            if (UnionTypeComparator::canBeContainedBy(
+            if (self::isBoundedByItself($atomic_type, $replacement_type, $template_result)) {
+                // the parts of the bound (`Comparable<T>`) are only known with the template, which the whole input limits
+                $generic_param = $input_type->isMixed() ? null : $generic_param;
+            } elseif (UnionTypeComparator::canBeContainedBy(
                 $codebase,
                 $input_type,
                 $gate_replacement_type,
@@ -2092,14 +2098,6 @@ final class TemplateStandinTypeReplacer
                     [],
                     $gate_replacement_type,
                 );
-            }
-
-            // the input may take more of a bound naming its own template (`array<T>`) than the parts found in it
-            if ($generic_param !== null
-                && $generic_param->getId() !== $input_type->getId()
-                && self::isBoundedByItself($atomic_type, $replacement_type, $template_result)
-            ) {
-                $bound_part_is_generic = true;
             }
 
             // the parts of a bound that is generic in other templates are not known yet
@@ -2287,6 +2285,7 @@ final class TemplateStandinTypeReplacer
                     $calling_class,
                     $depth,
                     $input_arg_offset,
+                    $add_lower_bound,
                 );
 
                 if (isset($template_result->lower_bounds[$atomic_type->param_name][$atomic_type->defining_class])
@@ -2376,6 +2375,7 @@ final class TemplateStandinTypeReplacer
         ?string $calling_class,
         int $depth,
         ?int $input_arg_offset,
+        bool $add_lower_bound,
     ): array {
         $bound = $template_result->template_types[$template_class->param_name][$template_class->defining_class];
 
@@ -2387,6 +2387,7 @@ final class TemplateStandinTypeReplacer
             $type,
             $depth,
             $input_arg_offset,
+            $add_lower_bound,
         );
 
         return $own_bound === null ? [] : self::getClassStringsOfClasses($own_bound);

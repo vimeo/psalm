@@ -57,6 +57,7 @@ use function array_keys;
 use function array_pop;
 use function array_search;
 use function count;
+use function end;
 use function explode;
 use function gettype;
 use function in_array;
@@ -1302,9 +1303,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
 
             foreach ($parent_storage->template_types as $template_name => $type_map) {
-                // declares the variables
-                foreach ($type_map as $declaring_class => $template_type) {
-                }
+                $template_type = end($type_map);
 
                 if (isset($storage->template_extended_params[$parent_storage->name][$template_name])) {
                     $extended_type = $storage->template_extended_params[$parent_storage->name][$template_name];
