@@ -2394,10 +2394,13 @@ final class InstancePropertyAssignmentAnalyzer
             ],
         );
 
+        $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
         MethodCallAnalyzer::analyze(
             $statements_analyzer,
             $fake_method_call,
-            $context,
+            // a property that isset() or property_exists() found is written directly: the call changes nothing
+            $property_var_id !== null && $context->hasFoundProperty($property_var_id) ? clone $context : $context,
             false,
         );
 
