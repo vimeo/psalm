@@ -846,11 +846,20 @@ final class ClassTest extends TestCase
                         }
                     }
 
+                    interface Iterable {}
+
+                    final class Void implements Iterable {}
+
                     function f(Mixed $a, Object $b): int {
                         return $a->foo() + $b->foo();
                     }
 
-                    f(new Mixed(), new Mixed());',
+                    function g(Iterable $a): Void {
+                        return $a instanceof Void ? $a : new Void();
+                    }
+
+                    f(new Mixed(), new Mixed());
+                    g(new Void());',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '7.0',
