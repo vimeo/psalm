@@ -1163,6 +1163,54 @@ final class SwitchTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyUndefinedVariable'],
             ],
+            'offsetOfAPropertyAssignedInACaseOfASwitchWithoutDefaultKeepsTheDeclaredShape' => [
+                'code' => '<?php
+                    enum Fetch {
+                        case Obj;
+                        case Col;
+                        case Other;
+                    }
+
+                    final class Options {
+                        /** @var array{class: class-string, constructor_args: list<mixed>, column: int} */
+                        private array $options;
+
+                        /** @param array{class: class-string, constructor_args: list<mixed>, column: int} $options */
+                        public function __construct(array $options) {
+                            $this->options = $options;
+                        }
+
+                        /** @param array{class: class-string, constructor_args: list<mixed>, column: int} $options */
+                        private function take(array $options): void {}
+
+                        /**
+                         * @param class-string $class
+                         * @param list<mixed> $args
+                         */
+                        public function set(Fetch $mode, string $class, int $column, array $args): void {
+                            switch ($mode) {
+                                case Fetch::Obj:
+                                    $this->options["class"] = $class;
+                                    if ($args) {
+                                        $this->options["constructor_args"] = $args;
+                                    }
+                                    break;
+
+                                case Fetch::Col:
+                                    $this->options["column"] = $column;
+                                    break;
+                            }
+
+                            try {
+                                $this->take($this->options);
+                            } catch (LogicException) {
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'switchWithoutDefaultNarrowsNullWhenEveryCaseReturns' => [
                 'code' => '<?php
                     function f(?string $type): int {

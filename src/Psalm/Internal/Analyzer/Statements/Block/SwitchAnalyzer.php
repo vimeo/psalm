@@ -26,6 +26,7 @@ use function count;
 use function in_array;
 use function str_contains;
 use function str_starts_with;
+use function strpbrk;
 
 /**
  * @internal
@@ -269,7 +270,7 @@ final class SwitchAnalyzer
             // a value may match no case, so what the cases assign is not defined after the switch, as after an if
             // without an else
             foreach ($switch_scope->new_vars_in_scope ?? [] as $var_id => $type) {
-                if (!isset($context->vars_in_scope[$var_id])) {
+                if (!isset($context->vars_in_scope[$var_id]) && strpbrk($var_id, '[>:') === false) {
                     $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
                 }
             }
