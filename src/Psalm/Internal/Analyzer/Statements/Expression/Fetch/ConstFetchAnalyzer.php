@@ -31,6 +31,8 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TGlobalConstant;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNamedObject;
@@ -39,6 +41,7 @@ use Psalm\Type\Union;
 use WeakMap;
 
 use function array_change_key_case;
+use function array_fill_keys;
 use function array_key_exists;
 use function array_keys;
 use function array_pop;
@@ -46,14 +49,12 @@ use function dirname;
 use function explode;
 use function implode;
 use function in_array;
-use function preg_grep;
 use function preg_match;
 use function preg_quote;
 use function spl_object_id;
 use function str_contains;
 use function str_replace;
 use function strtolower;
-use function substr;
 
 /**
  * @internal
@@ -764,8 +765,27 @@ final class ConstFetchAnalyzer
     public static function getDocblockConstant(Codebase $codebase, TNamedObject $type): ?TGlobalConstant
     {
         // only a name written in a docblock has an offset: the name of a type hint or of a `new` is a class
-        if ($type->offset_start === null
-            || $type::class !== TNamedObject::class
+        if ($type->offset_start === null) {
+            return null;
+        }
+
+        $const_names = $codebase->global_constant_names ??= self::getGlobalConstNames($codebase);
+        $const_name = $type->imported_constant ?? $type->value;
+
+        if (!isset($const_names[$const_name])) {
+            // an unqualified name of a namespace falls back to the global constant, as in PHP
+            if ($type->imported_constant !== null
+                || $type->text === null
+                || !isset($const_names[$type->text])
+                || str_contains($type->text, '\\')
+            ) {
+                return null;
+            }
+
+            $const_name = $type->text;
+        }
+
+        if ($type::class !== TNamedObject::class
             || $type->is_static
             || $type->extra_types
             || $codebase->classOrInterfaceOrEnumExists($type->value)
@@ -773,25 +793,34 @@ final class ConstFetchAnalyzer
             return null;
         }
 
-        $const_name = $type->value;
-        $fallback_const_name = null;
+        return new TGlobalConstant($const_name, null, $type->from_docblock);
+    }
 
-        if ($type->text !== null) {
-            if ($type->text[0] === '\\') {
-                // imported with `use const`
-                $const_name = substr($type->text, 1);
-            } elseif (!str_contains($type->text, '\\')) {
-                $fallback_const_name = $type->text;
+    /**
+     * Whether a type is a constant, which TypeExpander replaces by the type of its value
+     */
+    public static function isConstantType(Codebase $codebase, Atomic $type): bool
+    {
+        return $type instanceof TClassConstant
+            || $type instanceof TGlobalConstant
+            || ($type instanceof TNamedObject && self::getDocblockConstant($codebase, $type) !== null);
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    private static function getGlobalConstNames(Codebase $codebase): array
+    {
+        $const_names = array_fill_keys(array_keys($codebase->getAllStubbedConstants()), true)
+            + array_fill_keys(array_keys($codebase->config->getPredefinedConstants()), true);
+
+        foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
+            foreach ($file_storage->constants as $const_name => $_) {
+                $const_names[$const_name] = true;
             }
         }
 
-        foreach ([$const_name, $fallback_const_name] as $name) {
-            if ($name !== null && self::getGlobalConstTypesByWildcard($codebase, $name) !== []) {
-                return new TGlobalConstant($name, null, $type->from_docblock);
-            }
-        }
-
-        return null;
+        return $const_names;
     }
 
     /**
@@ -810,56 +839,40 @@ final class ConstFetchAnalyzer
      */
     private static function findGlobalConstTypesByWildcard(Codebase $codebase, string $pattern): array
     {
+        $regex = '/^' . str_replace('\\*', '.*', preg_quote($pattern, '/')) . '$/';
         $types = [];
 
         foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
-            foreach (self::getMatchingNames($file_storage->constants, $pattern) as $const_name) {
-                $types[$const_name] = isset($file_storage->unresolved_constants[$const_name])
-                    ? new Union([ConstantTypeResolver::resolve(
-                        $codebase->classlikes,
-                        $file_storage->unresolved_constants[$const_name],
-                    )])
-                    : $file_storage->constants[$const_name];
+            foreach ($file_storage->constants as $const_name => $const_type) {
+                if (preg_match($regex, $const_name) === 1) {
+                    $types[$const_name] = isset($file_storage->unresolved_constants[$const_name])
+                        ? new Union([ConstantTypeResolver::resolve(
+                            $codebase->classlikes,
+                            $file_storage->unresolved_constants[$const_name],
+                        )])
+                        : $const_type;
+                }
             }
         }
 
-        $stubbed_constants = $codebase->getAllStubbedConstants();
-
-        foreach (self::getMatchingNames($stubbed_constants, $pattern) as $const_name) {
-            if (!isset($types[$const_name])) {
+        foreach ($codebase->getAllStubbedConstants() as $const_name => $const_type) {
+            if (!isset($types[$const_name]) && preg_match($regex, $const_name) === 1) {
                 $unresolved = $codebase->getUnresolvedGlobalConstant($const_name);
 
                 $types[$const_name] = $unresolved !== null
                     ? new Union([ConstantTypeResolver::resolve($codebase->classlikes, $unresolved)])
-                    : $stubbed_constants[$const_name];
+                    : $const_type;
             }
         }
 
-        foreach (self::getMatchingNames($codebase->config->getPredefinedConstants(), $pattern) as $const_name) {
-            $types[$const_name] ??= self::getGlobalConstType($codebase, $const_name, $const_name)
-                ?? Type::getMixed();
+        foreach ($codebase->config->getPredefinedConstants() as $const_name => $_) {
+            if (!isset($types[$const_name]) && preg_match($regex, $const_name) === 1) {
+                $types[$const_name] = self::getGlobalConstType($codebase, $const_name, $const_name)
+                    ?? Type::getMixed();
+            }
         }
 
         return $types;
-    }
-
-    /**
-     * The names of the constants that match a pattern, the pattern itself if it has no wildcard
-     *
-     * @param array<string, mixed> $constants
-     * @return array<string>
-     * @psalm-pure
-     */
-    private static function getMatchingNames(array $constants, string $pattern): array
-    {
-        if (!str_contains($pattern, '*')) {
-            return array_key_exists($pattern, $constants) ? [$pattern] : [];
-        }
-
-        return preg_grep(
-            '/^' . str_replace('\\*', '.*', preg_quote($pattern, '/')) . '$/',
-            array_keys($constants),
-        ) ?: [];
     }
 
     /**
