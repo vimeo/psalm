@@ -183,9 +183,13 @@ final class CastAnalyzer
                 }
             }
 
+            $resolved_type = $maybe_type
+                ? self::resolveOperandType($maybe_type, $statements_analyzer->getCodebase())
+                : null;
+
             $statements_analyzer->node_data->setType($stmt, self::stripCastTaints(
                 $statements_analyzer,
-                self::cantExist($maybe_type) ? Type::getNever() : self::getBoolCastType($maybe_type),
+                self::cantExist($resolved_type) ? Type::getNever() : self::getBoolCastType($resolved_type),
                 $stmt,
                 $maybe_type->parent_nodes ?? [],
                 'bool',
