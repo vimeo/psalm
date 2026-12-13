@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
@@ -14,8 +15,10 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_any;
 use function array_column;
 use function array_filter;
+use function array_map;
 use function array_values;
 use function getcwd;
+use function implode;
 use function str_contains;
 
 use const DIRECTORY_SEPARATOR;
@@ -155,6 +158,71 @@ final class ClassTest extends TestCase
                     }
                 }',
         );
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('provideReservedNamesByPhpVersion')]
+    public function testClassLikesNamedAfterAReservedNameAreReported(
+        string $kind,
+        string $php_version,
+        bool $namespaced,
+        array $expected,
+    ): void {
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $names = [
+            'bool', 'false', 'float', 'int', 'null', 'string', 'true', 'iterable', 'void', 'object', 'mixed', 'never',
+            'integer',
+        ];
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            "<?php\n" . ($namespaced ? "namespace A;\n" : '') . implode('', array_map(
+                static fn(string $name): string => $kind . ' ' . $name . " {}\n",
+                $names,
+            )),
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            array_map(static fn(string $name): string => 'ReservedWord: ' . $name . ' is a reserved word', $expected),
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string, bool, list<string>}>
+     */
+    public static function provideReservedNamesByPhpVersion(): iterable
+    {
+        $reserved_in_70 = ['bool', 'false', 'float', 'int', 'null', 'string', 'true'];
+        $reserved = [
+            '7.0' => $reserved_in_70,
+            '7.1' => [...$reserved_in_70, 'iterable', 'void'],
+            '7.2' => [...$reserved_in_70, 'iterable', 'void', 'object'],
+            '7.4' => [...$reserved_in_70, 'iterable', 'void', 'object'],
+            '8.0' => [...$reserved_in_70, 'iterable', 'void', 'object', 'mixed'],
+            '8.1' => [...$reserved_in_70, 'iterable', 'void', 'object', 'mixed', 'never'],
+        ];
+
+        foreach ($reserved as $php_version => $names) {
+            foreach (['final class', 'interface', 'trait', 'enum'] as $kind) {
+                if ($kind === 'enum' && $php_version !== '8.1') {
+                    continue;
+                }
+
+                yield $kind . ' in PHP ' . $php_version => [$kind, $php_version, false, $names];
+                yield 'namespaced ' . $kind . ' in PHP ' . $php_version => [$kind, $php_version, true, $names];
+            }
+        }
     }
 
     public function testArrayOfClassStringChecksItsLiteralsAsClassNames(): void
@@ -740,6 +808,51 @@ final class ClassTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['ReservedWord'],
                 'php_version' => '8.1',
+            ],
+            'referenceToAClassWhoseNameALaterPhpVersionReserves' => [
+                'code' => '<?php
+                    namespace A;
+
+                    final class mixed {
+                        public function foo(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class never {}
+
+                    function f(mixed $a): int {
+                        return $a->foo();
+                    }
+
+                    f(new mixed());
+                    $n = new never();',
+                'assertions' => [
+                    '$n===' => 'A\never',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'interfaceAndTraitNamedResource' => [
+                'code' => '<?php
+                    namespace A {
+                        interface resource {}
+                    }
+
+                    namespace {
+                        trait resource {}
+                    }',
+            ],
+            'suppressedReservedNames' => [
+                'code' => '<?php
+                    /** @psalm-suppress ReservedWord */
+                    final class int {}
+
+                    /** @psalm-suppress ReservedWord */
+                    interface string {}
+
+                    /** @psalm-suppress ReservedWord */
+                    trait float {}',
             ],
             'newStaticOfAClassImplementingAnInterfaceWithAConstructor' => [
                 'code' => '<?php
@@ -4524,6 +4637,61 @@ final class ClassTest extends TestCase
                 class Bar {}
                 ',
                 'error_message' => 'ReservedWord',
+            ],
+            'classNamedResource' => [
+                'code' => '<?php
+                    final class resource {}',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - resource is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'traitNamedSelf' => [
+                'code' => '<?php
+                    trait self {}',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:27 - self is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'traitNamedParent' => [
+                'code' => '<?php
+                    trait parent {}',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:27 - parent is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classNamedAfterAReservedNameInAnotherCase' => [
+                'code' => '<?php
+                    final class Never {}',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - Never is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalClassNamedNever' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        final class never {}
+                    }',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:37 - never is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalInterfaceNamedNever' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        interface never {}
+                    }',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:35 - never is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalTraitNamedNever' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        trait never {}
+                    }',
+                'error_message' => 'ReservedWord - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31 - never is a reserved word',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'newOnObject' => [
                 'code' => '<?php
