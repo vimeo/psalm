@@ -3967,6 +3967,25 @@ final class FunctionCallTest extends TestCase
                     '$c' => 'bool',
                 ],
             ],
+            'binarySafeStringComparisonReturnsAnyInt' => [
+                'code' => '<?php
+                    function test(string $a, string $b): void {
+                        $cmp = strcmp($a, $b);
+                        if ($cmp === -2) {} // strcmp("apple", "cherry")
+
+                        $case_cmp = strcasecmp($a, $b);
+                        if ($case_cmp === -2) {}
+
+                        $n_cmp = strncmp($a, $b, 5);
+                        if ($n_cmp === -2) {}
+
+                        $n_case_cmp = strncasecmp($a, $b, 5);
+                        if ($n_case_cmp === -2) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'getTimeOfDay' => [
                 'code' => '<?php
                     $a = gettimeofday(true) - gettimeofday(true);
