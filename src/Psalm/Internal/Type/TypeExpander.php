@@ -145,7 +145,7 @@ final class TypeExpander
     private static ?WeakMap $combined = null;
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
