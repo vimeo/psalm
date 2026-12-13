@@ -1894,7 +1894,6 @@ class Reconciler
             || $after === null
             || !str_starts_with($property_var_id, $object_id . '->')
             || !preg_match('/\G(\w+)(?=$|->|\[)/', $property_var_id, $match, 0, strlen($object_id) + 2)
-            || !isset($match[1])
         ) {
             return false;
         }

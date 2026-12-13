@@ -3,13 +3,11 @@
   <file src="examples/TemplateChecker.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$comment_block->tags['variablesfrom'][0]]]></code>
-      <code><![CDATA[$matches[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
   </file>
   <file src="examples/TemplateScanner.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$comment_block->tags['variablesfrom'][0]]]></code>
-      <code><![CDATA[$matches[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
   </file>
   <file src="examples/plugins/FunctionCasingChecker.php">
