@@ -78,6 +78,36 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'fscanfWithOutputVariablesReturnsTheCountPhp74' => [
+                'code' => '<?php
+                    $file = fopen("php://memory", "r+");
+                    if ($file === false) {
+                        exit;
+                    }
+                    $count = fscanf($file, "%d %d", $a, $b);
+                    $list = fscanf($file, "%d");',
+                'assertions' => [
+                    '$count===' => 'false|int',
+                    '$list===' => 'false|list<mixed>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'fscanfWithOutputVariablesReturnsTheCount' => [
+                'code' => '<?php
+                    $file = fopen("php://memory", "r+");
+                    if ($file === false) {
+                        exit;
+                    }
+                    $count = fscanf($file, "%d %d", $a, $b);
+                    $list = fscanf($file, "%d");',
+                'assertions' => [
+                    '$count===' => 'false|int',
+                    '$list===' => 'false|list<mixed>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'filterVarOfAnArrayKeepsItsOptionalKeysAndItsListShape' => [
                 'code' => '<?php
                     /** @param array{a?: array-key, b: array-key} $arr */
@@ -400,6 +430,15 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $res = false|int|null */
                         /** @psalm-check-type-exact $nullOnFailure = false|int|null */
                     }',
+            ],
+            'filterInputCookieCanBeAnArray' => [
+                'code' => '<?php
+                    $scalar = filter_input(INPUT_COOKIE, "x", FILTER_VALIDATE_INT);
+                    $array = filter_input(INPUT_COOKIE, "x", FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);',
+                'assertions' => [
+                    '$scalar===' => 'false|int|null',
+                    '$array===' => 'false|non-empty-array<int|non-empty-string, array<int|non-empty-string, array<array-key, mixed>|false|int>|false|int>|null',
+                ],
             ],
             'filterVarPossiblyUndefinedBoundWithLiteralInput' => [
                 'code' => '<?php
@@ -2314,6 +2353,103 @@ final class FunctionCallTest extends TestCase
                     '$r===' => 'array<int<0, 1>, string>|null',
                 ],
             ],
+            'callMapFunctionsThatFailCanReturnFalse' => [
+                'code' => '<?php
+                    $usage = getrusage();
+                    if ($usage === false) {
+                        exit(1);
+                    }
+
+                    $hash = hash_hmac_file("sha256", "missing-file", "key");
+                    if ($hash === false) {
+                        exit(1);
+                    }
+
+                    $protocol = getprotobynumber(999);
+                    if ($protocol === false) {
+                        exit(1);
+                    }
+
+                    $extension = image_type_to_extension(5000);
+                    if ($extension === false) {
+                        exit(1);
+                    }
+
+                    $file = fopen("php://memory", "r+");
+                    if ($file !== false && fscanf($file, "%d") === false) {
+                        exit(1);
+                    }
+
+                    $decoded = convert_uudecode("not uuencoded");
+                    if ($decoded === false) {
+                        exit(1);
+                    }
+
+                    function download(FTP\Connection $ftp): int {
+                        $status = ftp_nb_get($ftp, "local", "remote");
+                        if ($status === false) {
+                            exit(1);
+                        }
+                        return $status;
+                    }
+
+                    function upload(FTP\Connection $ftp): int {
+                        $status = ftp_nb_put($ftp, "remote", "local");
+                        if ($status === false) {
+                            exit(1);
+                        }
+                        return $status;
+                    }',
+                'assertions' => [
+                    '$usage===' => 'array<array-key, mixed>',
+                    '$hash===' => 'non-empty-string',
+                    '$protocol===' => 'string',
+                    '$extension===' => 'string',
+                    '$decoded===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'callMapFunctionsThatFailCanReturnFalseBeforePhp8' => [
+                'code' => '<?php
+                    $usage = getrusage();
+                    $year = idate("Y");
+                    $document = tidy_parse_string("<p>");
+                    $file = fopen("php://memory", "r+");
+                    $values = $file === false ? null : fscanf($file, "%d");',
+                'assertions' => [
+                    '$usage===' => 'array<array-key, mixed>|false',
+                    '$year===' => 'false|int',
+                    '$document===' => 'false|tidy',
+                    '$values===' => 'false|list<mixed>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'callMapFunctionReturnsFalseFromThePhpVersionThatAddsIt' => [
+                'code' => '<?php
+                    function f(XMLParser $parser): void {
+                        $count = xml_parse_into_struct($parser, "<a/>", $values);
+                        /** @psalm-check-type-exact $count = int */
+                        $option = xml_parser_get_option($parser, XML_OPTION_SKIP_WHITE);
+                        /** @psalm-check-type-exact $option = int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callMapFunctionReturnsFalseOnThePhpVersionsThatHaveIt' => [
+                'code' => '<?php
+                    function f(XMLParser $parser): void {
+                        $count = xml_parse_into_struct($parser, "<a/>", $values);
+                        /** @psalm-check-type-exact $count = false|int */
+                        $option = xml_parser_get_option($parser, XML_OPTION_SKIP_WHITE);
+                        /** @psalm-check-type-exact $option = bool|int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'typedArrayWithDefault' => [
                 'code' => '<?php
                     class A {}
@@ -2739,6 +2875,77 @@ final class FunctionCallTest extends TestCase
                     function bat(string $s) {
                         return file_get_contents($s);
                     }',
+            ],
+            'fileGetContentsParametersBeforePhp80' => [
+                'code' => '<?php
+                    $a = file_get_contents("foo", false, null, 0, 8);
+                    $b = file_get_contents("foo", true);
+                    $c = file_get_contents("foo", false, stream_context_create());',
+                'assertions' => [
+                    '$a' => 'false|string',
+                    '$b' => 'false|string',
+                    '$c' => 'false|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'dateTimeSetParametersBeforePhp80' => [
+                'code' => '<?php
+                    $date = new DateTime();
+                    $a = date_time_set($date, 10, 30);
+                    $b = date_time_set($date, 10, 30, 15, 500);',
+                'assertions' => [
+                    '$a===' => 'DateTime|false',
+                    '$b===' => 'DateTime|false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'enchantBrokerFreeDictTakesDictionary' => [
+                'code' => '<?php
+                    function f(EnchantDictionary $dictionary): void {
+                        enchant_broker_free_dict($dictionary);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'DeprecatedFunction'],
+                'php_version' => '8.0',
+            ],
+            'numberFormatterSetSymbolTakesStringBeforePhp80' => [
+                'code' => '<?php
+                    function euro(NumberFormatter $formatter): void {
+                        numfmt_set_symbol($formatter, NumberFormatter::CURRENCY_SYMBOL, "EUR");
+                        $formatter->setSymbol(NumberFormatter::CURRENCY_SYMBOL, "EUR");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'ociLobAndCollectionParametersBeforePhp80' => [
+                'code' => '<?php
+                    function lob(OCILob $lob, OCILob $other): void {
+                        oci_lob_append($lob, $other);
+                        oci_lob_erase($lob, 0, 8);
+                        oci_lob_export($lob, "file", 0, 8);
+                        oci_lob_flush($lob, 1);
+                        oci_lob_import($lob, "file");
+                        oci_lob_read($lob, 8);
+                        oci_lob_save($lob, "data", 0);
+                        oci_lob_seek($lob, 0, 1);
+                        oci_lob_truncate($lob, 8);
+                        oci_lob_write($lob, "data", 4);
+                        ocisetbufferinglob($lob, true);
+                    }
+
+                    function collection(OCICollection $collection, OCICollection $other): void {
+                        oci_collection_append($collection, "value");
+                        oci_collection_assign($collection, $other);
+                        oci_collection_element_assign($collection, 0, "value");
+                        oci_collection_element_get($collection, 0);
+                        oci_collection_trim($collection, 1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '7.4',
             ],
             'validCallables' => [
                 'code' => '<?php
@@ -5067,6 +5274,28 @@ final class FunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'strSplitOfANonEmptyStringIsANonEmptyList' => [
+                'code' => '<?php
+                    /**
+                     * @var non-empty-string $ne
+                     * @var string $s
+                     * @var non-falsy-string $nf
+                     */
+                    $a = str_split($ne);
+                    $b = str_split($ne, 2);
+                    $c = str_split($s);
+                    $d = str_split("abc");
+                    $e = str_split($nf, 3);',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<non-empty-string>',
+                    '$b===' => 'non-empty-list<non-empty-string>',
+                    '$c===' => 'list<non-empty-string>',
+                    '$d===' => 'non-empty-list<non-empty-string>',
+                    '$e===' => 'non-empty-list<non-empty-string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
             ],
             'number_formatNamedArgument' => [
                 'code' => '<?php
@@ -7433,6 +7662,13 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => ['PossiblyUndefinedIntArrayOffset'],
             ],
+            'fileGetContentsContextIsNotTheSecondParameterBeforePhp80' => [
+                'code' => '<?php
+                    file_get_contents("foo", stream_context_create());',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'streamSelectDoesNotTakeAContextBeforePhp86' => [
                 'code' => '<?php
                     $read = [STDIN];
@@ -7495,7 +7731,7 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'floatAndIntUnionIsAnInvalidOffsetOfAConstantArray' => [
+            'floatAndIntUnionIsAPossiblyInvalidOffsetOfAConstantArray' => [
                 'code' => '<?php
                     final class A {
                         const S = [1 => "a", 1024 => "b"];
@@ -7505,9 +7741,9 @@ final class FunctionCallTest extends TestCase
                             return self::S[$x];
                         }
                     }',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
             ],
-            'intAndFloatUnionIsAnInvalidOffsetOfAConstantArray' => [
+            'intAndFloatUnionIsAPossiblyInvalidOffsetOfAConstantArray' => [
                 'code' => '<?php
                     final class A {
                         const S = [1 => "a", 1024 => "b"];
@@ -7517,7 +7753,7 @@ final class FunctionCallTest extends TestCase
                             return self::S[$x];
                         }
                     }',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
             ],
             'emptyStringIsNotANonEmptyLowercaseString' => [
                 'code' => '<?php

@@ -2157,6 +2157,7 @@ final class AssignmentAnalyzer
                         $referenced_type,
                         false,
                         [$rhs_var_id],
+                        $referenced_type,
                     );
                 }
 
@@ -2195,13 +2196,21 @@ final class AssignmentAnalyzer
         ) {
             // If left-hand-side is an array offset or object property, usage is too difficult to track,
             // so it's not registered as an unused variable (this mirrors behavior for non-references).
-            $statements_analyzer->registerVariableAssignment(
-                $lhs_var_id,
-                $lhs_location,
-            );
+            $context->vars_possibly_in_scope[$lhs_var_id] = true;
+
+            if (!$statements_analyzer->hasVariable($lhs_var_id)) {
+                $statements_analyzer->registerVariable($lhs_var_id, $lhs_location, $context->branch_point);
+            } else {
+                $statements_analyzer->registerVariableAssignment($lhs_var_id, $lhs_location);
+            }
         }
 
         $lhs_node = DataFlowNode::getForAssignment($lhs_var_id, $lhs_location);
+
+        // a read of the variable where it is only possibly bound is linked to its assignments, not to its type
+        foreach ($context->vars_in_scope[$lhs_var_id]->parent_nodes as $parent_node) {
+            $statements_analyzer->variable_use_graph?->addPath($parent_node, $lhs_node, '=');
+        }
 
         $context->vars_in_scope[$lhs_var_id] =
             $context->vars_in_scope[$lhs_var_id]->addParentNodes([$lhs_node->id => $lhs_node]);
@@ -2750,7 +2759,10 @@ final class AssignmentAnalyzer
             $var_not_in_scope = false;
 
             if (!$by_ref_type->hasMixed() && $constrain_type) {
-                $context->byref_constraints[$var_id] = new ReferenceConstraint($by_ref_type);
+                $context->byref_constraints[$var_id] = new ReferenceConstraint(
+                    $by_ref_type,
+                    declared_type: ($context->byref_constraints[$var_id] ?? null)?->declared_type,
+                );
             }
 
             if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
@@ -3145,7 +3157,7 @@ final class AssignmentAnalyzer
             && !$assign_value_atomic_type instanceof TKeyedArray
             && !$assign_value_type->hasArrayAccessInterface($codebase)
         ) {
-            if ($assign_value_type->hasArray()) {
+            if ($assign_value_type->hasArray() || $assign_value_type->hasMixed()) {
                 if ($assign_value_atomic_type instanceof TFalse && $assign_value_type->ignore_falsable_issues) {
                     // do nothing
                 } else {
