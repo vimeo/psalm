@@ -1020,7 +1020,7 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'templateBoundedByItselfPassedToAnother' => [
+            'templateBoundedByItselfPassedToAnotherWithACallable' => [
                 'code' => '<?php
                     /** @template T */
                     interface Comparable {}
@@ -1051,6 +1051,72 @@ final class FunctionTemplateTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MissingTemplateParam'],
+            ],
+            'callableAcceptingSeveralTypesATemplateBoundedByItselfCanBe' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Version implements Comparable {}
+
+                    /** @implements Comparable<Build> */
+                    final class Build implements Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param callable(T): void $callback
+                     */
+                    function only(callable $callback): void {}
+
+                    only(function (Version|Build $comparable): void {});
+                    only(function (Version|Build|null $comparable): void {});',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callablesTakingTemplatesBoundedByEachOther' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /** @implements Node<Road> */
+                    final class City implements Node {}
+
+                    /** @implements Edge<City> */
+                    final class Road implements Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     * @param callable(N): void $callback
+                     */
+                    function nodes(callable $callback): void {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     * @param callable(N): void $node_callback
+                     * @param callable(E): void $edge_callback
+                     */
+                    function graph(callable $node_callback, callable $edge_callback): void {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     * @param callable(N): void $callback
+                     * @param N $node
+                     */
+                    function visit(callable $callback, Node $node): void {}
+
+                    nodes(function (City $city): void {});
+                    nodes(function (?City $city): void {});
+                    graph(function (?City $city): void {}, function (Road $road): void {});
+                    graph(function (object $city): void {}, function (?Road $road): void {});
+                    visit(function (?City $city): void {}, new City());',
             ],
             'templatesBoundedByEachOther' => [
                 'code' => '<?php
@@ -8184,7 +8250,7 @@ final class FunctionTemplateTest extends TestCase
                     {
                         walk($tree, function (int|float $node): void {});
                     }',
-                'error_message' => 'should be a subtype of int',
+                'error_message' => 'Type array<array-key, string>|string should be a subtype of int',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
