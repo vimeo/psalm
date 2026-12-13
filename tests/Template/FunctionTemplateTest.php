@@ -870,6 +870,21 @@ final class FunctionTemplateTest extends TestCase
                         return $again ? recursive($a, false) : $a;
                     }',
             ],
+            'functionTemplateBoundedByAClassWhoseTemplateHasTheSameSelfBound' => [
+                'code' => '<?php
+                    /** @template T of Model<T> */
+                    abstract class Model {}
+
+                    /**
+                     * @template Q of Model<Q>
+                     * @param Q $model
+                     * @return Q
+                     */
+                    function same(Model $model): Model
+                    {
+                        return $model;
+                    }',
+            ],
             'covariantTemplateBoundedByItselfIsAUnion' => [
                 'code' => '<?php
                     /** @template-covariant T */
@@ -7232,6 +7247,21 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'functionTemplateBoundedByAClassWhoseTemplateHasAnotherSelfBound' => [
+                'code' => '<?php
+                    /** @template T of Model<T> */
+                    abstract class Model {}
+
+                    /** @template T of Model<T> */
+                    abstract class Other {}
+
+                    /**
+                     * @template Q of Other<Q>
+                     * @param Q $x
+                     */
+                    function bad(Other $x): void {}',
+                'error_message' => 'InvalidTemplateParam',
+            ],
             'closureBeforeTheArgumentBindingItsParamTemplateIsChecked' => [
                 'code' => '<?php
                     /**
