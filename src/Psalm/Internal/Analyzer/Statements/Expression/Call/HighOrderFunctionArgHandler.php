@@ -10,13 +10,16 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
@@ -25,11 +28,13 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function is_string;
+use function ltrim;
 use function str_contains;
 use function strtolower;
 
 /**
  * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 final class HighOrderFunctionArgHandler
 {
@@ -236,12 +241,17 @@ final class HighOrderFunctionArgHandler
                     )
                     : null;
 
+                $storage = $dynamic_storage ?? $codebase->functions->getStorage($statements_analyzer, $function_id);
+
                 return new HighOrderFunctionArgInfo(
                     $input_arg_expr->isFirstClassCallable()
                         ? HighOrderFunctionArgInfo::TYPE_FIRST_CLASS_CALLABLE
                         : HighOrderFunctionArgInfo::TYPE_CALLABLE,
-                    $dynamic_storage ?? $codebase->functions->getStorage($statements_analyzer, $function_id),
+                    $storage,
                     callable_id: $function_id,
+                    capabilities: $input_arg_expr->isFirstClassCallable()
+                        ? self::getNativeCapabilities($statements_analyzer, $context, $function_id, $storage)
+                        : null,
                 );
             }
 
@@ -290,7 +300,7 @@ final class HighOrderFunctionArgHandler
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Scalar\String_) {
-                return self::fromLiteralString(Type::getString($input_arg_expr->value), $statements_analyzer);
+                return self::fromLiteralString(Type::getString($input_arg_expr->value), $statements_analyzer, $context);
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -306,7 +316,7 @@ final class HighOrderFunctionArgHandler
                 );
 
                 return null !== $constant
-                    ? self::fromLiteralString($constant, $statements_analyzer)
+                    ? self::fromLiteralString($constant, $statements_analyzer, $context)
                     : null;
             }
 
@@ -321,7 +331,7 @@ final class HighOrderFunctionArgHandler
                     : null;
 
                 return null !== $constant && null !== $constant->type
-                    ? self::fromLiteralString($constant->type, $statements_analyzer)
+                    ? self::fromLiteralString($constant->type, $statements_analyzer, $context)
                     : null;
             }
 
@@ -388,11 +398,35 @@ final class HighOrderFunctionArgHandler
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * What a native function may do, which its storage doesn't tell: the same rule direct calls follow
+     *
+     * @return CapabilitySet|null null for another function, or one whose purity comes from its templates
      */
+    private static function getNativeCapabilities(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $function_id,
+        FunctionLikeStorage $storage,
+    ): ?int {
+        if ($storage->purity_from_templates !== [] || !InternalCallMapHandler::inCallMap($function_id)) {
+            return null;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        return $codebase->functions->getCallMapFunctionCapabilities(
+            $statements_analyzer,
+            $context,
+            $codebase,
+            $function_id,
+            null,
+        );
+    }
+
     private static function fromLiteralString(
         Union $constant,
         StatementsAnalyzer $statements_analyzer,
+        Context $context,
     ): ?HighOrderFunctionArgInfo {
         $literal = $constant->isSingleAtomic() ? $constant->getSingleAtomic() : null;
 
@@ -403,12 +437,25 @@ final class HighOrderFunctionArgHandler
         $codebase = $statements_analyzer->getCodebase();
 
         if (!str_contains($literal->value, '::')) {
-            $function_id = strtolower($literal->value);
+            $function_id = strtolower(ltrim($literal->value, '\\'));
+
+            // a native function has no storage before its first use
+            if ($function_id === '' || !$codebase->functions->functionExists($statements_analyzer, $function_id)) {
+                return null;
+            }
+
+            $storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
+
+            // which of its signatures is used depends on the callable expected
+            if ($codebase->functions->hasSeveralSignatures($function_id, $storage)) {
+                return null;
+            }
 
             return new HighOrderFunctionArgInfo(
                 HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
-                $codebase->functions->getStorage($statements_analyzer, $function_id),
+                $storage,
                 callable_id: $function_id,
+                capabilities: self::getNativeCapabilities($statements_analyzer, $context, $function_id, $storage),
             );
         }
 

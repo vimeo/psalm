@@ -263,6 +263,28 @@ final class MagicMethodAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
     }
 
+    public function testOverridePdoExceptionMethodReturn(): void
+    {
+        Config::getInstance()->use_phpdoc_method_without_magic_or_parent = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @method int getCode()
+                 */
+                class MyException extends PDOException {}
+
+                function foo(MyException $e): int {
+                    return $e->getCode();
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+    }
+
     public function testPseudoMethodOfAStubbedParentOverridesItsInheritedMethod(): void
     {
         $this->addFile(

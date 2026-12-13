@@ -15,6 +15,7 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -54,10 +55,16 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
         if (count($call_args) === 1
             && ($array_arg_type = $nodeTypeProvider->getType($call_args[0]->value))
             && $array_arg_type->isSingleAtomic()
-            && $array_arg_type->hasArray()
-            && ($array_type = ArrayType::infer($array_arg_type->getSingleAtomic()))
         ) {
-            return $array_type->value;
+            $array_atomic_type = $array_arg_type->getSingleAtomic();
+            while ($array_atomic_type instanceof TTemplateParam && $array_atomic_type->as->isSingleAtomic()) {
+                $array_atomic_type = $array_atomic_type->as->getSingleAtomic();
+            }
+
+            $array_type = ArrayType::infer($array_atomic_type);
+            if ($array_type !== null) {
+                return $array_type->value;
+            }
         }
 
         $all_int = true;
