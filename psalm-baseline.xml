@@ -820,7 +820,6 @@
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/MethodCallAnalyzer.php">
     <ImplicitToStringCast>
       <code><![CDATA[$error_method_id]]></code>
-      <code><![CDATA[$error_method_id]]></code>
     </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$result->invalid_method_call_types[0]]]></code>
