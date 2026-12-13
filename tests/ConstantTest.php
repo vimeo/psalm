@@ -1935,6 +1935,17 @@ final class ConstantTest extends TestCase
                     '$smallest===' => '5',
                 ],
             ],
+            'phpOsFamilyCanBeAixSincePhp86' => [
+                'code' => '<?php
+                    $family = PHP_OS_FAMILY;
+                    $is_aix = $family === "AIX";',
+                'assertions' => [
+                    '$family===' => "'AIX'|'BSD'|'Darwin'|'Linux'|'Solaris'|'Unknown'|'Windows'",
+                    '$is_aix===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
             'unqualifiedNativeConstantFallsBackToGlobalInNamespace' => [
                 'code' => '<?php
                     namespace Other;
