@@ -9253,6 +9253,66 @@ final class PropertyTypeTest extends TestCase
                     echo $a->foo;',
                 'error_message' => 'PossiblyInvalidPropertyFetch',
             ],
+            'possiblyBadFetchOnMixedOrFalse' => [
+                'code' => '<?php
+                    function fetch(mixed $user, bool $forbidden): void {
+                        if ($forbidden) {
+                            $user = false;
+                        }
+
+                        echo $user->name;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+                'error_levels' => ['MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'undefinedPropertyOfAnIntersectionAfterMixed' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+                    }
+                    interface I {}
+
+                    function f(mixed $m, mixed $n, bool $b): void {
+                        if ($n instanceof A && $n instanceof I) {
+                            if ($b) {
+                                $m = $n;
+                            }
+
+                            echo $m->nope;
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => ['MixedArgument', 'MixedAssignment', 'MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'undefinedPropertyOfAnIntersectionAmongPossibleNames' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+                    }
+                    interface I {}
+
+                    /** @param A&I $x */
+                    function f(bool $b, $x): void {
+                        $name = $b ? "a" : "nope";
+                        echo $x->$name;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'possiblyBadFetchOnUnboundedTemplateOrFalse' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|false $user
+                     */
+                    function fetch($user): void {
+                        echo $user->name;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+                'error_levels' => ['MixedPropertyFetch'],
+            ],
             'mixedPropertyFetch' => [
                 'code' => '<?php
                     class Foo {

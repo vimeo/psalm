@@ -517,6 +517,14 @@ final class Context
 
     public ?FinallyScope $finally_scope = null;
 
+    /**
+     * The variables assigned so far in a try with a finally, with their type before the current branch narrows it
+     *
+     * @internal
+     * @var array<string, Union>
+     */
+    public array $types_assigned_in_try = [];
+
     /** whether the statements are in a finally block of the function-like they are in, or of the file */
     public bool $inside_finally = false;
 
