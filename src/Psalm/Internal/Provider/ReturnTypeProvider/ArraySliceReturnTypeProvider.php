@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -14,7 +15,6 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
 use function array_key_first;
 use function array_shift;
@@ -83,6 +83,11 @@ final class ArraySliceReturnTypeProvider implements FunctionReturnTypeProviderIn
             return Type::getArray();
         }
 
+        if ($first_arg_type->isNever()) {
+            // reached in the first pass over a loop, whose other passes give the argument a type
+            return Type::getEmptyArray();
+        }
+
         $node_data = $statements_source->node_data;
 
         $offset = $offset_arg ? self::getKnownInt($node_data->getType($offset_arg)) : null;
@@ -122,7 +127,7 @@ final class ArraySliceReturnTypeProvider implements FunctionReturnTypeProviderIn
                         $atomic_type,
                         $offset,
                         $length,
-                        $dont_preserve_int_keys,
+                        $dont_preserve_int_keys && ($preserve_keys_arg || !$has_unpacked_arg),
                         $preserve_int_keys,
                     );
 
@@ -142,11 +147,15 @@ final class ArraySliceReturnTypeProvider implements FunctionReturnTypeProviderIn
                 continue;
             }
 
-            return Type::getArray();
+            if (!AtomicKind::isNeverArray($atomic_type)) {
+                return Type::getArray();
+            }
+
+            // not an array: throws a TypeError, reported by the callmap signature
         }
 
         if (!$return_atomic_types) {
-            throw new UnexpectedValueException('This should never happen');
+            return Type::getArray();
         }
 
         return count($return_atomic_types) === 1
@@ -155,7 +164,7 @@ final class ArraySliceReturnTypeProvider implements FunctionReturnTypeProviderIn
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getKnownInt(?Union $type): ?int
     {
@@ -167,6 +176,8 @@ final class ArraySliceReturnTypeProvider implements FunctionReturnTypeProviderIn
     /**
      * Returns null when the elements of the slice, or their keys, depend on how many elements the list has
      * or on an unknown $preserve_keys.
+     *
+     * @psalm-capabilities read-props
      */
     private static function sliceList(
         TKeyedArray $list,
