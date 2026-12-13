@@ -915,8 +915,8 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * The parent nodes $parent_nodes of a variable narrowed to an object, those of parameters replaced by nodes added to
-     * $graph that only the objects the parameters are given reach (see separateObjectArguments())
+     * The parent nodes $parent_nodes of a variable narrowed to an object, with those of parameters replaced by nodes
+     * added to $graph, which only the objects the parameters are given reach (see separateObjectArguments())
      *
      * @param array<string, DataFlowNode> $parent_nodes
      * @return array<string, DataFlowNode>
