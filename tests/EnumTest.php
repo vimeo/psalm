@@ -122,6 +122,29 @@ final class EnumTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'enumCaseValueOfAConstantWithANonLiteralType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version: int {
+                        case Current = PHP_VERSION_ID;
+                        case Size = PHP_INT_SIZE;
+                        case Fixed = 1;
+                    }
+
+                    enum Os: string {
+                        case Name = PHP_OS;
+                    }
+
+                    $v = Version::Current->value;
+                    $n = Os::Name->value;
+                    PHP,
+                'assertions' => [
+                    '$v' => 'int',
+                    '$n' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'classStringOfAnEnumCaseIsTheClassStringOfTheEnum' => [
                 'code' => '<?php
                     enum Suit {
@@ -1520,6 +1543,28 @@ final class EnumTest extends TestCase
                     function takesCase(int $v): void {}',
                 'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:3:25 - Case of a backed enum should have either string or int value',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'enumCaseValueOfAStringTypeInAnIntEnumIsInvalid' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Os: int {
+                        case Name = PHP_OS;
+                    }
+                    PHP,
+                'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:5 - Enum case value type should be int',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'enumCaseValueOfAnIntTypeInAStringEnumIsInvalid' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version: string {
+                        case Current = PHP_VERSION_ID;
+                    }
+                    PHP,
+                'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:5 - Enum case value type should be string',
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
