@@ -10191,6 +10191,14 @@ final class TaintTest extends TestCase
 
                     f(["a" => (string) $_GET["a"]]);',
             ],
+            'intvalOfUnpackedNestedArrayDoesNotReturnElementTaints' => [
+                'code' => '<?php // --taint-analysis
+                    sleep(call_user_func_array("intval", [[(string) $_GET["seconds"]]]));',
+            ],
+            'intvalOfUnpackedArrayDoesNotInheritBaseTaint' => [
+                'code' => '<?php // --taint-analysis
+                    sleep(call_user_func_array("intval", [1, (int) $_GET["base"]]));',
+            ],
             'nosqlFilterEscapedByStringCast' => [
                 'code' => '<?php
                     function getUser(): MongoDB\Driver\Query {
@@ -35860,6 +35868,11 @@ final class TaintTest extends TestCase
                     $seconds = $_GET["seconds"];
                     sleep(call_user_func_array("intval", [$seconds]));',
                 'error_message' => 'TaintedSleep',
+            ],
+            'taintThroughMbStrSplitInCallUserFuncArray' => [
+                'code' => '<?php // --taint-analysis
+                    echo call_user_func_array("mb_str_split", [(string) $_GET["text"]])[1];',
+                'error_message' => 'TaintedHtml',
             ],
             'sleepSurvivesNumericNarrowing' => [
                 'code' => '<?php
