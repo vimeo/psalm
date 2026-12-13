@@ -2820,10 +2820,8 @@ final class ClassLikeNodeScanner
 
         $template_names = [];
 
-        foreach (['template', 'psalm-template', 'phpstan-template', 'template-covariant',
-            'psalm-template-covariant', 'phpstan-template-covariant', 'template-contravariant',
-            'psalm-template-contravariant', 'phpstan-template-contravariant'] as $template_tag) {
-            foreach ($parsed_docblock->tags[$template_tag] ?? [] as $template_line) {
+        foreach (['template', 'template-covariant', 'template-contravariant'] as $template_tag) {
+            foreach ($parsed_docblock->combined_tags[$template_tag] ?? [] as $template_line) {
                 $template_name = strtok(trim($template_line), " \t\n");
 
                 if ($template_name !== false) {
