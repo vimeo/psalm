@@ -3963,8 +3963,8 @@ final class ArgumentsAnalyzer
 
             $least_args += !$arg->unpack
                 ? 1
-                : ($unpacked_type !== null && $unpacked_type->isSingleAtomic()
-                    ? self::getLeastUnpackedArgs($unpacked_type->getSingleAtomic())
+                : ($unpacked_type !== null
+                    ? min(array_map(self::getLeastUnpackedArgs(...), $unpacked_type->getAtomicTypes()))
                     : 0);
         }
 
@@ -3980,7 +3980,7 @@ final class ArgumentsAnalyzer
             IssueBuffer::maybeAdd(
                 new TooManyArguments(
                     'Too many arguments for ' . $callee
-                    . ' - expecting ' . count($function_params) . ' but saw ' . count($args),
+                    . ' - expecting ' . count($function_params) . ' but saw ' . $least_args,
                     $code_location,
                     (string)$method_id,
                 ),
