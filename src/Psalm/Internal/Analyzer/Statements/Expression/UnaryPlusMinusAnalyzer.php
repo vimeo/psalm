@@ -25,6 +25,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function is_int;
@@ -58,12 +59,8 @@ final class UnaryPlusMinusAnalyzer
             $may_overflow = false;
 
             foreach ($stmt_expr_type->getAtomicTypes() as $type_part) {
-                $acceptable_types = [
-                    ...$acceptable_types,
-                    ...self::getResultTypes($type_part, $stmt instanceof UnaryMinus, $may_overflow),
-                ];
+                self::addResultTypes($type_part, $stmt instanceof UnaryMinus, $may_overflow, $acceptable_types);
             }
-
 
             // an operand that may already be a float from an overflow stays one after the sign change
             $statements_analyzer->node_data->setType(
@@ -86,45 +83,36 @@ final class UnaryPlusMinusAnalyzer
     }
 
     /**
-     * The types of `-$x` or `+$x` for a type of `$x`: PHP computes them as `$x * -1` and `$x * 1`
+     * Adds the types of `-$x` or `+$x` for a type of `$x` to $result_types: PHP computes them as `$x * -1` and `$x * 1`
      *
-     * @return non-empty-list<Atomic>
+     * @param list<Atomic> $result_types
+     * @param-out non-empty-list<Atomic> $result_types
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getResultTypes(Atomic $type_part, bool $is_minus, bool &$may_overflow): array
-    {
+    public static function addResultTypes(
+        Atomic $type_part,
+        bool $is_minus,
+        bool &$may_overflow,
+        array &$result_types,
+    ): void {
         if ($type_part instanceof TInt || $type_part instanceof TFloat) {
-            return [$is_minus ? self::negate($type_part, $may_overflow) : $type_part];
-        }
-
-        if ($type_part instanceof TTemplateParam) {
-            $result_types = [];
-
+            $result_types[] = $is_minus ? self::negate($type_part, $may_overflow) : $type_part;
+        } elseif ($type_part instanceof TTemplateParam) {
             foreach ($type_part->as->getAtomicTypes() as $as_type_part) {
-                $result_types = [
-                    ...$result_types,
-                    ...self::getResultTypes($as_type_part, $is_minus, $may_overflow),
-                ];
+                self::addResultTypes($as_type_part, $is_minus, $may_overflow, $result_types);
             }
-
-            return $result_types;
+        } elseif ($type_part instanceof TNamedObject && ArithmeticOpAnalyzer::overloadsOperators($type_part->value)) {
+            $result_types[] = new TNamedObject($type_part->value);
+        } elseif ($type_part instanceof TMixed) {
+            // as for a mixed operand: it may be an object that overloads the operator
+            $result_types[] = new TMixed();
+        } elseif ($type_part instanceof Scalar && !$type_part instanceof TBool) {
+            // a numeric string, or a scalar that may be a float
+            $result_types[] = new TInt;
+            $result_types[] = new TFloat;
+        } else {
+            $result_types[] = new TInt;
         }
-
-        if ($type_part instanceof TNamedObject && ArithmeticOpAnalyzer::overloadsOperators($type_part->value)) {
-            return [new TNamedObject($type_part->value)];
-        }
-
-        // as for a mixed operand: it may be an object that overloads the operator
-        if ($type_part instanceof TMixed) {
-            return [new TMixed()];
-        }
-
-        // a numeric string, or a scalar that may be a float
-        if ($type_part instanceof Scalar && !$type_part instanceof TBool) {
-            return [new TInt, new TFloat];
-        }
-
-        return [new TInt];
     }
 
     /**
@@ -206,15 +194,15 @@ final class UnaryPlusMinusAnalyzer
             );
 
             if ($stmt_value_type && $stmt_value_type->parent_nodes) {
+                $input_taints = $statements_analyzer->getCodebase()->getInputTaints();
+                // the result is a number (or a number object, which is no different as a string) whatever the operand
+                // is, as any other operand throws: it carries what a number can carry
+                // (see BinaryOpAnalyzer::addDataFlow())
+                $removed_taints = $result_type->getTaintsToRemove($input_taints)
+                    | ($input_taints & ~TaintKind::NUMERIC_ONLY);
+
                 foreach ($stmt_value_type->parent_nodes as $parent_node) {
-                    // what a number can carry (see BinaryOpAnalyzer::addDataFlow())
-                    $graph->addPath(
-                        $parent_node,
-                        $new_parent_node,
-                        $type,
-                        0,
-                        $result_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints()),
-                    );
+                    $graph->addPath($parent_node, $new_parent_node, $type, 0, $removed_taints);
                 }
             }
         }
