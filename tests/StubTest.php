@@ -3590,6 +3590,7 @@ final class StubTest extends DeferredAnalyzerTestCase
                 parent::__construct(Config::getInstance(), '', CacheMode::Memory);
             }
 
+            /** @psalm-capabilities read-props */
             #[Override]
             public function loadLibraryStubIndex(string $dir, string $hash): ?array
             {
@@ -3624,6 +3625,7 @@ final class StubTest extends DeferredAnalyzerTestCase
                 parent::__construct(Config::getInstance(), '', CacheMode::Memory);
             }
 
+            /** @psalm-capabilities read-props|write-this-props|write-refs */
             #[Override]
             public function loadLibraryStubIndex(string $dir, string $hash): ?array
             {
@@ -3632,6 +3634,7 @@ final class StubTest extends DeferredAnalyzerTestCase
                 return null;
             }
 
+            /** @psalm-capabilities read-props|write-this-props|write-refs */
             #[Override]
             public function saveLibraryStubIndex(string $dir, string $hash, array $index): void
             {
