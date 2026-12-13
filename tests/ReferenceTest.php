@@ -2969,6 +2969,20 @@ final class ReferenceTest extends TestCase
                 ',
                 'error_message' => 'ReferenceReusedFromConfusingScope',
             ],
+            'referenceReuseOfAVariableOnlyBoundInIf' => [
+                'code' => '<?php
+                    function f(bool $b, int $v): int {
+                        if ($b) {
+                            $var = &$v;
+                        }
+
+                        $var = 2;
+
+                        return $v + $var;
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope',
+            ],
             'referenceNotReboundBeforeABreakStillWritesToTheParameter' => [
                 'code' => '<?php
                     /**
