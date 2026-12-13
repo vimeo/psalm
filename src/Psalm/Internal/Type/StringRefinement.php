@@ -117,6 +117,20 @@ final class StringRefinement
     }
 
     /**
+     * The refinements of a string followed by another one: only "" and "0" are falsy, so a non-falsy string or two
+     * non-empty ones give a non-falsy string. Two numeric strings may not give one (`1.5` and `2.5`).
+     *
+     * @psalm-pure
+     */
+    public static function concat(int $left, int $right): int
+    {
+        $refinements = (($left | $right) & (self::NON_EMPTY | self::NON_FALSY))
+            | ($left & $right & (self::LOWERCASE | self::LITERAL));
+
+        return ($left & $right & self::NON_EMPTY) !== 0 ? $refinements | self::NON_FALSY : $refinements;
+    }
+
+    /**
      * The non-literal string type of the strings having both types, or null when either is a literal string or not
      * made of refinements, or when Psalm has no type for the intersection
      *

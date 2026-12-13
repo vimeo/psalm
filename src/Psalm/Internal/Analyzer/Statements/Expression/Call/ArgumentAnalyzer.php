@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -27,6 +28,7 @@ use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -371,7 +373,11 @@ final class ArgumentAnalyzer
             return $arg->name === null;
         }
 
-        foreach ($arg_value_type?->getAtomicTypes() ?? [] as $atomic_type) {
+        if (!$arg_value_type) {
+            return false;
+        }
+
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type)->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray
                 && ($atomic_type->is_list || !$atomic_type->fallback_params)
             ) {
@@ -499,6 +505,10 @@ final class ArgumentAnalyzer
             $class_generic_params,
             $template_result,
         );
+
+        if ($arg->unpack) {
+            $arg_value_type = ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type);
+        }
 
         if ($template_result && $template_result->template_types) {
             $arg_type_param = $arg_value_type;
@@ -798,19 +808,7 @@ final class ArgumentAnalyzer
 
         $codebase = $statements_analyzer->getCodebase();
 
-        // a template param is as iterable as its bound
-        $unpacked_atomic_types = $arg_value_type->getAtomicTypes();
-
-        while ($unpacked_atomic_type = array_shift($unpacked_atomic_types)) {
-            if ($unpacked_atomic_type instanceof TTemplateParam) {
-                $unpacked_atomic_types = [
-                    ...$unpacked_atomic_types,
-                    ...$unpacked_atomic_type->as->getAtomicTypes(),
-                ];
-
-                continue;
-            }
-
+        foreach ($arg_value_type->getAtomicTypes() as $unpacked_atomic_type) {
             if (!$unpacked_atomic_type instanceof TClassStringMap
                 && !$unpacked_atomic_type instanceof TMixed
                 && !$unpacked_atomic_type->isIterable($codebase)
@@ -2960,6 +2958,16 @@ final class ArgumentAnalyzer
         }
 
         if ($taint_flow_graph) {
+            ShellCommandTaints::addArgumentSink(
+                $taint_flow_graph,
+                $cased_method_id,
+                $function_param,
+                $input_type,
+                $argument_value_node,
+                $arg_location,
+                $unpacked_argument_offset !== null,
+            );
+
             self::addArgumentArraySinks(
                 $codebase,
                 $taint_flow_graph,

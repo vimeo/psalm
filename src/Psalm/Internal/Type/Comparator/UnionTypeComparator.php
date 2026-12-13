@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
@@ -32,6 +33,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
@@ -464,6 +466,19 @@ final class UnionTypeComparator
                     $union_comparison_result->type_variable_upper_bounds,
                     $upper_bounds,
                 );
+            } elseif (!$type_match_found
+                && $input_type_part instanceof TCallable
+                && self::isEachFormOfCallableContainedBy(
+                    $codebase,
+                    $input_type_part,
+                    $container_type_parts,
+                    $union_comparison_result,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                )
+            ) {
+                $type_match_found = true;
+                $all_to_string_cast = false;
             }
 
             if ($union_comparison_result) {
@@ -973,6 +988,56 @@ final class UnionTypeComparator
     }
 
     /**
+     * A callable is a function name, an array or an object, each maybe in another part of the container. The
+     * callable parts of the container are left out: they take a string or an array without checking the signature
+     *
+     * @param list<Atomic> $container_parts
+     */
+    private static function isEachFormOfCallableContainedBy(
+        Codebase $codebase,
+        TCallable $input,
+        array $container_parts,
+        ?TypeComparisonResult $comparison_result,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): bool {
+        $forms = AtomicParts::split($input, new TObject(), $codebase);
+        $other_parts = array_filter(
+            $container_parts,
+            static fn(Atomic $container_part): bool => !$container_part instanceof TCallable,
+        );
+
+        if ($forms === null || !$other_parts) {
+            return false;
+        }
+
+        $forms_result = new TypeComparisonResult();
+
+        if (!self::isContainedBy(
+            $codebase,
+            new Union($forms),
+            new Union($other_parts),
+            false,
+            false,
+            $forms_result,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        )) {
+            return false;
+        }
+
+        if ($comparison_result) {
+            $comparison_result->addTypeVariableBounds($forms_result);
+
+            if ($forms_result->callable_by_reference_mismatch) {
+                $comparison_result->callable_by_reference_mismatch = true;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Used for comparing signature typehints, uses PHP's light contravariance rules
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -1068,6 +1133,21 @@ final class UnionTypeComparator
                     || ($ignore_false
                         && AtomicTypeComparator::isContainedBy($codebase, $input_type_part, new TFalse())))
             ) {
+                continue;
+            }
+
+            if ($input_type_part instanceof TCallable
+                && self::isEachFormOfCallableContainedBy(
+                    $codebase,
+                    $input_type_part,
+                    self::getTypeParts($codebase, $container_type),
+                    null,
+                    false,
+                    false,
+                )
+            ) {
+                $matching_input_keys[$input_type_part->getKey()] = true;
+
                 continue;
             }
 
