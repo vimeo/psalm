@@ -2956,9 +2956,12 @@ final class ArrayFetchAnalyzer
                     $expected_offset_types[] = $generic_key_type->getId();
                 }
 
-                // an offset range that only partly lies within the keys is possibly valid, and reads a value of the
-                // array where it is
-                if (self::offsetIntsOverlapKeys($offset_type->freeze(), $key_type)) {
+                // an offset that may be one of the keys is possibly valid, and reads a value of the array where it is
+                if (UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $offset_type->freeze(),
+                    $key_type,
+                )) {
                     $has_valid_offset = true;
 
                     $array_access_type = Type::combineUnionTypes(
@@ -2992,36 +2995,6 @@ final class ArrayFetchAnalyzer
         }
 
         return $type->setTypes($atomic_types);
-    }
-
-    /**
-     * Whether an int range or int literal among the offset types has an int in common with the int keys
-     *
-     * @psalm-pure
-     */
-    private static function offsetIntsOverlapKeys(Union $offset_type, Union $key_type): bool
-    {
-        foreach ($offset_type->getAtomicTypes() as $offset_atomic) {
-            if ($offset_atomic instanceof TLiteralInt) {
-                $offset_atomic = TIntRange::convertToIntRange($offset_atomic);
-            } elseif (!$offset_atomic instanceof TIntRange) {
-                continue;
-            }
-
-            foreach ($key_type->getAtomicTypes() as $key_atomic) {
-                if ($key_atomic instanceof TIntRange
-                    && TIntRange::intersectIntRanges($offset_atomic, $key_atomic) !== null
-                ) {
-                    return true;
-                }
-
-                if ($key_atomic instanceof TLiteralInt && $offset_atomic->contains($key_atomic->value)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
     }
 
     public static function validateArrayOffset(
