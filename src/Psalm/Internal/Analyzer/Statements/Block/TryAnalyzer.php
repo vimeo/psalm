@@ -114,7 +114,7 @@ final class TryAnalyzer
         // a try nested in the body leaves through the finally of this one too
         $outer_finally_scope = $context->finally_scope;
 
-        if ($outer_finally_scope === null) {
+        if ($outer_finally_scope === null && $outer_try_scope === null) {
             $context->types_assigned_in_try = [];
         }
 
@@ -294,6 +294,17 @@ final class TryAnalyzer
                     }
 
                     break;
+                }
+            }
+
+            // what the variables hold where the body may throw, also when it assigns them again later
+            foreach ($try_scope->thrown_types as $var_id => $type) {
+                if (isset($catch_context->vars_in_scope[$var_id])) {
+                    $catch_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                        $catch_context->vars_in_scope[$var_id],
+                        $type,
+                        $codebase,
+                    );
                 }
             }
 
@@ -745,7 +756,7 @@ final class TryAnalyzer
         Context $context,
         bool $after_loop = false,
     ): void {
-        if ($context->finally_scope === null) {
+        if ($context->finally_scope === null && $context->try_scope === null) {
             return;
         }
 
@@ -766,13 +777,35 @@ final class TryAnalyzer
             $type = $context->vars_in_scope[$var_id] ?? null;
 
             if ($type !== null) {
-                self::addTypeToFinally(
-                    $context,
-                    $var_id,
-                    // a union keeps what a branch narrows mixed to next to it: `mixed|string`
-                    $assigned_type->hasMixed() && !$type->hasMixed() ? $assigned_type : $type,
-                    $statements_analyzer->getCodebase(),
-                );
+                // a union keeps what a branch narrows mixed to next to it: `mixed|string`
+                $type = $assigned_type->hasMixed() && !$type->hasMixed() ? $assigned_type : $type;
+
+                self::addTypeToCatches($context, $var_id, $type, $statements_analyzer->getCodebase());
+                self::addTypeToFinally($context, $var_id, $type, $statements_analyzer->getCodebase());
+            }
+        }
+    }
+
+    /**
+     * Adds what a variable holds where an exception may be thrown to the tries around, up to the first one whose
+     * catches take every exception
+     */
+    private static function addTypeToCatches(Context $context, string $var_id, Union $type, Codebase $codebase): void
+    {
+        for ($try_scope = $context->try_scope; $try_scope !== null; $try_scope = $try_scope->outer) {
+            // the catches of a try are analysed after its body: what its catch bodies throw goes to the tries around
+            if ($try_scope->catch_classes === []) {
+                continue;
+            }
+
+            $try_scope->thrown_types[$var_id] = Type::combineUnionTypes(
+                $try_scope->thrown_types[$var_id] ?? null,
+                $type,
+                $codebase,
+            );
+
+            if (TryScope::areCatchingEveryException($try_scope->catch_classes)) {
+                return;
             }
         }
     }
