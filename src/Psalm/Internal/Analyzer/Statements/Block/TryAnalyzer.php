@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Block;
 
+use Override;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -35,10 +36,11 @@ use function array_merge;
 use function array_shift;
 use function array_values;
 use function in_array;
-use function is_array;
 use function is_string;
 use function strpos;
 use function strtolower;
+
+use const PHP_INT_MAX;
 
 /**
  * @internal
@@ -804,62 +806,74 @@ final class TryAnalyzer
      * break or continue only does when it exits more loops or switches than enclose it inside the statements, and
      * nothing inside a function or a class does
      *
-     * @param array<PhpParser\Node> $nodes
+     * @param array<PhpParser\Node\Stmt> $stmts
      */
-    private static function leavesThroughFinally(array $nodes, int $loop_depth = 0): bool
+    private static function leavesThroughFinally(array $stmts): bool
     {
-        foreach ($nodes as $node) {
-            if ($node instanceof PhpParser\Node\Stmt\Return_
-                || $node instanceof PhpParser\Node\Expr\Throw_
-            ) {
-                return true;
-            }
+        $visitor = new class () extends PhpParser\NodeVisitorAbstract {
+            public bool $leaves = false;
 
-            if ($node instanceof PhpParser\Node\Stmt\Break_ || $node instanceof PhpParser\Node\Stmt\Continue_) {
-                $levels = $node->num instanceof PhpParser\Node\Scalar\Int_ ? $node->num->value : 1;
+            private int $loop_depth = 0;
 
-                if ($node->num !== null && !$node->num instanceof PhpParser\Node\Scalar\Int_) {
-                    return true;
+            /**
+             * @psalm-capabilities read-props|write-this-props|write-refs
+             */
+            #[Override]
+            public function enterNode(PhpParser\Node $node): ?int
+            {
+                if ($node instanceof PhpParser\Node\FunctionLike || $node instanceof PhpParser\Node\Stmt\ClassLike) {
+                    return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
                 }
 
-                if ($levels > $loop_depth) {
-                    return true;
-                }
-            }
+                if ($node instanceof PhpParser\Node\Stmt\Return_ || $node instanceof PhpParser\Node\Expr\Throw_) {
+                    $this->leaves = true;
+                } elseif ($node instanceof PhpParser\Node\Stmt\Break_
+                    || $node instanceof PhpParser\Node\Stmt\Continue_
+                ) {
+                    // a level that isn't a literal int is not known
+                    $levels = $node->num === null ? 1 : ($node->num instanceof PhpParser\Node\Scalar\Int_
+                        ? $node->num->value
+                        : PHP_INT_MAX);
 
-            if ($node instanceof PhpParser\Node\FunctionLike
-                || $node instanceof PhpParser\Node\Stmt\ClassLike
-            ) {
-                continue;
-            }
-
-            $child_depth = $node instanceof PhpParser\Node\Stmt\For_
-                || $node instanceof PhpParser\Node\Stmt\Foreach_
-                || $node instanceof PhpParser\Node\Stmt\While_
-                || $node instanceof PhpParser\Node\Stmt\Do_
-                || $node instanceof PhpParser\Node\Stmt\Switch_
-                    ? $loop_depth + 1
-                    : $loop_depth;
-
-            foreach ($node->getSubNodeNames() as $name) {
-                $child = $node->{$name};
-
-                if ($child instanceof PhpParser\Node) {
-                    $child = [$child];
-                } elseif (!is_array($child)) {
-                    continue;
+                    if ($levels > $this->loop_depth) {
+                        $this->leaves = true;
+                    }
+                } elseif ($this->isLoop($node)) {
+                    $this->loop_depth++;
                 }
 
-                if (self::leavesThroughFinally(
-                    array_filter($child, static fn(mixed $c): bool => $c instanceof PhpParser\Node),
-                    $child_depth,
-                )) {
-                    return true;
-                }
+                return null;
             }
-        }
 
-        return false;
+            /**
+             * @psalm-capabilities read-props|write-this-props|write-refs
+             */
+            #[Override]
+            public function leaveNode(PhpParser\Node $node): null
+            {
+                if ($this->isLoop($node)) {
+                    $this->loop_depth--;
+                }
+
+                return null;
+            }
+
+            /**
+             * @psalm-pure
+             */
+            private function isLoop(PhpParser\Node $node): bool
+            {
+                return $node instanceof PhpParser\Node\Stmt\For_
+                    || $node instanceof PhpParser\Node\Stmt\Foreach_
+                    || $node instanceof PhpParser\Node\Stmt\While_
+                    || $node instanceof PhpParser\Node\Stmt\Do_
+                    || $node instanceof PhpParser\Node\Stmt\Switch_;
+            }
+        };
+
+        (new PhpParser\NodeTraverser($visitor))->traverse($stmts);
+
+        return $visitor->leaves;
     }
 
     /**
