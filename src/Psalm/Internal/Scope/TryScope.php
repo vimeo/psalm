@@ -105,7 +105,7 @@ final class TryScope
      * What changed where an exception or a return leaves the try, and maybe the ones around it
      *
      * @param array<string, int> $parent_remove_vars
-     * @psalm-capabilities read-props|write-props
+     * @psalm-capabilities read-props|write-this-props|write-props
      */
     public function addChanges(array $parent_remove_vars): void
     {
