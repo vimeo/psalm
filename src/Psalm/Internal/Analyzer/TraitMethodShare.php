@@ -96,6 +96,10 @@ final class TraitMethodShare
         self::$independent = [];
         self::$recorded = [];
         self::$replays = 0;
+        self::$recording = false;
+        self::$unshareable = false;
+        IssueBuffer::$trait_share_log = null;
+        FileReferenceProvider::$trait_share_log = null;
     }
 
     /** How many analyses were replayed since the last clearCache() */
@@ -249,6 +253,14 @@ final class TraitMethodShare
             'deps' => array_keys($deps),
             'log' => $unshareable || self::namesClassInIssues($log, $user, $method_id) ? '' : serialize($log),
         ];
+    }
+
+    /**
+     * Stops the recording begin() started without keeping it, when the analysis was interrupted
+     */
+    public static function abort(Codebase $codebase): void
+    {
+        self::stopRecording($codebase);
     }
 
     private static function startRecording(Codebase $codebase): void

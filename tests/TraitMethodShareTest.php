@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\TraitMethodShare;
 use Psalm\IssueBuffer;
@@ -33,6 +34,30 @@ final class TraitMethodShareTest extends TestCase
 
         self::assertSame($unshared, $this->getIssues($code, true));
         self::assertSame($replays, TraitMethodShare::getReplayCount());
+    }
+
+    public function testAnIssueThrownDuringARecordingStopsIt(): void
+    {
+        $this->testConfig->experimental_share_trait_analysis = true;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                trait Undefined {
+                    public function f(): void { undefined_function(); }
+                }
+
+                final class A { use Undefined; }',
+        );
+
+        try {
+            $this->analyzeFile($file_path, new Context(), false);
+            self::fail('UndefinedFunction is not thrown');
+        } catch (CodeException) {
+        }
+
+        self::assertNull(IssueBuffer::$trait_share_log);
+        self::assertNull($this->project_analyzer->getCodebase()->code_use_graph->trait_share_log);
     }
 
     /**

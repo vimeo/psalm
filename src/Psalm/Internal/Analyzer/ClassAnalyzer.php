@@ -112,6 +112,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
+use Throwable;
 use UnexpectedValueException;
 
 use function array_filter;
@@ -2613,28 +2614,36 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return $method_analyzer;
         }
 
-        $method_analyzer->analyze(
-            $method_context,
-            $type_provider,
-            $global_context ? clone $global_context : null,
-        );
-
-        if ($stmt->name->name !== '__construct'
-            && $config->reportIssueInFile('InvalidReturnType', $source->getFilePath())
-            && $class_context->self
-        ) {
-            self::analyzeClassMethodReturnType(
-                $stmt,
-                $method_analyzer,
-                $source,
-                $type_provider,
-                $codebase,
-                $class_storage,
-                $class_context->self,
-                $analyzed_method_id,
-                $actual_method_id,
+        try {
+            $method_analyzer->analyze(
                 $method_context,
+                $type_provider,
+                $global_context ? clone $global_context : null,
             );
+
+            if ($stmt->name->name !== '__construct'
+                && $config->reportIssueInFile('InvalidReturnType', $source->getFilePath())
+                && $class_context->self
+            ) {
+                self::analyzeClassMethodReturnType(
+                    $stmt,
+                    $method_analyzer,
+                    $source,
+                    $type_provider,
+                    $codebase,
+                    $class_storage,
+                    $class_context->self,
+                    $analyzed_method_id,
+                    $actual_method_id,
+                    $method_context,
+                );
+            }
+        } catch (Throwable $e) {
+            if ($share !== false) {
+                TraitMethodShare::abort($codebase);
+            }
+
+            throw $e;
         }
 
         if ($share !== false) {
