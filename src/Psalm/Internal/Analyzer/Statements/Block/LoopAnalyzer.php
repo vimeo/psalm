@@ -1441,6 +1441,16 @@ final class LoopAnalyzer
             $context->vars_possibly_in_scope = $pre_context->vars_possibly_in_scope;
         }
 
+        // a loop that is only left by a return or a throw, in its first iteration or whenever it is not left by a break
+        if (!$can_leave_loop
+            || ($always_enters_loop
+                && ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
+                    ScopeAnalyzer::ACTION_END,
+                ])
+        ) {
+            $context->has_returned = true;
+        }
+
         if ($context->collect_exceptions) {
             $context->mergeExceptions($for_context);
             $context->mergeExceptions($inner_loop_context);
