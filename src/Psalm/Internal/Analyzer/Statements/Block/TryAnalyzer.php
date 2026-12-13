@@ -785,7 +785,13 @@ final class TryAnalyzer
                 // a union keeps what a branch narrows mixed to next to it: `mixed|string`
                 $type = $assigned_type->hasMixed() && !$type->hasMixed() ? $assigned_type : $type;
 
-                self::addTypeToCatches($context, $var_id, $type, $statements_analyzer->getCodebase());
+                // the catches that take what a throw throws are known from its type
+                if (!($stmt instanceof PhpParser\Node\Stmt\Expression
+                    && $stmt->expr instanceof PhpParser\Node\Expr\Throw_)
+                ) {
+                    self::addTypeToCatches($context, $var_id, $type, $statements_analyzer->getCodebase());
+                }
+
                 self::addTypeToFinally($context, $var_id, $type, $statements_analyzer->getCodebase());
             }
         }
