@@ -20,6 +20,7 @@ use InvalidArgumentException;
 use JsonException;
 use LogicException;
 use OutOfBoundsException;
+use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
@@ -46,6 +47,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\ZstdSerializer;
@@ -114,6 +116,9 @@ use function getenv;
 use function glob;
 use function hash;
 use function hash_file;
+use function hash_final;
+use function hash_init;
+use function hash_update;
 use function implode;
 use function in_array;
 use function interface_exists;
@@ -314,6 +319,11 @@ final class Config
     public ?string $global_cache_directory = null;
 
     /**
+     * The global cache directory, as a search of the project's directories finds it, when it exists
+     */
+    private ?string $searched_cache_directory = null;
+
+    /**
      * Path to the autoader
      */
     public ?string $autoloader = null;
@@ -348,7 +358,7 @@ final class Config
     /**
      * @var array<string, class-string<FileScanner>>
      */
-    private array $filetype_scanners = [];
+    protected array $filetype_scanners = [];
 
     /**
      * @var array<string, class-string<FileAnalyzer>>
@@ -516,6 +526,11 @@ final class Config
 
     public bool $find_unused_baseline_entry = true;
 
+    /**
+     * Whether --set-baseline may run: when false, the baseline only shrinks with --update-baseline
+     */
+    public bool $allow_add_baseline_entries = true;
+
     public bool $find_unused_issue_handler_suppression = true;
 
     public bool $run_taint_analysis = true;
@@ -538,8 +553,8 @@ final class Config
     public ?string $library_stubs_dir = null;
 
     /**
-     * @var array<string, array<string, array{list<string>, list<lowercase-string>}>> the library stubs of each
-     *     directory, with their class-likes and functions
+     * @var array<string, array<string, array{list<string>, list<lowercase-string>}>> the library stubs of each set of
+     *     stub files, by the hash of their paths and contents, with their class-likes and functions
      */
     private static array $library_stubs = [];
 
@@ -562,6 +577,11 @@ final class Config
     public int $max_avg_path_length = 70;
 
     public int $max_shaped_array_size = 100;
+
+    /**
+     * How many array shapes a union keeps apart before combining them into one
+     */
+    public int $max_disjoint_shapes = 8;
 
     public float $long_scan_warning = 10.0;
 
@@ -1444,6 +1464,7 @@ final class Config
             'findUnusedPsalmSuppress' => 'find_unused_psalm_suppress',
             'markAllNonInternalCodeAsApi' => 'mark_all_non_internal_code_as_api',
             'findUnusedBaselineEntry' => 'find_unused_baseline_entry',
+            'allowAddBaselineEntries' => 'allow_add_baseline_entries',
             'findUnusedIssueHandlerSuppression' => 'find_unused_issue_handler_suppression',
             'reportInfo' => 'report_info',
             'restrictReturnTypes' => 'restrict_return_types',
@@ -1556,6 +1577,14 @@ final class Config
 
         $config->global_cache_directory = $config->cache_directory;
 
+        if ($config->global_cache_directory !== null) {
+            $searched_cache_directory = realpath(Path::makeAbsolute($config->global_cache_directory, $base_dir));
+
+            if ($searched_cache_directory !== false) {
+                $config->searched_cache_directory = $searched_cache_directory . DIRECTORY_SEPARATOR;
+            }
+        }
+
         if ($config->cache_directory !== null) {
             $config->cache_directory .= DIRECTORY_SEPARATOR . hash('xxh3', $base_dir);
         }
@@ -1649,6 +1678,11 @@ final class Config
         if (isset($config_xml['maxShapedArraySize'])) {
             $attribute_text = (int)$config_xml['maxShapedArraySize'];
             $config->max_shaped_array_size = $attribute_text;
+        }
+
+        if (isset($config_xml['maxDisjointShapes'])) {
+            $attribute_text = (int)$config_xml['maxDisjointShapes'];
+            $config->max_disjoint_shapes = $attribute_text;
         }
 
         if (isset($config_xml['longScanWarning'])) {
@@ -2013,7 +2047,7 @@ final class Config
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     public static function getInstance(): Config
     {
@@ -2815,7 +2849,9 @@ final class Config
      */
     public function isInProjectDirs(string $file_path): bool
     {
-        return $this->project_files && $this->project_files->allows($file_path);
+        return $this->project_files
+            && $this->project_files->allows($file_path)
+            && $file_path !== $this->searched_cache_directory;
     }
 
     /**
@@ -2823,7 +2859,9 @@ final class Config
      */
     public function isInExtraDirs(string $file_path): bool
     {
-        return $this->extra_files && $this->extra_files->allows($file_path);
+        return $this->extra_files
+            && $this->extra_files->allows($file_path)
+            && $file_path !== $this->searched_cache_directory;
     }
 
     /**
@@ -3289,6 +3327,20 @@ final class Config
             return;
         }
 
+        // what a preloaded stub overrides is scanned first, as it is before the other stubs: the original isn't scanned
+        // once the stub declared it
+        $overridden = false;
+        foreach ($this->preloaded_stub_files as $file_path) {
+            foreach (self::getOverridingClassLikes($file_path) as $fq_classlike_name) {
+                $codebase->scanner->queueClassLikeForScanning($fq_classlike_name, false, false);
+                $overridden = true;
+            }
+        }
+
+        if ($overridden) {
+            $codebase->scanFiles(1, 'scan.stubs');
+        }
+
         $user_stub_paths = [];
         foreach ($stub_files as $file_path) {
             $is_user_stub = isset($this->preloaded_stub_files[$file_path]);
@@ -3331,6 +3383,7 @@ final class Config
             ? self::getLibraryStubs(
                 $this->library_stubs_dir
                     ?? $dir_lvl_2 . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'libraries',
+                $codebase->statements_provider->parser_cache_provider,
             )
             : [];
         foreach ($available_library_stubs as $library_stub => [$classlikes, $functions]) {
@@ -3551,14 +3604,9 @@ final class Config
      *
      * @return array<string, array{list<string>, list<lowercase-string>}>
      */
-    private static function getLibraryStubs(string $dir): array
+    private static function getLibraryStubs(string $dir, ?ParserCacheProvider $parser_cache_provider): array
     {
-        if (array_key_exists($dir, self::$library_stubs)) {
-            return self::$library_stubs[$dir];
-        }
-
-        $parser = (new ParserFactory())->createForHostVersion();
-        $library_stubs = [];
+        $contents = [];
         // scandir() rather than glob(), which doesn't list the files of a phar
         $vendors = is_dir($dir) ? scandir($dir) : false;
         foreach ($vendors === false ? [] : $vendors as $vendor) {
@@ -3569,35 +3617,92 @@ final class Config
 
             $files = scandir($vendor_dir);
             foreach ($files === false ? [] : $files as $file) {
-                if (!str_ends_with($file, '.phpstub')) {
-                    continue;
-                }
-
-                $path = $vendor_dir . DIRECTORY_SEPARATOR . $file;
-                $stmts = (new NodeTraverser(new NameResolver()))->traverse(
+                if (str_ends_with($file, '.phpstub')) {
+                    $path = $vendor_dir . DIRECTORY_SEPARATOR . $file;
                     // without the lock safeFileGetContents() takes, which a file of a phar can't be given
-                    $parser->parse((string) file_get_contents($path)) ?? [],
-                );
-
-                $classlikes = [];
-                foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
-                    if ($classlike->namespacedName !== null) {
-                        $classlikes[] = $classlike->namespacedName->toString();
-                    }
+                    $contents[$path] = (string) file_get_contents($path);
                 }
-
-                $functions = [];
-                foreach ((new NodeFinder())->findInstanceOf($stmts, Function_::class) as $function) {
-                    if ($function->namespacedName !== null) {
-                        $functions[] = strtolower($function->namespacedName->toString());
-                    }
-                }
-
-                $library_stubs[$path] = [$classlikes, $functions];
             }
         }
 
-        return self::$library_stubs[$dir] = $library_stubs;
+        // parsing them takes ~6 % of a warm run on a small project: the index of the same files is read from the cache
+        $hash = hash_init('xxh128');
+        foreach ($contents as $path => $file_contents) {
+            hash_update($hash, $path . "\0" . strlen($file_contents) . "\0" . $file_contents);
+        }
+        $hash = hash_final($hash);
+
+        if (array_key_exists($hash, self::$library_stubs)) {
+            return self::$library_stubs[$hash];
+        }
+
+        $cached = $parser_cache_provider?->loadLibraryStubIndex($dir, $hash);
+        if ($cached !== null) {
+            return self::$library_stubs[$hash] = $cached;
+        }
+
+        $parser = (new ParserFactory())->createForHostVersion();
+        $library_stubs = [];
+        foreach ($contents as $path => $file_contents) {
+            $stmts = (new NodeTraverser(new NameResolver()))->traverse($parser->parse($file_contents) ?? []);
+
+            $classlikes = [];
+            foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
+                if ($classlike->namespacedName !== null) {
+                    $classlikes[] = $classlike->namespacedName->toString();
+                }
+            }
+
+            $functions = [];
+            foreach ((new NodeFinder())->findInstanceOf($stmts, Function_::class) as $function) {
+                if ($function->namespacedName !== null) {
+                    $functions[] = strtolower($function->namespacedName->toString());
+                }
+            }
+
+            $library_stubs[$path] = [$classlikes, $functions];
+        }
+
+        $parser_cache_provider?->saveLibraryStubIndex($dir, $hash, $library_stubs);
+
+        return self::$library_stubs[$hash] = $library_stubs;
+    }
+
+    /**
+     * The class-likes a stub marks `@psalm-stub-override`, itself or one of its methods
+     *
+     * @return list<string>
+     */
+    private static function getOverridingClassLikes(string $file_path): array
+    {
+        $stmts = (new NodeTraverser(new NameResolver()))->traverse(
+            // as when the stub is scanned, a syntax error leaves what parses
+            (new ParserFactory())->createForHostVersion()->parse(
+                (string) file_get_contents($file_path),
+                new Collecting(),
+            ) ?? [],
+        );
+
+        $classlikes = [];
+        foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
+            if ($classlike->namespacedName === null) {
+                continue;
+            }
+
+            foreach ([$classlike, ...$classlike->getMethods()] as $node) {
+                $doc_comment = $node->getDocComment();
+
+                if ($doc_comment !== null
+                    // an unknown `@psalm-` tag is reported when the stub is scanned
+                    && isset(DocComment::parsePreservingLength($doc_comment, true)->tags['psalm-stub-override'])
+                ) {
+                    $classlikes[] = $classlike->namespacedName->toString();
+                    break;
+                }
+            }
+        }
+
+        return $classlikes;
     }
 
     /**
