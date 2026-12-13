@@ -2093,6 +2093,7 @@ final class TaintTest extends TestCase
             // the `&lt;` of the string are decoded
             'echo htmlspecialchars_decode(htmlspecialchars($escaped, ENT_QUOTES, "UTF-8", false));' => $html,
             'echo htmlspecialchars_decode(htmlspecialchars($escaped, double_encode: $double));' => $html,
+            'echo htmlspecialchars_decode(htmlspecialchars($escaped, double_encode: \Own\true));' => $html,
             'echo htmlspecialchars_decode(htmlspecialchars($escaped, ...[ENT_QUOTES, "UTF-8", false]));' => $html,
             // the encoder doesn't encode what the decoder decodes
             'echo urldecode(htmlspecialchars($escaped));' => $html,

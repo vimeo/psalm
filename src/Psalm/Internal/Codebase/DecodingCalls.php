@@ -200,7 +200,7 @@ final class DecodingCalls
         $double_encode = ArgumentsAnalyzer::getArgByPositionOrName($encoder_args, 3, 'double_encode')?->value;
 
         if ($double_encode !== null
-            && (!$double_encode instanceof ConstFetch || strtolower($double_encode->name->getLast()) !== 'true')
+            && (!$double_encode instanceof ConstFetch || strtolower($double_encode->name->toString()) !== 'true')
         ) {
             return null;
         }
