@@ -2477,7 +2477,6 @@ final class ArrayAssignmentAnalyzer
         $written_offsets = [];
         $existing_offsets = [];
 
-        $root_var = end($child_stmts)->var;
         $previous_dim_is_append = false;
         $may_create_item = false;
 
@@ -2531,46 +2530,20 @@ final class ArrayAssignmentAnalyzer
                 $parent_var_id ?? $root_var_id,
             ) && !self::readsWrittenItem($assign_value, $child_stmts[0]);
 
-            // an item that is an object (an ArrayAccess) is written through its offsetSet(), which reads the array
-            // holding it
-            if ($i > 0 && $array_type->hasObjectType() && $statements_analyzer->data_flow_graph) {
-                foreach ($root_type->parent_nodes as $parent_node) {
-                    $statements_analyzer->data_flow_graph->addPath(
-                        $parent_node,
-                        DataFlowNode::getForVariableUse(),
-                        'use-inside-call',
-                    );
-                }
+            if ($i > 0 && $array_type->hasObjectType()) {
+                self::markArrayOfWrittenObjectAsUsed($statements_analyzer, $root_type);
             }
 
-            $child_stmt_dim_type_or_int = $child_stmt_dim_type ?? Type::getInt();
-            $child_stmt_type = ArrayFetchAnalyzer::getArrayAccessTypeGivenOffset(
+            $child_stmt_type = self::getTypeOfItem(
                 $statements_analyzer,
+                $context,
                 $child_stmt,
                 $array_type,
-                $child_stmt_dim_type_or_int,
-                true,
+                $child_stmt_dim_type,
                 $extended_var_id,
-                $context,
                 $assign_value,
-                !$is_last ? null : $assignment_type,
+                $is_last ? $assignment_type : null,
                 $by_reference,
-            );
-            if ($child_stmt->dim) {
-                $statements_analyzer->node_data->setType(
-                    $child_stmt->dim,
-                    $child_stmt_dim_type_or_int,
-                );
-            }
-
-            // the element an append creates holds nothing yet
-            if (!$child_stmt->dim && !$is_last) {
-                $child_stmt_type = Type::getNever();
-            }
-
-            $statements_analyzer->node_data->setType(
-                $child_stmt,
-                $child_stmt_type,
             );
 
             if ($is_last) {
@@ -2617,12 +2590,66 @@ final class ArrayAssignmentAnalyzer
             $previous_dim_is_append = !$child_stmt->dim;
         }
 
+        self::writeItem(
+            $statements_analyzer,
+            $context,
+            $child_stmts,
+            $assignment_type,
+            $root_var_id,
+            $full_var_id,
+            $var_id_additions,
+            $written_offsets,
+            $existing_offsets,
+            $parent_var_id,
+            $offset_already_existed,
+        );
+
+        self::updateParentTypes(
+            $statements_analyzer,
+            $codebase,
+            $context,
+            $child_stmts,
+            $existing_offsets,
+            $root_var_id,
+            $parent_var_id,
+            $root_type,
+            $current_type,
+            $current_dim,
+            $var_id_additions,
+        );
+    }
+
+    /**
+     * The item has the type of the written value, and what was known about the offsets the write may overwrite is
+     * forgotten
+     *
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     * @param bool $has_item_id whether the keys, $var_id_additions, make an id for the item
+     * @param list<string> $var_id_additions
+     * @param list<array{string, Union}|null> $written_offsets see removeAliasedOffsets()
+     * @param array<int, bool> $existing_offsets
+     */
+    private static function writeItem(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $child_stmts,
+        Union $assignment_type,
+        ?string $root_var_id,
+        bool $has_item_id,
+        array $var_id_additions,
+        array $written_offsets,
+        array $existing_offsets,
+        ?string &$parent_var_id,
+        bool &$offset_already_existed,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
         if ($root_var_id !== null) {
             self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets);
             self::removeOffsetsOfBoundArrays($codebase, $context, $root_var_id, $var_id_additions, $written_offsets);
         }
 
-        self::markExternalReferenceAsUsed($statements_analyzer, $context, $root_var_id, $root_var);
+        self::markExternalReferenceAsUsed($statements_analyzer, $context, $root_var_id, end($child_stmts)->var);
 
         // the array the item is written to, also when an offset isn't a variable (`$a[array_key_last($a)] = 1`)
         if ($root_var_id !== null) {
@@ -2630,7 +2657,7 @@ final class ArrayAssignmentAnalyzer
         }
 
         if ($root_var_id
-            && $full_var_id
+            && $has_item_id
             && self::assignItem(
                 $statements_analyzer,
                 $context,
@@ -2650,20 +2677,64 @@ final class ArrayAssignmentAnalyzer
             $parent_var_id = $root_var_id;
             $offset_already_existed = true;
         }
+    }
 
-        self::updateParentTypes(
+    /**
+     * The type of the item before the write, or of the one the write adds
+     *
+     * @param ?Union $written_type the type of the written value, when it is written to this item
+     */
+    private static function getTypeOfItem(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union &$array_type,
+        ?Union $key_type,
+        string $item_var_id,
+        ?PhpParser\Node\Expr $assign_value,
+        ?Union $written_type,
+        bool $by_reference,
+    ): Union {
+        $key_type ??= Type::getInt();
+        $type = ArrayFetchAnalyzer::getArrayAccessTypeGivenOffset(
             $statements_analyzer,
-            $codebase,
+            $stmt,
+            $array_type,
+            $key_type,
+            true,
+            $item_var_id,
             $context,
-            $child_stmts,
-            $existing_offsets,
-            $root_var_id,
-            $parent_var_id,
-            $root_type,
-            $current_type,
-            $current_dim,
-            $var_id_additions,
+            $assign_value,
+            $written_type,
+            $by_reference,
         );
+
+        if ($stmt->dim) {
+            $statements_analyzer->node_data->setType($stmt->dim, $key_type);
+        } elseif ($written_type === null) {
+            // the element an append creates holds nothing yet
+            $type = Type::getNever();
+        }
+
+        $statements_analyzer->node_data->setType($stmt, $type);
+
+        return $type;
+    }
+
+    /**
+     * An item that is an object (an ArrayAccess) is written through its offsetSet(), which reads the array holding it
+     */
+    private static function markArrayOfWrittenObjectAsUsed(
+        StatementsAnalyzer $statements_analyzer,
+        Union $root_type,
+    ): void {
+        foreach ($root_type->parent_nodes as $parent_node) {
+            $statements_analyzer->data_flow_graph?->addPath(
+                $parent_node,
+                DataFlowNode::getForVariableUse(),
+                'use-inside-call',
+            );
+        }
     }
 
     /**
@@ -2685,7 +2756,7 @@ final class ArrayAssignmentAnalyzer
             return null;
         }
 
-        if ($array_var_id && isset($context->vars_in_scope[$array_var_id])) {
+        if ($array_var_id !== null && isset($context->vars_in_scope[$array_var_id])) {
             $type = $context->vars_in_scope[$array_var_id];
         } elseif ($type->isNever()) {
             $type = Type::getEmptyArray();
