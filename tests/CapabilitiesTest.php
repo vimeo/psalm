@@ -7789,6 +7789,14 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on getdate requires time',
             ],
+            'localtimeWithoutTimestampReadsTheClock' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function hour(): int {
+                        return localtime()[2];
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on localtime requires time',
+            ],
             'getdateWithNullTimestampReadsTheClock' => [
                 'code' => '<?php
                     /** @psalm-pure */
