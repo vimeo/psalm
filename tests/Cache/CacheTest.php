@@ -11,15 +11,18 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
+use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
+use Psalm\Progress\VoidProgress;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
@@ -30,8 +33,12 @@ use function array_diff;
 use function array_values;
 use function chmod;
 use function explode;
+use function fclose;
 use function file_get_contents;
 use function file_put_contents;
+use function filesize;
+use function fopen;
+use function ftruncate;
 use function function_exists;
 use function glob;
 use function hash;
@@ -220,8 +227,10 @@ final class CacheTest extends TestCase
      *     files: array<string, string|null>,
      *     issues?: array<string, list<string>>,
      *     type_coverage?: array{int, int},
+     *     cached_issue_files?: list<string>,
+     *     is_diff?: bool,
      * }> $interactions
-     * @param bool $is_diff the diff mode, which the command line does not use
+     * @param bool $is_diff the diff mode, which the command line does not use, unless the interaction says otherwise
      */
     #[DataProvider('provideCacheInteractions')]
     public function testCacheInteractions(
@@ -242,12 +251,13 @@ final class CacheTest extends TestCase
         $config->setIncludeCollector(new IncludeCollector());
 
         $file_provider = new FakeFileProvider();
+        $reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory);
         $providers = new Providers(
             $file_provider,
             new ParserCacheProvider($config, '', CacheMode::Memory),
             new FileStorageCacheProvider($config, '', CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
-            new FileReferenceCacheProvider($config, '', CacheMode::Memory),
+            $reference_cache,
             new ProjectCacheProvider(),
         );
 
@@ -265,7 +275,7 @@ final class CacheTest extends TestCase
 
             $start_time = microtime(true);
             $project_analyzer = new ProjectAnalyzer($config, $providers);
-            $project_analyzer->check($config->base_dir, $is_diff);
+            $project_analyzer->check($config->base_dir, $interaction['is_diff'] ?? $is_diff);
             $project_analyzer->finish($start_time, PSALM_VERSION);
 
             $issues = self::normalizeIssueData(IssueBuffer::getIssuesData());
@@ -274,6 +284,19 @@ final class CacheTest extends TestCase
             if (isset($interaction['type_coverage'])) {
                 $codebase = $project_analyzer->getCodebase();
                 self::assertSame($interaction['type_coverage'], $codebase->analyzer->getTotalTypeCoverage($codebase));
+            }
+
+            if (isset($interaction['cached_issue_files'])) {
+                $cached_issue_files = [];
+                foreach ($reference_cache->getCachedIssues() ?? [] as $file_path => $_) {
+                    $cached_issue_files[] = str_replace(
+                        [$config->base_dir . DIRECTORY_SEPARATOR, DIRECTORY_SEPARATOR],
+                        ['', '/'],
+                        (string) $file_path,
+                    );
+                }
+                sort($cached_issue_files);
+                self::assertSame($interaction['cached_issue_files'], $cached_issue_files);
             }
         }
     }
@@ -302,6 +325,263 @@ final class CacheTest extends TestCase
         yield 'persistent with array cache' => [CacheMode::Persistent, true, true];
         yield 'persistent without array cache' => [CacheMode::Persistent, false, false];
         yield 'not persistent without array cache' => [CacheMode::Memory, false, true];
+    }
+
+    #[DataProvider('providePackItem')]
+    public function testPackItem(CacheMode $mode, bool $packed): void
+    {
+        $config = $this->newConfig();
+        $config->array_cache = true;
+
+        /** @var Cache<array<string, float>> $cache */
+        $cache = new Cache($config, 'test', [], $mode);
+        $cache->saveItem(self::KEY, ['item' => 0.1], 'hash');
+        $cache->packItem(self::KEY);
+
+        $in_memory = new ReflectionProperty(Cache::class, 'cache');
+        $packed_items = new ReflectionProperty(Cache::class, 'packed');
+        self::assertSame([], $in_memory->getValue($cache));
+        self::assertSame($packed, $packed_items->getValue($cache) !== []);
+        self::assertSame('hash', $cache->getHash(self::KEY));
+        self::assertTrue($cache->hasItem(self::KEY));
+        self::assertNull($cache->getItem(self::KEY, 'other hash'));
+        self::assertSame($packed, $packed_items->getValue($cache) !== []);
+
+        self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, 'hash'));
+        self::assertSame(['item' => 0.1], $cache->getItem(self::KEY, null));
+        // each read got a copy of its own
+        self::assertSame($packed, $packed_items->getValue($cache) !== []);
+
+        $cache->unpackItem(self::KEY);
+        self::assertSame([], $packed_items->getValue($cache));
+        self::assertSame([self::KEY => ['hash', ['item' => 0.1]]], $in_memory->getValue($cache));
+
+        // packed again, then the file changes
+        $cache->packItem(self::KEY);
+        $cache->saveItem(self::KEY, ['item' => 0.2], 'new hash');
+        self::assertSame([], $packed_items->getValue($cache));
+        self::assertSame(['item' => 0.2], $cache->getItem(self::KEY, 'new hash'));
+        self::assertNull($cache->getItem(self::KEY, 'hash'));
+    }
+
+    /**
+     * @return iterable<string, array{CacheMode, bool}>
+     * @psalm-pure
+     */
+    public static function providePackItem(): iterable
+    {
+        yield 'persistent: read again from disk' => [CacheMode::Persistent, false];
+        yield 'not persistent: kept serialized' => [CacheMode::Memory, true];
+        yield 'read-only: kept serialized' => [CacheMode::ReadOnly, true];
+    }
+
+    public function testEvictItemDropsAPackedItem(): void
+    {
+        /** @var Cache<string> $cache */
+        $cache = new Cache($this->newConfig(), 'test', [], CacheMode::Memory);
+        $cache->saveItem(self::KEY, 'item', 'hash');
+        $cache->packItem(self::KEY);
+        $cache->evictItem(self::KEY);
+
+        self::assertNull($cache->getItem(self::KEY, 'hash'));
+        self::assertFalse($cache->hasItem(self::KEY));
+    }
+
+    /**
+     * FileReferenceProvider::loadReferenceCache() reads each item once and keeps its own copy: the cache keeps it only
+     * where the disk doesn't, serialized
+     */
+    #[DataProvider('provideReferenceCacheReadsPackTheirItems')]
+    public function testReferenceCacheReadsPackTheirItems(CacheMode $mode, bool $packed): void
+    {
+        self::saveReferenceCache(new FileReferenceCacheProvider($this->newConfig(), ''));
+        $reader = new FileReferenceCacheProvider($this->newConfig(), '', $mode);
+        self::saveReferenceCache($reader);
+
+        $read = static fn(): array => [
+            $reader->getCachedFileReferences(),
+            $reader->getCachedClassLikeFiles(),
+            $reader->getCachedMethodDependencies(),
+            $reader->getCachedMixedMemberNameReferences(),
+            $reader->getCachedMethodParamUses(),
+            $reader->getCachedIssues(),
+            $reader->getCachedCodeUseGraph(),
+            $reader->getAnalyzedMethodCache(),
+            $reader->getFileMapCache(),
+            $reader->getTypeCoverage(),
+        ];
+        $expected = [
+            ['a.php' => ['i' => ['b.php']]],
+            ['a' => 'a.php'],
+            ['a::foo' => ['b::bar' => true]],
+            ['foo' => ['a.php' => true]],
+            ['a::foo' => [0 => ['b::bar' => '$x']]],
+            ['a.php' => []],
+            ['edges' => [], 'node_files' => ['a::foo' => 'a.php'], 'mutation_info' => []],
+            ['a.php' => ['a::foo' => 1]],
+            ['a.php' => [[], [], []]],
+            ['a.php' => [1, 2]],
+        ];
+        self::assertSame($expected, $read());
+
+        $cache = (new ReflectionProperty(FileReferenceCacheProvider::class, 'cache'))->getValue($reader);
+        self::assertInstanceOf(Cache::class, $cache);
+        self::assertSame([], (new ReflectionProperty(Cache::class, 'cache'))->getValue($cache));
+        self::assertCount($packed ? 10 : 0, (array) (new ReflectionProperty(Cache::class, 'packed'))->getValue($cache));
+
+        self::assertSame($expected, $read());
+    }
+
+    /**
+     * @return iterable<string, array{CacheMode, bool}>
+     * @psalm-pure
+     */
+    public static function provideReferenceCacheReadsPackTheirItems(): iterable
+    {
+        yield 'persistent: the disk holds them' => [CacheMode::Persistent, false];
+        yield 'read-only' => [CacheMode::ReadOnly, true];
+        yield 'memory' => [CacheMode::Memory, true];
+    }
+
+    /** The language server, and each check() of a process, loads the reference cache again */
+    #[DataProvider('provideCacheModes')]
+    public function testReferenceCacheLoadsAgainAfterItsItemsArePacked(CacheMode $mode): void
+    {
+        $cache = new FileReferenceCacheProvider($this->newConfig(), '', $mode);
+        self::saveReferenceCache($cache);
+        $file_provider = new FakeFileProvider();
+        $file_provider->registerFile('a.php', '<?php');
+        $provider = new FileReferenceProvider($file_provider, $cache);
+
+        for ($i = 0; $i < 2; $i++) {
+            self::assertTrue($provider->loadReferenceCache());
+            self::assertSame(['a::foo' => ['b::bar' => true]], $provider->getAllMethodDependencies());
+            self::assertSame(['foo' => ['a.php' => true]], $provider->getAllReferencesToMixedMemberNames());
+            self::assertSame(['a::foo' => [0 => ['b::bar' => '$x']]], $provider->getAllMethodParamUses());
+            self::assertSame(['a.php' => [1, 2]], $provider->getTypeCoverage());
+        }
+    }
+
+    /**
+     * @return iterable<string, array{CacheMode}>
+     * @psalm-pure
+     */
+    public static function provideCacheModes(): iterable
+    {
+        yield 'persistent' => [CacheMode::Persistent];
+        yield 'read-only' => [CacheMode::ReadOnly];
+        yield 'memory' => [CacheMode::Memory];
+    }
+
+    /** The items have no hash: the loose record a run writes after --consolidate-cache replaces the consolidated one */
+    public function testReferenceCacheReadsTheItemWrittenAfterConsolidation(): void
+    {
+        $writer = new FileReferenceCacheProvider($this->newConfig(), '');
+        $writer->setCachedMethodDependencies(['a::foo' => ['b::old' => true]]);
+        $writer->consolidate();
+        $writer->setCachedMethodDependencies(['a::foo' => ['b::new' => true]]);
+
+        self::assertSame(['a::foo' => ['b::new' => true]], $writer->getCachedMethodDependencies());
+        self::assertSame(['a::foo' => ['b::new' => true]], $writer->getCachedMethodDependencies());
+
+        $next_run = new FileReferenceCacheProvider($this->newConfig(), '');
+        self::assertSame(['a::foo' => ['b::new' => true]], $next_run->getCachedMethodDependencies());
+    }
+
+    private static function saveReferenceCache(FileReferenceCacheProvider $cache): void
+    {
+        $cache->setCachedFileReferences(['a.php' => ['i' => ['b.php']]]);
+        $cache->setCachedClassLikeFiles(['a' => 'a.php']);
+        $cache->setCachedMethodDependencies(['a::foo' => ['b::bar' => true]]);
+        $cache->setCachedMixedMemberNameReferences(['foo' => ['a.php' => true]]);
+        $cache->setCachedMethodParamUses(['a::foo' => [0 => ['b::bar' => '$x']]]);
+        $cache->setCachedIssues(['a.php' => []]);
+        $cache->setCachedCodeUseGraph(['edges' => [], 'node_files' => ['a::foo' => 'a.php'], 'mutation_info' => []]);
+        $cache->setAnalyzedMethodCache(['a.php' => ['a::foo' => 1]]);
+        $cache->setFileMapCache(['a.php' => [[], [], []]]);
+        $cache->setTypeCoverage(['a.php' => [1, 2]]);
+    }
+
+    /**
+     * The statements of a scanned file wait for its analysis serialized, except where the next run diffs them or
+     * a server reads them again
+     */
+    #[DataProvider('provideStatementsAfterTheScan')]
+    public function testStatementsAfterTheScan(
+        bool $diff_methods,
+        bool $language_server,
+        bool $server_mode,
+        bool $packed,
+    ): void {
+        $config = Config::loadFromXML(
+            __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir',
+            <<<'XML'
+                <?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>
+                XML,
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $file_path = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
+        $file_provider = new FakeFileProvider();
+        $file_provider->registerFile($file_path, '<?php function f(): float { return 0.1; }');
+        $parser_cache_provider = new class ($config, '', CacheMode::Memory) extends ParserCacheProvider {
+            /** @var list<string> */
+            public array $unpacked = [];
+
+            #[Override]
+            public function unpackStatements(string $file_path): void
+            {
+                $this->unpacked[] = $file_path;
+                parent::unpackStatements($file_path);
+            }
+        };
+
+        RuntimeCaches::clearAll();
+        $codebase = (new ProjectAnalyzer($config, new Providers(
+            $file_provider,
+            $parser_cache_provider,
+            new FileStorageCacheProvider($config, '', CacheMode::Memory),
+            new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
+            new FileReferenceCacheProvider($config, '', CacheMode::Memory),
+            new ProjectCacheProvider(),
+        )))->getCodebase();
+        $codebase->diff_methods = $diff_methods;
+        $codebase->language_server = $language_server;
+        $codebase->server_mode = $server_mode;
+        $codebase->scanner->addFilesToDeepScan([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        /** @var Cache<array> $stmt_cache */
+        $stmt_cache = (new ReflectionProperty(ParserCacheProvider::class, 'stmtCache'))->getValue($parser_cache_provider);
+        self::assertSame(
+            $packed,
+            isset((new ReflectionProperty(Cache::class, 'packed'))->getValue($stmt_cache)[$file_path]),
+        );
+        self::assertSame(
+            !$packed,
+            isset((new ReflectionProperty(Cache::class, 'cache'))->getValue($stmt_cache)[$file_path]),
+        );
+        self::assertCount(1, $codebase->getStatementsForFile($file_path));
+
+        // the analysis of the file reads them unpacked
+        Analyzer::analysisWorker($config, new VoidProgress(), $file_path);
+        self::assertSame([$file_path], $parser_cache_provider->unpacked);
+    }
+
+    /**
+     * @return iterable<string, array{bool, bool, bool, bool}>
+     * @psalm-pure
+     */
+    public static function provideStatementsAfterTheScan(): iterable
+    {
+        yield 'packed' => [false, false, false, true];
+        yield 'kept for the diff' => [true, false, false, false];
+        yield 'kept for the language server' => [false, true, false, false];
+        yield 'kept for the server mode' => [false, false, true, false];
     }
 
     /** Callers such as ParserCacheProvider keep the previous file contents as the hash to compare them */
@@ -543,6 +823,50 @@ final class CacheTest extends TestCase
                 ini_set('memory_limit', (string) (memory_get_usage() + 32 * 1024 * 1024));
                 self::assertNull($cache->getHash(self::KEY));
                 self::assertNull($cache->getItem(self::KEY, null));
+                $status = 0;
+            } finally {
+                exit($status);
+            }
+        }
+
+        pcntl_waitpid($pid, $wait_status);
+        self::assertTrue(pcntl_wifexited($wait_status));
+        self::assertSame(0, pcntl_wexitstatus($wait_status));
+    }
+
+    /** A consolidated data file cut short keeps its index, which gives each record the length it had */
+    public function testConsolidatedDeclaredLengthIsNotAllocatedBeyondTheFile(): void
+    {
+        if (!function_exists('pcntl_fork')) {
+            self::markTestSkipped('pcntl_fork() is unavailable');
+        }
+
+        $hash_length = 40 * 1024 * 1024;
+        $cache = $this->newCache();
+        $cache->saveItem(self::KEY, 'the payload', str_repeat('h', $hash_length));
+        $cache->consolidate();
+        unset($cache);
+
+        $data_files = glob($this->entryDirectory() . '/consolidated-*.data');
+        self::assertNotFalse($data_files);
+        self::assertCount(1, $data_files);
+        // cut inside the hash: the prefix that declares it stays
+        $size = filesize($data_files[0]);
+        self::assertNotFalse($size);
+        $handle = fopen($data_files[0], 'r+');
+        self::assertNotFalse($handle);
+        ftruncate($handle, $size - $hash_length);
+        fclose($handle);
+        $cache = $this->newCache();
+
+        $pid = pcntl_fork();
+        self::assertNotSame(-1, $pid);
+        if ($pid === 0) {
+            // the child must never fall through to PHPUnit
+            $status = 1;
+            try {
+                ini_set('memory_limit', (string) (memory_get_usage() + 32 * 1024 * 1024));
+                self::assertNull($cache->getHash(self::KEY));
                 $status = 0;
             } finally {
                 exit($status);
@@ -854,6 +1178,8 @@ final class CacheTest extends TestCase
      *         files: array<string, string|null>,
      *         issues?: array<string, list<string>>,
      *         type_coverage?: array{int, int},
+     *         cached_issue_files?: list<string>,
+     *         is_diff?: bool,
      *     }>,
      *     1?: bool,
      * }>
@@ -1137,6 +1463,40 @@ final class CacheTest extends TestCase
         yield 'deletedFileIsNotCountedInTheTypeCoverage' => [$deleted_file_interactions, false];
 
         yield 'deletedFileIsNotCountedInTheTypeCoverageOfADiffRun' => [$deleted_file_interactions];
+
+        yield 'deletedFileIssuesAreNotCachedAgainWithoutDiff' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => str_replace('function untyped', 'function alsoUntyped', $untyped),
+                        'src/Untyped.php' => $untyped,
+                    ],
+                    'issues' => ['src/A.php' => $mixed_argument, 'src/Untyped.php' => $mixed_argument],
+                    'cached_issue_files' => ['src/A.php', 'src/Untyped.php'],
+                ],
+                [
+                    'files' => ['src/Untyped.php' => null],
+                    'issues' => ['src/A.php' => $mixed_argument],
+                    'cached_issue_files' => ['src/A.php'],
+                ],
+            ],
+            false,
+        ];
+
+        yield 'diffRunReusesTheIssuesOfARunWithoutDiff' => [
+            [
+                [
+                    'files' => ['src/A.php' => $typed, 'src/Untyped.php' => $untyped],
+                    'issues' => ['src/Untyped.php' => $mixed_argument],
+                    'is_diff' => false,
+                ],
+                [
+                    'files' => [],
+                    'issues' => ['src/Untyped.php' => $mixed_argument],
+                    'type_coverage' => [1, 2],
+                ],
+            ],
+        ];
 
         yield 'renamedFileIsCountedOnceInTheTypeCoverage' => [
             [

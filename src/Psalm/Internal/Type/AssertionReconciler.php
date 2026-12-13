@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
+use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
@@ -65,6 +66,7 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -110,6 +112,7 @@ use function is_int;
 use function is_nan;
 use function is_numeric;
 use function is_string;
+use function ltrim;
 use function reset;
 use function rtrim;
 use function strtolower;
@@ -616,6 +619,7 @@ final class AssertionReconciler extends Reconciler
                 $suppressed_issues,
                 $failed_reconciliation,
                 $inside_loop,
+                $statements_analyzer->getFilePath(),
             );
 
             if ($simply_reconciled_type) {
@@ -1473,6 +1477,17 @@ final class AssertionReconciler extends Reconciler
                 continue;
             }
 
+            if (SimpleAssertionReconciler::canBeLooselyEqualToObject(
+                $statements_analyzer->getCodebase(),
+                $existing_type_part,
+                $new_type_part,
+            )) {
+                $juggled = true;
+                $kept_types[] = $existing_type_part;
+
+                continue;
+            }
+
             $loosely_equal_type_part = SimpleAssertionReconciler::getLooselyEqualJuggledAtomic(
                 $existing_type_part,
                 $new_type_part,
@@ -1673,6 +1688,7 @@ final class AssertionReconciler extends Reconciler
         if ($type_1_parts === null && $type_2_parts === null) {
             // `instanceof` of an interface on a callable keeps what it did: only `===` makes the object a callable
             $refined_type = ($is_identity ? self::getCallableObject($codebase, $type_1_atomic, $type_2_atomic) : null)
+                ?? self::getClassStringOfLiteralName($codebase, $type_1_atomic, $type_2_atomic)
                 ?? self::getShapedObject($codebase, $type_1_atomic, $type_2_atomic)
                 ?? ($is_identity
                     ? ($type_1_atomic instanceof TKeyedArray && $type_2_atomic instanceof TKeyedArray
@@ -2484,6 +2500,42 @@ final class AssertionReconciler extends Reconciler
         }
 
         return self::getCallableObject($codebase, $type_1_atomic, $refined_atomic, true) ?? $refined_atomic;
+    }
+
+    /**
+     * The name of an existing class passes `class_exists()`, that of an interface only `interface_exists()`; with a
+     * leading backslash it is a `class-string<Foo>`, as no `Foo::class` has one
+     */
+    private static function getClassStringOfLiteralName(
+        Codebase $codebase,
+        Atomic $literal,
+        Atomic $class_string,
+    ): ?Atomic {
+        if ($literal::class !== TLiteralString::class
+            || !$class_string instanceof TClassString
+            || $class_string instanceof TTemplateParamClass
+            || !ClassLikeStringComparator::canLiteralNameBeClassString($codebase, $literal, $class_string, false)
+        ) {
+            return null;
+        }
+
+        $class_name = ltrim($literal->value, '\\');
+        $named_storage = $codebase->classlike_storage_provider->get($class_name);
+
+        if ($named_storage->is_trait || ($named_storage->is_interface && !$class_string->is_interface)) {
+            return null;
+        }
+
+        if ($literal->value[0] !== '\\') {
+            return new TLiteralClassString($literal->value);
+        }
+
+        return new TClassString(
+            $class_name,
+            new TNamedObject($class_name),
+            is_interface: $named_storage->is_interface,
+            is_enum: $named_storage->is_enum,
+        );
     }
 
     private static function filterAtomicWithAnother(

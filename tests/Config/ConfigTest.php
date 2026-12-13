@@ -27,6 +27,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\ErrorHandler;
+use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Issue\ArgumentIssue;
@@ -149,7 +150,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $p->initExtraFiles();
         $p->initProjectFiles();
 
-        $p->setPhpVersion('7.3', 'tests');
+        $p->setPhpVersion('7.4', 'tests');
         $p->initExtraFiles();
         $p->initProjectFiles();
 
@@ -500,6 +501,93 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 );
             }
         }
+    }
+
+    public function testASearchOfTheProjectDirectoriesSkipsTheCacheDirectory(): void
+    {
+        $root = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'psalm_cache_in_project_' . uniqid();
+        $paths = self::createDirectoriesWithAFile($root, ['src', 'cache', 'lib']);
+
+        try {
+            $config = Config::loadFromXML(
+                $root,
+                '<?xml version="1.0"?>
+                <psalm cacheDirectory="cache">
+                    <projectFiles>
+                        <directory name="." />
+                    </projectFiles>
+                    <extraFiles>
+                        <directory name="." />
+                    </extraFiles>
+                </psalm>',
+            );
+            $file_provider = new FileProvider();
+
+            $project_files = $file_provider->getFilesInDir($root, ['php'], $config->isInProjectDirs(...));
+            $extra_files = $file_provider->getFilesInDir($root, ['php'], $config->isInExtraDirs(...));
+            sort($project_files);
+            sort($extra_files);
+
+            $this->assertSame([$paths['lib'], $paths['src']], $project_files);
+            $this->assertSame([$paths['lib'], $paths['src']], $extra_files);
+        } finally {
+            self::removeDirectoriesWithAFile($root, $paths);
+        }
+    }
+
+    public function testASearchOfTheProjectDirectoriesInTheCacheDirectoryFindsTheirFiles(): void
+    {
+        $root = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'psalm_project_in_cache_' . uniqid();
+        $paths = self::createDirectoriesWithAFile($root, ['src', 'lib']);
+
+        try {
+            $config = Config::loadFromXML(
+                $root,
+                '<?xml version="1.0"?>
+                <psalm cacheDirectory=".">
+                    <projectFiles>
+                        <directory name="." />
+                    </projectFiles>
+                </psalm>',
+            );
+
+            $project_files = (new FileProvider())->getFilesInDir($root, ['php'], $config->isInProjectDirs(...));
+            sort($project_files);
+
+            $this->assertSame([$paths['lib'], $paths['src']], $project_files);
+        } finally {
+            self::removeDirectoriesWithAFile($root, $paths);
+        }
+    }
+
+    /**
+     * @param list<string> $directories
+     * @return array<string, string> the path of the file in each directory
+     */
+    private static function createDirectoriesWithAFile(string $root, array $directories): array
+    {
+        $paths = [];
+
+        foreach ($directories as $directory) {
+            mkdir($root . DIRECTORY_SEPARATOR . $directory, 0777, true);
+            $paths[$directory] = $root . DIRECTORY_SEPARATOR . $directory . DIRECTORY_SEPARATOR . 'a.php';
+            file_put_contents($paths[$directory], '<?php');
+        }
+
+        return $paths;
+    }
+
+    /**
+     * @param array<string, string> $paths
+     */
+    private static function removeDirectoriesWithAFile(string $root, array $paths): void
+    {
+        foreach ($paths as $directory => $path) {
+            unlink($path);
+            rmdir($root . DIRECTORY_SEPARATOR . $directory);
+        }
+
+        rmdir($root);
     }
 
     #[RequiresOperatingSystem('^(?!WIN)')]
@@ -2681,6 +2769,54 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             '<?php
                 function interval(string $s): DateInterval {
                     return date_interval_create_from_date_string($s);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // an ignored issue: the analysis went through without an exception
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function providerUncheckedFalseOfCallMapFunctions(): iterable
+    {
+        yield 'a file that may be missing' => ['hash_hmac_file("sha256", $value, "key")', true];
+        yield 'a protocol that may not exist' => ['getprotobynumber((int) $value)', true];
+        yield 'an unknown image type' => ['image_type_to_extension((int) $value)', false];
+        yield 'an unknown format' => ['(string) (idate($value) - idate("Z"))', false];
+        yield 'a name in another case' => ['(string) (IDate($value) - IDate("Z"))', false];
+        yield 'the usage of the process' => ['(string) count(getrusage())', false];
+    }
+
+    #[DataProvider('providerUncheckedFalseOfCallMapFunctions')]
+    public function testUncheckedFalseOfCallMapFunctionsIsReportedUnlessItIsRare(string $call, bool $is_reported): void
+    {
+        if ($is_reported) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage('FalsableReturnStatement');
+        }
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm ignoreInternalFunctionFalseReturn="false">
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(string $value): string {
+                    return ' . $call . ';
                 }',
         );
 

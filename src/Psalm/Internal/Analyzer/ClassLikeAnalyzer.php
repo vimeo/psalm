@@ -1091,6 +1091,35 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Reports the templates of the class-like named like an existing class, which they hide in its docblocks
+     *
+     * @param array<string> $suppressed_issues
+     */
+    protected static function checkTemplateNames(
+        StatementsSource $source,
+        ClassLikeStorage $storage,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $codebase = $source->getCodebase();
+
+        foreach ($storage->template_types ?? [] as $param_name => $_) {
+            $fq_classlike_name = Type::getFQCLNFromString($param_name, $source->getAliases());
+
+            if ($codebase->classOrInterfaceExists($fq_classlike_name)) {
+                IssueBuffer::maybeAdd(
+                    new ReservedWord(
+                        'Cannot use ' . $param_name . ' as template name since the class already exists',
+                        $code_location,
+                        'resource',
+                    ),
+                    $suppressed_issues,
+                );
+            }
+        }
+    }
+
+    /**
      * Reports the `@mixin`s of the class-like naming undefined classes or with invalid type arguments. A trait's
      * mixins referring to `self` or `static` are checked for each class using the trait, where they mean that class.
      *
