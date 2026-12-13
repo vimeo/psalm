@@ -6,9 +6,11 @@ namespace Psalm\Tests;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function defined;
 use function getcwd;
 
 use const DIRECTORY_SEPARATOR;
@@ -46,6 +48,56 @@ final class ConstantTest extends TestCase
         );
 
         $this->analyzeFile($file2, new Context());
+    }
+
+    public function testBuildDependentConstantsAreNotLiteral(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $types = [
+            'DEFAULT_INCLUDE_PATH' => 'non-empty-string',
+            'GD_VERSION' => 'non-empty-string',
+            'GMP_VERSION' => 'non-empty-string',
+            'ICONV_IMPL' => 'non-empty-string',
+            'ICONV_VERSION' => 'non-empty-string',
+            'LIBEXSLT_DOTTED_VERSION' => 'non-empty-string',
+            'LIBXML_DOTTED_VERSION' => 'non-empty-string',
+            'LIBXML_LOADED_VERSION' => 'non-empty-string',
+            'LIBXSLT_DOTTED_VERSION' => 'non-empty-string',
+            'MB_ONIGURUMA_VERSION' => 'non-empty-string',
+            'ODBC_TYPE' => 'non-empty-string',
+            'PASSWORD_ARGON2_PROVIDER' => 'non-empty-string',
+            'PCRE_VERSION' => 'non-empty-string',
+            'PHP_SHLIB_SUFFIX' => 'non-empty-string',
+            'READLINE_LIB' => 'non-empty-string',
+            'SODIUM_LIBRARY_VERSION' => 'non-empty-string',
+            'XML_SAX_IMPL' => 'non-empty-string',
+            'ZLIB_VERSION' => 'non-empty-string',
+            'GD_EXTRA_VERSION' => 'string',
+            'PHP_SBINDIR' => 'string',
+            'GD_BUNDLED' => 'int<0, 1>',
+            'PCRE_JIT_SUPPORT' => 'bool',
+            'ZEND_DEBUG_BUILD' => 'bool',
+            'ZEND_THREAD_SAFE' => 'bool',
+            'GD_MAJOR_VERSION' => 'int<0, max>',
+            'PCRE_VERSION_MAJOR' => 'int<0, max>',
+            'PHP_WINDOWS_VERSION_BUILD' => 'int<0, max>',
+            'SODIUM_LIBRARY_MAJOR_VERSION' => 'int<0, max>',
+            'LIBXML_VERSION' => 'int<1, max>',
+            'LIBXSLT_VERSION' => 'int<1, max>',
+            'PHP_FD_SETSIZE' => 'int<1, max>',
+            'ZLIB_VERNUM' => 'int<1, max>',
+        ];
+
+        foreach ($types as $const_name => $type) {
+            // some depend on the extensions, the version or the OS of the PHP running the tests
+            if (defined($const_name)) {
+                $this->assertSame(
+                    $type,
+                    ConstFetchAnalyzer::getGlobalConstType($codebase, $const_name, $const_name)?->getId(),
+                    $const_name,
+                );
+            }
+        }
     }
 
     public function testTheNamespaceConstantsOfAnEarlierAnalysisAreForgotten(): void
@@ -2912,6 +2964,22 @@ final class ConstantTest extends TestCase
                     '$b' => 'true',
                 ],
             ],
+            'booleanCastClassConstant' => [
+                'code' => '<?php
+                    class X {
+                        public const A = (bool) 1;
+                        public const B = (bool) "";
+                    }
+
+                    $a = X::A;
+                    $b = X::B;',
+                'assertions' => [
+                    '$a' => 'true',
+                    '$b' => 'false',
+                ],
+                'ignored_issues' => ['MissingClassConstType'],
+                'php_version' => '8.5',
+            ],
             'protectedClassConstantAccessibilitySameNameInChild' => [
                 'code' => '<?php
                     class A {
@@ -4286,6 +4354,45 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'buildDependentConstantsCanBeCheckedForAnotherBuild' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    function threadModel(): string {
+                        return ZEND_THREAD_SAFE ? "ZTS" : "NTS";
+                    }
+
+                    function jit(): string {
+                        return \PCRE_JIT_SUPPORT ? "jit" : "no jit";
+                    }
+
+                    function oldLibxml(): bool {
+                        return LIBXML_VERSION < 20900 || LIBXML_LOADED_VERSION === "20900";
+                    }
+
+                    function sharedLibrary(): string {
+                        return match (PHP_SHLIB_SUFFIX) {
+                            "dll" => "Windows",
+                            "dylib", "so" => "Unix",
+                            default => "other",
+                        };
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'buildDependentConstantInClassConstantIsNotLiteral' => [
+                'code' => '<?php
+                    class A {
+                        const THREAD_SAFE = ZEND_THREAD_SAFE;
+                    }
+                    $threadSafe = A::THREAD_SAFE;
+                ',
+                'assertions' => [
+                    '$threadSafe===' => 'bool',
+                ],
+            ],
             'phpDebugInClassConstantIsBoolSincePhp84' => [
                 'code' => '<?php
                     class A {
@@ -4960,6 +5067,13 @@ final class ConstantTest extends TestCase
                     namespace B {
                         echo \A\FOO;
                     }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'relativeUppercaseTrueIsAConstantOfTheNamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    echo (string) namespace\\TRUE;',
                 'error_message' => 'UndefinedConstant',
             ],
             'preventStaticClassConstWithoutRef' => [
