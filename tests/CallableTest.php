@@ -4677,6 +4677,36 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'setErrorHandlerTakesAHandlerNotReturningABool' => [
+                'code' => '<?php
+                    set_error_handler(static function (): void {});
+
+                    set_error_handler(static fn() => null);
+
+                    set_error_handler(static function (int $_type, string $message): void {
+                        echo $message;
+                    });
+
+                    function chain(?callable $previous): void {
+                        set_error_handler(
+                            static function (int $type, string $message) use ($previous): mixed {
+                                return $previous ? $previous($type, $message) : false;
+                            },
+                        );
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'setErrorHandlerTakesAHandlerReturningNothingBeforePhp8' => [
+                'code' => '<?php
+                    set_error_handler(static function (int $_type, string $message): void {
+                        echo $message;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'setErrorHandlerTakesAHandlerRequiringTheContextArgumentBeforePhp8' => [
                 'code' => '<?php
                     set_error_handler(
