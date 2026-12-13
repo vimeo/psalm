@@ -261,7 +261,9 @@ final class ExpressionIdentifier
         $needle_type = $source->node_data->getType($needle);
 
         // an object may be cast to another string each time
-        if ($needle_type?->isString() !== true) {
+        if ($needle_type === null
+            || (!$needle_type->isString() && !$needle instanceof PhpParser\Node\Expr\ClassConstFetch)
+        ) {
             return null;
         }
 

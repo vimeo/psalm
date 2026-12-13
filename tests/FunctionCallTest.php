@@ -3300,6 +3300,29 @@ final class FunctionCallTest extends TestCase
                         return explode(":", $line, 2)[1];
                     }
 
+                    abstract class Plugin {
+                        const SEPARATOR = ":";
+
+                        public function constantOfTheCalledClass(string $line): string {
+                            return str_contains($line, static::SEPARATOR) ? explode(static::SEPARATOR, $line, 2)[1] : "";
+                        }
+                    }
+
+                    function changedInACatchThatLeaves(string $line, string $other): string {
+                        assert(str_contains($line, ":"));
+
+                        try {
+                            echo random_int(0, 1);
+                        } catch (\Exception $e) {
+                            $line = $other;
+                            throw $e;
+                        } finally {
+                            echo "done";
+                        }
+
+                        return explode(":", $line, 2)[1];
+                    }
+
                     function checkedBeforeTheTry(string $line): string {
                         assert(str_contains($line, ":"));
 
@@ -3315,7 +3338,7 @@ final class FunctionCallTest extends TestCase
                     }
                     PHP,
                 'assertions' => [],
-                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'ignored_issues' => ['MixedArgument', 'RiskyTruthyFalsyComparison'],
                 'php_version' => '8.0',
             ],
             'explodeOfStringFoundToContainTheSeparatorKeepsTheTypeOfTheParts' => [
@@ -3545,6 +3568,53 @@ final class FunctionCallTest extends TestCase
                             echo random_int(0, 1);
                         } catch (Exception $_) {
                             $parts = explode($separator, $s, 2);
+                            /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
+                        }
+                    }
+
+                    function assignedInACatchThatLeaves(string $s, string $other): void {
+                        assert(str_contains($s, ":"));
+
+                        try {
+                            echo random_int(0, 1);
+                        } catch (Exception $e) {
+                            $s = $other;
+                            throw $e;
+                        } finally {
+                            $parts = explode(":", $s, 2);
+                            /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
+                        }
+                    }
+
+                    function assignedInACatchOfANestedTry(string $s, string $other): void {
+                        assert(str_contains($s, ":"));
+
+                        try {
+                            try {
+                                echo random_int(0, 1);
+                            } catch (Exception $e) {
+                                $s = $other;
+                                throw $e;
+                            }
+                        } catch (Exception $_) {
+                            $parts = explode(":", $s, 2);
+                            /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
+                        }
+                    }
+
+                    function assignedBeforeAReturn(string $s, string $other): void {
+                        assert(str_contains($s, ":"));
+
+                        try {
+                            switch (rand(0, 3)) {
+                                case 1:
+                                    $s = $other;
+                                    return;
+                                default:
+                                    echo "other";
+                            }
+                        } finally {
+                            $parts = explode(":", $s, 2);
                             /** @psalm-check-type-exact $parts = list{0: string, 1?: string} */;
                         }
                     }

@@ -83,6 +83,10 @@ final class ThrowAnalyzer
             ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
         }
 
+        for ($outer_scope = $context->try_scope; $outer_scope !== null; $outer_scope = $outer_scope->outer) {
+            $outer_scope->addChanges($context->parent_remove_vars);
+        }
+
         if ($context->finally_scope) {
             foreach ($context->vars_in_scope as $var_id => $type) {
                 if (isset($context->finally_scope->vars_in_scope[$var_id])) {
