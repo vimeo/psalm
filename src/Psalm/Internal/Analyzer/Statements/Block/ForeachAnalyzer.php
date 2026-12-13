@@ -399,6 +399,7 @@ final class ForeachAnalyzer
                     $item_type,
                     false,
                     ['an item of ' . $iterated_var_id],
+                    $item_type,
                 );
             }
         }

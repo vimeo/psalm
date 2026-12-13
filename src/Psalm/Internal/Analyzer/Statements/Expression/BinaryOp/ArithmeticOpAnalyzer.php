@@ -256,7 +256,8 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
-     * A template whose bound is only ints and floats is the sum of the results for each of them
+     * A template whose bound is only ints and floats is the sum of the results for each of them, and an array-key
+     * is an int or a string
      *
      * @psalm-pure
      * @return list<Atomic>
@@ -270,6 +271,9 @@ final class ArithmeticOpAnalyzer
                 foreach ($part->as->getAtomicTypes() as $bound_part) {
                     $parts[] = $bound_part;
                 }
+            } elseif ($part instanceof TArrayKey) {
+                $parts[] = new TInt($part->from_docblock);
+                $parts[] = new TString($part->from_docblock);
             } else {
                 $parts[] = $part;
             }
