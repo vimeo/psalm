@@ -2788,6 +2788,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         yield 'a protocol that may not exist' => ['getprotobynumber((int) $value)', true];
         yield 'an unknown image type' => ['image_type_to_extension((int) $value)', false];
         yield 'an unknown format' => ['(string) (idate($value) - idate("Z"))', false];
+        yield 'a name in another case' => ['(string) (IDate($value) - IDate("Z"))', false];
         yield 'the usage of the process' => ['(string) count(getrusage())', false];
     }
 

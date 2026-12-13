@@ -465,6 +465,8 @@ final class FunctionCallReturnTypeFetcher
         'getrusage' => true,
         'idate' => true,
         'image_type_to_extension' => true,
+        'intlcal_get_actual_maximum' => true,
+        'intlcal_get_actual_minimum' => true,
         'intltz_count_equivalent_ids' => true,
         'intltz_get_equivalent_id' => true,
         'locale_get_display_language' => true,
@@ -474,9 +476,10 @@ final class FunctionCallReturnTypeFetcher
         'locale_get_display_variant' => true,
         'mhash' => true,
         'numfmt_get_locale' => true,
-        'odbc_field_precision' => true,
         'pspell_suggest' => true,
         'resourcebundle_locales' => true,
+        'swoole_timer_after' => true,
+        'swoole_timer_tick' => true,
         'tidy_get_opt_doc' => true,
         'tidy_parse_string' => true,
         'tidy_repair_string' => true,
@@ -492,6 +495,7 @@ final class FunctionCallReturnTypeFetcher
         TCallable $callmap_callable,
     ): Union {
         $stmt_type = $callmap_callable->return_type ?: Type::getMixed();
+        $function_id = strtolower($function_id);
 
         if (!isset(self::ALWAYS_FALSABLE_FUNCTIONS[$function_id])
             && $stmt_type->isFalsable()
