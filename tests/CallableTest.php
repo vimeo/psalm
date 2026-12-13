@@ -4716,6 +4716,19 @@ final class CallableTest extends TestCase
                     takesCallable("strtr");
                     takesNullableCallable("strtr");',
             ],
+            'pureNativeFunctionGivenForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable(string):string|null $c */
+                    function takesPureCallable(?callable $c): void {}
+                    takesPureCallable("strrev");
+                    takesPureCallable("strrev");
+                    takesPureCallable(strrev(...));
+                    takesPureCallable("trim");
+                    takesPureCallable(trim(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nativeFunctionNameGivenForAStringOrACallable' => [
                 'code' => '<?php
                     /** @param callable(string, string):bool|string|null $c */
@@ -7958,6 +7971,35 @@ final class CallableTest extends TestCase
                     function takesNullableCallable(?callable $c): void {}
                     takesNullableCallable("strtr");',
                 'error_message' => 'InvalidArgument',
+            ],
+            'impureNativeFunctionNamedByAStringGivenForANullablePureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable(string):bool|null $c */
+                    function takesPureCallable(?callable $c): void {}
+                    takesPureCallable("unlink");',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'impureNativeFunctionUsedBeforeNamedByAStringGivenForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable(string):bool|null $c */
+                    function takesPureCallable(?callable $c): void {}
+                    unlink("a");
+                    takesPureCallable("unlink");',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnImpureNativeFunctionUsedBeforeGivenForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable(string):bool|null $c */
+                    function takesPureCallable(?callable $c): void {}
+                    unlink("a");
+                    takesPureCallable(unlink(...));',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'callableMultipleParamsWithOptional' => [
                 'code' => '<?php
