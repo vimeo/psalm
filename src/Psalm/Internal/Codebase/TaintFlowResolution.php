@@ -139,12 +139,6 @@ final class TaintFlowResolution
     private const SERIALIZATION_CLASS = 'serialization';
 
     /**
-     * The class of the open assignment of a value that holds no object (see DataFlowGraph::NON_OBJECT_PATH_TYPE): no
-     * fetch of a property takes it.
-     */
-    private const NON_OBJECT_CLASS = 'non-object';
-
-    /**
      * How many of its innermost open assignments of each expression type a flow outside of any context keeps
      * at most: a loop can wrap a value further every time. Past those, a fetch of an open assignment the
      * flow forgot isn't ignored (see getNextOpenAssignments()): the flow may take taints it doesn't have
@@ -1334,8 +1328,6 @@ final class TaintFlowResolution
 
         unset($links, $ids);
 
-        $this->dropUnobservedNonObjectPaths($reverse);
-
         // The search runs backwards from the sinks over the forward edges, treating specialization links
         // as bidirectional so that a node whose specialized or de-specialized form can reach a sink is
         // itself kept (the resolution walk maps freely between the two).
@@ -1399,146 +1391,6 @@ final class TaintFlowResolution
         $this->computeTaintAddingReachable($reverse);
 
         return $sink_reachable;
-    }
-
-    /**
-     * Makes the paths of a value holding no object into a parameter (see DataFlowGraph::NON_OBJECT_PATH_TYPE) plain
-     * arguments where no fetch of a property can observe their open assignment: one reached with no property assigned
-     * past it (a fetch of a property of the value itself, as the parameter or anything it is passed on as). The open
-     * assignment otherwise only splits the flows of the value from the others into states of their own everywhere they
-     * go, which makes the nodes they reach converge (see CONVERGING_STATES), and their flows leave through all the call
-     * sites there.
-     *
-     * Whether one may observe it is found backwards from the fetches of properties, by the number of properties
-     * assigned past it before the fetch, up to MAX_OPEN_ASSIGNMENT_DEPTH, through the specializations of the nodes
-     * too, matching the calls: a fetch past the return of one call of a function-like doesn't observe the open
-     * assignments of the arguments of its other calls. A decoding forgets it (see applyPathType()): no fetch past one
-     * observes it.
-     *
-     * @param array<string, string|list<string>> $reverse
-     * @psalm-capabilities read-props|write-this-props
-     */
-    private function dropUnobservedNonObjectPaths(array $reverse): void
-    {
-        $non_object_paths = [];
-        /** @var array<string, int> $observed the depths past which a fetch observes an open assignment, as bits */
-        $observed = [];
-        /** @var array<string, array<string, int>> $seen the same, by the call the search came back from */
-        $seen = [];
-        /** @var list<array{string, int, string}> $queue */
-        $queue = [];
-
-        foreach ($this->forward_edges as $from_id => $destinations) {
-            foreach ($destinations as $to_id => $path) {
-                if ($path->type === DataFlowGraph::NON_OBJECT_PATH_TYPE) {
-                    $non_object_paths[] = [$from_id, $to_id];
-                } elseif (str_starts_with($path->type, 'property-fetch') && !isset($seen[''][$from_id])) {
-                    $seen[''][$from_id] = 1;
-                    $queue[] = [$from_id, 0, ''];
-                }
-            }
-        }
-
-        if ($non_object_paths === []) {
-            return;
-        }
-
-        while ($queue) {
-            [$id, $depth, $call] = array_pop($queue);
-            $observed[$id] = ($observed[$id] ?? 0) | (1 << $depth);
-            $key = $this->getLinkSpecializationKey($id);
-            $next = [];
-
-            // A specialized node leads to the flows of its call only: from its unspecialized form, the search goes on
-            // to the specialization of the call it came back from (as the walk does: see exitThroughCaller()), or to
-            // all of them if it doesn't know the call.
-            $linked_ids = (array) ($this->specialization_links[$id] ?? []);
-
-            if ($key !== null) {
-                foreach ($linked_ids as $linked_id) {
-                    $next[] = [$linked_id, $depth, $key];
-                }
-            } else {
-                $of_call = [];
-
-                if ($call !== '') {
-                    foreach ($linked_ids as $linked_id) {
-                        if ($this->getLinkSpecializationKey($linked_id) === $call) {
-                            $of_call[] = $linked_id;
-                        }
-                    }
-                }
-
-                foreach ($of_call ?: $linked_ids as $linked_id) {
-                    $next[] = [$linked_id, $depth, ''];
-                }
-            }
-
-            foreach ((array) ($reverse[$id] ?? []) as $from_id) {
-                $type = $this->forward_edges[$from_id][$id]->type;
-
-                if ($type === DataFlowGraph::UNSERIALIZATION_PATH_TYPE
-                    || $type === DataFlowGraph::TEXT_UNSERIALIZATION_PATH_TYPE
-                    || $type === DataFlowGraph::DECODING_PATH_TYPE
-                ) {
-                    continue;
-                }
-
-                if (str_starts_with($type, 'property-assignment') || $type === DataFlowGraph::NON_OBJECT_PATH_TYPE) {
-                    $from_depth = $depth - 1;
-                } elseif (str_starts_with($type, 'property-fetch')) {
-                    $from_depth = $depth + 1;
-                } else {
-                    $from_depth = $depth;
-                }
-
-                // the edges into a specialized node come from the call, where the search knows no call anymore
-                $next[] = [$from_id, $from_depth, $key !== null ? '' : $call];
-            }
-
-            foreach ($next as [$next_id, $next_depth, $next_call]) {
-                if ($next_depth < 0
-                    || $next_depth > self::MAX_OPEN_ASSIGNMENT_DEPTH
-                    || (($seen[$next_call][$next_id] ?? 0) & (1 << $next_depth)) !== 0
-                ) {
-                    continue;
-                }
-
-                $seen[$next_call][$next_id] = ($seen[$next_call][$next_id] ?? 0) | (1 << $next_depth);
-                $queue[] = [$next_id, $next_depth, $next_call];
-            }
-        }
-
-        foreach ($non_object_paths as [$from_id, $to_id]) {
-            if ((($observed[$to_id] ?? 0) & 1) === 0) {
-                $path = $this->forward_edges[$from_id][$to_id];
-                $this->forward_edges[$from_id][$to_id] = new Path(
-                    'arg',
-                    $path->length,
-                    $path->added_taints,
-                    $path->removed_taints,
-                    $path->restored_taints,
-                );
-            }
-        }
-    }
-
-    /**
-     * The specialization key of node $id if it is a specialized node, else null (see linkSpecialization())
-     *
-     * @psalm-mutation-free
-     */
-    private function getLinkSpecializationKey(string $id): ?string
-    {
-        $row = $this->nodes[$id] ?? $this->sources[$id] ?? null;
-
-        if ($row !== null) {
-            return $this->table->getSpecializationKey($id, $row);
-        }
-
-        $pos = strpos($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR);
-
-        return $pos === false ? null : substr($id, $pos + strlen(TaintFlowGraph::SPECIALIZATION_SEPARATOR));
     }
 
     /**
@@ -2040,10 +1892,6 @@ final class TaintFlowResolution
             return [-1, null, -1, self::ARRAY_FAMILY, null, false];
         }
 
-        if ($path_type === DataFlowGraph::NON_OBJECT_PATH_TYPE) {
-            return [-1, null, -1, self::PROPERTY_FAMILY, null, false];
-        }
-
         if ($path_type === 'arraykey-fetch') {
             // it fetches the key '' (see classPassesFetch()): not the key of a value assigned under a known key
             return [self::ARRAY_FAMILY, '', self::ARRAY_FAMILY, -1, null, false];
@@ -2334,11 +2182,8 @@ final class TaintFlowResolution
     private function applyPathType(int $open_assignments, int $path_type): int
     {
         [, , $closed_family, $added_family, $foreach_marker, $fetches_elements] = $this->path_type_effects[$path_type];
-        $decodes = $this->path_types[$path_type] === DataFlowGraph::UNSERIALIZATION_PATH_TYPE
-            || $this->path_types[$path_type] === DataFlowGraph::TEXT_UNSERIALIZATION_PATH_TYPE
-            || $this->path_types[$path_type] === DataFlowGraph::DECODING_PATH_TYPE;
 
-        if ($closed_family === -1 && $added_family === -1 && !$decodes) {
+        if ($closed_family === -1 && $added_family === -1) {
             return $open_assignments;
         }
 
@@ -2383,21 +2228,6 @@ final class TaintFlowResolution
                     // one of the call entering the context, by its depth there
                     $slot = $this->getSlot($foreach_marker, -$closed[$closed_family]);
                 }
-            }
-        }
-
-        if ($decodes) {
-            // what is decoded from a string may be an object (unserialize(), json_decode(), simplexml_load_string()),
-            // whatever the string was given to a function as (see DataFlowGraph::NON_OBJECT_PATH_TYPE), also as the
-            // argument of the call entering the context
-            $made[self::PROPERTY_FAMILY] = array_values(array_filter(
-                $made[self::PROPERTY_FAMILY],
-                fn(int $assignment): bool => $assignment < 0
-                    || $this->path_types[$assignment] !== DataFlowGraph::NON_OBJECT_PATH_TYPE,
-            ));
-
-            if ($closed[self::PROPERTY_FAMILY] !== self::NO_CALL) {
-                $closed[self::PROPERTY_FAMILY] = self::FORGOTTEN;
             }
         }
 
@@ -4276,7 +4106,7 @@ final class TaintFlowResolution
         $array_assignments = $made[self::ARRAY_FAMILY];
         $array_left = count($array_assignments) - $closed[self::ARRAY_FAMILY];
 
-        if ($array_left <= 0 || $this->holdsObjectLeft($made[self::PROPERTY_FAMILY], $closed[self::PROPERTY_FAMILY])) {
+        if ($array_left <= 0 || count($made[self::PROPERTY_FAMILY]) > $closed[self::PROPERTY_FAMILY]) {
             return true;
         }
 
@@ -4329,25 +4159,6 @@ final class TaintFlowResolution
     }
 
     /**
-     * Whether open assignments of properties $assignments are left once the $closed innermost are closed, but for
-     * those of a value that holds no object (see DataFlowGraph::NON_OBJECT_PATH_TYPE): they wrap the value in no
-     * object.
-     *
-     * @param list<int> $assignments
-     * @psalm-mutation-free
-     */
-    private function holdsObjectLeft(array $assignments, int $closed): bool
-    {
-        for ($i = count($assignments) - $closed - 1; $i >= 0; $i--) {
-            if ($assignments[$i] < 0 || $this->path_types[$assignments[$i]] !== DataFlowGraph::NON_OBJECT_PATH_TYPE) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
      * Whether the flows of state $state entering a walk whose flow made no open assignment and closed $closed of
      * theirs of each expression type are anywhere in an array there (see isAnywhereInArray()): what is left of
      * their open assignments is none or overwrites. Only those outside of any context know it.
@@ -4360,7 +4171,7 @@ final class TaintFlowResolution
         [$made, $state_closed] = $this->open_assignments[$this->state_keys[$state] & 0xFFFFFFFF];
 
         if ($state_closed[self::ARRAY_FAMILY] !== self::NO_CALL
-            || $this->holdsObjectLeft($made[self::PROPERTY_FAMILY], $closed[self::PROPERTY_FAMILY])
+            || count($made[self::PROPERTY_FAMILY]) > $closed[self::PROPERTY_FAMILY]
         ) {
             return false;
         }
@@ -4559,10 +4370,6 @@ final class TaintFlowResolution
             return self::SERIALIZATION_CLASS;
         }
 
-        if ($assignment_type === DataFlowGraph::NON_OBJECT_PATH_TYPE) {
-            return self::NON_OBJECT_CLASS;
-        }
-
         if ($family === self::ARRAY_FAMILY && $assignment_type === 'arrayvalue-assignment') {
             return self::UNKEYED_VALUE_CLASS;
         }
@@ -4643,10 +4450,6 @@ final class TaintFlowResolution
         if ($class === self::UNKEYED_VALUE_CLASS) {
             // a value assigned under any key: the keys of the array don't hold it
             return $fetched_key !== '';
-        }
-
-        if ($class === self::NON_OBJECT_CLASS) {
-            return false;
         }
 
         if ($class === '' || $class === self::SERIALIZATION_CLASS) {
