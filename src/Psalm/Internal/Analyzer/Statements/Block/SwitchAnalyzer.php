@@ -265,8 +265,16 @@ final class SwitchAnalyzer
             }
 
             $stmt->setAttribute('allMatched', true);
-        } elseif ($switch_scope->possibly_redefined_vars) {
-            foreach ($switch_scope->possibly_redefined_vars as $var_id => $type) {
+        } else {
+            // a value may match no case, so what the cases assign is not defined after the switch, as after an if
+            // without an else
+            foreach ($switch_scope->new_vars_in_scope ?? [] as $var_id => $type) {
+                if (!isset($context->vars_in_scope[$var_id])) {
+                    $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
+                }
+            }
+
+            foreach ($switch_scope->possibly_redefined_vars ?? [] as $var_id => $type) {
                 if (isset($context->vars_in_scope[$var_id])) {
                     $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
                         $statements_analyzer,

@@ -1148,6 +1148,21 @@ final class SwitchTypeTest extends TestCase
                         return $a;
                     }',
             ],
+            'varAssignedInACaseOfASwitchWithoutDefaultIsPossiblyUndefinedAfterItWithItsType' => [
+                'code' => '<?php
+                    function f(int $i, string $value): void {
+                        switch ($i) {
+                            case 1:
+                                $a = $value;
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $a? = string */
+                        echo $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+            ],
             'switchWithoutDefaultNarrowsNullWhenEveryCaseReturns' => [
                 'code' => '<?php
                     function f(?string $type): int {

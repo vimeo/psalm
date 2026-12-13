@@ -20393,6 +20393,22 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintAssignedInASwitchCaseWithoutDefaultReachesTheReadAfterTheSwitch' => [
+                'code' => '<?php // --taint-analysis
+                    function f(int $i): void {
+                        $value = (string) $_GET["a"];
+
+                        switch ($i) {
+                            case 1:
+                                $a = $value;
+                                break;
+                        }
+
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        echo $a;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintWrittenAtAnOffsetOfANarrowedMixedVarInATernaryBranchReachesTheReadAfterIt' => [
                 'code' => '<?php // --taint-analysis
                     /** @param mixed $u */
