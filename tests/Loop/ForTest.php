@@ -796,6 +796,16 @@ final class ForTest extends TestCase
                         throw new RuntimeException($error);
                     }',
             ],
+            'codeAfterAnInfiniteForWithoutABreakIsNotReached' => [
+                'code' => '<?php
+                    for (;;) {
+                        $a = "hello";
+                    }
+
+                    echo $a;',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'forVarAssignedBeforeTheContinueOfABodyEndingInAnInfiniteFor' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1524,15 +1534,6 @@ final class ForTest extends TestCase
                       foreach ([1, 2, 3] as $i) {}
                     }',
                 'error_message' => 'LoopInvalidation',
-            ],
-            'forInfiniteNoBreak' => [
-                'code' => '<?php
-                    for (;;) {
-                        $a = "hello";
-                    }
-
-                    echo $a;',
-                'error_message' => 'UndefinedGlobalVariable',
             ],
             'nestedEchoAfterFor' => [
                 'code' => '<?php

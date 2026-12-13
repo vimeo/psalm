@@ -418,6 +418,16 @@ final class WhileTest extends TestCase
                         return $row;
                     }',
             ],
+            'codeAfterAWhileTrueWithoutABreakIsNotReached' => [
+                'code' => '<?php
+                    while (true) {
+                        $a = "hello";
+                    }
+
+                    echo $a;',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'whileChainOfPropertyAssignmentsCarriesTheTypeToTheFirstOne' => [
                 'code' => '<?php
                     final class P {
@@ -3631,15 +3641,6 @@ final class WhileTest extends TestCase
                     }
                     echo $name;',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
-            ],
-            'whileTrueNoBreak' => [
-                'code' => '<?php
-                    while (true) {
-                        $a = "hello";
-                    }
-
-                    echo $a;',
-                'error_message' => 'UndefinedGlobalVariable',
             ],
             'invalidateByRefAssignmentWithRedundantCondition' => [
                 'code' => '<?php
