@@ -2094,6 +2094,14 @@ final class TemplateStandinTypeReplacer
                 );
             }
 
+            // the input may take more of a bound naming its own template (`array<T>`) than the parts found in it
+            if ($generic_param !== null
+                && $generic_param->getId() !== $input_type->getId()
+                && self::isBoundedByItself($atomic_type, $replacement_type, $template_result)
+            ) {
+                $bound_part_is_generic = true;
+            }
+
             // the parts of a bound that is generic in other templates are not known yet
             if ($generic_param !== null && !$bound_part_is_generic && !$generic_param->isUnionEmpty()) {
                 $generic_param = $generic_param->freeze();

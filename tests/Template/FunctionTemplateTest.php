@@ -940,6 +940,25 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableTakingATemplateBoundedByItself' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|array<T>
+                     * @param T $tree
+                     * @param callable(T): void $callback
+                     */
+                    function walk(int|array $tree, callable $callback): void {}
+
+                    /** @param array<int> $tree */
+                    function f(array $tree): void
+                    {
+                        walk($tree, function (int|array $node): void {});
+                        walk($tree, function (mixed $node): void {});
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templatesBoundedByEachOther' => [
                 'code' => '<?php
                     /** @template E */

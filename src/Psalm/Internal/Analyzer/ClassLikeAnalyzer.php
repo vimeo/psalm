@@ -22,7 +22,6 @@ use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
-use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
@@ -1287,25 +1286,17 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $written_type_arg_count = $given_param_count
                 - count(PurityArguments::split($written_type_args ?? [])[1]);
 
-            // the bounds of type templates may use purity templates, which come after them
-            $previous_extended = [];
+            // a bound may name the template itself (`T of Comparable<T>`) or one after it
             $extended_types = [];
 
             foreach ($parent_storage->template_types as $template_name => $type_map) {
-                $extended_purity = $storage->template_extended_params[$parent_storage->name][$template_name] ?? null;
+                $extended_type = $storage->template_extended_params[$parent_storage->name][$template_name] ?? null;
 
                 foreach ($type_map as $declaring_class => $template_type) {
-                    if ($extended_purity !== null
-                        && !TemplateDefaults::isLeftToBound($extended_purity, $template_type)
+                    if ($extended_type !== null
+                        && !TemplateDefaults::isLeftToBound($extended_type, $template_type)
                     ) {
-                        $extended_types[$template_name] = [$declaring_class => $extended_purity];
-                    }
-
-                    if ($extended_purity !== null
-                        && Capabilities::isPurityType($template_type)
-                        && Capabilities::isPurityType($extended_purity)
-                    ) {
-                        $previous_extended[$template_name] = [$declaring_class => $extended_purity];
+                        $extended_types[$template_name] = [$declaring_class => $extended_type];
                     }
                 }
             }
@@ -1424,26 +1415,10 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                                 || ($i >= $written_type_arg_count
                                     && !isset($parent_storage->purity_templates[$template_name]))))
                     ) {
-                        $template_result = new TemplateResult(
-                            $previous_extended ?: [],
-                            [],
-                        );
-
-                        // the bound may name the template itself (`T of Comparable<T>`) or one after it
                         $template_type_copy = TemplateInferredTypeReplacer::replace(
                             $template_type,
-                            new TemplateResult([], [...$extended_types, ...$previous_extended]),
+                            new TemplateResult([], $extended_types),
                             $codebase,
-                        );
-
-                        $template_type_copy = TemplateStandinTypeReplacer::replace(
-                            $template_type_copy,
-                            $template_result,
-                            $codebase,
-                            null,
-                            $extended_type,
-                            null,
-                            null,
                         );
 
                         // `static` in the bound is the class extending it: exactly that class, when it is final
@@ -1484,15 +1459,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                                 ),
                                 $storage->suppressed_issues + $this->getSuppressedIssues(),
                             );
-                        } else {
-                            $previous_extended[$template_name] = [
-                                $declaring_class => $extended_type,
-                            ];
                         }
-                    } else {
-                        $previous_extended[$template_name] = [
-                            $declaring_class => $extended_type,
-                        ];
                     }
                 }
 

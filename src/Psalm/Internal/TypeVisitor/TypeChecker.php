@@ -562,6 +562,9 @@ final class TypeChecker extends TypeVisitor
 
                 foreach ($expected_type_params[$expected_template_name] as $defining_class => $expected_type_param) {
                     if (TemplateDefaults::isLeftToBound($type_param, $expected_type_param)) {
+                        $template_result->lower_bounds[$expected_template_name][$defining_class][]
+                            = new TemplateBound($type_param);
+
                         continue;
                     }
 

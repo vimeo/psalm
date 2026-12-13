@@ -395,7 +395,7 @@ final class TemplateDefaults
      * Whether a type argument is the bound of its template with the templates of the class in it: what `Repository`
      * without type arguments is filled with for `T of Comparable<T>`. It is of the bound, whatever T is.
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function isLeftToBound(Union $type_argument, Union $bound): bool
     {

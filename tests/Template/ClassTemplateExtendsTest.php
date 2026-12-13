@@ -454,6 +454,24 @@ final class ClassTemplateExtendsTest extends TestCase
                      */
                     function f(Repository $a, object $b, array $list, string $class): void {}',
             ],
+            'templateArgumentWrittenLikeTheBoundIsUsedInLaterBounds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @template V of list<U>
+                     */
+                    abstract class Foo {
+                        /** @param Foo<T, T, list<T>> $foo */
+                        public function take(Foo $foo): void {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Foo<T, T, list<T>>
+                     */
+                    abstract class Child extends Foo {}',
+            ],
             'templateBoundedByItselfLeftOutInExtendsIsOnlyMissing' => [
                 'code' => '<?php
                     /** @template T */
