@@ -521,6 +521,45 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testStubbedMethodKeepsItsParamsOverTheMethodTagOfTheClass(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            "Argument 1 of TaggedForeignKey::onDelete expects 'cascade'|'restrict', but 'cascad' provided",
+        );
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/method_tag_class.phpstub" />
+                        <file name="tests/fixtures/stubs/method_tag_class_override.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(TaggedForeignKey $key): void {
+                    $key->onDelete("cascad");
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testStubFileClass(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

@@ -3967,6 +3967,25 @@ final class FunctionCallTest extends TestCase
                     '$c' => 'bool',
                 ],
             ],
+            'binarySafeStringComparisonReturnsAnyInt' => [
+                'code' => '<?php
+                    function test(string $a, string $b): void {
+                        $cmp = strcmp($a, $b);
+                        if ($cmp === -2) {} // strcmp("apple", "cherry")
+
+                        $case_cmp = strcasecmp($a, $b);
+                        if ($case_cmp === -2) {}
+
+                        $n_cmp = strncmp($a, $b, 5);
+                        if ($n_cmp === -2) {}
+
+                        $n_case_cmp = strncasecmp($a, $b, 5);
+                        if ($n_case_cmp === -2) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'getTimeOfDay' => [
                 'code' => '<?php
                     $a = gettimeofday(true) - gettimeofday(true);
@@ -3974,8 +3993,96 @@ final class FunctionCallTest extends TestCase
                     $c = gettimeofday(false);',
                 'assertions' => [
                     '$a' => 'float',
-                    '$b' => 'array<string, int>',
-                    '$c' => 'array<string, int>',
+                    '$b===' => 'array{dsttime: int, minuteswest: int, sec: int, usec: int}',
+                    '$c===' => 'array{dsttime: int, minuteswest: int, sec: int, usec: int}',
+                ],
+            ],
+            'localtime' => [
+                'code' => '<?php
+                    $year = localtime(null, true)["tm_year"] + 1900;
+                    $hour = localtime()[2];
+                    $list = localtime(0, false);
+                    $shape = localtime(associative: true);
+
+                    function either(bool $associative): array {
+                        $either = localtime(0, $associative);
+                        /** @psalm-check-type-exact $either = array{tm_sec: int, tm_min: int, tm_hour: int, tm_mday: int, tm_mon: int, tm_year: int, tm_wday: int, tm_yday: int, tm_isdst: int}|list{int, int, int, int, int, int, int, int, int} */
+                        return $either;
+                    }',
+                'assertions' => [
+                    '$year===' => 'int',
+                    '$hour===' => 'int',
+                    '$list===' => 'list{int, int, int, int, int, int, int, int, int}',
+                    '$shape===' => 'array{tm_hour: int, tm_isdst: int, tm_mday: int, tm_min: int, tm_mon: int, tm_sec: int, tm_wday: int, tm_yday: int, tm_year: int}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'localtimeBeforePhp80' => [
+                'code' => '<?php
+                    $hour = localtime()[2];
+                    $year = localtime(0, true)["tm_year"];',
+                'assertions' => [
+                    '$hour===' => 'int',
+                    '$year===' => 'int',
+                ],
+            ],
+            'localeconv' => [
+                'code' => '<?php
+                    $conv = localeconv();
+                    $decimal_point = $conv["decimal_point"];
+                    $frac_digits = $conv["frac_digits"];
+                    $grouping = $conv["mon_grouping"];',
+                'assertions' => [
+                    '$decimal_point===' => 'string',
+                    '$frac_digits===' => 'int',
+                    '$grouping===' => 'list<int>',
+                ],
+            ],
+            'passwordGetInfoAndAlgos' => [
+                'code' => '<?php
+                    $info = password_get_info("hash");
+                    $algos = password_algos();',
+                'assertions' => [
+                    '$info===' => 'array{algo: null|string, algoName: string, options: array<string, mixed>}',
+                    '$algos===' => 'list<string>',
+                ],
+            ],
+            'passwordGetInfoAlgoIsAnIntBeforePhp74' => [
+                'code' => '<?php
+                    $info = password_get_info("hash");
+                    $is_bcrypt = $info["algo"] === PASSWORD_BCRYPT;
+                    $is_default = $info["algo"] === PASSWORD_DEFAULT;
+                    $hash = password_hash("password", PASSWORD_BCRYPT);
+                    $rehash = password_needs_rehash("hash", PASSWORD_DEFAULT);',
+                'assertions' => [
+                    '$info===' => 'array{algo: int, algoName: string, options: array<string, mixed>}',
+                    '$is_bcrypt===' => 'bool',
+                    '$is_default===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.3',
+            ],
+            'statusFunctionsReturnKnownInts' => [
+                'code' => '<?php
+                    $session = session_status();
+                    $aborted = connection_aborted();
+                    $connection = connection_status();',
+                'assertions' => [
+                    '$session===' => '0|1|2',
+                    '$aborted===' => '0|1',
+                    '$connection===' => 'int<0, 3>',
+                ],
+            ],
+            'randWithoutArgumentsIsNotNegative' => [
+                'code' => '<?php
+                    $rand = rand();
+                    $mt_rand = mt_rand();
+                    $with_bounds = mt_rand(-5, 5);',
+                'assertions' => [
+                    '$rand===' => 'int<0, max>',
+                    '$mt_rand===' => 'int<0, max>',
+                    '$with_bounds===' => 'int<-5, 5>',
                 ],
             ],
             'parseUrlArray' => [
@@ -4137,9 +4244,9 @@ final class FunctionCallTest extends TestCase
                     $d = microtime(false);',
                 'assertions' => [
                     '$a' => 'float',
-                    '$b' => 'string',
-                    '$c' => 'float|string',
-                    '$d' => 'string',
+                    '$b===' => 'non-falsy-string',
+                    '$c===' => 'float|non-falsy-string',
+                    '$d===' => 'non-falsy-string',
                 ],
             ],
             'filterWithUnpackedArguments' => [
@@ -6001,6 +6108,33 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'functionsThatNeverReturnAnEmptyString' => [
+                'code' => '<?php
+                    /**
+                     * @var int $n
+                     * @var float $x
+                     * @var mixed $m
+                     */
+                    $a = dechex($n);
+                    $b = decbin($n);
+                    $c = decoct($n);
+                    $d = number_format($x);
+                    $e = serialize($m);
+                    $h = spl_object_hash(new stdClass());
+                    $i = sha1("a");
+                    $j = sha1("a", true);',
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                    '$b===' => 'non-empty-string',
+                    '$c===' => 'non-empty-string',
+                    '$d===' => 'non-empty-string',
+                    '$e===' => 'non-empty-string',
+                    '$h===' => 'non-falsy-string',
+                    '$i===' => 'non-falsy-string',
+                    '$j===' => 'non-falsy-string',
+                ],
+                'ignored_issues' => ['DeprecatedFunction', 'WeakHash'],
+            ],
             'strSplitOfANonEmptyStringIsANonEmptyList' => [
                 'code' => '<?php
                     /**
@@ -7374,6 +7508,11 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'localtimeDoesNotTakeANullTimestampBeforePhp80' => [
+                'code' => '<?php
+                    echo localtime(null, true)["tm_year"];',
+                'error_message' => 'NullArgument',
             ],
             'filterVarPossiblyUndefinedOptionsKeyOfWrongType' => [
                 'code' => '<?php
