@@ -3974,7 +3974,7 @@ final class TaintTest extends TestCase
             'secretsReturnedByHelpers' => '
                 final class Hasher {
                     private static ?bool $sha512 = null;
-                    public static function sha256(string $data): string {
+                    public static function sha256(#[\SensitiveParameter] string $data): string {
                         if (self::$sha512 ??= extension_loaded("x")) {
                             return hash("sha512", $data, true);
                         }
@@ -3995,7 +3995,7 @@ final class TaintTest extends TestCase
             // what a helper returns goes back only to the call it was given the secret at, not to its other calls
             'secretsReturnedOnlyToTheCallTheyWereGivenAt' => '
                 final class Hasher {
-                    public static function sha256(string $data): string { return hash("sha256", $data, true); }
+                    public static function sha256(#[\SensitiveParameter] string $data): string { return hash("sha256", $data, true); }
                 }
                 /** @psalm-taint-source secret_key */
                 function authKey(): string { return ""; }
@@ -4009,8 +4009,8 @@ final class TaintTest extends TestCase
                 }',
             'secretsReturnedThroughNestedHelpers' => '
                 final class Hasher {
-                    public static function sha256(string $data): string { return self::digest("sha256", $data); }
-                    private static function digest(string $algo, string $data): string { return hash($algo, $data, true); }
+                    public static function sha256(#[\SensitiveParameter] string $data): string { return self::digest("sha256", $data); }
+                    private static function digest(string $algo, #[\SensitiveParameter] string $data): string { return hash($algo, $data, true); }
                 }
                 /** @psalm-taint-source secret_key */
                 function authKey(): string { return ""; }
@@ -4020,9 +4020,9 @@ final class TaintTest extends TestCase
             // a secret is followed into two calls in one another at most (see TaintFlowGraph::MAX_FOLLOWED_CALLS)
             'secretsReturnedPastTheCallsFollowed' => '
                 final class Hasher {
-                    public static function sha256(string $data): string { return self::digest("sha256", $data); }
-                    private static function digest(string $algo, string $data): string { return self::raw($algo, $data); }
-                    private static function raw(string $algo, string $data): string { return hash($algo, $data, true); }
+                    public static function sha256(#[\SensitiveParameter] string $data): string { return self::digest("sha256", $data); }
+                    private static function digest(string $algo, #[\SensitiveParameter] string $data): string { return self::raw($algo, $data); }
+                    private static function raw(string $algo, #[\SensitiveParameter] string $data): string { return hash($algo, $data, true); }
                 }
                 /** @psalm-taint-source secret_key */
                 function authKey(): string { return ""; }
@@ -4033,9 +4033,9 @@ final class TaintTest extends TestCase
             'secretsGivenUnderTheirKey' => '
                 final class Pick {
                     /** @param array{k: string, id: string} $a */
-                    public static function id(array $a): string { return $a["id"]; }
+                    public static function id(#[\SensitiveParameter] array $a): string { return $a["id"]; }
                     /** @param array{k: string, id: string} $a */
-                    public static function key(array $a): string { return hash("sha256", $a["k"], true); }
+                    public static function key(#[\SensitiveParameter] array $a): string { return hash("sha256", $a["k"], true); }
                 }
                 /** @psalm-taint-source secret_key */
                 function authKey(): string { return ""; }
@@ -4087,10 +4087,10 @@ final class TaintTest extends TestCase
                         return $this->token === $stored;
                     }
                 }
-                function same(string $a, string $b): bool {
+                function same(#[\SensitiveParameter] string $a, string $b): bool {
                     return $a === $b; // TaintedTimingComparison
                 }
-                function sameStored(string $a, string $b): bool {
+                function sameStored(#[\SensitiveParameter] string $a, string $b): bool {
                     return $a === $b;
                 }
                 $given = (string) $_GET["t"];
@@ -4340,7 +4340,7 @@ final class TaintTest extends TestCase
                 /** @psalm-taint-source system_secret */
                 function apiKey(): string { return ""; }
                 /** @psalm-taint-escape system_secret */
-                function redact(string $value): string { return $value; }
+                function redact(#[\SensitiveParameter] string $value): string { return $value; }
                 if (getRequestPath() === stored()) {}
                 if (redact(apiKey()) === stored()) {}
                 if (md5(redact(apiKey())) === stored()) {}
@@ -4350,7 +4350,7 @@ final class TaintTest extends TestCase
                 /** @psalm-taint-source secret_key */
                 function token(): string { return ""; }
                 /** @psalm-taint-sink secret_key $token */
-                function findByToken(string $token): void {} // TaintedTimingComparison
+                function findByToken(#[\SensitiveParameter] string $token): void {} // TaintedTimingComparison
                 findByToken(token());
                 findByToken((string) $_GET["t"]);
                 echo token();
@@ -4364,6 +4364,214 @@ final class TaintTest extends TestCase
             $data[$name] = [$code, false];
             $data[$name . ' tracking unused variables'] = [$code, true];
         }
+
+        return $data;
+    }
+
+    /**
+     * The taint issues expected are those named by the comments ending the lines of the code
+     */
+    #[DataProvider('providerStackTraces')]
+    public function testStackTraces(string $code, bool $track_unused_variables, string $php_version): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $taint_issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $taint_issues[$issue->line_from][] = $issue->type;
+            }
+        }
+        ksort($taint_issues);
+
+        $expected_issues = [];
+        foreach (explode("\n", $code) as $i => $line) {
+            if (preg_match('~// (Tainted\w+)$~', $line, $matches)) {
+                $expected_issues[$i + 1][] = $matches[1];
+            }
+        }
+
+        self::assertSame($expected_issues, $taint_issues);
+    }
+
+    /**
+     * @return array<string, array{string, bool, string}>
+     * @psalm-pure
+     */
+    public static function providerStackTraces(): array
+    {
+        $cases = [
+            // each kind of secret is reported once, a system secret being a secret key too
+            'secrets' => '
+                function login(string $password): void {} // TaintedStackTrace
+                function call(string $key): void {} // TaintedStackTrace
+                function check(string $token): void {} // TaintedStackTrace
+                function both(string $value): void {} // TaintedStackTrace
+                function plain(string $value): void {}
+                login(password());
+                call(apiKey());
+                check(token());
+                both(password() . apiKey());
+                plain((string) $_GET["a"]);
+                plain("a");',
+            'marked' => '
+                use SensitiveParameter as Hidden;
+                function login(#[\SensitiveParameter] string $password): void {}
+                function aliased(#[Hidden] string $password): void {}
+                function lowercase(#[\sensitiveparameter] string $password): void {}
+                function second(string $user, #[\SensitiveParameter] string $password): void {}
+                function first(string $user, #[\SensitiveParameter] string $password): void {} // TaintedStackTrace
+                login(password());
+                aliased(password());
+                lowercase(password());
+                second("a", password());
+                first(password(), "a");',
+            // the flow goes on into the body, marked or not
+            'body' => '
+                function unmarked(string $password): void { // TaintedStackTrace
+                    echo $password; // TaintedUserSecret
+                }
+                function marked(#[\SensitiveParameter] string $password): void {
+                    echo $password; // TaintedUserSecret
+                    unmarked($password);
+                }
+                marked(password());',
+            // stack traces don\'t print default values
+            'defaults' => '
+                final class Bearer {
+                    /** @psalm-taint-source secret_key */
+                    private const SALT = "a";
+                    public function __construct(private string $salt = self::SALT) {}
+                    public function sign(string $data, string $salt = self::SALT): string { return $data . $salt; }
+                }
+                function withDefault(string $password = "a"): void {} // TaintedStackTrace
+                new Bearer();
+                (new Bearer())->sign("a");
+                withDefault();
+                withDefault(password());',
+            'parameters' => '
+                final class Credentials {
+                    public function __construct(
+                        public string $user,
+                        private string $password, // TaintedStackTrace
+                        #[\SensitiveParameter] private string $key,
+                    ) {}
+                }
+                function variadic(string ...$values): void {} // TaintedStackTrace
+                function byReference(string &$value): void {} // TaintedStackTrace
+                function named(string $user, string $password): void {} // TaintedStackTrace
+                function unpacked(string ...$values): void {} // TaintedStackTrace
+                new Credentials("a", password(), apiKey());
+                variadic("a", password());
+                $password = password();
+                byReference($password);
+                named(password: password(), user: "a");
+                unpacked(...[password()]);',
+            'closures' => '
+                $closure = function (string $password): void {}; // TaintedStackTrace
+                $closure(password());
+                $arrow = fn(string $password): string => ""; // TaintedStackTrace
+                $arrow(password());
+                $marked = fn(#[\SensitiveParameter] string $password): string => "";
+                $marked(password());
+                function firstClass(string $password): void {} // TaintedStackTrace
+                $callable = firstClass(...);
+                $callable(password());
+                function mapped(string $password): string { return ""; } // TaintedStackTrace
+                array_map("mapped", [password()]);',
+            // the attribute is on each declaration: a call runs the body of one of them
+            'methods' => '
+                class Base {
+                    public function login(string $password): void {} // TaintedStackTrace
+                    public function marked(#[\SensitiveParameter] string $password): void {}
+                    public static function staticLogin(string $password): void {} // TaintedStackTrace
+                }
+                final class Inheriting extends Base {}
+                final class Overriding extends Base {
+                    #[\Override]
+                    public function marked(string $password): void {} // TaintedStackTrace
+                }
+                class Documented {
+                    /** @param non-empty-string $password */
+                    public function marked(#[\SensitiveParameter] string $password): void {}
+                }
+                final class InheritingTheDocblock extends Documented {
+                    #[\Override]
+                    public function marked(string $password): void {} // TaintedStackTrace
+                }
+                interface Authenticator {
+                    public function authenticate(#[\SensitiveParameter] string $password): void;
+                }
+                final class Unmarked implements Authenticator {
+                    #[\Override]
+                    public function authenticate(string $password): void {} // TaintedStackTrace
+                }
+                final class Marked implements Authenticator {
+                    #[\Override]
+                    public function authenticate(#[\SensitiveParameter] string $password): void {}
+                }
+                (new Inheriting())->login(password());
+                Inheriting::staticLogin(password());
+                function marked(Base $base): void {
+                    $base->marked(password());
+                }
+                function documented(Documented $documented): void {
+                    $documented->marked(password());
+                }
+                function authenticate(Authenticator $authenticator): void {
+                    $authenticator->authenticate(password());
+                }',
+            // an escape takes the secret, and what it returns isn\'t one
+            'escapes' => '
+                /** @psalm-taint-escape user_secret */
+                function redact(string $value): string { return ""; } // TaintedStackTrace
+                /** @psalm-taint-escape system_secret */
+                function redactKey(#[\SensitiveParameter] string $value): string { return ""; }
+                function login(string $password): void {}
+                login(redact(password()));
+                login(redactKey(apiKey()));
+                login(hash("sha256", password()));',
+            'specialized' => '
+                /** @psalm-taint-specialize */
+                function specialized(string $value): string { return $value; } // TaintedStackTrace
+                specialized("a");
+                specialized(password());',
+            // only functions the code declares, which the attribute can be added to
+            'builtins' => '
+                if (hash_equals(token(), (string) $_GET["t"])) {}
+                strlen(password());
+                printf("%s", password()); // TaintedUserSecret',
+            'suppressed' => '
+                /** @psalm-suppress TaintedInput */
+                function suppressed(string $password): void {}
+                suppressed(password());',
+        ];
+
+        $data = [];
+
+        foreach ($cases as $name => $code) {
+            $code = '<?php /** @psalm-taint-source user_secret */ function password(): string { return ""; }'
+                . ' /** @psalm-taint-source system_secret */ function apiKey(): string { return ""; }'
+                . ' /** @psalm-taint-source secret_key */ function token(): string { return ""; }' . $code;
+            $data[$name] = [$code, false, '8.2'];
+            $data[$name . ' tracking unused variables'] = [$code, true, '8.2'];
+        }
+
+        // the attribute does nothing before PHP 8.2
+        $code = '<?php /** @psalm-taint-source user_secret */ function password(): string { return ""; }
+            function login(string $password): void {}
+            login(password());';
+        $data['beforePhp82'] = [$code, false, '8.1'];
 
         return $data;
     }
