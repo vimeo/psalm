@@ -13,6 +13,7 @@ use PhpParser\Node\Stmt;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayOffsetFetch;
@@ -28,6 +29,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedAdditionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseAnd;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseOr;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseXor;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedComparison;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedConcatOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedDivisionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedMultiplicationOp;
@@ -149,6 +151,10 @@ final class ExpressionResolver
 
             if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight) {
                 return new UnresolvedShiftRight($left, $right);
+            }
+
+            if (BinaryOpAnalyzer::isComparison($stmt)) {
+                return new UnresolvedComparison($left, $right, $stmt::class);
             }
         }
 
