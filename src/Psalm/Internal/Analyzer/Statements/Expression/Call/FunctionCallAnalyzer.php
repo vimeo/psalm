@@ -775,9 +775,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
                 $function_call_info->function_storage,
                 $stmt->getArgs(),
-                $listed_capabilities !== Capabilities::NONE
-                    ? $listed_capabilities
-                    : $function_call_info->function_storage->capabilities,
+                $listed_capabilities !== Capabilities::NONE ? $listed_capabilities : null,
             );
         }
 
