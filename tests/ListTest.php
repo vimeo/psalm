@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Config;
+use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -14,6 +17,50 @@ final class ListTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testNestedDestructuringUnderStringKeysNeedsNoIntOffsetToExist(): void
+    {
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array{known: array{id: int}, ...<string, array{id: int}>} $data
+                 * @param "one"|"two" $key
+                 */
+                function f(array $data, string $key): int {
+                    [$key => ["id" => $id]] = $data;
+
+                    return $id;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testNestedDestructuringUnderANumericStringKeyNeedsTheIntOffsetToExist(): void
+    {
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedIntArrayOffset');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param array{label: array{k: string}, ...<int, array{k: int}>} $data
+                 * @param "1"|"label" $key
+                 */
+                function f(array $data, string $key): void {
+                    [$key => ["k" => $k]] = $data;
+                    echo $k;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
 
     /**
      * @psalm-pure
@@ -489,6 +536,17 @@ final class ListTest extends TestCase
                     '$l===' => 'int|string',
                     '$m===' => 'int',
                     '$n===' => 'int|string',
+                ],
+            ],
+            'nestedDestructuringUnderANumericStringKeyAlsoTakesTheItemOfAnIntFallback' => [
+                'code' => '<?php
+                    /** @var array{label: array{k: string}, ...<int, array{k: int}>} $data */
+                    $data = ["label" => ["k" => "x"]];
+                    /** @var "1"|"label" $key */
+                    $key = rand(0, 1) ? "1" : "label";
+                    [$key => ["k" => $k]] = $data;',
+                'assertions' => [
+                    '$k===' => 'int|string',
                 ],
             ],
             'explicitLiteralKey' => [
