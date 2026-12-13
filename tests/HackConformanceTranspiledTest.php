@@ -335,6 +335,60 @@ final class HackConformanceTranspiledTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'type_variables/generic_call_widened' => [
+                // the type parameter of a call is solved from what the function does
+                // with the result too: the argument only gives it a lower bound (Dog).
+                'code' => '<?php
+                    abstract class Animal {}
+
+                    final class Dog extends Animal {}
+
+                    final class Cat extends Animal {}
+
+                    /** @template T */
+                    final class Coll {
+                        /**
+                         * @psalm-impure
+                         * @param list<T> $items
+                         */
+                        public function __construct(private array $items) {}
+
+                        /**
+                         * @psalm-impure
+                         * @param T $item
+                         */
+                        public function add($item): void { $this->items[] = $item; }
+                    }
+
+                    /**
+                     * @template Tv
+                     * @psalm-impure
+                     * @param Tv $value
+                     * @return Coll<Tv>
+                     */
+                    function box($value): Coll { return new Coll([$value]); }
+
+                    /**
+                     * @psalm-impure
+                     * @return Coll<Animal>
+                     */
+                    function returned(): Coll {
+                        return box(new Dog());
+                    }
+
+                    /**
+                     * @psalm-impure
+                     * @return Coll<Animal>
+                     */
+                    function widened(): Coll {
+                        $c = box(new Dog());
+                        $c->add(new Cat());
+                        return $c;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'type_variables/method_call_on_element' => [
                 // method call on a foreach element of a type-variable list.
                 'code' => '<?php
@@ -1002,6 +1056,89 @@ final class HackConformanceTranspiledTest extends TestCase
                         $c = new Coll([1]);
                         $c->add("x");
                         $c->each(/** @psalm-impure */ function (int $i) {});
+                    }',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'type_variables/generic_call_invariant_argument' => [
+                // an invariant argument pins the type parameter of the call, as the
+                // function may return the object it was given.
+                'code' => '<?php
+                    abstract class Animal {}
+
+                    final class Dog extends Animal {}
+
+                    final class Cat extends Animal {}
+
+                    /** @template T */
+                    final class Coll {
+                        /**
+                         * @psalm-impure
+                         * @param list<T> $items
+                         */
+                        public function __construct(private array $items) {}
+
+                        /**
+                         * @psalm-impure
+                         * @param T $item
+                         */
+                        public function add($item): void { $this->items[] = $item; }
+                    }
+
+                    /**
+                     * @template Tv
+                     * @psalm-impure
+                     * @param Coll<Tv> $c
+                     * @return Coll<Tv>
+                     */
+                    function same(Coll $c): Coll { return $c; }
+
+                    /**
+                     * @psalm-impure
+                     * @param Coll<Dog> $dogs
+                     * @return Coll<Animal>
+                     */
+                    function animals(Coll $dogs): Coll {
+                        return same($dogs);
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'type_variables/generic_call_result_of_another_type' => [
+                // the argument gives the type parameter of the call a value (string)
+                // that the declared return type does not allow.
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /**
+                         * @psalm-impure
+                         * @param list<T> $items
+                         */
+                        public function __construct(private array $items) {}
+
+                        /**
+                         * @psalm-impure
+                         * @param T $item
+                         */
+                        public function add($item): void { $this->items[] = $item; }
+                    }
+
+                    /**
+                     * @template Tv
+                     * @psalm-impure
+                     * @param Tv $value
+                     * @return Coll<Tv>
+                     */
+                    function box($value): Coll { return new Coll([$value]); }
+
+                    /**
+                     * @psalm-impure
+                     * @return Coll<int>
+                     */
+                    function strings(): Coll {
+                        return box("a");
                     }',
                 'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
