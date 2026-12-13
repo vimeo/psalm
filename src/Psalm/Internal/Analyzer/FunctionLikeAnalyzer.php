@@ -2419,12 +2419,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $param->location,
             TaintFlowGraph::STACK_TRACE_SECRETS,
         );
-        $graph->addSink($sink);
-
-        // only secrets go there, so that other flows don't go through it
-        foreach ($arguments as $argument) {
-            $graph->addPath($argument, $sink, 'arg', 0, ~TaintFlowGraph::STACK_TRACE_SECRETS);
-        }
+        $graph->addStackTraceSink($sink, $arguments);
     }
 
     private static function typeAllowsNull(
