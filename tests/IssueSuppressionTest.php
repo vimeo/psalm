@@ -633,6 +633,18 @@ final class IssueSuppressionTest extends TestCase
                         $a->f();
                     }',
             ],
+            'suppressionOfADeclarationThatNeverRunsReplacedByAClassAlias' => [
+                'code' => '<?php
+                    /** @psalm-suppress TypeDoesNotContainType */
+                    if (false) {
+                        /** @psalm-suppress MissingConstructor */
+                        class OldName {
+                            public int $count;
+                        }
+                    }
+                    class NewName {}
+                    class_alias(NewName::class, OldName::class);',
+            ],
             'classInheritingAPrivateConstructorThatInitialisesItsProperties' => [
                 'code' => '<?php
                     class Base {

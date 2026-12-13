@@ -814,6 +814,8 @@ final class ClassLikes
 
     /**
      * Whether the name is a class_alias() that a declaration under `if (false)` documents as deprecated
+     *
+     * @psalm-capabilities read-props
      */
     public function isDeprecatedAlias(string $name): bool
     {
@@ -839,25 +841,34 @@ final class ClassLikes
             return $alias_name;
         }
 
-        $alias_name_lc = strtolower($alias_name);
-        $is_declared = $this->existing_classlikes_lc[$alias_name_lc] ?? false;
-        if ($is_declared && !isset($this->never_declared_classlikes[$alias_name_lc])) {
-            return $alias_name;
-        }
+        $name = $alias_name;
+        $never_declared_name = null;
+        $seen_names = [];
 
-        $result = $this->classlike_aliases_map[$alias_name_lc] ?? $alias_name;
-        if ($result === $alias_name) {
-            return $result;
-        }
+        do {
+            $name_lc = strtolower($name);
 
-        $result = $this->getUnAliasedName($result);
+            if ($this->existing_classlikes_lc[$name_lc] ?? false) {
+                if (!isset($this->never_declared_classlikes[$name_lc])) {
+                    return $name;
+                }
 
-        // the declaration under `if (false)` says more than the alias of an unknown class
-        if ($is_declared && !($this->existing_classlikes_lc[strtolower($result)] ?? false)) {
-            return $alias_name;
-        }
+                $never_declared_name = $name;
+            }
 
-        return $result;
+            $seen_names[$name_lc] = true;
+            $aliased_name = $this->classlike_aliases_map[$name_lc] ?? null;
+
+            if ($aliased_name === null) {
+                // the declaration under `if (false)` says more than the alias of an unknown class
+                return $never_declared_name ?? $name;
+            }
+
+            $name = $aliased_name;
+        } while (!isset($seen_names[strtolower($name)]));
+
+        // aliases of each other, in branches that don't run together
+        return $never_declared_name ?? $alias_name;
     }
 
     public function consolidateAnalyzedData(Methods $methods, ?Progress $progress, bool $find_unused_code): void

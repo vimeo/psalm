@@ -77,6 +77,19 @@ final class ClassLikesTest extends TestCase
         self::assertSame('Foo', $this->classlikes->getUnAliasedName('Bar'));
     }
 
+    public function testAliasesOfEachOtherKeepTheWrittenName(): void
+    {
+        $this->classlikes->addClassAlias('Foo', 'Bar');
+        $this->classlikes->addClassAlias('Bar', 'Foo');
+
+        self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+
+        $this->classlikes->addFullyQualifiedClassName('Bar');
+        $this->classlikes->addNeverDeclaredClassLike('bar');
+
+        self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+    }
+
     public function testThreadDataCarriesNeverDeclaredClassLikes(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
