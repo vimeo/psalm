@@ -414,6 +414,7 @@ final class ForeachAnalyzer
         }
 
         self::trackKeyAndValueNodes($stmt, $iterator_type, $foreach_marker, $foreach_context);
+        self::trackItem($statements_analyzer, $stmt, $foreach_context);
 
         $loop_scope = new LoopScope($foreach_context, $context);
         $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
@@ -767,6 +768,55 @@ final class ForeachAnalyzer
             if (!isset(self::ISSUES_OF_A_NEVER_ITEM[$recorded_issue::class])) {
                 IssueBuffer::bubbleUp($recorded_issue);
             }
+        }
+    }
+
+    /**
+     * `$a[$k]` is an item `$a` has in the body of `foreach ($a as $k => $_)` and of `foreach (array_keys($a) as $k)`.
+     * So is `$a[$i][$k]` in that of `foreach ($row as $k => $_)` inside `foreach ($a as $i => $row)`.
+     */
+    private static function trackItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        Context $foreach_context,
+    ): void {
+        $array_expr = $stmt->expr;
+        $key_expr = $stmt->keyVar;
+        $value_expr = $stmt->valueVar;
+
+        if ($array_expr instanceof PhpParser\Node\Expr\FuncCall
+            && $array_expr->name instanceof PhpParser\Node\Name
+            && $array_expr->name->toLowerString() === 'array_keys'
+            && !$array_expr->isFirstClassCallable()
+            && isset($array_expr->getArgs()[0])
+        ) {
+            $array_expr = $array_expr->getArgs()[0]->value;
+            $key_expr = $stmt->valueVar;
+            $value_expr = null;
+        }
+
+        $array_var_id = ExpressionIdentifier::getExtendedVarId(
+            $array_expr,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($array_var_id === null
+            || !$key_expr instanceof PhpParser\Node\Expr\Variable
+            || !is_string($key_expr->name)
+        ) {
+            return;
+        }
+
+        $value_var_id = $value_expr instanceof PhpParser\Node\Expr\Variable && is_string($value_expr->name)
+            ? '$' . $value_expr->name
+            : null;
+
+        foreach ([$array_var_id, ...$foreach_context->getForeachItemsIn($array_var_id)] as $id) {
+            $foreach_context->foreach_items[$id . '[$' . $key_expr->name . ']'] = [
+                $foreach_context->parent_remove_vars,
+                $value_var_id,
+            ];
         }
     }
 

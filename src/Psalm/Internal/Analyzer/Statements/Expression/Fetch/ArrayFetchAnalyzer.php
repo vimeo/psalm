@@ -2526,7 +2526,7 @@ final class ArrayFetchAnalyzer
      * @return non-empty-list<int|string>|null
      * @psalm-pure
      */
-    private static function getItemKeysOfAWrittenKey(TKeyedArray $type, Union $key_type): ?array
+    public static function getItemKeysOfAWrittenKey(TKeyedArray $type, Union $key_type): ?array
     {
         $keys = [];
 

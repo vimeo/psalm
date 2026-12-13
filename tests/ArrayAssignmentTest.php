@@ -5606,33 +5606,6 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'nestedWritesAroundAnIfUnderAForgottenKeyKeepTheirKeysDefined' => [
-                'code' => <<<'PHP'
-                    <?php
-                    final class Row {
-                        public int $id = 0;
-                        public function load(): string {
-                            return (string) $this->id++;
-                        }
-                    }
-
-                    /** @param list<Row> $rows */
-                    function f(array $rows): void {
-                        $names = [];
-                        foreach ($rows as $row) {
-                            $names[$row->id]["first"] = "a";
-                            $last = $row->load();
-                            if ($last === "1") {
-                                echo "one";
-                            }
-                            $names[$row->id]["last"] = $last;
-                        }
-                        foreach ($names as $name) {
-                            echo $name["last"];
-                        }
-                    }
-                PHP,
-            ],
             'arrayCreatedByANestedAssignmentInALoopIsNotEmpty' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6228,6 +6201,207 @@ final class ArrayAssignmentTest extends TestCase
                     '$rows===' => 'non-empty-array<string, array{age: int, email: string, name: string}>',
                 ],
             ],
+            'nestedWriteUnderAKeyTheArrayMayLackAddsAnItemWithOnlyTheWrittenKeys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, array{x: int}> */
+                    function getShapes(): array {
+                        return [];
+                    }
+                    /** @return array<string, array<string, array{x: int}>> */
+                    function getNestedShapes(): array {
+                        return [];
+                    }
+                    /** @return array<string, array{int, int}> */
+                    function getTuples(): array {
+                        return [];
+                    }
+                    /** @return array<string, non-empty-list<int>> */
+                    function getNonEmptyLists(): array {
+                        return [];
+                    }
+                    /** @return array{a?: array{x: int}, b: array{x: int}} */
+                    function getShapeOfShapes(): array {
+                        return ['b' => ['x' => 1]];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+
+                    $two_keys = [];
+                    $two_keys[$k]['x'] = 1;
+                    $two_keys[$j]['y'] = 2;
+
+                    $two_calls = [];
+                    $two_calls[trim($k)]['x'] = 1;
+                    $two_calls[trim($j)]['y'] = 2;
+
+                    $declared = getShapes();
+                    $declared[$k]['y'] = 2;
+
+                    $nested = getNestedShapes();
+                    $nested[$k][$j]['y'] = 2;
+
+                    $tuple = getTuples();
+                    $tuple[$k][0] = 2;
+
+                    $append = getNonEmptyLists();
+                    $append[$k][] = 1;
+
+                    $literal_keys = getShapeOfShapes();
+                    $literal_keys['a']['y'] = 2;
+                    $literal_keys['b']['y'] = 2;
+                PHP,
+                'assertions' => [
+                    '$two_keys===' => 'non-empty-array<string, array{x?: 1, y?: 2}>',
+                    '$two_calls===' => 'non-empty-array<string, array{x?: 1, y?: 2}>',
+                    '$declared===' => 'non-empty-array<string, array{x?: int, y?: 2}>',
+                    '$nested===' => 'non-empty-array<string, array<string, array{x?: int, y?: 2}>>',
+                    '$tuple===' => 'non-empty-array<string, list{0: int, 1?: int}>',
+                    '$append===' => 'non-empty-array<string, non-empty-list<int>>',
+                    '$literal_keys===' => 'array{a: array{x?: int, y: 2}, b: array{x: int, y: 2}}',
+                ],
+            ],
+            'nestedWriteUnderAKeyTheArrayHasKeepsTheKeysOfTheItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, array{x: int, y: int}> */
+                    function getShapes(): array {
+                        return [];
+                    }
+                    /** @return array<string, array<string, array{x: int, y: int}>> */
+                    function getNestedShapes(): array {
+                        return [];
+                    }
+                    /** @return list<array{x: int, y: int}> */
+                    function getList(): array {
+                        return [];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+
+                    $foreach = getShapes();
+                    foreach ($foreach as $key => $_) {
+                        if (rand(0, 1)) {
+                            $foreach[$key]['x'] = 1;
+                        }
+                        $foreach[$key]['x'] = 2;
+                    }
+
+                    $array_keys = getShapes();
+                    foreach (array_keys($array_keys) as $key) {
+                        $array_keys[$key]['x'] = 1;
+                    }
+
+                    $nested_foreach = getNestedShapes();
+                    foreach ($nested_foreach as $i => $row) {
+                        foreach ($row as $key => $_) {
+                            $nested_foreach[$i][$key]['x'] = 1;
+                        }
+                    }
+
+                    $list = getList();
+                    foreach ($list as $i => $_) {
+                        $list[$i]['x'] = 1;
+                    }
+
+                    $isset = getShapes();
+                    if (isset($isset[$k])) {
+                        $isset[$k]['x'] = 1;
+                    }
+
+                    $created = getShapes();
+                    if (!isset($created[$k])) {
+                        $created[$k] = ['x' => 1, 'y' => 1];
+                    }
+                    $created[$k]['x'] = 2;
+
+                    $read = getShapes();
+                    $read[$k]['x']++;
+                PHP,
+                'assertions' => [
+                    '$foreach===' => 'array<string, array{x: int, y: int}>',
+                    '$array_keys===' => 'array<string, array{x: int, y: int}>',
+                    '$nested_foreach===' => 'array<string, array<string, array{x: int, y: int}>>',
+                    '$list===' => 'list<array{x: int, y: int}>',
+                    '$isset===' => 'array<string, array{x: int, y: int}>',
+                    '$created===' => 'non-empty-array<string, array{x: int, y: int}>',
+                    '$read===' => 'non-empty-array<string, array{x: int, y: int}>',
+                ],
+            ],
+            'nestedWriteUnderAForeachKeyThatChangedMayAddAnItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, array{x: int, y: int}> */
+                    function getShapes(): array {
+                        return [];
+                    }
+                    /** @return array<string, array<string, array{x: int, y: int}>> */
+                    function getNestedShapes(): array {
+                        return [];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+
+                    $maybe_changed = getShapes();
+                    foreach ($maybe_changed as $key => $_) {
+                        if (rand(0, 1)) {
+                            $key = $k;
+                        }
+                        $maybe_changed[$key]['x'] = 1;
+                    }
+
+                    $unset = getShapes();
+                    foreach ($unset as $key => $_) {
+                        unset($unset[$key]);
+                        $unset[$key]['x'] = 1;
+                    }
+
+                    $other_row = getNestedShapes();
+                    foreach ($other_row as $i => $row) {
+                        $row = getShapes();
+                        foreach ($row as $key => $_) {
+                            $other_row[$i][$key]['x'] = 1;
+                        }
+                    }
+                PHP,
+                'assertions' => [
+                    '$maybe_changed===' => 'array<string, array{x: int, y?: int}>',
+                    '$unset===' => 'array<string, array{x: int, y?: int}>',
+                    '$other_row===' => 'array<string, array<string, array{x: int, y?: int}>>',
+                ],
+            ],
+            'nestedWritesUnderOneKeyWithoutAnIdKeepTheirKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<array{id: string, n: int}> */
+                    function getRows(): array {
+                        return [];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+
+                    $call = [];
+                    $concat = [];
+                    $nested = [];
+                    foreach (getRows() as $row) {
+                        $call[trim($row['id'])]['x'] = $row['n'];
+                        $call[trim($row['id'])]['y'] = $row['n'];
+
+                        $concat[$k . ':' . $row['id']]['x'] = $row['n'];
+                        $concat[$k . ':' . $row['id']]['y'][] = $row['n'];
+
+                        $nested[$k][trim($row['id'])]['x'] = $row['n'];
+                        $nested[$k][trim($row['id'])]['y'] = $row['n'];
+                    }
+                PHP,
+                'assertions' => [
+                    '$call===' => 'array<string, array{x: int, y: int}>',
+                    '$concat===' => 'array<non-falsy-string, array{x: int, y: non-empty-list<int>}>',
+                    '$nested===' => 'array<string, non-empty-array<string, array{x: int, y: int}>>',
+                ],
+            ],
             'offsetWriteKeepsAnEmptyCheckOnAnotherKey' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6706,6 +6880,67 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'nestedWriteInASecondLoopAddsItemsWithoutTheKeysOfTheFirst' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{user: int, amount: int}> $orders
+                     * @param list<array{user: int, amount: int}> $refunds
+                     */
+                    function report(array $orders, array $refunds): void
+                    {
+                        $users = [];
+                        foreach ($orders as $order) {
+                            $users[$order["user"]]["paid"] = $order["amount"];
+                        }
+                        foreach ($refunds as $refund) {
+                            $users[$refund["user"]]["refunded"] = $refund["amount"];
+                        }
+                        foreach ($users as $user) {
+                            echo $user["paid"];
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'nestedWriteUnderAnotherComputedKeyMayAddTheReadItem' => [
+                'code' => '<?php
+                    function total(int $a, int $b): ?int
+                    {
+                        $rows = [];
+                        $rows[$a]["in"] = 1;
+                        $rows[$b]["out"] = 2;
+
+                        return $rows[$b]["in"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'nestedWritesAroundAnIfUnderAForgottenKeyMayWriteToTwoItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Row {
+                        public int $id = 0;
+                        public function load(): string {
+                            return (string) $this->id++;
+                        }
+                    }
+
+                    /** @param list<Row> $rows */
+                    function f(array $rows): void {
+                        $names = [];
+                        foreach ($rows as $row) {
+                            $names[$row->id]["first"] = "a";
+                            $last = $row->load();
+                            if ($last === "1") {
+                                echo "one";
+                            }
+                            $names[$row->id]["last"] = $last;
+                        }
+                        foreach ($names as $name) {
+                            echo $name["last"];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:21',
             ],
             'byReferenceArgumentUnderAKeyTheListDoesNotHaveIsNull' => [
                 'code' => '<?php

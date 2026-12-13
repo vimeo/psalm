@@ -681,17 +681,16 @@ abstract class Type
     }
 
     /**
-     * Combines an array with the array a write into it makes, which holds the written value
+     * Combines an array with the array a write into it makes, which holds the written value: the values of the other
+     * keys stay as they are
      *
      * @internal
-     * @param  bool   $overwrite_array_values whether the written value overwrites the values of the other keys too
      * @psalm-external-mutation-free
      */
     public static function combineArrayWithWrite(
         Union $array_type,
         Union $written_array_type,
         Codebase $codebase,
-        bool $overwrite_array_values,
     ): Union {
         return self::combineUnions(
             $array_type,
@@ -701,7 +700,7 @@ abstract class Type
             true,
             TypeCombiner::LITERAL_LIMIT,
             null,
-            $overwrite_array_values,
+            false,
         );
     }
 
