@@ -70,6 +70,8 @@ final class NullsafeAnalyzer
 
     /**
      * Whether the array always has the item: the key, or each of the keys, is one that the shape requires
+     *
+     * @psalm-capabilities read-props
      */
     private static function isAlwaysSet(
         StatementsAnalyzer $statements_analyzer,
