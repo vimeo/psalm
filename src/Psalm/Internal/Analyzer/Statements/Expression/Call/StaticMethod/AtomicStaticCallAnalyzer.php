@@ -1432,7 +1432,6 @@ final class AtomicStaticCallAnalyzer
         );
 
         $found_generic_params = ExistingAtomicStaticCallAnalyzer::collectClassTemplateParams(
-            $statements_analyzer,
             $codebase,
             $stmt,
             $context,
