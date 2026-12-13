@@ -5,7 +5,8 @@ Emitted when Psalm cannot infer a type for an operand in any calculated expressi
 ```php
 <?php
 
-echo $GLOBALS['foo'] + "hello";
+echo $GLOBALS['foo'] + "hello"; // MixedOperand
+echo "hello {$GLOBALS['foo']}"; // MixedOperand
 ```
 
 ## Why it’s bad
