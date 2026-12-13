@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Storage\Assertion;
@@ -157,11 +158,11 @@ final class ElseAnalyzer
         $else_context->possibly_assigned_var_ids += $pre_possibly_assigned_var_ids;
 
         if ($else) {
-            IfAnalyzer::mergeReferenceConstraints(
+            IfElseAnalyzer::mergeByRefConstraints(
                 $statements_analyzer,
-                $if_scope,
-                $else_context,
                 $outer_context,
+                $else_context,
+                $if_scope,
                 $else,
             );
         }

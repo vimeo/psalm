@@ -2157,6 +2157,7 @@ final class AssignmentAnalyzer
                         $referenced_type,
                         false,
                         [$rhs_var_id],
+                        $referenced_type,
                     );
                 }
 
@@ -2758,7 +2759,10 @@ final class AssignmentAnalyzer
             $var_not_in_scope = false;
 
             if (!$by_ref_type->hasMixed() && $constrain_type) {
-                $context->byref_constraints[$var_id] = new ReferenceConstraint($by_ref_type);
+                $context->byref_constraints[$var_id] = new ReferenceConstraint(
+                    $by_ref_type,
+                    declared_type: ($context->byref_constraints[$var_id] ?? null)?->declared_type,
+                );
             }
 
             if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {

@@ -593,11 +593,11 @@ final class Context
 
     /**
      * The type an array had before the first write under a computed key, by the written item (`$a[$k]`), with the id
-     * of the type the last such write gave the array. A later write under the key combines with it while the item
-     * stays known and the array keeps that type.
+     * of the type the last such write gave the array, the variable id of the array and $parent_remove_vars then. A
+     * later write under the key combines with it while isItemOfItsLastWrite() and the array keeps that type.
      *
      * @internal
-     * @var array<string, array{Union, string}>
+     * @var array<string, array{Union, string, string, array<string, int>}>
      */
     public array $arrays_before_item_writes = [];
 
@@ -853,6 +853,13 @@ final class Context
                             ...$block_constraint->referenced_properties,
                         ]))
                         : [],
+                    $constraint->declared_type || $block_constraint->declared_type
+                        ? Type::combineUnionTypes(
+                            $constraint->declared_type,
+                            $block_constraint->declared_type,
+                            $codebase,
+                        )
+                        : null,
                 );
             } else {
                 unset($this->byref_constraints[$var_id]);
@@ -1653,6 +1660,39 @@ final class Context
         return $bound_var_ids;
     }
 
+    /**
+     * Whether the item (`$a[$k]`) is still the one the last write recorded in $arrays_before_item_writes wrote to: it
+     * is known since, or neither it nor its key was stamped in $parent_remove_vars. The write in progress stamps the
+     * array too. Assigning the array or the key drops the record, see removeDescendents()
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isItemOfItsLastWrite(string $item_var_id): bool
+    {
+        if (!isset($this->arrays_before_item_writes[$item_var_id])) {
+            return false;
+        }
+
+        if (isset($this->vars_in_scope[$item_var_id]) && !$this->vars_in_scope[$item_var_id]->possibly_undefined) {
+            return true;
+        }
+
+        $stamps = $this->arrays_before_item_writes[$item_var_id][3];
+
+        foreach ($this->parent_remove_vars as $var_id => $stamp) {
+            if (($stamps[$var_id] ?? null) !== $stamp
+                && ($var_id === $item_var_id
+                    || (!str_starts_with($item_var_id, $var_id)
+                        && ExpressionIdentifier::dependsOnVar($item_var_id, $var_id)))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public function removeVarFromConflictingClauses(
         string $remove_var_id,
         ?Union $new_type = null,
@@ -1886,6 +1926,13 @@ final class Context
             // an older stamp than this context's is one the nested scope was cloned with before a sibling scope
             // changed the variable (an else after its if), not a change of its own
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
+                // the nested scope may have written to other items of the array
+                foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
+                    if ($array_var_id === $var_id) {
+                        unset($this->arrays_before_item_writes[$item_var_id]);
+                    }
+                }
+
                 if ($this->inside_conditional) {
                     $this->parent_remove_vars[$var_id] = $stamp;
                 } elseif ($statements_analyzer) {
@@ -2069,6 +2116,16 @@ final class Context
                 : $new_type,
             $statements_analyzer,
         );
+
+        foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
+            if (ExpressionIdentifier::dependsOnVar($item_var_id, $remove_var_id)
+                // another item of the array, which may be written through a reference
+                || (str_starts_with($remove_var_id, $array_var_id . '[')
+                    && !str_starts_with($remove_var_id, $item_var_id))
+            ) {
+                unset($this->arrays_before_item_writes[$item_var_id]);
+            }
+        }
 
         $removed_any = false;
 
