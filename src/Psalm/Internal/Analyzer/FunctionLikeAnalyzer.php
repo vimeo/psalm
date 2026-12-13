@@ -268,7 +268,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      * inferred without those, and `--alter` adds the `_` (param name => paths =>
      * true, {@see PurityWildcardPaths}).
      *
-     * @var array<string, array<string, true>>
+     * @var array<string, array<string, bool>>
      */
     public array $purity_wildcard_candidates = [];
 
@@ -285,7 +285,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      * The variables the body may assign, lazily computed (variable name => true), besides the
      * value variables of foreach loops, which are in $foreach_values.
      *
-     * @var array<string, true>|null
+     * @var array<string, bool>|null
      */
     private ?array $reassigned_params = null;
 
@@ -3399,22 +3399,32 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     public function addReturnTypes(Context $context): void
     {
+        $this->addReturnVars($context->vars_in_scope, $context->vars_possibly_in_scope);
+    }
+
+    /**
+     * @param array<string, Union> $vars_in_scope
+     * @param array<string, bool> $vars_possibly_in_scope
+     * @psalm-external-mutation-free
+     */
+    public function addReturnVars(array $vars_in_scope, array $vars_possibly_in_scope): void
+    {
         if ($this->return_vars_in_scope !== null) {
             $this->return_vars_in_scope = TypeAnalyzer::combineKeyedTypes(
-                $context->vars_in_scope,
+                $vars_in_scope,
                 $this->return_vars_in_scope,
             );
         } else {
-            $this->return_vars_in_scope = $context->vars_in_scope;
+            $this->return_vars_in_scope = $vars_in_scope;
         }
 
         if ($this->return_vars_possibly_in_scope !== null) {
             $this->return_vars_possibly_in_scope = [
-                ...$context->vars_possibly_in_scope,
+                ...$vars_possibly_in_scope,
                 ...$this->return_vars_possibly_in_scope,
             ];
         } else {
-            $this->return_vars_possibly_in_scope = $context->vars_possibly_in_scope;
+            $this->return_vars_possibly_in_scope = $vars_possibly_in_scope;
         }
     }
 

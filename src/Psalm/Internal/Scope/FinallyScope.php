@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Scope;
 
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Type;
 use Psalm\Type\Union;
 
@@ -15,6 +16,14 @@ use function strpbrk;
  */
 final class FinallyScope
 {
+    /**
+     * The variables at the `return` statements that run this finally before they leave the function-like, to be
+     * recorded once the finally has run
+     *
+     * @var list<array{FunctionLikeAnalyzer, array<string, Union>, array<string, bool>}>
+     */
+    public array $returns = [];
+
     /**
      * @param array<string, Union> $vars_in_scope
      * @param ?TryScope $outer_try_scope the try the one of this finally is in
