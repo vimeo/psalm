@@ -24,6 +24,12 @@ Run with `--help` to see a list of options that Psalm supports.
 ERROR src/Foo.php:12:5 InvalidReturnType: The declared return type 'string' for foo is incorrect, got 'int'
 ```
 
+A type mismatch on an array shape ends with the keys that do not fit. When these name each key that fails, the provided shape prints as `array{…}`:
+
+```
+ERROR src/b.php:8:12 InvalidArgument: Argument 1 of report expects array{id: int, period: string}, but array{…} provided; key 'period' is missing; offset 'id' expects int, string provided
+```
+
 An explicit `--output-format` always wins, and `--report=FILE` is not affected:
 
 ```bash
