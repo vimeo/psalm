@@ -853,6 +853,13 @@ final class Context
                             ...$block_constraint->referenced_properties,
                         ]))
                         : [],
+                    $constraint->declared_type || $block_constraint->declared_type
+                        ? Type::combineUnionTypes(
+                            $constraint->declared_type,
+                            $block_constraint->declared_type,
+                            $codebase,
+                        )
+                        : null,
                 );
             } else {
                 unset($this->byref_constraints[$var_id]);
