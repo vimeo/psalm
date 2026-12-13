@@ -234,15 +234,12 @@ final class MethodCallReturnTypeFetcher
                 && $codebase->classlike_storage_provider->get($fq_class_name)->is_enum)
         ) {
             if (($template_result->lower_bounds || $class_storage->stubbed)
-                && ($method_storage = ($class_storage->methods[$method_id->method_name] ?? null))
-                && $method_storage->return_type
+                && $method_storage?->return_type
             ) {
-                $return_type_candidate = $method_storage->return_type;
-
                 $return_type_candidate = self::getCallReturnType(
                     $statements_analyzer,
                     $stmt,
-                    $return_type_candidate,
+                    $method_storage->return_type,
                     $template_result,
                     $method_id,
                 );
