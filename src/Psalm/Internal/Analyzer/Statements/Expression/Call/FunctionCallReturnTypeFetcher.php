@@ -2690,8 +2690,7 @@ final class FunctionCallReturnTypeFetcher
         int $removed_taints,
         int $added_taints,
     ): bool {
-        $decoder_id = strtolower($function_id);
-        $encoding = DecodingCalls::getUndoneEncoding($statements_analyzer, $decoder_id, $args);
+        $encoding = DecodingCalls::getUndoneEncoding($statements_analyzer, $function_id, $args);
 
         if ($encoding === null) {
             return false;
@@ -2702,8 +2701,8 @@ final class FunctionCallReturnTypeFetcher
         $encoder_storage = $codebase->functions->getStorage($statements_analyzer, $encoder_id);
         $encoder_location = new CodeLocation($statements_analyzer->getSource(), $encoder_call);
 
-        $path_type = DecodingCalls::getPathType($statements_analyzer, $decoder_id, $args, $function_storage->params)
-            ?? DecodingCalls::getDeclaredPathType($decoder_id, 'arg');
+        $path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params)
+            ?? DecodingCalls::getDeclaredPathType($function_id, 'arg');
         $given_back_taints = DataFlowGraph::DECODED_TAINTS[$path_type] ?? TaintKind::ALL;
 
         $graph->addPath(

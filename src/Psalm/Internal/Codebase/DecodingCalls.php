@@ -178,6 +178,7 @@ final class DecodingCalls
         string $function_id,
         array $args,
     ): ?array {
+        $function_id = strtolower($function_id);
         $encoding = isset(self::ENCODERS[$function_id])
             ? ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'string')?->value
             : null;
@@ -220,6 +221,8 @@ final class DecodingCalls
         array $args,
         array $params,
     ): ?string {
+        $function_id = strtolower($function_id);
+
         if (!isset(self::PARAMS[$function_id])
             || array_any($args, static fn(Arg $arg): bool => $arg->unpack)
         ) {

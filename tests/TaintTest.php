@@ -1972,6 +1972,7 @@ final class TaintTest extends TestCase
             'exec("ls " . stripslashes(escapeshellarg($x)));' => ['TaintedShell'],
             'exec("ls " . htmlspecialchars_decode(escapeshellarg($x)));' => ['TaintedShell'],
             'exec("ls " . htmlspecialchars_decode(escapeshellarg($x), ENT_NOQUOTES));' => [],
+            'exec("ls " . HTMLSPECIALCHARS_DECODE(escapeshellarg($x), ENT_NOQUOTES));' => [],
             'exec("ls " . html_entity_decode(escapeshellarg($x)));' => ['TaintedShell'],
             'exec("ls " . json_decode(escapeshellarg($x)));' => ['TaintedShell'],
             'header("Location: https://e.com/?p=" . urldecode(rawurlencode($x)));' => ['TaintedUrlComponent'],
