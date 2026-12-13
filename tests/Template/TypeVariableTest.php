@@ -5952,6 +5952,192 @@ final class TypeVariableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'callResultWiderThanTheCallbackOfAMethodAllows' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    final class Factory {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @param callable(R): void $callback
+                         * @return Collection<R>
+                         */
+                        public function tap(mixed $value, callable $callback): Collection
+                        {
+                            $callback($value);
+
+                            return new Collection([$value]);
+                        }
+                    }
+
+                    /** @return Collection<Animal> */
+                    function animals(): Collection { return (new Factory())->tap(new Dog(), function (Dog $_): void {}); }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:40:61 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWiderThanTheCallbackOfAStaticMethodAllows' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    final class Factory {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @param callable(R): void $callback
+                         * @return Collection<R>
+                         */
+                        public static function tap(mixed $value, callable $callback): Collection
+                        {
+                            $callback($value);
+
+                            return new Collection([$value]);
+                        }
+                    }
+
+                    /** @return Collection<Animal> */
+                    function animals(): Collection { return Factory::tap(new Dog(), function (Dog $_): void {}); }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:40:61 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWiderThanAVariadicCallbackAllows' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param callable(R): void ...$callbacks
+                     * @return Collection<R>
+                     */
+                    function tap(mixed $value, callable ...$callbacks): Collection
+                    {
+                        foreach ($callbacks as $callback) {
+                            $callback($value);
+                        }
+
+                        return new Collection([$value]);
+                    }
+
+                    /** @return Collection<Animal> */
+                    function animals(): Collection
+                    {
+                        return tap(new Dog(), function (Animal $_): void {}, function (Dog $_): void {});
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:42:32 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultPinnedByUnpackedCallbacks' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param callable(R): void ...$callbacks
+                     * @return Collection<R>
+                     */
+                    function tap(mixed $value, callable ...$callbacks): Collection
+                    {
+                        foreach ($callbacks as $callback) {
+                            $callback($value);
+                        }
+
+                        return new Collection([$value]);
+                    }
+
+                    /** @return Collection<Animal> */
+                    function animals(): Collection { return tap(new Dog(), ...[function (Dog $_): void {}]); }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'callResultThatIsAnIntersectionNamingItsTemplateTwice' => [
                 'code' => '<?php
                     class Animal {}
