@@ -90,6 +90,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         ) {
             // every type of a union bound has to have the method
             if (!$lhs_type_part->as->isSingleAtomic()) {
+                // a type of the bound that finds no method waits for the others, as for a union receiver
+                $defer_arguments_analysis = $result->defer_arguments_analysis;
+                $result->defer_arguments_analysis = true;
+
                 foreach ($lhs_type_part->as->getAtomicTypes() as $bound_atomic_type) {
                     self::analyze(
                         $statements_analyzer,
@@ -105,6 +109,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         $inferred_template_result,
                     );
                 }
+
+                $result->defer_arguments_analysis = $defer_arguments_analysis;
 
                 return;
             }
@@ -927,7 +933,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
     }
 
     /**
-     * Analyses the arguments of a call that finds no method, unless another type of the receiver already did
+     * Analyses the arguments of a call that finds no method, unless another type of the receiver already did, or
+     * unless the receiver has several types and none of them has been found to have the method yet
      *
      * @return bool false if the analysis of the arguments failed
      */
@@ -938,6 +945,12 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         AtomicMethodCallAnalysisResult $result,
     ): bool {
         if (!$result->arguments_analyzed) {
+            if ($result->defer_arguments_analysis) {
+                $result->arguments_analysis_deferred = true;
+
+                return true;
+            }
+
             $result->arguments_analyzed = true;
 
             $result->arguments_analysis_failed = ArgumentsAnalyzer::analyze(
@@ -1047,6 +1060,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         if ($lhs_type_part_callable !== null && !$stmt->isFirstClassCallable()) {
             $result->return_type = $lhs_type_part_callable->return_type ?? Type::getMixed();
             $template_result = $inferred_template_result ?? new TemplateResult([], []);
+
+            $result->arguments_analyzed = true;
 
             ArgumentsAnalyzer::analyze(
                 $statements_analyzer,

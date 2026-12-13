@@ -24,9 +24,18 @@ final class AtomicMethodCallAnalysisResult
     public bool $has_mixed_method_call = false;
 
     /**
-     * Whether a call that found no method analysed the arguments: they are evaluated once
+     * Whether the arguments of the call were analysed: they are evaluated once, with the parameters of the method
+     * when a type of the receiver has one
      */
     public bool $arguments_analyzed = false;
+
+    /**
+     * Set while the types of a receiver with several types are analysed: a type that finds no method waits for the
+     * others, as one of them may have a method with parameters to analyse the arguments with
+     */
+    public bool $defer_arguments_analysis = false;
+
+    public bool $arguments_analysis_deferred = false;
 
     public bool $arguments_analysis_failed = false;
 
