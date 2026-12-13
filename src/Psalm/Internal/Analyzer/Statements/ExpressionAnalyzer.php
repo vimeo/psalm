@@ -99,6 +99,12 @@ final class ExpressionAnalyzer
     public const ARGUMENT_DOCBLOCK_ATTRIBUTE = 'psalm-argument-docblock';
 
     /**
+     * Whether an expression was given the attribute in this process. It is never reset, as the attribute stays on the
+     * expression, which may be analysed again.
+     */
+    public static bool $has_argument_docblocks = false;
+
+    /**
      * @param bool $assigned_to_reference This is set to true when the expression being analyzed
      *                                    here is being assigned to another variable by reference.
      */
@@ -125,7 +131,9 @@ final class ExpressionAnalyzer
             return false;
         }
 
-        $suppressed_issues = $from_stmt === null ? self::addDocblockSuppressions($statements_analyzer, $stmt) : [];
+        $suppressed_issues = self::$has_argument_docblocks && $from_stmt === null
+            ? self::addDocblockSuppressions($statements_analyzer, $stmt)
+            : [];
 
         $if_body_context = $context->if_body_context;
 

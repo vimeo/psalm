@@ -425,6 +425,7 @@ final class ArgumentsAnalyzer
 
             if ($arg_docblock !== null) {
                 $arg->value->setAttribute(ExpressionAnalyzer::ARGUMENT_DOCBLOCK_ATTRIBUTE, $arg_docblock);
+                ExpressionAnalyzer::$has_argument_docblocks = true;
             }
         }
     }
@@ -2464,10 +2465,9 @@ final class ArgumentsAnalyzer
             $arg_value_type = $statements_analyzer->node_data->getType($arg->value);
 
             // the docblock in front of the argument also covers what the check of the argument reports
-            $argument_suppressed_issues = ExpressionAnalyzer::addDocblockSuppressions(
-                $statements_analyzer,
-                $arg->value,
-            );
+            $argument_suppressed_issues = ExpressionAnalyzer::$has_argument_docblocks
+                ? ExpressionAnalyzer::addDocblockSuppressions($statements_analyzer, $arg->value)
+                : [];
 
             foreach ($arg_function_params[$argument_offset] as $param_offset => $function_param) {
                 ArgumentAnalyzer::checkArgumentMatches(
