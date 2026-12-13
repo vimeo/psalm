@@ -151,8 +151,7 @@ final class LiteralCallEvaluator
 
     /**
      * A float depends on the locale and on the `precision` setting, and a width of more than 3 digits, or given as an
-     * argument (`*`), can make a long string. A negative int
-     * written as unsigned depends on the platform
+     * argument (`*`), can make a long string. A negative int written as unsigned depends on the platform.
      *
      * @param list<string|int|float|bool|null> $values
      * @psalm-pure

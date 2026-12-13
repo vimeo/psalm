@@ -167,8 +167,10 @@ final class LiteralCallEvaluatorTest extends TestCase
         yield 'substrSincePhp8' => [
             'code' => '<?php
                 $start = substr("abc", 0, 1);
-                $after = substr("abc", 3);',
+                $after = substr("abc", 3);
+                $to_end = substr("abc", 1, null);',
             'assertions' => [
+                '$to_end===' => "'bc'",
                 '$start===' => "'a'",
                 '$after===' => "''",
             ],
