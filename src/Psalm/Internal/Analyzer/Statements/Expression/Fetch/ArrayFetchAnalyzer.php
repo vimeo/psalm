@@ -111,6 +111,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_any;
 use function array_find;
 use function array_keys;
 use function array_map;
@@ -1107,8 +1108,14 @@ final class ArrayFetchAnalyzer
                 && !$type->as->isMixed()
                 && (!$type->as->isSingleAtomic() || $type->as->hasIterable() || $type->as->getCallableTypes())
             ) {
-                // a bound without offsets is read like the plain type: `T of int` like `int`
-                if (!AtomicParts::boundMayHaveOffsets($codebase, $type, true)) {
+                // next to a type with offsets, a bound without any is read like the plain type: `T of int` like `int`
+                if (!AtomicParts::boundMayHaveOffsets($codebase, $type, true)
+                    && array_any(
+                        $types,
+                        static fn(Atomic $other): bool => $other !== $type
+                            && AtomicParts::mayHaveOffsets($codebase, $other),
+                    )
+                ) {
                     $non_array_types[] = $type->as->getId();
 
                     continue;
