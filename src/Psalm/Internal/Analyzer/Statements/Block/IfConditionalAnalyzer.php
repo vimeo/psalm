@@ -160,6 +160,8 @@ final class IfConditionalAnalyzer
 
         $outer_context->inside_conditional = $was_inside_conditional;
 
+        $if_context_follows_cond = $if_context === null;
+
         if (!$if_context) {
             $if_context = clone $outer_context;
         }
@@ -342,6 +344,7 @@ final class IfConditionalAnalyzer
             $assigned_in_conditional_var_ids,
             $entry_clauses,
             $pre_condition_vars_in_scope,
+            $if_context_follows_cond,
         );
     }
 

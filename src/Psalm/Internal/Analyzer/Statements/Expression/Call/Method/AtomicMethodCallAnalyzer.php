@@ -246,7 +246,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        if ($lhs_var_id === '$this') {
+        // a docblock can give `$this` a class that does not exist
+        if ($lhs_var_id === '$this' && $codebase->classlike_storage_provider->has($fq_class_name)) {
             $does_class_exist = true;
         } else {
             $does_class_exist = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
@@ -353,6 +354,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $mixin_method_id = null;
         // the mixin whose `@method` is called
         $pseudo_method_mixin = null;
+        // the class using the mixin has no __call(): the method runs on the object as the mixin, which the object may
+        // not be
+        $runs_on_mixin = false;
 
         // the caller can't access the method, so PHP calls __call() of the class, which forwards to its mixins
         $hidden_by_magic_call = $naive_method_exists
@@ -414,6 +418,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
                 if ($mixin !== null) {
                     if ($mixin_method_exists || $class_storage->is_interface) {
+                        $runs_on_mixin = !isset($class_storage->declaring_method_ids['__call']);
                         $mixin_user_class = $fq_class_name;
                         $mixin_user_type_params = $lhs_type_part instanceof TGenericObject
                             ? $lhs_type_part->type_params
@@ -530,6 +535,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $pseudo_method_mixin,
                     $provided_return_type,
                     $return_type_provider_asked,
+                    $runs_on_mixin,
                 );
 
                 if ($new_call_context) {
@@ -637,6 +643,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 [...$intersection_siblings, ...array_values($intersection_types)],
             ),
             $mixin_user_type_params,
+            $runs_on_mixin,
         );
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
@@ -1073,18 +1080,20 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $template_result,
             );
 
-            ArgumentsAnalyzer::checkArgumentsMatch(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                $method_id,
-                $lhs_type_part_callable->params ?? [],
-                null,
-                null,
-                $template_result,
-                // `$c()` is a virtual call of __invoke(): only its name has a location
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                $context,
-            );
+            if ($lhs_type_part_callable->params !== null) {
+                ArgumentsAnalyzer::checkArgumentsMatch(
+                    $statements_analyzer,
+                    $stmt->getArgs(),
+                    $method_id,
+                    $lhs_type_part_callable->params,
+                    null,
+                    null,
+                    $template_result,
+                    // `$c()` is a virtual call of __invoke(): only its name has a location
+                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                    $context,
+                );
+            }
         }
 
         // the call costs what a call of its callable type would; without one, the object may do anything

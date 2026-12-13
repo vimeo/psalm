@@ -31,7 +31,6 @@ use Psalm\Issue\PossiblyFalseReference;
 use Psalm\Issue\PossiblyInvalidMethodCall;
 use Psalm\Issue\PossiblyNullReference;
 use Psalm\Issue\PossiblyUndefinedMethod;
-use Psalm\Issue\TooFewArguments;
 use Psalm\Issue\TooManyArguments;
 use Psalm\Issue\UndefinedInterfaceMethod;
 use Psalm\Issue\UndefinedMagicMethod;
@@ -458,19 +457,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
             IssueBuffer::maybeAdd(
                 new TooManyArguments(
                     'Too many arguments for method ' . $error_method_id . ' - saw ' . count($stmt->getArgs()),
-                    new CodeLocation($source, $stmt->name),
-                    (string) $error_method_id,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
-        if ($result->too_few_arguments && $result->too_few_arguments_method_ids) {
-            $error_method_id = $result->too_few_arguments_method_ids[0];
-
-            IssueBuffer::maybeAdd(
-                new TooFewArguments(
-                    'Too few arguments for method ' . $error_method_id . ' saw ' . count($stmt->getArgs()),
                     new CodeLocation($source, $stmt->name),
                     (string) $error_method_id,
                 ),
