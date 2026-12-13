@@ -22,7 +22,8 @@ function runCode(string $command) {
 }
 ```
 
-The arguments of a command given as an array are escaped, but a shell still runs the command after its `-c`:
+The arguments of a command given as an array are escaped, but a shell still runs the command after its `-c`, and `ssh` runs
+its arguments in the shell of the server:
 
 ```php
 <?php
@@ -33,6 +34,7 @@ proc_open(["ls", $name], [], $pipes); // no issue
 proc_open([$name, "-l"], [], $pipes); // TaintedShell
 proc_open(["bash", "-c", "ls " . $name], [], $pipes); // TaintedShell
 proc_open(["bash", "-c", "ls " . escapeshellarg($name)], [], $pipes); // no issue
+proc_open(["ssh", "example.com", "ls", $name], [], $pipes); // TaintedShell
 proc_open(["bash", "-c", 'ls "$1"', "bash", $name], [], $pipes); // no issue
 ```
 
