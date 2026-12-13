@@ -943,7 +943,7 @@ final class ArrayAccessTest extends TestCase
         $this->assertSame(
             [
                 '3 InvalidArrayOffset: Cannot access value on variable $a using a false offset, expecting array-key',
-                '6 InvalidArrayOffset: Cannot access value on variable $s using a false|string offset, '
+                '6 PossiblyInvalidArrayOffset: Cannot access value on variable $s using a false|string offset, '
                     . 'expecting \'a\'|\'b\'',
                 '9 InvalidArrayOffset: Cannot access value on variable $a[$k] using a false|float offset, '
                     . 'expecting array-key',
@@ -1031,6 +1031,96 @@ final class ArrayAccessTest extends TestCase
                 '25 MixedArrayOffset: Cannot access value on variable $a using mixed offset',
                 '30 PossiblyInvalidArrayOffset: Cannot access value on variable $a[$k] using a stdClass|string offset, '
                     . 'expecting array-key',
+            ],
+            $messages,
+        );
+    }
+
+    public function testAnOffsetThatMayBeAKeyOfAShapeIsPossiblyInvalid(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array{debug?: string, ...<non-empty-string, string>} $a */
+                function unsealed(array $a, string $k): string { return $a[$k]; }
+
+                /**
+                 * @param array{debug?: string, ...<non-empty-string, string>} $a
+                 * @param string|false $k
+                 */
+                function possiblyFalse(array $a, $k): string { return $a[$k]; }
+
+                /** @param array{debug: int, ...<lowercase-string, int>} $a */
+                function increment(array $a, string $k): void { $a[$k]++; }
+
+                /**
+                 * @param array{a: string, b: string} $a
+                 * @param int|string $k
+                 */
+                function sealed(array $a, $k): string { return $a[$k]; }
+
+                /**
+                 * @param array{string, string} $a
+                 * @param int|float $k
+                 */
+                function intKeys(array $a, $k): string { return $a[$k]; }
+
+                /**
+                 * @template T of string
+                 * @param array{debug?: string, ...<non-empty-string, string>} $a
+                 * @param T $k
+                 */
+                function template(array $a, string $k): string { return $a[$k]; }
+
+                /** @param array{debug?: string, ...<non-empty-string, string>} $a */
+                function neverAKey(array $a, int $k): void { echo $a[$k]; }
+
+                /** @param array{a: string, b: string} $a */
+                function neverAKeyOfASealedShape(array $a, int $k): void { echo $a[$k]; }
+
+                /** @param array{debug?: string, ...<non-empty-string, string>} $a */
+                function checked(array $a, string $k): string { return $a[$k] ?? ""; }
+
+                /**
+                 * @param array{a: string, b: string} $a
+                 * @param int|"a" $k
+                 */
+                function issetSealed(array $a, $k): bool { return isset($a[$k]); }
+
+                /**
+                 * @param array{a: string, b: string} $a
+                 * @param int|"a" $k
+                 */
+                function coalesceSealed(array $a, $k): ?string { return $a[$k] ?? null; }
+
+                /** @param array{debug?: string, ...<non-empty-string, string>} $a */
+                function unsetOffset(array $a, string $k): void { unset($a[$k], $_ENV[$k], $_SERVER[$k]); }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $messages[] = $issue->line_from . ' ' . $issue->type . ': ' . $issue->message;
+        }
+
+        $cannot_access = 'Cannot access value on variable $a using a ';
+
+        $this->assertSame(
+            [
+                '3 PossiblyInvalidArrayOffset: ' . $cannot_access . 'string offset, expecting non-empty-string',
+                '9 PossiblyInvalidArrayOffset: ' . $cannot_access . 'false|string offset, expecting non-empty-string',
+                '12 PossiblyInvalidArrayOffset: ' . $cannot_access . 'string offset, expecting lowercase-string',
+                '18 PossiblyInvalidArrayOffset: ' . $cannot_access . 'int|string offset, expecting \'a\'|\'b\'',
+                '24 PossiblyInvalidArrayOffset: ' . $cannot_access . 'float|int offset, expecting int<0, 1>',
+                '31 PossiblyInvalidArrayOffset: ' . $cannot_access
+                    . 'T:fn-template as string offset, expecting non-empty-string',
+                '34 InvalidArrayOffset: ' . $cannot_access . 'int offset, expecting non-empty-string',
+                '34 MixedArgument: Argument 1 of echo cannot be mixed, expecting string',
+                '37 InvalidArrayOffset: ' . $cannot_access . 'int offset, expecting \'a\'|\'b\'',
+                '37 MixedArgument: Argument 1 of echo cannot be mixed, expecting string',
             ],
             $messages,
         );
@@ -3378,6 +3468,27 @@ final class ArrayAccessTest extends TestCase
                     '$from_both===' => 'int|string',
                 ],
                 'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'stringOffsetOfAnUnsealedShapeWithNonEmptyStringKeysIsAValueOfTheShape' => [
+                'code' => '<?php
+                    /** @param array{debug?: 1, ...<non-empty-string, string>} $options */
+                    function option(string $name, array $options): string|int
+                    {
+                        $value = $options[$name];
+                        /** @psalm-check-type-exact $value = string|1 */
+
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+                'php_version' => '8.0',
+            ],
+            'unsetAStringOffsetOfAnUnsealedShapeWithNonEmptyStringKeys' => [
+                'code' => '<?php
+                    function clear(string $name): void
+                    {
+                        unset($_ENV[$name], $_SERVER[$name]);
+                    }',
             ],
             'offsetAssignedInElseKeepsItsTypeAfterTheIf' => [
                 'code' => '<?php
