@@ -23,6 +23,13 @@ The options making curl throttle a transfer (`CURLOPT_MAX_RECV_SPEED_LARGE`, ...
 - Cap the value (`min($seconds, 5)`) before it reaches `sleep`.
 - Validate it against the range your feature needs.
 
+```php
+<?php
+
+sleep(min((int) $_GET["seconds"], 5)); // safe
+sleep(max(0, (int) $_GET["seconds"])); // TaintedSleep: only the lower end is bounded
+```
+
 ## Further resources
 
 - [OWASP Wiki for Denial of Service](https://owasp.org/www-community/attacks/Denial_of_Service)
