@@ -959,6 +959,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return null;
         }
 
+        TryAnalyzer::addThrownTypesToFinally($statements_analyzer, $stmt, $context);
+
         if ($stmt instanceof PhpParser\Node\Stmt\If_) {
             if (IfElseAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
                 return false;
@@ -1039,6 +1041,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
             ClassConstAnalyzer::analyzeAssignment($statements_analyzer, $stmt, $context);
         } elseif (self::analyzeDeclarationStatement($statements_analyzer, $stmt, $context, $global_context) === false) {
             return false;
+        }
+
+        if ($stmt instanceof PhpParser\Node\Stmt\For_
+            || $stmt instanceof PhpParser\Node\Stmt\Foreach_
+            || $stmt instanceof PhpParser\Node\Stmt\While_
+            || $stmt instanceof PhpParser\Node\Stmt\Do_
+        ) {
+            TryAnalyzer::addThrownTypesToFinally($statements_analyzer, $stmt, $context, true);
         }
 
         if (self::afterStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false) {

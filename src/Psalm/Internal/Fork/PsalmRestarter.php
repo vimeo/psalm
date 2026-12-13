@@ -14,6 +14,7 @@ use function count;
 use function extension_loaded;
 use function file_get_contents;
 use function file_put_contents;
+use function getenv;
 use function implode;
 use function in_array;
 use function ini_get;
@@ -21,8 +22,10 @@ use function intdiv;
 use function is_int;
 use function max;
 use function preg_replace;
+use function putenv;
 use function strlen;
 use function strtolower;
+use function trim;
 use function uniqid;
 
 use const PHP_OS_FAMILY;
@@ -70,6 +73,11 @@ final class PsalmRestarter extends XdebugHandler
         'jit_blacklist_root_trace' => 255,
         'jit_blacklist_side_trace' => 255,
     ];
+
+    /**
+     * PHP reads it when it starts, so it only has an effect on the restarted process
+     */
+    private const HUGE_PAGES_ENV = 'USE_ZEND_ALLOC_HUGE_PAGES';
 
     public bool $enableJit = false;
 
@@ -216,7 +224,36 @@ final class PsalmRestarter extends XdebugHandler
         );
         assert(count($command) > 1);
 
+        if (getenv(self::HUGE_PAGES_ENV) === false
+            && self::canUseHugePages(
+                PHP_OS_FAMILY,
+                self::readKernelSetting('/proc/sys/vm/nr_hugepages'),
+                self::readKernelSetting('/proc/sys/vm/nr_overcommit_hugepages'),
+            )
+        ) {
+            putenv(self::HUGE_PAGES_ENV . '=1');
+        }
+
         parent::restart($command);
+    }
+
+    /**
+     * PHP stops with an error where it has no transparent huge pages. On Linux it first takes pages from the hugetlb
+     * pool, if there is one: the kernel kills a forked worker that writes to such a page when the pool is empty.
+     *
+     * @psalm-pure
+     */
+    private static function canUseHugePages(string $os_family, ?string $pool_size, ?string $pool_overcommit): bool
+    {
+        return $os_family === 'Linux' && $pool_size === '0' && $pool_overcommit === '0';
+    }
+
+    private static function readKernelSetting(string $path): ?string
+    {
+        // is_readable() warns too when open_basedir excludes the path
+        $value = @file_get_contents($path);
+
+        return $value === false ? null : trim($value);
     }
 
     /**

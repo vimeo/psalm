@@ -3010,6 +3010,54 @@ final class BinaryOperationTest extends TestCase
                         /** @psalm-check-type-exact $d = int|string */
                     }',
             ],
+            'bitwiseNotOfMixedOrAnIntIsMixed' => [
+                'code' => '<?php
+                    function f(mixed $m, bool $b): void {
+                        if ($b) {
+                            $m = 5;
+                        }
+
+                        $a = ~$m;
+                        /** @psalm-check-type-exact $a = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'bitwiseNotOfTruthyMixedMayBeFalsy' => [
+                'code' => '<?php
+                    function f(mixed $m, bool $b): void {
+                        if (!$m) {
+                            return;
+                        }
+
+                        if ($b) {
+                            $m = 5;
+                        }
+
+                        $a = ~$m;
+                        /** @psalm-check-type-exact $a = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'bitwiseNotOfAnUnboundedTemplateIsMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @param T|int $u
+                     */
+                    function f($t, $u): void {
+                        $a = ~$t;
+                        $b = ~$u;
+                        /** @psalm-check-type-exact $a = mixed */
+                        /** @psalm-check-type-exact $b = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'decrementedStrings' => [
                 'code' => '<?php
                     $empty = "";
@@ -5148,6 +5196,31 @@ final class BinaryOperationTest extends TestCase
                 'code' => '<?php
                     $a = ~(rand(0, 1) ? 2 : null);',
                 'error_message' => 'PossiblyInvalidOperand',
+            ],
+            'possiblyInvalidBitwiseNotOfMixedOrArray' => [
+                'code' => '<?php
+                    function f(mixed $m, bool $b): void {
+                        if ($b) {
+                            $m = [];
+                        }
+
+                        $_a = ~$m;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'possiblyInvalidBitwiseNotOfUnboundedTemplateOrArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|array $m
+                     */
+                    function f($m): void {
+                        $_a = ~$m;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+                'error_levels' => ['MixedAssignment'],
             ],
             'invalidBooleanBitwiseNot' => [
                 'code' => '<?php
