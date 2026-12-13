@@ -400,6 +400,182 @@ final class GeneratorTest extends TestCase
             [],
             true,
         ];
+        yield 'Fiber::suspend() forgets globals, even when properties are remembered after calls' => [
+            '<?php
+                /** @var ?string $last */
+                $last = null;
+
+                function load(): void {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    Fiber::suspend();
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            [],
+            true,
+        ];
+        yield 'yield forgets globals, even when properties are remembered after calls' => [
+            '<?php
+                /** @var ?string $last */
+                $last = null;
+
+                /** @return Generator<int, int, mixed, void> */
+                function load(): Generator {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    yield 1;
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            [],
+            true,
+        ];
+        yield 'yield from forgets globals, even when properties are remembered after calls' => [
+            '<?php
+                /** @var ?string $last */
+                $last = null;
+
+                /** @return Generator<int, int, mixed, void> */
+                function load(): Generator {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    yield from [1, 2];
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            [],
+            true,
+        ];
+        yield 'a while condition calling something after its test of a property' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null || tick()) {
+                            tick();
+                        }
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a for condition calling something after its test of a property' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        for (; $this->value === null || tick();) {
+                            tick();
+                        }
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a while condition suspending after its test of a property' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null || Fiber::suspend() === 1) {
+                            tick();
+                        }
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a loop waiting for a property with a continue' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null) {
+                            if (tick()) {
+                                continue;
+                            }
+                            tick();
+                        }
+                        return $this->value;
+                    }
+                }',
+            [],
+        ];
+        yield 'a static property tested before a call in a while condition' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    public static ?string $value = null;
+
+                    public static function wait(): string {
+                        while (self::$value === null || tick()) {
+                            tick();
+                        }
+                        return self::$value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a method tested before a suspension in a while condition' => [
+            '<?php
+                final class Job {
+                    private ?string $result = null;
+                    public function finish(string $result): void { $this->result = $result; }
+                    public function getResult(): ?string { return $this->result; }
+
+                    public function wait(): string {
+                        while ($this->getResult() === null || Fiber::suspend() === 1) {
+                            echo "waiting";
+                        }
+                        return $this->getResult();
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+            true,
+        ];
+        yield 'Fiber::suspend() forgets superglobals' => [
+            '<?php
+                function load(): void {
+                    if (isset($_SESSION["user"])) {
+                        return;
+                    }
+                    Fiber::suspend();
+                    if (isset($_SESSION["user"])) {
+                        echo "logged in";
+                    }
+                }',
+            [],
+        ];
         yield 'another call in a loop waiting for a property' => [
             '<?php
                 function tick(): void { echo "tick"; }
