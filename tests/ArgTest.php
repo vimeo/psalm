@@ -753,6 +753,31 @@ final class ArgTest extends TestCase
                         foo(...$shape, ...[1.5]);
                     }',
             ],
+            'unpackTemplateBoundToTheArgumentsOfAnOverloadedBuiltin' => [
+                'code' => '<?php
+                    /**
+                     * @template T of non-empty-list<int>
+                     * @param T $args
+                     */
+                    function foo(array $args): mixed {
+                        return max(...$args);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
+            'unpackTemplateBoundToTheValuesOfSprintf' => [
+                'code' => '<?php
+                    /**
+                     * @template T of list<int>
+                     * @param T $args
+                     */
+                    function foo(array $args): string {
+                        printf("%d %d", ...$args);
+
+                        return sprintf("%d %d", ...$args);
+                    }',
+            ],
             'unpackArrayOrTraversable' => [
                 'code' => '<?php
                     function foo(int $a, int $b): void {}
