@@ -25715,13 +25715,11 @@ return array (
   ),
   'eventutil::getlastsocketerrno' => 
   array (
-    0 => 'int',
     -1 => 'false|int',
     'socket=' => 'Socket|null',
   ),
   'eventutil::getlastsocketerror' => 
   array (
-    0 => 'string',
     -1 => 'false|string',
     'socket=' => 'mixed',
   ),
@@ -29493,7 +29491,7 @@ return array (
   ),
   'ftp_nb_get' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'ftp' => 'FTP\\Connection',
     'local_filename' => 'string',
     'remote_filename' => 'string',
@@ -29502,7 +29500,7 @@ return array (
   ),
   'ftp_nb_put' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'ftp' => 'FTP\\Connection',
     'remote_filename' => 'string',
     'local_filename' => 'string',

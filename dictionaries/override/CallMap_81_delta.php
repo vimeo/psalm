@@ -822,7 +822,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'FTP\\Connection',
         'local_filename' => 'string',
         'remote_filename' => 'string',
@@ -834,7 +834,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'remote_filename' => 'string',
         'local_filename' => 'string',
@@ -843,7 +843,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'FTP\\Connection',
         'remote_filename' => 'string',
         'local_filename' => 'string',
@@ -6161,7 +6161,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         '&read_array' => 'array<array-key, mixed>',
         '&write_array' => 'array<array-key, mixed>',
         '&error_array' => 'array<array-key, mixed>',
@@ -6169,7 +6169,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         '&read' => 'array<array-key, mixed>|null',
         '&write' => 'array<array-key, mixed>|null',
         '&except' => 'array<array-key, mixed>|null',
@@ -6180,7 +6180,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         '&read_array' => 'array<array-key, mixed>',
         '&write_array' => 'array<array-key, mixed>',
         '&error_array' => 'array<array-key, mixed>',
@@ -6188,7 +6188,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         '&read' => 'array<array-key, mixed>|null',
         '&write' => 'array<array-key, mixed>|null',
         '&except' => 'array<array-key, mixed>|null',

@@ -24948,13 +24948,13 @@ return array (
   ),
   'eventutil::getlastsocketerrno' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'socket=' => 'mixed',
     -2 => 'none',
   ),
   'eventutil::getlastsocketerror' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'socket=' => 'mixed',
     -2 => 'none',
   ),
@@ -28684,7 +28684,7 @@ return array (
   ),
   'ftp_nb_get' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'ftp' => 'resource',
     'local_file' => 'string',
     'remote_file' => 'string',
@@ -28694,7 +28694,7 @@ return array (
   ),
   'ftp_nb_put' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'ftp' => 'resource',
     'remote_file' => 'string',
     'local_file' => 'string',
@@ -43347,7 +43347,7 @@ return array (
   ),
   'imagickdraw::gettextencoding' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     -2 => 'none',
   ),
   'imagickdraw::gettextinterlinespacing' => 
@@ -52213,7 +52213,7 @@ return array (
   ),
   'memcached::getserverbykey' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'server_key' => 'string',
     -2 => 'none',
   ),
@@ -52230,7 +52230,7 @@ return array (
   ),
   'memcached::getversion' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     -2 => 'none',
   ),
   'memcached::increment' => 
@@ -95188,7 +95188,7 @@ return array (
   ),
   'swoole\\client::getpeername' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     -2 => 'none',
   ),
   'swoole\\client::getsocket' => 
@@ -95198,7 +95198,7 @@ return array (
   ),
   'swoole\\client::getsockname' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     -2 => 'none',
   ),
   'swoole\\client::isconnected' => 
@@ -95215,7 +95215,7 @@ return array (
   ),
   'swoole\\client::send' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'data' => 'string',
     'flag=' => 'string',
     -2 => 'none',
@@ -101523,7 +101523,7 @@ return array (
   ),
   'swoole\\http\\request::rawcontent' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     -2 => 'none',
   ),
   'swoole\\http\\response::__destruct' => 
@@ -102702,7 +102702,7 @@ return array (
   ),
   'swoole\\process::read' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'size=' => 'int',
     -2 => 'none',
   ),
@@ -102745,7 +102745,7 @@ return array (
   ),
   'swoole\\process::statqueue' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     -2 => 'none',
   ),
   'swoole\\process::usequeue' => 
@@ -102758,13 +102758,13 @@ return array (
   ),
   'swoole\\process::wait' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'blocking=' => 'bool',
     -2 => 'none',
   ),
   'swoole\\process::write' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'data' => 'string',
     -2 => 'none',
   ),
@@ -103360,14 +103360,14 @@ return array (
   ),
   'swoole\\server::connection_info' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'fd' => 'int',
     'reactor_id=' => 'int',
     -2 => 'none',
   ),
   'swoole\\server::connection_list' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'start_fd' => 'int',
     'find_count=' => 'int',
     -2 => 'none',
@@ -103411,7 +103411,7 @@ return array (
   ),
   'swoole\\server::getclientlist' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'start_fd' => 'int',
     'find_count=' => 'int',
     -2 => 'none',
@@ -104091,7 +104091,7 @@ return array (
   ),
   'swoole\\table::decr' => 
   array (
-    0 => 'ReturnType',
+    0 => 'ReturnType|false',
     'key' => 'string',
     'column' => 'string',
     'decrby=' => 'int',
@@ -104128,7 +104128,7 @@ return array (
   ),
   'swoole\\table::get' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'key' => 'string',
     'field=' => 'string',
     -2 => 'none',
@@ -104145,7 +104145,7 @@ return array (
   ),
   'swoole\\table::incr' => 
   array (
-    0 => 'void',
+    0 => 'false|null',
     'key' => 'string',
     'column' => 'string',
     'incrby=' => 'int',
@@ -104777,7 +104777,7 @@ return array (
   ),
   'swoole\\websocket\\server::unpack' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'data' => 'binary',
     -2 => 'none',
   ),
@@ -105049,7 +105049,7 @@ return array (
   ),
   'swoole_client_select' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     '&read_array' => 'array<array-key, mixed>',
     '&write_array' => 'array<array-key, mixed>',
     '&error_array' => 'array<array-key, mixed>',
@@ -105345,7 +105345,7 @@ return array (
   ),
   'swoole_event_add' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'fd' => 'int',
     'read_callback' => 'callable[impure]|null',
     'write_callback=' => 'callable[impure]|null',
@@ -106763,7 +106763,7 @@ return array (
   ),
   'swoole_select' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     '&read_array' => 'array<array-key, mixed>',
     '&write_array' => 'array<array-key, mixed>',
     '&error_array' => 'array<array-key, mixed>',
@@ -107544,7 +107544,7 @@ return array (
   ),
   'swoole_timer_after' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'ms' => 'int',
     'callback' => 'callable[impure]',
     -2 => 'none',
@@ -107739,7 +107739,7 @@ return array (
   ),
   'swoole_timer_tick' => 
   array (
-    0 => 'int',
+    0 => 'false|int',
     'ms' => 'int',
     'callback' => 'callable[impure]',
     -2 => 'none',

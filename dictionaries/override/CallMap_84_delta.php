@@ -377,19 +377,6 @@ return array (
         '&w idna_info=' => 'array<array-key, mixed>',
       ),
     ),
-    'imagick::getregistry' => 
-    array (
-      'old' => 
-      array (
-        0 => 'string',
-        'key' => 'string',
-      ),
-      'new' => 
-      array (
-        0 => 'false|string',
-        'key' => 'string',
-      ),
-    ),
     'imagick::similarityimage' => 
     array (
       'old' => 
@@ -430,17 +417,6 @@ return array (
         '&w similarity=' => 'float',
         'threshold=' => 'float',
         'metric=' => 'int',
-      ),
-    ),
-    'imagickdraw::getclippath' => 
-    array (
-      'old' => 
-      array (
-        0 => 'string',
-      ),
-      'new' => 
-      array (
-        0 => 'false|string',
       ),
     ),
     'intlcalendar::clear' => 

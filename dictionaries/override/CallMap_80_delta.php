@@ -6438,12 +6438,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'socket=' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'socket=' => 'Socket|null',
       ),
     ),
@@ -7792,7 +7792,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'local_file' => 'string',
         'remote_file' => 'string',
@@ -7813,7 +7813,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'remote_file' => 'string',
         'local_file' => 'string',
@@ -7822,7 +7822,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'remote_filename' => 'string',
         'local_filename' => 'string',
@@ -12279,19 +12279,6 @@ return array (
         'name' => 'string',
       ),
     ),
-    'imagick::getregistry' => 
-    array (
-      'old' => 
-      array (
-        0 => 'false|string',
-        'key' => 'string',
-      ),
-      'new' => 
-      array (
-        0 => 'string',
-        'key' => 'string',
-      ),
-    ),
     'imagick::getresourcelimit' => 
     array (
       'old' => 
@@ -13001,17 +12988,6 @@ return array (
         0 => 'bool',
         'filehandle' => 'resource',
         'format=' => 'null|string',
-      ),
-    ),
-    'imagickdraw::getclippath' => 
-    array (
-      'old' => 
-      array (
-        0 => 'false|string',
-      ),
-      'new' => 
-      array (
-        0 => 'string',
       ),
     ),
     'imagickdraw::getfont' => 
@@ -37672,13 +37648,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'data' => 'string',
         'flag=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'data' => 'string',
         'flag=' => 'int',
       ),
@@ -38610,13 +38586,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'fd' => 'int',
         'reactor_id=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'fd' => 'int',
         'reactor_id=' => 'int',
         'ignoreError=' => 'bool',
@@ -38626,13 +38602,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'start_fd' => 'int',
         'find_count=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'start_fd=' => 'int',
         'find_count=' => 'int',
       ),
@@ -38670,13 +38646,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'start_fd' => 'int',
         'find_count=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'start_fd=' => 'int',
         'find_count=' => 'int',
       ),
@@ -38994,7 +38970,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'ReturnType',
+        0 => 'ReturnType|false',
         'key' => 'string',
         'column' => 'string',
         'decrby=' => 'int',
@@ -39035,13 +39011,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'key' => 'string',
         'field=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'key' => 'string',
         'field=' => 'null|string',
       ),
@@ -39050,7 +39026,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'void',
+        0 => 'false|null',
         'key' => 'string',
         'column' => 'string',
         'incrby=' => 'int',
@@ -39180,7 +39156,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'data' => 'binary',
       ),
       'new' => 
@@ -39193,7 +39169,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'fd' => 'int',
         'read_callback' => 'callable[impure]|null',
         'write_callback=' => 'callable[impure]|null',
@@ -39201,7 +39177,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'fd' => 'int',
         'read_callback=' => 'callable[impure]|null',
         'write_callback=' => 'callable[impure]|null',

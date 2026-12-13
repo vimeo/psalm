@@ -2339,20 +2339,73 @@ final class FunctionCallTest extends TestCase
                     $file = fopen("php://memory", "r+");
                     if ($file !== false && fscanf($file, "%d") === false) {
                         exit(1);
+                    }
+
+                    $decoded = convert_uudecode("not uuencoded");
+                    if ($decoded === false) {
+                        exit(1);
+                    }
+
+                    function download(FTP\Connection $ftp): int {
+                        $status = ftp_nb_get($ftp, "local", "remote");
+                        if ($status === false) {
+                            exit(1);
+                        }
+                        return $status;
+                    }
+
+                    function upload(FTP\Connection $ftp): int {
+                        $status = ftp_nb_put($ftp, "remote", "local");
+                        if ($status === false) {
+                            exit(1);
+                        }
+                        return $status;
                     }',
                 'assertions' => [
                     '$usage===' => 'array<array-key, mixed>',
                     '$hash===' => 'non-empty-string',
                     '$protocol===' => 'string',
                     '$extension===' => 'string',
+                    '$decoded===' => 'string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'idateOfAKnownFormatCannotReturnFalse' => [
+                'code' => '<?php
+                    /** @param "Y"|"m" $known */
+                    function f(string $known): void {
+                        $a = idate($known);
+                        /** @psalm-check-type-exact $a = int */
+                    }
+                    $offset = idate("Z", 0) - idate("Z", 1);
+                    $unknown = idate("!");
+                    $long = idate("Ym");
+                    $iso_year = idate("o");',
+                'assertions' => [
+                    '$offset===' => 'int',
+                    '$unknown===' => 'false|int',
+                    '$long===' => 'false|int',
+                    '$iso_year===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'idateOfAnIsoFormatCanReturnFalseBeforePhp82' => [
+                'code' => '<?php
+                    $year = idate("Y");
+                    $iso_year = idate("o");',
+                'assertions' => [
+                    '$year===' => 'int',
+                    '$iso_year===' => 'false|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callMapFunctionsThatFailCanReturnFalseBeforePhp8' => [
                 'code' => '<?php
                     $usage = getrusage();
-                    $year = idate("Y");
+                    $year = idate((string) getenv("FORMAT"));
                     $document = tidy_parse_string("<p>");
                     $file = fopen("php://memory", "r+");
                     $values = $file === false ? null : fscanf($file, "%d");',

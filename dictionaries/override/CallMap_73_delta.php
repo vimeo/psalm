@@ -459,7 +459,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'local_file' => 'string',
         'remote_file' => 'string',
@@ -468,7 +468,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'local_file' => 'string',
         'remote_file' => 'string',
@@ -480,7 +480,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'remote_file' => 'string',
         'local_file' => 'string',
@@ -489,7 +489,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'remote_file' => 'string',
         'local_file' => 'string',
