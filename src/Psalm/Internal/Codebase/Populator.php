@@ -838,6 +838,7 @@ final class Populator
         // a storage populated again still holds the `@method`s it inherited the last time
         self::removeInheritedPseudoMethods($storage);
         MethodSignatureInheritor::reset($storage);
+        $this->resolveAliasesOfTemplatedParents($storage);
         $this->populated_storages[$fq_classlike_name_lc] = $storage;
 
         $trait_storages = [];
@@ -1931,6 +1932,46 @@ final class Populator
         }
 
         return $type_params;
+    }
+
+    /**
+     * The type arguments of `@extends`, `@implements` and `@use` are recorded under the name written there, which a
+     * class_alias() scanned later may give to the parent
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    private function resolveAliasesOfTemplatedParents(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->template_extended_offsets ?? [] as $written_name_lc => $type_params) {
+            $name_lc = strtolower($this->classlikes->getUnAliasedName($written_name_lc));
+
+            if ($name_lc === $written_name_lc) {
+                continue;
+            }
+
+            unset($storage->template_extended_offsets[$written_name_lc]);
+            $storage->template_extended_offsets[$name_lc] = $type_params;
+
+            if (isset($storage->template_extended_star_offsets[$written_name_lc])) {
+                $storage->template_extended_star_offsets[$name_lc]
+                    = $storage->template_extended_star_offsets[$written_name_lc];
+                unset($storage->template_extended_star_offsets[$written_name_lc]);
+            }
+
+            if (isset($storage->template_type_extends_count[$written_name_lc])) {
+                $storage->template_type_extends_count[$name_lc]
+                    = $storage->template_type_extends_count[$written_name_lc];
+            }
+
+            if (isset($storage->template_type_implements_count[$written_name_lc])) {
+                $storage->template_type_implements_count[$name_lc]
+                    = $storage->template_type_implements_count[$written_name_lc];
+            }
+
+            if (isset($storage->template_type_uses_count[$written_name_lc])) {
+                $storage->template_type_uses_count[$name_lc] = $storage->template_type_uses_count[$written_name_lc];
+            }
+        }
     }
 
     private function extendTemplateParams(

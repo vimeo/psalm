@@ -808,6 +808,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
     ): ?bool {
         $codebase = $statements_analyzer->getCodebase();
 
+        // it never runs, and its name is the one of another class-like
+        if ($stmt instanceof PhpParser\Node\Stmt\ClassLike
+            && $stmt->name !== null
+            && $codebase->classlikes->isReplacedByAlias(
+                Type::getFQCLNFromString($stmt->name->name, $statements_analyzer->getAliases()),
+            )
+        ) {
+            return null;
+        }
+
         if ($codebase->config->eventDispatcher->before_statement_checks !== []
             && self::dispatchBeforeStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
         ) {
