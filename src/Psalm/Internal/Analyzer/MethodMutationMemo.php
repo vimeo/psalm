@@ -83,7 +83,6 @@ final class MethodMutationMemo
     public static function getKey(Codebase $codebase, MethodIdentifier $method_id, Context $this_context): ?string
     {
         if ($codebase->diff_methods
-            || $codebase->server_mode
             || $codebase->language_server
             || $codebase->alter_code
             || $this_context->self === null
