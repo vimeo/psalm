@@ -2168,6 +2168,34 @@ final class ReferenceConstraintTest extends TestCase
                     $v = 8;',
                 'error_message' => 'ConflictingReferenceConstraint',
             ],
+            'contradictoryReferenceConstraintsInAnElseif' => [
+                'code' => '<?php
+                    class A {
+                        private int $foo;
+
+                        public function __construct(int &$foo) {
+                            $this->foo = &$foo;
+                        }
+                    }
+
+                    class B {
+                        private string $bar;
+
+                        public function __construct(string &$bar) {
+                            $this->bar = &$bar;
+                        }
+                    }
+
+                    $i = rand(0, 2);
+                    if ($i === 0) {
+                        $v = 5;
+                        $c = new A($v);
+                    } elseif ($i === 1) {
+                        $v = "hello";
+                        $c = new B($v);
+                    }',
+                'error_message' => 'There is more than one pass-by-reference constraint on $v between string and int',
+            ],
             'invalidDocblockForBadAnnotation' => [
                 'code' => '<?php
                     /**
