@@ -22161,7 +22161,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|null|string',
+        0 => 'false|float|null|string',
         'collection' => 'OCICollection',
         'index' => 'int',
       ),
@@ -38970,7 +38970,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'ReturnType|false',
+        0 => 'false|float|int',
         'key' => 'string',
         'column' => 'string',
         'decrby=' => 'int',
@@ -39011,13 +39011,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'array<array-key, mixed>|false|float|int|string',
         'key' => 'string',
         'field=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'array<array-key, mixed>|false|float|int|string',
         'key' => 'string',
         'field=' => 'null|string',
       ),
@@ -39026,7 +39026,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|null',
+        0 => 'false|float|int',
         'key' => 'string',
         'column' => 'string',
         'incrby=' => 'int',

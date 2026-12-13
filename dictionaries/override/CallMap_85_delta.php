@@ -8339,7 +8339,7 @@ return array (
     ),
     'swoole\\table::get' => 
     array (
-      0 => 'false|int',
+      0 => 'array<array-key, mixed>|false|float|int|string',
       'key' => 'string',
       'field=' => 'null|string',
     ),

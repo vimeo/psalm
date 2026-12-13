@@ -57954,7 +57954,6 @@ return array (
   ),
   'oci_collection_element_get' => 
   array (
-    0 => 'false|null|string',
     -1 => 'false|float|null|string',
     'collection' => 'OCICollection',
     'index' => 'int',
@@ -98883,7 +98882,6 @@ return array (
   ),
   'swoole\\table::get' => 
   array (
-    0 => 'false|int',
     -1 => 'array<array-key, mixed>|false|float|int|string',
     'key' => 'string',
     'field=' => 'null|string',

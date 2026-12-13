@@ -37562,7 +37562,7 @@ return array (
   ),
   'oci_collection_element_get' => 
   array (
-    0 => 'false|null|string',
+    0 => 'false|float|null|string',
     'collection' => 'OCICollection',
     'index' => 'int',
   ),

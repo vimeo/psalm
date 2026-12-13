@@ -100044,7 +100044,7 @@ return array (
   ),
   'swoole\\table::decr' => 
   array (
-    0 => 'ReturnType|false',
+    0 => 'false|float|int',
     'key' => 'string',
     'column' => 'string',
     'decrby=' => 'int',
@@ -100081,7 +100081,7 @@ return array (
   ),
   'swoole\\table::get' => 
   array (
-    0 => 'false|int',
+    0 => 'array<array-key, mixed>|false|float|int|string',
     'key' => 'string',
     'field=' => 'string',
     -2 => 'none',
@@ -100098,7 +100098,7 @@ return array (
   ),
   'swoole\\table::incr' => 
   array (
-    0 => 'false|null',
+    0 => 'false|float|int',
     'key' => 'string',
     'column' => 'string',
     'incrby=' => 'int',
