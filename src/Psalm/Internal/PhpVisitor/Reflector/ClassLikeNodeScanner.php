@@ -1872,6 +1872,17 @@ final class ClassLikeNodeScanner
         }
 
         foreach ($stmt->consts as $const) {
+            // a stub gives a reflected constant the type its docblock declares: the value is the one of the running PHP
+            if ($var_comment !== null
+                && $var_comment->type !== null
+                && isset($storage->constants[$const->name->name])
+                && $storage->constants[$const->name->name]->location === null
+                && $this->codebase->register_stub_files
+                && $this->codebase->scanner->isStubFile($this->file_path)
+            ) {
+                unset($storage->constants[$const->name->name]);
+            }
+
             if (isset($storage->constants[$const->name->name])
                 || isset($storage->enum_cases[$const->name->name])
             ) {
@@ -1931,6 +1942,18 @@ final class ClassLikeNodeScanner
             } else {
                 $const_type = $inferred_type;
             }
+
+            // the value a stub gives to a constant is the one of the build it was written for: its docblock type is
+            // what the constant holds (as for a global constant of a stub)
+            $declared_by_stub = $var_comment !== null
+                && $var_comment->type !== null
+                && $this->codebase->register_stub_files
+                && $this->codebase->scanner->isStubFile($this->file_path);
+
+            if ($declared_by_stub) {
+                $inferred_type = $const_type;
+            }
+
             $suppressed_issues = $var_comment ? $var_comment->suppressed_issues : [];
 
             $attributes = [];
