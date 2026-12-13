@@ -133,16 +133,33 @@ final class SimpleTypeInferer
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Greater
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Smaller
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
             ) {
                 return Type::getBool();
+            }
+
+            if (BinaryOpAnalyzer::isComparison($stmt)) {
+                return BinaryOpAnalyzer::getComparisonType(
+                    $stmt,
+                    self::infer(
+                        $codebase,
+                        $nodes,
+                        $stmt->left,
+                        $aliases,
+                        $file_source,
+                        $existing_class_constants,
+                        $fq_classlike_name,
+                    ),
+                    self::infer(
+                        $codebase,
+                        $nodes,
+                        $stmt->right,
+                        $aliases,
+                        $file_source,
+                        $existing_class_constants,
+                        $fq_classlike_name,
+                    ),
+                    $codebase->analysis_php_version_id,
+                );
             }
 
             if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
