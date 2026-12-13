@@ -842,6 +842,7 @@ final class PreloaderList {
         \Psalm\Internal\Codebase\Reflection::class,
         \Psalm\Internal\Codebase\Scanner::class,
         \Psalm\Internal\Codebase\ServerVariableTaints::class,
+        \Psalm\Internal\Codebase\ShellCommandTaints::class,
         \Psalm\Internal\Codebase\SqlStatement::class,
         \Psalm\Internal\Codebase\StorageByPatternResolver::class,
         \Psalm\Internal\Codebase\StringContext::class,
