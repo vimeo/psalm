@@ -1075,6 +1075,39 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableTakingATemplateBoundedByItselfAndAnother' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     */
+                    interface Pair {}
+
+                    /** @implements Pair<Entry, int> */
+                    final class Entry implements Pair {}
+
+                    /**
+                     * @template T of Pair<T, U>
+                     * @template U
+                     * @param U $value
+                     * @param callable(T): void $callback
+                     */
+                    function withValue(mixed $value, callable $callback): void {}
+
+                    /**
+                     * @template T of Pair<T, U>
+                     * @template U
+                     * @param callable(U): void $value_callback
+                     * @param callable(T): void $callback
+                     */
+                    function withCallback(callable $value_callback, callable $callback): void {}
+
+                    withValue(1, function (Entry $entry): void {});
+                    withCallback(function (int|string $value): void {}, function (Entry $entry): void {});',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callablesTakingTemplatesBoundedByEachOther' => [
                 'code' => '<?php
                     /** @template E */
@@ -8234,7 +8267,7 @@ final class FunctionTemplateTest extends TestCase
                     function walk(Node $node, callable $callback): void {}
 
                     walk(new Leaf(), function (Branch $branch): void {});',
-                'error_message' => 'Type Leaf should be a subtype of Branch',
+                'error_message' => 'Argument 2 of walk expects callable[impure](Node<Branch>):void, but parent type Closure[pure](Branch):void provided',
             ],
             'arrayTemplateBoundedByItselfRejectsACallableOfOtherScalars' => [
                 'code' => '<?php
