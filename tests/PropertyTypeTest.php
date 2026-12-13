@@ -2021,6 +2021,51 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'nonNullablePropertyOfAValueThatMayNotBeAnObjectIsNullInIssetAndCoalesce' => [
+                'code' => '<?php
+                    final class A {
+                        public string $name = "";
+                    }
+
+                    /** @param A|false $a */
+                    function viaIsset(A|bool $a): string {
+                        if (isset($a->name)) {
+                            return $a->name;
+                        }
+
+                        return "x";
+                    }
+
+                    /** @param A|false $a */
+                    function viaNegatedIsset(A|bool $a): string {
+                        if (!isset($a->name)) {
+                            return "y";
+                        }
+
+                        return $a->name;
+                    }
+
+                    /** @param A|false $a */
+                    function viaCoalesce(A|bool $a): string|int {
+                        return $a->name ?? 5;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'issetOfThePropertyOfAValueThatIsNeverAnObject' => [
+                'code' => '<?php
+                    function f(string $s): int {
+                        if (isset($s->x)) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'issetGuardsAMagicPropertyNamedByOneOfSeveralLiterals' => [
                 'code' => '<?php
                     /**
