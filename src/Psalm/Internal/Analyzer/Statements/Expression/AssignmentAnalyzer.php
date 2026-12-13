@@ -113,6 +113,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -120,6 +121,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -2871,6 +2873,8 @@ final class AssignmentAnalyzer
         TKeyedArray $array,
         PhpParser\Node\ArrayItem $item,
         bool &$selects_fallback,
+        bool &$fallback_by_string,
+        bool &$fallback_by_int,
     ): ?Union {
         $codebase = $statements_analyzer->getCodebase();
 
@@ -2900,13 +2904,34 @@ final class AssignmentAnalyzer
                 || !isset($array->properties[$atomic->value]),
         );
 
-        $selects_fallback = $array->fallback_params !== null
-            && $other_key_types
-            && UnionTypeComparator::canExpressionTypesBeIdentical(
+        $selects_fallback = false;
+        $fallback_by_string = false;
+        $fallback_by_int = false;
+
+        if ($array->fallback_params === null) {
+            return $item_type;
+        }
+
+        foreach ($other_key_types as $atomic) {
+            // a numeric string selects an int key
+            $int_key = $atomic instanceof TLiteralString ? ArrayAnalyzer::getLiteralArrayKeyInt($atomic->value) : false;
+
+            if ($int_key !== false) {
+                $atomic = new TLiteralInt($int_key);
+            }
+
+            if (!UnionTypeComparator::canExpressionTypesBeIdentical(
                 $codebase,
-                new Union($other_key_types),
+                new Union([$atomic]),
                 $array->fallback_params[0],
-            );
+            )) {
+                continue;
+            }
+
+            $selects_fallback = true;
+            $fallback_by_string = $fallback_by_string || !$atomic instanceof TInt;
+            $fallback_by_int = $fallback_by_int || !$atomic instanceof TString;
+        }
 
         return $item_type;
     }
@@ -2949,9 +2974,19 @@ final class AssignmentAnalyzer
 
         $item_type = null;
 
+        $fallback_by_string = is_string($offset_value);
+        $fallback_by_int = $offset_value !== null && !$fallback_by_string;
+
         if ($offset_value === null) {
             $selects_fallback = false;
-            $item_type = self::getSelectableShapeValueType($statements_analyzer, $array, $item, $selects_fallback);
+            $item_type = self::getSelectableShapeValueType(
+                $statements_analyzer,
+                $array,
+                $item,
+                $selects_fallback,
+                $fallback_by_string,
+                $fallback_by_int,
+            );
 
             if (!$selects_fallback) {
                 return $item_type;
@@ -2964,14 +2999,14 @@ final class AssignmentAnalyzer
 
         $config = $statements_analyzer->getCodebase()->config;
 
-        if (is_string($offset_value)) {
-            if ($config->ensure_array_string_offsets_exist) {
-                IssueBuffer::maybeAdd(
-                    new PossiblyUndefinedStringArrayOffset('Possibly undefined array key', $location),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-        } elseif ($config->ensure_array_int_offsets_exist) {
+        if ($fallback_by_string && $config->ensure_array_string_offsets_exist) {
+            IssueBuffer::maybeAdd(
+                new PossiblyUndefinedStringArrayOffset('Possibly undefined array key', $location),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        if ($fallback_by_int && $config->ensure_array_int_offsets_exist) {
             IssueBuffer::maybeAdd(
                 new PossiblyUndefinedIntArrayOffset('Possibly undefined array key', $location),
                 $statements_analyzer->getSuppressedIssues(),
