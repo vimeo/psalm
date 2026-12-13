@@ -5871,6 +5871,12 @@ final class TaintTest extends TestCase
                     echo implode("", array_map(fn(string $a, string $b): string => $a, ["a"], ...matrix()));
                     echo implode("", array_map(fn(string ...$row): string => "x", ...matrix()));',
             ],
+            'arraySliceKeepsTheElementsOfAListApart' => [
+                'code' => '<?php // --taint-analysis
+                    $l = ["a", (string) $_GET["a"], "c"];
+                    echo array_slice($l, 1)[1];
+                    echo implode("", array_slice($l, 0, 1));',
+            ],
             'builtinsPutNamedArraysUnderOtherKeys' => [
                 'code' => '<?php // --taint-analysis
                     $input = (string) $_GET["a"];

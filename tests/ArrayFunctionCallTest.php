@@ -5064,6 +5064,17 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $tail = list{float|string} */;
                     }',
             ],
+            'arraySliceOfListShapeOrNotAnArray' => [
+                'code' => '<?php
+                    /** @param list{int, string}|false $l */
+                    function f(array|false $l): void {
+                        $tail = array_slice($l, 1);
+                        /** @psalm-check-type-exact $tail = list{string} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyFalseArgument'],
+                'php_version' => '8.0',
+            ],
             'arraySliceOfListShapeWithUnknownOffsetOrLength' => [
                 'code' => '<?php
                     /** @param list<int> $rest */
@@ -5077,6 +5088,8 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $c = list<"a"|"b"> */;
                         $d = array_slice($l, 1, ...$rest);
                         /** @psalm-check-type-exact $d = list<"a"|"b"> */;
+                        $e = array_slice($l, 1, null, ...$rest);
+                        /** @psalm-check-type-exact $e = list<"a"|"b"> */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['InvalidScalarArgument'],
@@ -5104,6 +5117,38 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [
                     '$seen' => 'non-empty-list<string>',
                 ],
+            ],
+            'arraySliceInConditionImpossibleInTheFirstPassOfALoop' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function lastThree(array $ns): array {
+                        $k = [0];
+                        foreach ($ns as $n) {
+                            $k = [...array_slice($k, 0, 5), $n];
+                            if (count($k) > 3) {
+                                $k = array_slice($k, 1);
+                            }
+                        }
+                        return $k;
+                    }
+
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function lastTwo(array $ns): array {
+                        $k = [];
+                        foreach ($ns as $n) {
+                            $k = array_merge($k, [$n]);
+                            if (count($k) > 2) {
+                                $k = array_slice($k, 1);
+                            }
+                        }
+                        return $k;
+                    }',
             ],
             'arrayReversePreserveNonEmptiness' => [
                 'code' => '<?php
