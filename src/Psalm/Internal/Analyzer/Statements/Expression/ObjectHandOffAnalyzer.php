@@ -14,6 +14,7 @@ use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -249,6 +250,27 @@ final class ObjectHandOffAnalyzer
         return $hands_over_receiver && ($callee_capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
             ? Capabilities::WRITE_PROPS
             : Capabilities::NONE;
+    }
+
+    /** @psalm-capabilities read-props */
+    public static function isFiberSuspend(MethodStorage $storage): bool
+    {
+        return $storage->cased_name === 'suspend' && $storage->defining_fqcln === 'Fiber';
+    }
+
+    /**
+     * While a generator or a fiber is suspended, the rest of the program runs, and may write any property
+     */
+    public static function forgetWhatMayChangeWhileSuspended(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): void {
+        FunctionCallAnalyzer::forgetWhatCallablesMayWrite(
+            $context,
+            $statements_analyzer->getCodebase()->config,
+            Capabilities::ALL,
+            [],
+        );
     }
 
     /** @psalm-capabilities read-props */
