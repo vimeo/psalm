@@ -2683,10 +2683,14 @@ final class ArrayAssignmentAnalyzer
 
                 self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_type, $new_child_type);
             }
-            if ($new_child_type->hasNull() || $new_child_type->possibly_undefined) {
+            if ($new_child_type->hasNull()
+                || $new_child_type->possibly_undefined
+                || $new_child_type->possibly_missing_offset
+            ) {
                 $new_child_type = $new_child_type->getBuilder();
                 $new_child_type->removeType('null');
                 $new_child_type->possibly_undefined = false;
+                $new_child_type->possibly_missing_offset = false;
                 $new_child_type = $new_child_type->freeze();
             }
             if (!$child_stmt_type->hasObjectType()) {

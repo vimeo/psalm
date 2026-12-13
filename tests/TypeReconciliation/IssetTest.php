@@ -3433,6 +3433,173 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType'],
             ],
+            'itemMayBeMissingAfterAnIfOnItsNestedOffset' => [
+                'code' => '<?php
+                    /** @param array<string, array{port: int}> $servers */
+                    function f(array $servers): int {
+                        if (isset($servers["main"]["port"])) {
+                            echo "configured";
+                        }
+
+                        $main = $servers["main"] ?? null;
+
+                        return $main === null ? 80 : $main["port"];
+                    }',
+            ],
+            'itemMayBeMissingWhereItsNestedOffsetIsNotSet' => [
+                'code' => '<?php
+                    /** @param array<string, array{port: int}> $a */
+                    function inIf(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            $k = $a["k"] ?? null;
+                            /** @psalm-check-type-exact $k = array{port: int}|null */;
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function inElse(array $a): void {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        } else {
+                            $k = $a["k"] ?? null;
+                            /** @psalm-check-type-exact $k = array{port: int}|null */;
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function checkedWithEmpty(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (!empty($a["k"])) {
+                                echo "other";
+                            }
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function checkedWithIsArray(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (is_array($a["k"] ?? null)) {
+                                echo "other";
+                            }
+                        }
+                    }',
+            ],
+            'itemThatMayBeMissingCanBeCheckedAfterAnIfOnItsNestedOffset' => [
+                'code' => '<?php
+                    /** @param array<string, array{port: int}> $a */
+                    function f(array $a): void {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        }
+
+                        if (empty($a["k"])) {
+                            echo "empty";
+                        }
+
+                        if (is_array($a["k"] ?? null)) {
+                            echo "array";
+                        }
+
+                        if (($a["k"] ?? null) !== null) {
+                            echo "not null";
+                        }
+
+                        if (!isset($a["k"])) {
+                            echo "not set";
+                        }
+
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{port: int}|null */;
+                    }',
+            ],
+            'itemOfAnItemThatMayBeMissingMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array<string, array{a: array{port: int}}> $a */
+                    function ofAGenericArray(array $a): void {
+                        if (isset($a["k"]["a"]["port"])) {
+                            echo "set";
+                        }
+
+                        $inner = $a["k"]["a"] ?? null;
+                        /** @psalm-check-type-exact $inner = array{port: int}|null */;
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{a: array{port: int}}|null */;
+                    }
+
+                    /** @param array{k?: array{a: array{port: int}}} $a */
+                    function ofAnOptionalKey(array $a): void {
+                        if (isset($a["k"]["a"]["port"])) {
+                            echo "set";
+                        }
+
+                        $inner = $a["k"]["a"] ?? null;
+                        /** @psalm-check-type-exact $inner = array{port: int}|null */;
+                    }
+
+                    /** @param array{k: array{a: array{port?: int}}} $a */
+                    function ofARequiredKey(array $a): void {
+                        if (isset($a["k"]["a"]["port"])) {
+                            echo "set";
+                        }
+
+                        $inner = $a["k"]["a"] ?? null;
+                        /** @psalm-check-type-exact $inner = array{port?: int} */;
+                    }',
+            ],
+            'itemThatMayBeMissingIsSetOnceCheckedOrWritten' => [
+                'code' => '<?php
+                    /** @param array<string, array{port?: int}> $a */
+                    function checkedWithIsset(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (!isset($a["k"])) {
+                                return;
+                            }
+
+                            $k = $a["k"] ?? null;
+                            /** @psalm-check-type-exact $k = array{port?: int} */;
+                        }
+                    }
+
+                    /** @param array<string, array{port?: int}> $a */
+                    function checkedWithIsArray(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (is_array($a["k"] ?? null)) {
+                                $k = $a["k"] ?? null;
+                                /** @psalm-check-type-exact $k = array{port?: int} */;
+                            }
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function checkedWithArrayKeyExists(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (array_key_exists("k", $a)) {
+                                $k = $a["k"] ?? null;
+                                /** @psalm-check-type-exact $k = array{port: int} */;
+                            }
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function nestedOffsetWritten(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            $a["k"]["port"] = 80;
+                        }
+
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{port: int} */;
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function written(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            $a["k"] = ["port" => 80];
+                        }
+
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{port: int} */;
+                    }',
+            ],
             'coalesceOnAnOffsetKeepsTheTypeOfTheArrayItReads' => [
                 'code' => '<?php
                     /** @param list<mixed> $l */
