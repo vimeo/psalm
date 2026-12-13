@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\NonComparisonOpAnalyzer;
@@ -218,14 +219,18 @@ final class BinaryOpAnalyzer
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
             IntMaskComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $stmt);
 
+            // the passes over a loop may not see every literal it gives a variable
+            $changes_in_loop = $context->inside_loop
+                && (ArithmeticOpAnalyzer::isChangeableByLoop($stmt->left, $context, false)
+                    || ArithmeticOpAnalyzer::isChangeableByLoop($stmt->right, $context, false));
+
             $statements_analyzer->node_data->setType(
                 $stmt,
-                new Union(
-                    [
-                        new TLiteralInt(-1),
-                        new TLiteralInt(0),
-                        new TLiteralInt(1),
-                    ],
+                self::getComparisonType(
+                    $stmt,
+                    $changes_in_loop ? null : $statements_analyzer->node_data->getType($stmt->left),
+                    $changes_in_loop ? null : $statements_analyzer->node_data->getType($stmt->right),
+                    $statements_analyzer->getCodebase()->analysis_php_version_id,
                 ),
             );
 
@@ -367,7 +372,7 @@ final class BinaryOpAnalyzer
     }
 
     /**
-     * The type of a comparison: `true` or `false` when it gives the same result for all the values of its operands
+     * The type of a comparison: a literal when it gives the same result for all the values of its operands
      *
      * @psalm-pure
      */
@@ -377,6 +382,9 @@ final class BinaryOpAnalyzer
         ?Union $right_type,
         int $analysis_php_version_id,
     ): Union {
+        $unknown_type = $stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship
+            ? new Union([new TLiteralInt(-1), new TLiteralInt(0), new TLiteralInt(1)])
+            : Type::getBool();
         $left_values = self::getKnownValues($left_type);
         $right_values = self::getKnownValues($right_type);
 
@@ -386,7 +394,7 @@ final class BinaryOpAnalyzer
             || $right_values === []
             || count($left_values) * count($right_values) > TypeCombiner::LITERAL_LIMIT
         ) {
-            return Type::getBool();
+            return $unknown_type;
         }
 
         $result = null;
@@ -396,7 +404,7 @@ final class BinaryOpAnalyzer
                 $pair_result = self::compareValues($stmt, $left_value, $right_value, $analysis_php_version_id);
 
                 if ($pair_result === null || ($result !== null && $pair_result !== $result)) {
-                    return Type::getBool();
+                    return $unknown_type;
                 }
 
                 $result = $pair_result;
@@ -404,6 +412,10 @@ final class BinaryOpAnalyzer
         }
 
         $from_docblock = $left_type->from_docblock || $right_type->from_docblock;
+
+        if (is_int($result)) {
+            return new Union([new TLiteralInt($result, $from_docblock)]);
+        }
 
         return new Union([$result === true ? new TTrue($from_docblock) : new TFalse($from_docblock)]);
     }
@@ -414,7 +426,7 @@ final class BinaryOpAnalyzer
      * @return list<int|float|string|bool|null>
      * @psalm-pure
      */
-    private static function getKnownValues(?Union $type): array
+    public static function getKnownValues(?Union $type): array
     {
         if ($type === null
             || $type->possibly_undefined_from_try
@@ -447,7 +459,7 @@ final class BinaryOpAnalyzer
     }
 
     /**
-     * @return ?bool null when the result is not known for the analysed PHP version
+     * @return bool|int|null null when the result is not known for the analysed PHP version
      * @psalm-pure
      */
     private static function compareValues(
@@ -455,7 +467,7 @@ final class BinaryOpAnalyzer
         int|float|string|bool|null $left,
         int|float|string|bool|null $right,
         int $analysis_php_version_id,
-    ): ?bool {
+    ): bool|int|null {
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
             return $left === $right;
         }
@@ -486,6 +498,7 @@ final class BinaryOpAnalyzer
             $stmt instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual => $left >= $right,
             $stmt instanceof PhpParser\Node\Expr\BinaryOp\Smaller => $left < $right,
             $stmt instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual => $left <= $right,
+            $stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship => $left <=> $right,
             default => null,
         };
     }
