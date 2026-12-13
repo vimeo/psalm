@@ -672,7 +672,12 @@ final class TypeTokenizer
                 continue;
             }
 
-            $type_tokens[$i][2] = $string_type_token[0];
+            // elsewhere the name is a constant only if no class has it, known once every file is scanned
+            $type_tokens[$i][2] = isset($aliases->constants[$string_type_token[0]])
+                && !isset($aliases->uses[strtolower($string_type_token[0])])
+                && self::isBareConstantName($type_tokens, $i)
+                    ? '\\' . $aliases->constants[$string_type_token[0]]
+                    : $string_type_token[0];
 
             if (isset($type_aliases[$string_type_token[0]])) {
                 $type_alias = $type_aliases[$string_type_token[0]];
