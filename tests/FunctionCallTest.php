@@ -9466,7 +9466,12 @@ final class FunctionCallTest extends TestCase
 
                 f(1);
                 f(1, "x", "y");
-                append([], 1);',
+                append([], 1);
+
+                function increment(int &...$numbers): void {}
+
+                increment(1, "x");
+                array_walk([1], static function (string $value): void {});',
         );
 
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
@@ -9481,6 +9486,10 @@ final class FunctionCallTest extends TestCase
                 '13: InvalidScalarArgument - Argument 2 of f expects int, but \'x\' provided',
                 '14: InvalidPassByReference - Parameter 1 of append expects a variable',
                 '14: TooFewArguments - Too few arguments for append - expecting times to be passed',
+                '18: InvalidPassByReference - Parameter 1 of increment expects a variable',
+                '18: InvalidPassByReference - Parameter 2 of increment expects a variable',
+                '19: InvalidPassByReference - Parameter 1 of array_walk expects a variable',
+                '19: InvalidScalarArgument - Parameter 1 of closure passed to function array_walk expects string, but 1 provided',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type . ' - ' . $issue->message,
