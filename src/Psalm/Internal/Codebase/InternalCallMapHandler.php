@@ -184,6 +184,22 @@ final class InternalCallMapHandler
         $matching_param_count_callable = null;
         $matching_coerced_param_count_callable = null;
 
+        // a sealed shape unpacked as the last argument stands for the elements it holds
+        $arg_count = count($args);
+        $last_arg = $args[$arg_count - 1] ?? null;
+
+        if ($last_arg?->unpack && $last_arg->name === null && $nodes) {
+            $last_arg_type = $nodes->getType($last_arg->value);
+
+            if ($last_arg_type && $last_arg_type->isSingleAtomic()) {
+                $last_arg_atomic = $last_arg_type->getSingleAtomic();
+
+                if ($last_arg_atomic instanceof TKeyedArray && $last_arg_atomic->fallback_params === null) {
+                    $arg_count += count($last_arg_atomic->properties) - 1;
+                }
+            }
+        }
+
         foreach ($callables as $possible_callable) {
             $possible_function_params = $possible_callable->params;
 
@@ -205,7 +221,7 @@ final class InternalCallMapHandler
                 }
             }
 
-            if ($mandatory_param_count > count($args) && !($last_param && $last_param->is_variadic)) {
+            if ($mandatory_param_count > $arg_count && !($last_param && $last_param->is_variadic)) {
                 continue;
             }
 
@@ -257,6 +273,9 @@ final class InternalCallMapHandler
                     continue;
                 }
 
+                // each parameter is compared with the type of the value it takes
+                $comparisons = [[$arg_type, $param_type]];
+
                 if ($arg->unpack && !$function_param->is_variadic) {
                     if ($arg_type->hasArray()) {
                         /**
@@ -265,39 +284,67 @@ final class InternalCallMapHandler
                         $array_atomic_type = $arg_type->getArray();
 
                         if ($array_atomic_type instanceof TKeyedArray) {
-                            $arg_type = $array_atomic_type->getGenericValueType();
+                            $comparisons = [];
+                            $element_offset = $argument_offset;
+
+                            // a sealed shape with the keys of a list is spread over the parameters, one element each
+                            if ($array_atomic_type->fallback_params === null
+                                && array_keys($array_atomic_type->properties)
+                                    === array_keys(array_values($array_atomic_type->properties))
+                            ) {
+                                foreach ($array_atomic_type->properties as $element_type) {
+                                    $element_param = $possible_function_params[$element_offset]
+                                        ?? ($last_param?->is_variadic ? $last_param : null);
+
+                                    if ($element_param === null) {
+                                        $comparisons = [];
+                                        $all_args_match = false;
+                                        break 2;
+                                    }
+
+                                    if ($element_param->type) {
+                                        $comparisons[] = [$element_type, $element_param->type];
+                                    }
+
+                                    $element_offset++;
+                                }
+                            } else {
+                                $comparisons[] = [$array_atomic_type->getGenericValueType(), $param_type];
+                            }
                         } else {
-                            $arg_type = $array_atomic_type->type_params[1];
+                            $comparisons = [[$array_atomic_type->type_params[1], $param_type]];
                         }
                     }
                 }
 
-                $arg_result = new TypeComparisonResult();
+                foreach ($comparisons as [$compared_type, $compared_param_type]) {
+                    $arg_result = new TypeComparisonResult();
 
-                if (UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $arg_type,
-                    $param_type,
-                    true,
-                    true,
-                    $arg_result,
-                ) || $arg_result->type_coerced) {
-                    if ($arg_result->type_coerced) {
-                        $type_coerced = true;
+                    if (UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $compared_type,
+                        $compared_param_type,
+                        true,
+                        true,
+                        $arg_result,
+                    ) || $arg_result->type_coerced) {
+                        if ($arg_result->type_coerced) {
+                            $type_coerced = true;
+                        }
+
+                        continue;
                     }
 
-                    continue;
+                    $all_args_match = false;
+                    break 2;
                 }
-
-                $all_args_match = false;
-                break;
             }
 
-            if (count($args) === count($possible_function_params)) {
+            if ($arg_count === count($possible_function_params)) {
                 $matching_param_count_callable = $possible_callable;
             }
 
-            if ($all_args_match && (!$type_coerced || $method_id === 'max' || $method_id === 'min')) {
+                if ($all_args_match && (!$type_coerced || $method_id === 'max' || $method_id === 'min')) {
                 return $possible_callable;
             }
 
