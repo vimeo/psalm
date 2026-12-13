@@ -100,7 +100,7 @@ final class StaticAnalyzer
             }
 
             if ($comment_type) {
-                $context->byref_constraints[$var_id] = new ReferenceConstraint($comment_type);
+                $context->byref_constraints[$var_id] = new ReferenceConstraint($comment_type, is_declared: true);
             }
 
             if ($context->check_variables) {

@@ -371,10 +371,6 @@
     <ComplexMethod>
       <code><![CDATA[checkIteratorType]]></code>
     </ComplexMethod>
-    <ConflictingReferenceConstraint>
-      <code><![CDATA[if (AtomicTypeComparator::isContainedBy(]]></code>
-      <code><![CDATA[if (AtomicTypeComparator::isContainedBy(]]></code>
-    </ConflictingReferenceConstraint>
     <ImplicitToStringCast>
       <code><![CDATA[$iterator_type]]></code>
       <code><![CDATA[$iterator_type]]></code>

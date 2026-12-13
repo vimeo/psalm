@@ -853,6 +853,7 @@ final class Context
                             ...$block_constraint->referenced_properties,
                         ]))
                         : [],
+                    $constraint->is_declared || $block_constraint->is_declared,
                 );
             } else {
                 unset($this->byref_constraints[$var_id]);

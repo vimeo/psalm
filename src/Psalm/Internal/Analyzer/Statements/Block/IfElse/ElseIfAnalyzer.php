@@ -14,14 +14,12 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfScope;
-use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Issue\ConflictingReferenceConstraint;
-use Psalm\IssueBuffer;
 use Psalm\Type\Reconciler;
 
 use function array_any;
@@ -344,41 +342,13 @@ final class ElseIfAnalyzer
         $elseif_context->possibly_assigned_var_ids =
             $pre_stmts_possibly_assigned_var_ids + $new_stmts_possibly_assigned_var_ids;
 
-        $if_scope->references_rebound_in_blocks
-            += $outer_context->mergeConstraintsOfReferencesReboundIn($elseif_context, $elseif->stmts, $codebase);
-
-        foreach ($elseif_context->byref_constraints as $var_id => $byref_constraint) {
-            if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
-                continue;
-            }
-
-            if (isset($outer_context->byref_constraints[$var_id])
-                && ($outer_constraint_type = $outer_context->byref_constraints[$var_id]->type)
-                && $byref_constraint->type
-                && !UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $byref_constraint->type,
-                    $outer_constraint_type,
-                )
-            ) {
-                // when the new type contains the outer one, the outer one, narrower, is kept
-                if (!UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $outer_constraint_type,
-                    $byref_constraint->type,
-                )) {
-                    IssueBuffer::maybeAdd(
-                        new ConflictingReferenceConstraint(
-                            'There is more than one pass-by-reference constraint on ' . $var_id,
-                            new CodeLocation($statements_analyzer, $elseif, $outer_context->include_location, true),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-            } else {
-                $outer_context->byref_constraints[$var_id] = $byref_constraint;
-            }
-        }
+        IfElseAnalyzer::mergeByRefConstraints(
+            $statements_analyzer,
+            $outer_context,
+            $elseif_context,
+            $if_scope,
+            $elseif,
+        );
 
         $final_actions = ScopeAnalyzer::getControlActions(
             $elseif->stmts,

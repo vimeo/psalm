@@ -2157,6 +2157,7 @@ final class AssignmentAnalyzer
                         $referenced_type,
                         false,
                         [$rhs_var_id],
+                        true,
                     );
                 }
 
