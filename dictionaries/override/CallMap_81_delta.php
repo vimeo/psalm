@@ -5767,13 +5767,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'dictionary' => 'int',
         'word' => 'string',
       ),
       'new' => 
       array (
-        0 => 'array<array-key, mixed>',
+        0 => 'array<array-key, mixed>|false',
         'dictionary' => 'PSpell\\Dictionary',
         'word' => 'string',
       ),
@@ -6193,6 +6193,25 @@ return array (
         '&write' => 'array<array-key, mixed>|null',
         '&except' => 'array<array-key, mixed>|null',
         'timeout=' => 'float|null',
+      ),
+    ),
+    'xml_parse_into_struct' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'parser' => 'XMLParser',
+        'data' => 'string',
+        '&w values' => 'array<array-key, mixed>',
+        '&w index=' => 'array<array-key, mixed>',
+      ),
+      'new' => 
+      array (
+        0 => 'false|int',
+        'parser' => 'XMLParser',
+        'data' => 'string',
+        '&w values' => 'array<array-key, mixed>',
+        '&w index=' => 'array<array-key, mixed>',
       ),
     ),
     'xsltprocessor::transformtoxml' => 

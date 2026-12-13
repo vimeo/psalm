@@ -2314,6 +2314,81 @@ final class FunctionCallTest extends TestCase
                     '$r===' => 'array<int<0, 1>, string>|null',
                 ],
             ],
+            'callMapFunctionsThatFailCanReturnFalse' => [
+                'code' => '<?php
+                    $usage = getrusage();
+                    if ($usage === false) {
+                        exit(1);
+                    }
+
+                    $hash = hash_hmac_file("sha256", "missing-file", "key");
+                    if ($hash === false) {
+                        exit(1);
+                    }
+
+                    $protocol = getprotobynumber(999);
+                    if ($protocol === false) {
+                        exit(1);
+                    }
+
+                    $extension = image_type_to_extension(5000);
+                    if ($extension === false) {
+                        exit(1);
+                    }
+
+                    $file = fopen("php://memory", "r+");
+                    if ($file !== false && fscanf($file, "%d") === false) {
+                        exit(1);
+                    }',
+                'assertions' => [
+                    '$usage===' => 'array<array-key, mixed>',
+                    '$hash===' => 'non-empty-string',
+                    '$protocol===' => 'string',
+                    '$extension===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'callMapFunctionsThatFailCanReturnFalseBeforePhp8' => [
+                'code' => '<?php
+                    $usage = getrusage();
+                    $year = idate("Y");
+                    $document = tidy_parse_string("<p>");
+                    $file = fopen("php://memory", "r+");
+                    $values = $file === false ? null : fscanf($file, "%d");',
+                'assertions' => [
+                    '$usage===' => 'array<array-key, mixed>|false',
+                    '$year===' => 'false|int',
+                    '$document===' => 'false|tidy',
+                    '$values===' => 'false|list<mixed>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'callMapFunctionReturnsFalseFromThePhpVersionThatAddsIt' => [
+                'code' => '<?php
+                    function f(XMLParser $parser): void {
+                        $count = xml_parse_into_struct($parser, "<a/>", $values);
+                        /** @psalm-check-type-exact $count = int */
+                        $option = xml_parser_get_option($parser, XML_OPTION_SKIP_WHITE);
+                        /** @psalm-check-type-exact $option = int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callMapFunctionReturnsFalseOnThePhpVersionsThatHaveIt' => [
+                'code' => '<?php
+                    function f(XMLParser $parser): void {
+                        $count = xml_parse_into_struct($parser, "<a/>", $values);
+                        /** @psalm-check-type-exact $count = false|int */
+                        $option = xml_parser_get_option($parser, XML_OPTION_SKIP_WHITE);
+                        /** @psalm-check-type-exact $option = bool|int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'typedArrayWithDefault' => [
                 'code' => '<?php
                     class A {}

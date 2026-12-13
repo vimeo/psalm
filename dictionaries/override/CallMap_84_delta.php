@@ -20,13 +20,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'domain' => 'string',
         'codeset' => 'null|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'domain' => 'string',
         'codeset=' => 'null|string',
       ),
@@ -35,13 +35,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'domain' => 'string',
         'directory' => 'null|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'domain' => 'string',
         'directory=' => 'null|string',
       ),
@@ -121,12 +121,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'dba' => 'resource',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'dba' => 'Dba\\Connection',
       ),
     ),
@@ -151,12 +151,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'dba' => 'resource',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'dba' => 'Dba\\Connection',
       ),
     ),
@@ -727,12 +727,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'statement' => 'resource',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'statement' => 'Odbc\\Result',
       ),
     ),
@@ -841,14 +841,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'statement' => 'resource',
         '&w array' => 'array<array-key, mixed>',
         'row=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'statement' => 'Odbc\\Result',
         '&w array' => 'array<array-key, mixed>',
         'row=' => 'int|null',
@@ -933,13 +933,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'statement' => 'resource',
         'field' => 'int',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'statement' => 'Odbc\\Result',
         'field' => 'int',
       ),

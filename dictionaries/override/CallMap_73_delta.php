@@ -988,11 +988,11 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'optname' => 'string',
       ),
     ),
@@ -1029,11 +1029,11 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'filename' => 'string',
         'config_file=' => 'array<array-key, mixed>|string',
         'encoding=' => 'string',
@@ -1044,11 +1044,11 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'data' => 'string',
         'config_file=' => 'array<array-key, mixed>|string',
         'encoding=' => 'string',
@@ -1130,11 +1130,11 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'object' => 'tidy',
       ),
     ),

@@ -229,7 +229,7 @@ return array (
     ),
     'reflectionobject::getreflectionconstant' => 
     array (
-      0 => 'ReflectionClassConstant',
+      0 => 'ReflectionClassConstant|false',
       'name' => 'string',
     ),
     'reflectionobject::getreflectionconstants' => 
