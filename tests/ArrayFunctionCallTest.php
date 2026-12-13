@@ -5146,6 +5146,35 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $c = array<string, int> */;
                     }',
             ],
+            'arrayChangeKeyCaseChangesTheCaseOfLiteralKeys' => [
+                'code' => '<?php
+                    /** @param array{Foo: int, 3: string} $shape */
+                    function f(array $shape): int {
+                        $lower = array_change_key_case($shape);
+                        $upper = array_change_key_case($shape, CASE_UPPER);
+                        echo $upper["FOO"], $lower[3];
+                        return $lower["foo"];
+                    }
+
+                    $a = array_change_key_case(["A" => 1]);
+                    $b = array_change_key_case(["a" => 1], CASE_UPPER);
+                    $c = array_change_key_case(["Ab" => 1, 7 => 2], CASE_LOWER);',
+                'assertions' => [
+                    '$a===' => 'array{a: 1}',
+                    '$b===' => 'array{A: 1}',
+                    '$c===' => 'array{7: 2, ab: 1}',
+                ],
+            ],
+            'arrayChangeKeyCaseOfKeysThatMeetAfterwardsAndOfAnUnknownCase' => [
+                'code' => '<?php
+                    /** @param array{a: int, A: string, 3: bool} $shape */
+                    function f(array $shape, int $case): void {
+                        $merged = array_change_key_case($shape);
+                        $unknown = array_change_key_case(["Foo" => 1], $case);
+                        /** @psalm-check-type-exact $merged = non-empty-array<array-key, bool|int|string> */;
+                        /** @psalm-check-type-exact $unknown = non-empty-array<array-key, 1> */;
+                    }',
+            ],
             'arrayFillKeys' => [
                 'code' => '<?php
                     /** @var list<int> */
@@ -7319,6 +7348,14 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'arrayChangeKeyCaseDoesNotKeepTheCaseOfLiteralKeys' => [
+                'code' => '<?php
+                    function f(): int {
+                        $r = array_change_key_case(["A" => 1]);
+                        return $r["A"];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
             'arrayMergeOfShapesTooBigToKeepWithAGenericArrayKeepsTheirValues' => [
                 'code' => '<?php
                     /** @param list<float> $c */

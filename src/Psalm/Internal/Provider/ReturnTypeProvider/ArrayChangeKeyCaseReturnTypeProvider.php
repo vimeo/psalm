@@ -1,0 +1,144 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Internal\Provider\ReturnTypeProvider;
+
+use Override;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
+use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
+use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Union;
+
+use function count;
+use function is_int;
+use function strtolower;
+use function strtoupper;
+
+/**
+ * array_change_key_case() changes the case of the string keys, so the literal keys of the input are not the ones of the
+ * result.
+ *
+ * @internal
+ */
+final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypeProviderInterface
+{
+    /**
+     * @return array<lowercase-string>
+     * @psalm-pure
+     */
+    #[Override]
+    public static function getFunctionIds(): array
+    {
+        return ['array_change_key_case'];
+    }
+
+    #[Override]
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
+    {
+        $statements_source = $event->getStatementsSource();
+        $call_args = $event->getCallArgs();
+
+        if (!$statements_source instanceof StatementsAnalyzer
+            || $call_args === []
+            || count($call_args) > 2
+            || $call_args[0]->unpack
+            || (isset($call_args[1]) && $call_args[1]->unpack)
+        ) {
+            return null;
+        }
+
+        $array_type = $statements_source->node_data->getType($call_args[0]->value);
+
+        if (!$array_type || !$array_type->isArray()) {
+            return null;
+        }
+
+        $array = $array_type->getArray();
+
+        if (!$array instanceof TArray && !$array instanceof TKeyedArray) {
+            return null;
+        }
+
+        if ($array instanceof TArray && $array->isEmptyArray()) {
+            return $array_type;
+        }
+
+        $case_type = isset($call_args[1]) ? $statements_source->node_data->getType($call_args[1]->value) : null;
+        $to_upper = null;
+
+        if ($case_type === null && !isset($call_args[1])) {
+            $to_upper = false;
+        } elseif ($case_type !== null && $case_type->isSingleIntLiteral()) {
+            // CASE_LOWER is 0 and CASE_UPPER is 1
+            $case = $case_type->getSingleIntLiteral()->value;
+            $to_upper = $case === 1 ? true : ($case === 0 ? false : null);
+        }
+
+        if ($array instanceof TKeyedArray && $array->fallback_params === null && $to_upper !== null) {
+            $properties = [];
+
+            foreach ($array->properties as $key => $value_type) {
+                if (!is_int($key)) {
+                    $key = $to_upper ? strtoupper($key) : strtolower($key);
+                }
+
+                if (isset($properties[$key])) {
+                    // two keys have the same case afterwards: the last one wins at runtime
+                    $properties = null;
+                    break;
+                }
+
+                $properties[$key] = $value_type;
+            }
+
+            if ($properties !== null) {
+                return new Union([TKeyedArray::make($properties, null, null, $array->is_list)]);
+            }
+        }
+
+        if ($array instanceof TKeyedArray) {
+            $key_type = $array->getGenericKeyType();
+            $value_type = $array->getGenericValueType();
+            $non_empty = $array->isNonEmpty();
+        } else {
+            [$key_type, $value_type] = $array->type_params;
+            $non_empty = $array instanceof TNonEmptyArray;
+        }
+
+        $key_type = self::getKeyTypeWithAnyCase($key_type);
+
+        return new Union([$non_empty
+            ? new TNonEmptyArray([$key_type, $value_type])
+            : new TArray([$key_type, $value_type])]);
+    }
+
+    /**
+     * The keys a result may have: the int keys are kept, a string key has another case
+     */
+    private static function getKeyTypeWithAnyCase(Union $key_type): Union
+    {
+        $has_literal_string = false;
+
+        foreach ($key_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TInt) {
+                continue;
+            }
+
+            if ($atomic instanceof TString && !$atomic instanceof TLiteralString) {
+                continue;
+            }
+
+            $has_literal_string = true;
+        }
+
+        return $has_literal_string ? Type::getArrayKey() : $key_type;
+    }
+}
