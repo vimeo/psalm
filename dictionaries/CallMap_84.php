@@ -92374,7 +92374,6 @@ return array (
   ),
   'strcasecmp' => 
   array (
-    0 => 'int<-1, 1>',
     -1 => 'int',
     'string1' => 'string',
     'string2' => 'string',
@@ -92388,7 +92387,6 @@ return array (
   ),
   'strcmp' => 
   array (
-    0 => 'int<-1, 1>',
     -1 => 'int',
     'string1' => 'string',
     'string2' => 'string',
@@ -92922,7 +92920,6 @@ return array (
   ),
   'strncasecmp' => 
   array (
-    0 => 'int<-1, 1>',
     -1 => 'int',
     'string1' => 'string',
     'string2' => 'string',
@@ -92930,7 +92927,6 @@ return array (
   ),
   'strncmp' => 
   array (
-    0 => 'int<-1, 1>',
     -1 => 'int',
     'string1' => 'string',
     'string2' => 'string',
