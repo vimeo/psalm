@@ -121,6 +121,7 @@ final class SwitchAnalyzer
         }
 
         $switch_scope = new SwitchScope();
+        $switch_scope->only_written_items = $original_context->getOnlyWrittenItems();
 
         $was_caching_assertions = $statements_analyzer->node_data->cache_assertions;
 
@@ -298,6 +299,8 @@ final class SwitchAnalyzer
         if ($temporary_switch_var_id !== null) {
             unset($context->vars_in_scope[$temporary_switch_var_id]);
         }
+
+        $context->keepOnlyWrittenItems($switch_scope->only_written_items);
 
         //a switch can't return in all options without a default
         $context->has_returned = $all_options_returned && $has_default;

@@ -7,6 +7,7 @@ namespace Psalm\Internal\Scope;
 use Psalm\Context;
 use Psalm\Type\Union;
 
+use function array_intersect_assoc;
 use function array_intersect_key;
 use function max;
 
@@ -47,6 +48,13 @@ final class CaseScope
     public array $parent_remove_vars_at_breaks = [];
 
     /**
+     * The items Context::getOnlyWrittenItems() returns at every `break` so far, null before there is one
+     *
+     * @var array<string, string>|null
+     */
+    public ?array $only_written_items_at_breaks = null;
+
+    /**
      * The case of the enclosing switch, which `break 2` or more can leave
      */
     public ?CaseScope $outer_case_scope = null;
@@ -62,6 +70,12 @@ final class CaseScope
     public function addBreak(Context $context): void
     {
         $this->vars_possibly_in_scope_at_breaks += $context->vars_possibly_in_scope;
+
+        $only_written_items = $context->getOnlyWrittenItems();
+        $this->only_written_items_at_breaks = array_intersect_assoc(
+            $this->only_written_items_at_breaks ?? $only_written_items,
+            $only_written_items,
+        );
 
         foreach ($context->parent_remove_vars as $var_id => $stamp) {
             $this->parent_remove_vars_at_breaks[$var_id] = max(

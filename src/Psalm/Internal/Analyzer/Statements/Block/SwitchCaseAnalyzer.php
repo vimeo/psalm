@@ -58,6 +58,7 @@ use Psalm\Type\Reconciler;
 
 use function array_diff_key;
 use function array_intersect;
+use function array_intersect_assoc;
 use function array_intersect_key;
 use function array_key_first;
 use function array_merge;
@@ -494,16 +495,42 @@ final class SwitchCaseAnalyzer
             $context->releaseKeysReleasedOn($case_context->list_key_bound_lists, $paths);
         }
 
+        $only_written_items = $switch_scope->only_written_items;
+
+        if ($case_exit_type !== 'return_throw') {
+            if ($case_scope->only_written_items_at_breaks !== null) {
+                $only_written_items = array_intersect_assoc(
+                    $only_written_items,
+                    $case_scope->only_written_items_at_breaks,
+                );
+            }
+
+            if (!$ends_unless_breaking) {
+                $only_written_items = array_intersect_assoc(
+                    $only_written_items,
+                    $case_context->getOnlyWrittenItems(),
+                );
+            }
+        }
+
+        $switch_scope->only_written_items = $only_written_items;
+
         // a case left only through its breaks forgets what they changed, not what its unreachable end did
         if ($ends_unless_breaking) {
-            $context->removeClausesOfVarsChangedWith($case_scope->parent_remove_vars_at_breaks);
+            $context->removeClausesOfVarsChangedWith(
+                $case_scope->parent_remove_vars_at_breaks,
+                $only_written_items,
+            );
             // the bindings made before its breaks
             $context->keepReferencesPossiblyBoundIn($case_context);
         } elseif ($case_exit_type !== 'return_throw') {
-            $context->removeClausesOfVarsChangedIn($case_context);
+            $context->removeClausesOfVarsChangedIn($case_context, only_written_items: $only_written_items);
 
             if ($case_scope->break_vars !== null) {
-                $context->removeClausesOfVarsChangedWith($case_scope->parent_remove_vars_at_breaks);
+                $context->removeClausesOfVarsChangedWith(
+                    $case_scope->parent_remove_vars_at_breaks,
+                    $only_written_items,
+                );
             }
         }
 

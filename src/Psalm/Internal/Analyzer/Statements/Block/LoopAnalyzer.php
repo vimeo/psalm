@@ -44,6 +44,7 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_flip;
+use function array_intersect_assoc;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
@@ -97,6 +98,7 @@ final class LoopAnalyzer
 
         $loop_context = $loop_scope->loop_context;
         $loop_parent_context = $loop_scope->loop_parent_context;
+        $only_written_items_before = $loop_parent_context->getOnlyWrittenItems();
 
         ConstFetchAnalyzer::declareLoopConstants(
             $statements_analyzer,
@@ -382,6 +384,9 @@ final class LoopAnalyzer
             $settled = false;
 
             for ($i = 0; $i < $max_passes; ++$i) {
+                $only_written_items = $loop_scope->withOnlyWrittenItemsAtJumps(
+                    array_intersect_assoc($only_written_items_before, $continue_context->getOnlyWrittenItems()),
+                );
                 $vars_to_remove = [];
                 // what the variables known before the loop start the next pass with
                 $next_pass_types = [];
@@ -629,6 +634,10 @@ final class LoopAnalyzer
                         ->setPossiblyUndefined(true);
                     $continue_context->vars_possibly_in_scope[$var_id] = true;
                 }
+
+                $continue_context->keepOnlyWrittenItems(
+                    self::withoutItemsOfTheIteration($only_written_items, $loop_scope),
+                );
 
                 $continue_context->clauses = $pre_loop_context->clauses;
                 $continue_context->byref_constraints = $pre_loop_context->byref_constraints;
@@ -1168,11 +1177,19 @@ final class LoopAnalyzer
             $continue_context->list_key_bound_lists,
             $loop_scope->getPathsOut($continue_context),
         );
-        $loop_parent_context->removeClausesOfVarsChangedIn($loop_context);
-        $loop_parent_context->removeClausesOfVarsChangedIn($continue_context);
+
+        $only_written_items = $loop_scope->withOnlyWrittenItemsAtJumps(
+            array_intersect_assoc($only_written_items_before, $continue_context->getOnlyWrittenItems()),
+        );
+        $loop_parent_context->removeClausesOfVarsChangedIn($loop_context, only_written_items: $only_written_items);
+        $loop_parent_context->removeClausesOfVarsChangedIn($continue_context, only_written_items: $only_written_items);
         // a break or continue out of a nested scope that does not end in the loop body, such as a switch case left
         // through its breaks, changed these
-        $loop_parent_context->removeClausesOfVarsChangedWith($loop_scope->parent_remove_vars_at_jumps);
+        $loop_parent_context->removeClausesOfVarsChangedWith(
+            $loop_scope->parent_remove_vars_at_jumps,
+            $only_written_items,
+        );
+        $loop_parent_context->keepOnlyWrittenItems($only_written_items);
 
         if ($inner_do_context) {
             // what the condition throws is thrown by the loop too
@@ -1187,6 +1204,29 @@ final class LoopAnalyzer
         );
 
         return null;
+    }
+
+    /**
+     * Without the items (see Context::getOnlyWrittenItems()) that are others in the next iteration, as `$a[$k]` is for
+     * the key `$k` of a foreach
+     *
+     * @param array<string, string> $only_written_items
+     * @return array<string, string>
+     * @psalm-mutation-free
+     */
+    private static function withoutItemsOfTheIteration(array $only_written_items, LoopScope $loop_scope): array
+    {
+        foreach ($only_written_items as $item_var_id => $_) {
+            foreach ($loop_scope->iteration_var_ids as $var_id => $_) {
+                if (ExpressionIdentifier::dependsOnVar($item_var_id, $var_id)) {
+                    unset($only_written_items[$item_var_id]);
+
+                    break;
+                }
+            }
+        }
+
+        return $only_written_items;
     }
 
     /**
@@ -2398,6 +2438,7 @@ final class LoopAnalyzer
             $loop_context->vars_in_scope = $pre_outer_context->vars_in_scope;
         } else {
             $updated_loop_vars = [];
+            $only_written_items = $loop_scope->withOnlyWrittenItemsAtJumps($continue_context->getOnlyWrittenItems());
 
             foreach ($loop_scope->redefined_loop_vars as $var => $type) {
                 $continue_context->vars_in_scope[$var] = $type;
@@ -2455,6 +2496,8 @@ final class LoopAnalyzer
                     }
                 }
             }
+
+            $continue_context->keepOnlyWrittenItems($only_written_items);
         }
 
         // merge vars possibly in scope at the end of each loop

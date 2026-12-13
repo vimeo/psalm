@@ -2652,7 +2652,16 @@ final class ArrayAssignmentAnalyzer
                 $written_item_ids[] = self::getIdOfWrittenItem($statements_analyzer, $context, $child_stmt);
             }
 
-            $context->markOtherItemsAsWritten($root_var_id, $written_item_ids);
+            foreach ($context->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
+                if (($array_var_id === $root_var_id || str_starts_with($array_var_id, $root_var_id . '['))
+                    // the writes to a known item are followed there
+                    && !isset($context->vars_in_scope[$item_var_id])
+                    && !in_array($item_var_id, $written_item_ids, true)
+                    && self::mayBeWritten($codebase, $context, $array_var_id, strlen($root_var_id), $written_offsets)
+                ) {
+                    $context->markOtherItemsAsWritten($item_var_id);
+                }
+            }
         }
 
         self::markExternalReferenceAsUsed($statements_analyzer, $context, $root_var_id, end($child_stmts)->var);

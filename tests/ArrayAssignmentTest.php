@@ -6506,6 +6506,20 @@ final class ArrayAssignmentTest extends TestCase
                     }
                     $in_a_loop[trim($k)] = false;
 
+                    $before_jumps = [];
+                    $before_jumps[trim($k)] = true;
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) {
+                            $before_jumps[$j] = true;
+                            continue;
+                        }
+                        $before_jumps[trim($k)] = true;
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    }
+                    $before_jumps[trim($k)] = false;
+
                     $by_reference = [];
                     $by_reference[trim($k)] = 1;
                     switch (rand(0, 1)) {
@@ -6542,11 +6556,90 @@ final class ArrayAssignmentTest extends TestCase
                     '$in_an_if===' => 'non-empty-array<string, bool>',
                     '$in_a_case===' => 'non-empty-array<string, array{x: bool}>',
                     '$in_a_loop===' => 'non-empty-array<string, bool>',
+                    '$before_jumps===' => 'non-empty-array<string, bool>',
                     '$by_reference===' => 'non-empty-array<string, \'s\'|1>',
                     '$by_reference_before_a_break===' => 'non-empty-array<string, \'s\'|1>',
                     '$only_item===' => 'non-empty-array<string, false>',
                     '$still_there===' => 'non-empty-array<string, array{x: 1|2}>',
                 ],
+            ],
+            'nestedWritesAroundALoopOrASwitchThatWritesToTheSameItemKeepTheirKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<array{k: string, t: list<string>}> $rows */
+                    function aroundALoop(array $rows): void {
+                        $items = [];
+                        foreach ($rows as $row) {
+                            $items[$row['k']] = ['x' => 1, 't' => []];
+                            foreach ($row['t'] as $t) {
+                                $items[$row['k']]['t'][] = $t;
+                            }
+                            $items[$row['k']]['y'] = 2;
+                        }
+                        foreach ($items as $item) {
+                            echo $item['y'];
+                        }
+                    }
+
+                    /** @param list<array{k: string, t: list<string>}> $rows */
+                    function aroundALoopUnderAKeyWithoutAnId(array $rows): void {
+                        $items = [];
+                        foreach ($rows as $row) {
+                            $items[trim($row['k'])] = ['x' => 1, 't' => []];
+                            foreach ($row['t'] as $t) {
+                                if ($t === '') {
+                                    continue;
+                                }
+                                $items[trim($row['k'])]['t'][] = $t;
+                                if ($t === 'last') {
+                                    break;
+                                }
+                            }
+                            $items[trim($row['k'])]['y'] = 2;
+                        }
+                        foreach ($items as $item) {
+                            echo $item['x'] + $item['y'];
+                        }
+                    }
+
+                    /** @param list<array{k: string, t: list<string>}> $rows */
+                    function aroundASwitch(array $rows): void {
+                        $items = [];
+                        foreach ($rows as $row) {
+                            $k = strtolower($row['k']);
+                            $items[$k]['x'] = 1;
+                            switch ($row['k']) {
+                                case 'a':
+                                    $items[$k]['t'] = 1;
+                                    break;
+                                default:
+                                    $items[$k]['t'] = 2;
+                            }
+                            $items[$k]['y'] = 2;
+                        }
+                        foreach ($items as $item) {
+                            echo $item['t'] + $item['y'];
+                        }
+                    }
+                PHP,
+            ],
+            'nestedWritesAroundAWriteToAnotherArrayOfTheSameArrayKeepTheirKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): void {
+                        $items = ['count' => 0, 'a' => [], 'b' => []];
+                        foreach ($keys as $k) {
+                            $items['a'][trim($k)]['x'] = 1;
+                            $items['b'][trim($k)]['x'] = 1;
+                            $items['count']++;
+                            $items['a'][trim($k)]['y'] = 2;
+                        }
+                        foreach ($items['a'] as $item) {
+                            echo $item['y'];
+                        }
+                    }
+                PHP,
             ],
             'writesUnderAKeyThatMayBeAnotherOneEachTimeWriteToTwoItems' => [
                 'code' => <<<'PHP'

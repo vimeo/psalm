@@ -9,6 +9,7 @@ use Psalm\Storage\Assertion;
 use Psalm\Type;
 use Psalm\Type\Union;
 
+use function array_intersect_assoc;
 use function array_intersect_key;
 use function max;
 use function str_contains;
@@ -57,6 +58,13 @@ final class LoopScope
      * @var array<string, int>
      */
     public array $parent_remove_vars_at_jumps = [];
+
+    /**
+     * The items Context::getOnlyWrittenItems() returns at every `break` and `continue` so far, null before there is one
+     *
+     * @var array<string, string>|null
+     */
+    public ?array $only_written_items_at_jumps = null;
 
     /**
      * What the condition being false says of the variables, when the loop has no break
@@ -272,6 +280,23 @@ final class LoopScope
     }
 
     /**
+     * The items that are the only ones written to on every path: those of $only_written_items that are so at the jumps
+     * too. A `finally` runs after the jumps.
+     *
+     * @param array<string, string> $only_written_items
+     * @return array<string, string>
+     * @psalm-mutation-free
+     */
+    public function withOnlyWrittenItemsAtJumps(array $only_written_items): array
+    {
+        if ($this->breaks_through_finally || $this->continues_through_finally) {
+            return [];
+        }
+
+        return array_intersect_assoc($only_written_items, $this->only_written_items_at_jumps ?? $only_written_items);
+    }
+
+    /**
      * The continues that lead to the next iteration, as Context::releaseKeysReleasedOn() takes them
      *
      * @return list<array{array<string, int>, array<string, Union>}>
@@ -307,6 +332,12 @@ final class LoopScope
      */
     private function addParentRemoveVarsAtJump(Context $context): void
     {
+        $only_written_items = $context->getOnlyWrittenItems();
+        $this->only_written_items_at_jumps = array_intersect_assoc(
+            $this->only_written_items_at_jumps ?? $only_written_items,
+            $only_written_items,
+        );
+
         foreach ($context->parent_remove_vars as $var_id => $stamp) {
             $this->parent_remove_vars_at_jumps[$var_id] = max(
                 $stamp,
