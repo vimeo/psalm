@@ -716,7 +716,7 @@ final class AtomicStaticCallAnalyzer
                 MethodAnalyzer::checkStatic(
                     $method_id,
                     ($stmt->class instanceof PhpParser\Node\Name
-                        && strtolower($stmt->class->getFirst()) === 'self')
+                        && in_array(strtolower($stmt->class->getFirst()), ['self', 'static'], true))
                     || $context->self === $fq_class_name,
                     !$statements_analyzer->isStatic(),
                     $codebase,
