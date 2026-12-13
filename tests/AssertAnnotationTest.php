@@ -1183,7 +1183,17 @@ final class AssertAnnotationTest extends TestCase
 
                         /** @psalm-check-type-exact $b = non-empty-string */;
 
-                        return substr($a, strpos($a, 'x')) . substr($b, stripos($b, 'x'));
+                        return $a . $b;
+                    }
+
+                    function g(string $s): string {
+                        if (strpos($s, 'x') === false) {
+                            return '';
+                        }
+
+                        $position = strpos($s, 'x');
+
+                        return substr($s, $position);
                     }
                     PHP,
             ],
