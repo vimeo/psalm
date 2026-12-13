@@ -71,6 +71,20 @@ use function substr;
  */
 final class MethodCallPurityAnalyzer
 {
+    /**
+     * The builtin classes whose getters may return something else after a call Psalm doesn't see writing the object:
+     * their setters have no body telling what they write, and any getter changes what getErrorCode() returns.
+     */
+    private const NOT_MEMOIZED_CLASSES = [
+        'collator' => true,
+        'intlcalendar' => true,
+        'intldateformatter' => true,
+        'intlgregoriancalendar' => true,
+        'intltimezone' => true,
+        'messageformatter' => true,
+        'numberformatter' => true,
+    ];
+
     private const ENGINE_STATE_MOVERS = [
         'fiber::start' => true,
         'fiber::resume' => true,
@@ -1058,7 +1072,10 @@ final class MethodCallPurityAnalyzer
         Config $config,
         AtomicMethodCallAnalysisResult $result,
     ): void {
-        if ($context->inside_unset || !$method_storage->isMutationFree()) {
+        if ($context->inside_unset
+            || !$method_storage->isMutationFree()
+            || isset(self::NOT_MEMOIZED_CLASSES[strtolower($method_storage->defining_fqcln ?? '')])
+        ) {
             return;
         }
 

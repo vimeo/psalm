@@ -624,10 +624,17 @@ final class ExistingAtomicStaticCallAnalyzer
             // which is anything but for the few known to be pure, as for instance calls
             $native_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
-            $native_capabilities = $native_method_id !== null
-                && $codebase->methods->hasStorage($native_method_id)
-                ? $codebase->methods->getStorage($native_method_id)->capabilities
-                : Capabilities::ALL;
+            $native_storage = $native_method_id !== null && $codebase->methods->hasStorage($native_method_id)
+                ? $codebase->methods->getStorage($native_method_id)
+                : null;
+
+            $native_capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
+                $statements_analyzer,
+                $context,
+                $native_storage->capabilities ?? Capabilities::ALL,
+                $native_storage?->params,
+                $stmt->getArgs(),
+            );
 
             $stmt->setAttribute(
                 NewAnalyzer::CALLEE_CAPABILITIES_ATTRIBUTE,

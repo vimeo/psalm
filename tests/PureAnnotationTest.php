@@ -276,6 +276,7 @@ final class PureAnnotationTest extends TestCase
                             $zone->useDaylightTime(),
                             $zone->getDSTSavings(),
                             $zone->hasSameRules($other),
+                            $zone->getErrorCode(),
                         ];
                     }
 
@@ -318,6 +319,8 @@ final class PureAnnotationTest extends TestCase
                         return [
                             IntlTimeZone::createTimeZone($id),
                             IntlTimeZone::getRegion($id),
+                            IntlTimeZone::getCanonicalID($id),
+                            IntlTimeZone::getCanonicalID($id, $is_system_id),
                         ];
                     }
 
@@ -351,6 +354,42 @@ final class PureAnnotationTest extends TestCase
                             intlcal_field_difference($calendar, 86400000.0, IntlCalendar::FIELD_DATE);
                             if ($calendar->getTime() === 86400000.0) {
                                 echo "advanced";
+                            }
+                        }
+                    }
+
+                    function alias(IntlCalendar $calendar): void {
+                        $same = $calendar;
+                        if ($calendar->getTime() === 0.0) {
+                            intlcal_set_time($same, 1.0);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                    }
+
+                    function advance(IntlCalendar $calendar): void {
+                        $calendar->add(IntlCalendar::FIELD_DATE, 1);
+                    }
+
+                    function untilWeekday(IntlCalendar $calendar): void {
+                        if ($calendar->isWeekend()) {
+                            advance($calendar);
+                            if ($calendar->isWeekend()) {
+                                advance($calendar);
+                            }
+                        }
+                    }
+
+                    function setPattern(NumberFormatter $formatter): void {
+                        $formatter->setPattern("b");
+                    }
+
+                    function formatter(NumberFormatter $formatter): void {
+                        if ($formatter->getPattern() === "a") {
+                            setPattern($formatter);
+                            if ($formatter->getPattern() === "b") {
+                                echo "set";
                             }
                         }
                     }

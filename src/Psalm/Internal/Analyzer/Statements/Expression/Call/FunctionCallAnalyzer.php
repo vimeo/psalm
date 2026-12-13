@@ -32,7 +32,6 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
-use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -771,27 +770,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $function_call_info->function_storage,
                 $stmt->getArgs(),
             );
-        }
-
-        if ($function_call_info->in_call_map
-            && $function_call_info->function_id !== null
-            && !$stmt->isFirstClassCallable()
-        ) {
-            $written = ImpureFunctionsList::getCapabilities($function_call_info->function_id)
-                & Capabilities::WRITE_PROPS;
-
-            // a builtin has no body telling what it writes of the objects it is given
-            foreach ($written === 0 ? [] : $stmt->getArgs() as $arg) {
-                $arg_var_id = ExpressionIdentifier::getExtendedVarId(
-                    $arg->value,
-                    $statements_analyzer->getFQCLN(),
-                    $statements_analyzer,
-                );
-
-                if ($arg_var_id !== null) {
-                    $context->removeMutableObjectVars(true, $written, object_var_id: $arg_var_id);
-                }
-            }
         }
 
         self::checkFunctionNoDiscard(
