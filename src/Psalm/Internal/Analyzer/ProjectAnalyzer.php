@@ -261,6 +261,9 @@ final class ProjectAnalyzer
             $this->project_files[$file_path] = $file_path;
         }
 
+        // the files are listed here, in the bootstrap stage: what the CLI does with the analyzer next is no part of it
+        Perf\Collector::endStep();
+
         self::$instance = $this;
     }
 

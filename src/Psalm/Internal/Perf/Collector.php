@@ -219,7 +219,7 @@ final class Collector
     private static array $marks = [];
 
     /**
-     * Where a step starts, or, with no name, where the step before it ends because a stage starts
+     * Where a step starts, or, with no name, where the step before it ends because a stage starts or endStep() ends it
      *
      * @var list<array{name: ?string, stage: string, mark: array{
      *     name: string, t_us: int, cpu_us: int, children_cpu_us: int, bytes: int, peak: int
@@ -374,6 +374,18 @@ final class Collector
     {
         if (self::$enabled && !self::$worker) {
             self::$step_marks[] = ['name' => $name, 'stage' => self::$stage, 'mark' => self::mark($name)];
+        }
+    }
+
+    /** Ends the open step of the main process: until the next step, what the stage does belongs to no step */
+    public static function endStep(): void
+    {
+        if (self::$enabled
+            && !self::$worker
+            && self::$step_marks !== []
+            && self::$step_marks[count(self::$step_marks) - 1]['name'] !== null
+        ) {
+            self::$step_marks[] = ['name' => null, 'stage' => self::$stage, 'mark' => self::mark('')];
         }
     }
 
