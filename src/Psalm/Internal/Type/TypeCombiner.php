@@ -580,8 +580,12 @@ final class TypeCombiner
                     return null;
                 }
 
-                // combineRelated() keeps the last of equal types in the first one/x27s place, but the first string
-                if ($class !== TString::class || !isset($value_types[$type_key])) {
+                // combineRelated() keeps the last of equal types in the first one/x27s place, but the first string,
+                // or that of PHP_BINARY
+                if (!isset($value_types[$type_key])
+                    || !$type instanceof TString
+                    || $type->is_php_binary
+                ) {
                     $value_types[$type_key] = $type;
                 }
             } else {
@@ -2272,6 +2276,8 @@ final class TypeCombiner
                     // the literals beside this string type were placed when it was first added
                     return;
                 }
+            } elseif ($type instanceof TString && $type->is_php_binary) {
+                $combination->value_types['string'] = new TString(is_php_binary: true);
             }
 
             $literals = $had_string_type ? $combination->strings : null;
