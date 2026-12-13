@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer;
 
+use Amp\Serialization\NativeSerializer;
 use PhpParser\Comment;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
@@ -11,7 +12,6 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
@@ -38,7 +38,6 @@ use function strlen;
 use function strrpos;
 use function strtolower;
 use function substr;
-use function unserialize;
 
 /**
  * Experimental (`experimentalShareTraitAnalysis="true"`): the analysis of the body of a trait method is the same for
@@ -91,6 +90,9 @@ final class TraitMethodShare
 
     private static int $replays = 0;
 
+    /**
+     * @psalm-external-mutation-free
+     */
     public static function clearCache(): void
     {
         self::$independent = [];
@@ -98,8 +100,6 @@ final class TraitMethodShare
         self::$replays = 0;
         self::$recording = false;
         self::$unshareable = false;
-        IssueBuffer::$trait_share_log = null;
-        FileReferenceProvider::$trait_share_log = null;
     }
 
     /** How many analyses were replayed since the last clearCache() */
@@ -143,14 +143,14 @@ final class TraitMethodShare
             || $codebase->alter_code
             || $codebase->store_node_types
             || $codebase->collect_locations
-            || $class_storage->template_types
+            || ($class_storage->template_types ?? []) !== []
         ) {
             return false;
         }
 
         $trait_storage = $codebase->classlike_storage_provider->get($actual_method_id->fq_class_name);
 
-        if ($trait_storage->template_types) {
+        if (($trait_storage->template_types ?? []) !== []) {
             return false;
         }
 
@@ -208,16 +208,17 @@ final class TraitMethodShare
             self::CODE_USE => $codebase->code_use_graph->trait_share_log,
             self::TAINT => $codebase->taint_flow_graph?->trait_share_log,
             self::ANALYZER => $codebase->analyzer->trait_share_log,
-            self::FILE_REFERENCES => FileReferenceProvider::$trait_share_log,
+            self::FILE_REFERENCES => $codebase->file_reference_provider->trait_share_log,
         ] as $target => $calls) {
             foreach ($calls ?? [] as [$method, $args]) {
-                foreach ($args as $i => $arg) {
-                    if ($arg instanceof Codebase) {
-                        $args[$i] = self::CODEBASE_ARG;
-                    }
-                }
-
-                $log[] = [$target, $method, $args];
+                $log[] = [
+                    $target,
+                    $method,
+                    array_map(
+                        static fn(mixed $arg): mixed => $arg instanceof Codebase ? self::CODEBASE_ARG : $arg,
+                        $args,
+                    ),
+                ];
             }
         }
 
@@ -251,7 +252,9 @@ final class TraitMethodShare
             'method_id' => $method_id,
             'root_file' => $root_file_path,
             'deps' => array_keys($deps),
-            'log' => $unshareable || self::namesClassInIssues($log, $user, $method_id) ? '' : serialize($log),
+            'log' => $unshareable || self::namesClassInIssues($log, $user, $method_id)
+                ? ''
+                : (new NativeSerializer())->serialize($log),
         ];
     }
 
@@ -270,7 +273,7 @@ final class TraitMethodShare
         IssueBuffer::$trait_share_log = [];
         $codebase->code_use_graph->trait_share_log = [];
         $codebase->analyzer->trait_share_log = [];
-        FileReferenceProvider::$trait_share_log = [];
+        $codebase->file_reference_provider->trait_share_log = [];
 
         if ($codebase->taint_flow_graph !== null) {
             $codebase->taint_flow_graph->trait_share_log = [];
@@ -284,7 +287,7 @@ final class TraitMethodShare
         IssueBuffer::$trait_share_log = null;
         $codebase->code_use_graph->trait_share_log = null;
         $codebase->analyzer->trait_share_log = null;
-        FileReferenceProvider::$trait_share_log = null;
+        $codebase->file_reference_provider->trait_share_log = null;
 
         if ($codebase->taint_flow_graph !== null) {
             $codebase->taint_flow_graph->trait_share_log = null;
@@ -296,6 +299,7 @@ final class TraitMethodShare
      * visibility of a member depends on the class
      *
      * @param list<array{int, string, list<mixed>}> $log
+     * @psalm-capabilities read-props
      */
     private static function namesClassInIssues(array $log, string $user, string $method_id): bool
     {
@@ -304,7 +308,7 @@ final class TraitMethodShare
                 continue;
             }
 
-            $issue = $args[0];
+            $issue = $args[0] ?? null;
 
             if (!$issue instanceof CodeIssue) {
                 return true;
@@ -331,6 +335,7 @@ final class TraitMethodShare
      * must be unrelated to both classes
      *
      * @param list<string> $deps
+     * @psalm-capabilities read-props
      */
     private static function isUnrelatedToDependencies(Codebase $codebase, array $deps, string $a, string $b): bool
     {
@@ -364,6 +369,8 @@ final class TraitMethodShare
 
     /**
      * What else than its name the analysis of the body sees of the class using the trait
+     *
+     * @psalm-capabilities read-props
      */
     private static function fingerprint(
         Context $class_context,
@@ -475,6 +482,7 @@ final class TraitMethodShare
         return $dependent === null;
     }
 
+    /** @psalm-pure */
     private static function docNamesClass(string $doc): bool
     {
         return preg_match('/\b(self|static|parent)\b|\$this\b/i', $doc) === 1;
@@ -485,6 +493,7 @@ final class TraitMethodShare
      * by those for another class, in every string it holds
      *
      * @param array{user: string, method_id: string, root_file: string, deps: list<string>, log: string} $recorded
+     * @psalm-pure
      */
     private static function rename(array $recorded, string $method_id, string $root_file_path): string
     {
@@ -492,10 +501,18 @@ final class TraitMethodShare
         $from_method = $recorded['method_id'];
         $from_file = $recorded['root_file'];
         $method_pattern = '/(?<![\w\\\\])' . preg_quote($from_method, '/') . '(?!\w)/i';
-        [$to_class, $to_method] = explode('::', $method_id, 2);
+        $to_parts = explode('::', $method_id, 2);
+        $to_class = $to_parts[0];
+        $to_method = $to_parts[1] ?? '';
         // ids are written cased (labels, messages) or lowercase (node ids)
+        /**
+         * @param array<array-key, string> $match
+         * @psalm-pure
+         */
         $replace = static function (array $match) use ($to_class, $to_method): string {
-            [$class, $method] = explode('::', $match[0], 2);
+            $parts = explode('::', $match[0] ?? '', 2);
+            $class = $parts[0];
+            $method = $parts[1] ?? '';
 
             return ($class === strtolower($class) ? strtolower($to_class) : $to_class)
                 . '::' . ($method === strtolower($method) ? strtolower($to_method) : $to_method);
@@ -539,18 +556,21 @@ final class TraitMethodShare
     private static function replay(Codebase $codebase, string $serialized): void
     {
         /** @var list<array{int, string, list<mixed>}> $log */
-        $log = unserialize($serialized);
+        $log = (new NativeSerializer())->unserialize($serialized);
 
         foreach ($log as [$target, $method, $args]) {
-            foreach ($args as $i => $arg) {
-                if ($arg === self::CODEBASE_ARG) {
-                    $args[$i] = $codebase;
-                }
-            }
+            $args = array_map(
+                static fn(mixed $arg): mixed => $arg === self::CODEBASE_ARG ? $codebase : $arg,
+                $args,
+            );
 
             switch ($target) {
                 case self::ISSUES:
-                    IssueBuffer::add(...$args);
+                    $issue = $args[0] ?? null;
+
+                    if ($issue instanceof CodeIssue) {
+                        IssueBuffer::add($issue, ($args[1] ?? false) === true);
+                    }
                     break;
                 case self::CODE_USE:
                     $codebase->code_use_graph->{$method}(...$args);
@@ -560,12 +580,15 @@ final class TraitMethodShare
                     break;
                 case self::ANALYZER:
                     if ($method === self::MIXED_COUNTS) {
-                        [$file_path, $mixed, $non_mixed] = $args;
-                        [$old_mixed, $old_non_mixed] = $codebase->analyzer->getMixedCountsForFile($file_path);
-                        $codebase->analyzer->setMixedCountsForFile(
-                            $file_path,
-                            [$old_mixed + $mixed, $old_non_mixed + $non_mixed],
-                        );
+                        [$file_path, $mixed, $non_mixed] = $args + [null, null, null];
+
+                        if (is_string($file_path) && is_int($mixed) && is_int($non_mixed)) {
+                            [$old_mixed, $old_non_mixed] = $codebase->analyzer->getMixedCountsForFile($file_path);
+                            $codebase->analyzer->setMixedCountsForFile(
+                                $file_path,
+                                [$old_mixed + $mixed, $old_non_mixed + $non_mixed],
+                            );
+                        }
                     } else {
                         $codebase->analyzer->{$method}(...$args);
                     }

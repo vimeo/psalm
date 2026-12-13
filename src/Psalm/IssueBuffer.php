@@ -1689,6 +1689,7 @@ final class IssueBuffer
      */
     public static function clearCache(): void
     {
+        self::$trait_share_log = null;
         self::$issues_data = [];
         self::$grouped_issues = [];
         self::$held_back_issues = [];

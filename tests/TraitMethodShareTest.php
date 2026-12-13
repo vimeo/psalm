@@ -88,6 +88,7 @@ final class TraitMethodShareTest extends TestCase
 
     /**
      * @return iterable<string, array{string, int}>
+     * @psalm-pure
      */
     public static function providerTraits(): iterable
     {

@@ -36,7 +36,7 @@ final class FileReferenceProvider
      *
      * @var list<array{string, list<mixed>}>|null
      */
-    public static ?array $trait_share_log = null;
+    public ?array $trait_share_log = null;
 
     private bool $loaded_from_cache = false;
 
@@ -157,8 +157,8 @@ final class FileReferenceProvider
         string $referencing_method_id,
         string $referencing_file_path,
     ): void {
-        if (self::$trait_share_log !== null) {
-            self::$trait_share_log[] = [__FUNCTION__, func_get_args()];
+        if ($this->trait_share_log !== null) {
+            $this->trait_share_log[] = [__FUNCTION__, func_get_args()];
         }
 
         self::$method_param_uses[$method_id][$offset][$referencing_method_id] = $referencing_file_path;
