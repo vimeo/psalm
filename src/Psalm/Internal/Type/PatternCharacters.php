@@ -54,7 +54,8 @@ final class PatternCharacters
         TaintKind::INPUT_INCLUDE => "/\\.\0",
         TaintKind::INPUT_UNSERIALIZE => ':',
         TaintKind::INPUT_URL_COMPONENT => "/?&#%=;+\\ ",
-        TaintKind::INPUT_URL_PATH => '.',
+        // a URL path resolves `%2e` as a dot, so `%2e%2e` is a `..` segment too
+        TaintKind::INPUT_URL_PATH => '.%',
         TaintKind::INPUT_HEADER => "\r\n",
         TaintKind::INPUT_COOKIE => ";,= \r\n",
         TaintKind::INPUT_HTML_ATTRIBUTE => " \t\n\r\x0C>",
@@ -67,6 +68,13 @@ final class PatternCharacters
     private const TAINTS_OF_A_TRAILING_NEWLINE = TaintKind::INPUT_HEADER | TaintKind::INPUT_COOKIE;
 
     /**
+     * The characters every URL parser keeps in a path segment as they are, apart from the dot: no whitespace or control
+     * character a parser strips, no `;` some servers end a segment with (`..;x`), no `/`, `\`, `?`, `#` or `%`, and
+     * no byte of a multibyte character
+     */
+    public const URL_SEGMENT_CHARACTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_~-';
+
+    /**
      * The characters a value can hold and still be no SQL or shell syntax: a word, a number, a dotted name; for a
      * shell argument, a path too. A trailing newline ends a shell command.
      */
@@ -77,6 +85,9 @@ final class PatternCharacters
     private array $chars;
 
     private int $offset = 0;
+
+    /** whether every string the pattern matches holds a character of URL_SEGMENT_CHARACTERS */
+    private bool $holds_segment_character = false;
 
     /**
      * @psalm-capabilities read-props
@@ -124,6 +135,30 @@ final class PatternCharacters
         }
 
         return $removed_taints;
+    }
+
+    /**
+     * The taints a string matching $pattern can't carry as long as it stays whole. One of dots and
+     * URL_SEGMENT_CHARACTERS only, holding one of these at least, is no `.` or `..` segment of a URL path, nor makes
+     * one with what is put before or after it: the segment it is in holds that character, which no URL parser removes
+     * (`url_path`). A part cut out of it (`substr()`, `rtrim()`) can be one, so these taints keep their shadows (see
+     * TaintShadows): a builtin cutting the string gives them back.
+     *
+     * @psalm-pure
+     */
+    public static function getTaintsRemovedWhileWhole(string $pattern): int
+    {
+        $characters = self::getCharacters($pattern);
+
+        if ($characters === null) {
+            return 0;
+        }
+
+        [$chars, , $holds_segment_character] = $characters;
+
+        return $holds_segment_character && self::holdsOnly($chars, self::URL_SEGMENT_CHARACTERS . '.')
+            ? TaintKind::INPUT_URL_PATH
+            : 0;
     }
 
     /**
@@ -308,10 +343,11 @@ final class PatternCharacters
     }
 
     /**
-     * The bytes a string matching $pattern can hold, and whether it can end with a newline the pattern doesn't
-     * match (`$` matches before one), or null if the analysis can't tell
+     * The bytes a string matching $pattern can hold, whether it can end with a newline the pattern doesn't match (`$`
+     * matches before one), and whether it always holds a character of URL_SEGMENT_CHARACTERS, or null if the analysis
+     * can't tell
      *
-     * @return array{array<int, bool>, bool}|null
+     * @return array{array<int, bool>, bool, bool}|null
      * @psalm-pure
      */
     public static function getCharacters(string $pattern): ?array
@@ -380,7 +416,7 @@ final class PatternCharacters
             return null;
         }
 
-        return [$matcher->chars, $trailing_newline];
+        return [$matcher->chars, $trailing_newline, $matcher->holds_segment_character];
     }
 
     /**
@@ -451,8 +487,36 @@ final class PatternCharacters
                 continue;
             }
 
-            if (!$this->parseAtom() || !$this->parseQuantifier()) {
+            // the characters of the atom alone
+            $chars = $this->chars;
+            $this->chars = array_fill(0, 256, false);
+
+            if (!$this->parseAtom()) {
                 return false;
+            }
+
+            $atom_chars = $this->chars;
+
+            foreach ($chars as $byte => $held) {
+                $this->chars[$byte] = $held || $atom_chars[$byte];
+            }
+
+            $min_repeats = $this->parseQuantifier();
+
+            if ($min_repeats === null) {
+                return false;
+            }
+
+            // every match holds a character of a class, a literal or an escape outside a group that is there at
+            // least once; a group may match nothing it holds (`(?:a|)`), an anchor (`\b`) holds no character, and a
+            // quantifier after a multibyte character repeats all of its bytes, not the last one
+            if (!$in_group
+                && $char !== '('
+                && $min_repeats > 0
+                && in_array(true, $atom_chars, true)
+                && self::holdsOnly($atom_chars, self::URL_SEGMENT_CHARACTERS)
+            ) {
+                $this->holds_segment_character = true;
             }
         }
 
@@ -529,25 +593,31 @@ final class PatternCharacters
 
     /**
      * `*`, `+`, `?`, `{n}`, `{n,}` or `{n,m}`, maybe lazy or possessive: they repeat what the atom matches, so the
-     * characters stay the same
+     * characters stay the same. The fewest times the atom is there (1 without a quantifier), null if the analysis
+     * can't tell.
      *
      * @psalm-external-mutation-free
      */
-    private function parseQuantifier(): bool
+    private function parseQuantifier(): ?int
     {
         $char = $this->body[$this->offset] ?? '';
 
-        if ($char === '*' || $char === '+' || $char === '?') {
+        if ($char === '*' || $char === '?') {
             $this->offset++;
+            $min_repeats = 0;
+        } elseif ($char === '+') {
+            $this->offset++;
+            $min_repeats = 1;
         } elseif ($char === '{') {
-            // a brace that doesn't start a quantifier is a literal
-            if (preg_match('/\G\{(\d+(,\d*)?|,\d+)\}/', $this->body, $matches, 0, $this->offset) !== 1) {
-                return false;
+            // a brace that doesn't start a quantifier is a literal; `{,m}` is `{0,m}`
+            if (preg_match('/\G\{(?:(\d+)(?:,\d*)?|,\d+)\}/', $this->body, $matches, 0, $this->offset) !== 1) {
+                return null;
             }
 
             $this->offset += strlen($matches[0] ?? '');
+            $min_repeats = (int) ($matches[1] ?? 0);
         } else {
-            return true;
+            return 1;
         }
 
         $next = $this->body[$this->offset] ?? '';
@@ -556,7 +626,7 @@ final class PatternCharacters
             $this->offset++;
         }
 
-        return true;
+        return $min_repeats;
     }
 
     /**

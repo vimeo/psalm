@@ -399,6 +399,7 @@ final class ForeachAnalyzer
                     $item_type,
                     false,
                     ['an item of ' . $iterated_var_id],
+                    $item_type,
                 );
             }
         }
@@ -2383,10 +2384,11 @@ final class ForeachAnalyzer
                     $iterator_atomic_type->value,
                     'Traversable',
                 )
-                || $codebase->interfaceExtends(
-                    $iterator_atomic_type->value,
-                    'Traversable',
-                )
+                || ($codebase->classlike_storage_provider->has($iterator_atomic_type->value)
+                    && $codebase->interfaceExtends(
+                        $iterator_atomic_type->value,
+                        'Traversable',
+                    ))
             )
         ) {
             $generic_storage = $codebase->classlike_storage_provider->get(
