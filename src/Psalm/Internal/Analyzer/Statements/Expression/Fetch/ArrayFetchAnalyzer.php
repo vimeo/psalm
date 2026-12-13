@@ -111,6 +111,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_find;
 use function array_keys;
 use function array_map;
 use function array_pop;
@@ -1261,6 +1262,15 @@ final class ArrayFetchAnalyzer
 
             if ($type instanceof TFalse && $array_type->ignore_falsable_issues) {
                 continue;
+            }
+
+            // the offsets of `object{a: int}&ArrayAccess` are those of the ArrayAccess
+            if ($type instanceof TObjectWithProperties) {
+                $type = array_find(
+                    $type->extra_types,
+                    static fn(Atomic $part): bool => $part instanceof TNamedObject
+                        && self::isIndexableObject($codebase, $part, !$in_assignment && !$context->inside_unset),
+                ) ?? $type;
             }
 
             if ($type instanceof TNamedObject

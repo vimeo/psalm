@@ -5294,6 +5294,27 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
                 'php_version' => '8.0',
             ],
+            'offsetOfAnObjectShapeThatIsAnArrayAccess' => [
+                'code' => '<?php
+                    /** @param object{a: int}&ArrayAccess<int, string> $s */
+                    function read($s): void {
+                        $c = $s[0];
+                        /** @psalm-check-type-exact $c = string|null */;
+                    }
+
+                    /** @param object{a: int}&ArrayAccess<int, string> $s */
+                    function write($s): void {
+                        $s[0] = "a";
+                    }
+
+                    /** @param array<int, string>|(object{a: int}&ArrayAccess<int, string>) $s */
+                    function inIsset($s): bool {
+                        return isset($s[0]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'issetStringOffsetOfIterableIsItsValue' => [
                 'code' => '<?php
                     /** @var iterable<string, int> $b */
