@@ -4964,6 +4964,18 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'firstClassCallablesAcceptingExtraArguments' => [
+                'code' => '<?php
+                    /** @param callable(int, string):mixed $cb */
+                    function takes(callable $cb): void {}
+                    function positive(int $n): bool { return $n > 0; }
+                    takes(positive(...));
+                    takes(static fn(int $n): bool => $n > 0);
+                    takes(var_dump(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nativeFunctionWithSeveralSignaturesNamedByAStringFitsEachTime' => [
                 'code' => '<?php
                     /** @param callable(string, array<string, string>):string $c */
@@ -8527,6 +8539,15 @@ final class CallableTest extends TestCase
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'firstClassBuiltinWithTooFewParameters' => [
+                'code' => '<?php
+                    /** @param callable(int, string, string, int):mixed $cb */
+                    function takes(callable $cb): void {}
+                    takes(is_int(...));',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'setErrorHandlerTakesNoNativeFunctionTakingFewerArguments' => [
                 'code' => '<?php
