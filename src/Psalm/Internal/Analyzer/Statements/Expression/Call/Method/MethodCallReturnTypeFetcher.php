@@ -193,7 +193,7 @@ final class MethodCallReturnTypeFetcher
 
         // the code of an exception is an int, unless a provider of its class says otherwise: through a `@mixin`, also
         // a provider of the mixin or of the class declaring the method
-        $get_code_is_an_int = $method_name === 'getcode' && self::hasIntCode($codebase, $fq_class_name);
+        $get_code_is_an_int = self::isGetCodeOfIntCode($codebase, $method_id, $static_type);
 
         if ($get_code_is_an_int && $premixin_method_id === $method_id) {
             return Type::getInt();
@@ -233,7 +233,7 @@ final class MethodCallReturnTypeFetcher
                 && $codebase->classlike_storage_provider->get($fq_class_name)->is_enum)
         ) {
             if (($template_result->lower_bounds || $class_storage->stubbed)
-                && ($method_storage = ($class_storage->methods[$method_id->method_name] ?? null))
+                && $method_storage
                 && $method_storage->return_type
             ) {
                 $return_type_candidate = $method_storage->return_type;
@@ -355,21 +355,51 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
-     * Whether the exceptions of a class have an int code: those of `Exception` and `RuntimeException` themselves, and
-     * of `PDOException` and its children, can have another
+     * Whether the receiver is an intersection with a PDOException or one of its children
      *
      * @psalm-pure
      */
-    private static function hasIntCode(Codebase $codebase, string $fq_class_name): bool
+    private static function isIntersectedWithPdoException(Codebase $codebase, ?Atomic $static_type): bool
     {
-        return $fq_class_name !== Exception::class
+        if (!$static_type instanceof TNamedObject || !$static_type->extra_types) {
+            return false;
+        }
+
+        foreach ([$static_type, ...$static_type->getIntersectionTypes()] as $part) {
+            if ($part instanceof TNamedObject
+                && (strtolower($part->value) === strtolower(PDOException::class)
+                    || $codebase->classExtends($part->value, PDOException::class))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the call is of getCode() on exceptions with an int code: those of `Exception` and `RuntimeException`
+     * themselves, of `PDOException` and its children, and of an intersection with one of them, can have another
+     *
+     * @psalm-pure
+     */
+    private static function isGetCodeOfIntCode(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        ?Atomic $static_type,
+    ): bool {
+        $fq_class_name = $method_id->fq_class_name;
+
+        return $method_id->method_name === 'getcode'
+            && $fq_class_name !== Exception::class
             && $fq_class_name !== RuntimeException::class
             && $fq_class_name !== PDOException::class
             && (
                 $codebase->classImplements($fq_class_name, Throwable::class)
                 || $codebase->interfaceExtends($fq_class_name, Throwable::class)
             )
-            && !$codebase->classExtends($fq_class_name, PDOException::class);
+            && !$codebase->classExtends($fq_class_name, PDOException::class)
+            && !self::isIntersectedWithPdoException($codebase, $static_type);
     }
 
     /**
