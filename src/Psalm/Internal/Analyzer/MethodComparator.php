@@ -577,6 +577,7 @@ final class MethodComparator
                     $codebase,
                     $codebase->classlike_storage_provider->get($implementer_called_class_name),
                     $guide_classlike_storage,
+                    strtolower($guide_method_storage->cased_name ?? ''),
                     strtolower($implementer_method_storage->cased_name ?? ''),
                 ))
         ) {
@@ -649,22 +650,24 @@ final class MethodComparator
      * It does if the parent of the class has the method of the trait. Before PHP 8.5, it also does if the class takes
      * its method from a trait it lists after that one.
      *
-     * @param lowercase-string $method_name
+     * @param lowercase-string $trait_method_name
+     * @param lowercase-string $implementer_method_name
      * @psalm-capabilities read-props
      */
     private static function isTraitMethodVisibilityChecked(
         Codebase $codebase,
         ClassLikeStorage $class_storage,
         ClassLikeStorage $trait_storage,
-        string $method_name,
+        string $trait_method_name,
+        string $implementer_method_name,
     ): bool {
         $storage_provider = $codebase->classlike_storage_provider;
         $parent_class = $class_storage->parent_class;
 
         if ($parent_class !== null
             && $storage_provider->has($parent_class)
-            && ($storage_provider->get($parent_class)->declaring_method_ids[$method_name] ?? null)?->fq_class_name
-                === $trait_storage->name
+            && ($storage_provider->get($parent_class)->declaring_method_ids[$implementer_method_name] ?? null)
+                ?->fq_class_name === $trait_storage->name
         ) {
             return true;
         }
@@ -673,21 +676,35 @@ final class MethodComparator
             return false;
         }
 
-        $declaring_class = ($class_storage->declaring_method_ids[$method_name] ?? null)?->fq_class_name;
+        $declaring_method_id = $class_storage->declaring_method_ids[$trait_method_name] ?? null;
+
+        if ($declaring_method_id === null) {
+            return false;
+        }
+
+        $excluded_traits = $class_storage->trait_excluded_methods[$trait_method_name] ?? [];
         $is_trait_listed = false;
 
-        foreach ($class_storage->used_traits as $used_trait) {
-            if (!$storage_provider->has($used_trait)) {
+        foreach ($class_storage->used_traits as $used_trait_lc => $_) {
+            if (isset($excluded_traits[$used_trait_lc]) || !$storage_provider->has($used_trait_lc)) {
                 continue;
             }
 
-            $used_trait_declaring_class
-                = ($storage_provider->get($used_trait)->declaring_method_ids[$method_name] ?? null)?->fq_class_name;
+            $used_trait_storage = $storage_provider->get($used_trait_lc);
+            $used_trait_method_ids = $used_trait_storage->declaring_method_ids;
 
-            if ($used_trait_declaring_class === $trait_storage->name) {
+            if (($used_trait_method_ids[$trait_method_name] ?? null)?->fq_class_name === $trait_storage->name) {
                 $is_trait_listed = true;
-            } elseif ($used_trait_declaring_class !== null && $used_trait_declaring_class === $declaring_class) {
-                return $is_trait_listed;
+            } elseif (($used_trait_method_ids[$declaring_method_id->method_name] ?? null)?->fq_class_name
+                === $declaring_method_id->fq_class_name
+            ) {
+                return $is_trait_listed || self::isTraitMethodVisibilityChecked(
+                    $codebase,
+                    $used_trait_storage,
+                    $trait_storage,
+                    $trait_method_name,
+                    $implementer_method_name,
+                );
             }
         }
 

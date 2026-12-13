@@ -1398,6 +1398,46 @@ final class TraitTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'privateImplementationOfAnAbstractTraitMethodInATraitListedBeforeInANestedTraitBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    trait Nested {
+                        use Closer, Loop;
+                    }
+
+                    final class Response {
+                        use Nested;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodExcludedWithInsteadofBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer {
+                            Closer::close insteadof Loop;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'instanceOfTraitUser' => [
                 'code' => '<?php
                     trait T {
@@ -3577,6 +3617,46 @@ final class TraitTest extends TestCase
                 'error_message' => 'Method B::bar has different access level than U::foo',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodInATraitListedAfterInANestedTraitBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    trait Nested {
+                        use Loop, Closer;
+                    }
+
+                    final class Response {
+                        use Nested;
+                    }',
+                'error_message' => 'Method Response::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodImportedAsAnAliasBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function shut(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer {
+                            Closer::shut as close;
+                        }
+                    }',
+                'error_message' => 'Method Response::shut has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'missingTraitPropertyType' => [
                 'code' => '<?php
