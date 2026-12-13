@@ -117,7 +117,12 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if (!$lhs_type_part instanceof TNamedObject && !$lhs_type_part instanceof TObject) {
-            $invalid_fetch_types[] = (string)$lhs_type_part;
+            // isset(), empty() and ?? give no warning for the property of a value that is not an object, but null
+            if ($context->inside_isset) {
+                $missing_in_isset = true;
+            } else {
+                $invalid_fetch_types[] = (string)$lhs_type_part;
+            }
 
             return;
         }
