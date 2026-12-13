@@ -2484,61 +2484,40 @@ final class ArrayAssignmentAnalyzer
         // First go from the root element up, and go as far as we can to figure out what
         // array types there are
         foreach (array_reverse($child_stmts) as $i => $child_stmt) {
-            $child_stmt_dim_type = null;
+            $child_stmt_dim_type = $child_stmt->dim
+                ? self::analyzeDim($statements_analyzer, $child_stmt->dim, $context)
+                : null;
 
-            $offset_type = null;
-
-            if ($child_stmt->dim) {
-                $child_stmt_dim_type = self::analyzeDim($statements_analyzer, $child_stmt->dim, $context);
-
-                if (!$child_stmt_dim_type) {
-                    return;
-                }
-
-                [$offset_type, $var_id_addition, $full_var_id] = self::getArrayAssignmentOffsetType(
-                    $statements_analyzer,
-                    $child_stmt,
-                    $child_stmt_dim_type,
-                );
-
-                $var_id_additions[] = $var_id_addition;
-                $written_offset = [$var_id_addition, self::getArrayKeysOfOffsetType($child_stmt_dim_type)];
-            } else {
-                $var_id_additions[] = '';
-                $written_offset = null;
-                $full_var_id = false;
-            }
-
-            if (!($array_type = $statements_analyzer->node_data->getType($child_stmt->var))) {
+            if ($child_stmt->dim && !$child_stmt_dim_type) {
                 return;
             }
 
-            if ($array_type->isNever()) {
-                $array_type = Type::getEmptyArray();
-                $statements_analyzer->node_data->setType($child_stmt->var, $array_type);
-            }
+            [$offset_type, $var_id_addition, $full_var_id] = $child_stmt_dim_type
+                ? self::getArrayAssignmentOffsetType($statements_analyzer, $child_stmt, $child_stmt_dim_type)
+                : [null, '', false];
+
+            $var_id_additions[] = $var_id_addition;
 
             $extended_var_id = $root_var_id . implode('', $var_id_additions);
 
             $existing_offsets[spl_object_id($child_stmt)] = isset($context->vars_in_scope[$extended_var_id])
                 && !$context->vars_in_scope[$extended_var_id]->possibly_undefined;
 
-            if ($parent_var_id && !$previous_dim_is_append && isset($context->vars_in_scope[$parent_var_id])) {
-                $array_type = $context->vars_in_scope[$parent_var_id];
-                $statements_analyzer->node_data->setType($child_stmt->var, $array_type);
+            $array_type = self::getTypeOfWrittenArray(
+                $statements_analyzer,
+                $context,
+                $child_stmt,
+                $previous_dim_is_append ? null : $parent_var_id,
+                $may_create_item,
+            );
+
+            if (!$array_type) {
+                return;
             }
 
-            if ($may_create_item) {
-                $array_type = self::addNewItem($array_type, $child_stmt->dim, $codebase);
-                $statements_analyzer->node_data->setType($child_stmt->var, $array_type);
-            }
-
-            // a string's negative offset counts from its end; an ArrayAccess is taken to key its items as an array does
-            if ($written_offset !== null && !self::isArrayOnWrite($array_type)) {
-                $written_offset[1] = self::getStringOffsetsOfKeyType($written_offset[1]);
-            }
-
-            $written_offsets[] = $written_offset;
+            $written_offsets[] = $child_stmt_dim_type
+                ? [$var_id_addition, self::getWrittenKeys($array_type, $child_stmt_dim_type)]
+                : null;
 
             $is_last = $i === count($child_stmts) - 1;
 
@@ -2685,6 +2664,51 @@ final class ArrayAssignmentAnalyzer
             $current_dim,
             $var_id_additions,
         );
+    }
+
+    /**
+     * The type of the array an item of it is written to
+     *
+     * @param ?string $array_var_id the id of the array when it may be known by it: not when it was just appended
+     * @param bool $may_be_new whether the write to the array holding it may add it
+     */
+    private static function getTypeOfWrittenArray(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        ?string $array_var_id,
+        bool $may_be_new,
+    ): ?Union {
+        $type = $statements_analyzer->node_data->getType($stmt->var);
+
+        if (!$type) {
+            return null;
+        }
+
+        if ($array_var_id && isset($context->vars_in_scope[$array_var_id])) {
+            $type = $context->vars_in_scope[$array_var_id];
+        } elseif ($type->isNever()) {
+            $type = Type::getEmptyArray();
+        }
+
+        if ($may_be_new) {
+            $type = self::addNewItem($type, $stmt->dim, $statements_analyzer->getCodebase());
+        }
+
+        $statements_analyzer->node_data->setType($stmt->var, $type);
+
+        return $type;
+    }
+
+    /**
+     * The keys of the array, or the offsets of the string, that a write under the key may write to
+     */
+    private static function getWrittenKeys(Union $array_type, Union $key_type): Union
+    {
+        $keys = self::getArrayKeysOfOffsetType($key_type);
+
+        // a string's negative offset counts from its end; an ArrayAccess is taken to key its items as an array does
+        return self::isArrayOnWrite($array_type) ? $keys : self::getStringOffsetsOfKeyType($keys);
     }
 
     /**

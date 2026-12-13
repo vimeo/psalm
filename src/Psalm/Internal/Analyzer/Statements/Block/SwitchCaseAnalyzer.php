@@ -500,6 +500,10 @@ final class SwitchCaseAnalyzer
             // the bindings made before its breaks
             $context->keepReferencesPossiblyBoundIn($case_context);
         } elseif ($case_exit_type !== 'return_throw') {
+            if ($case_scope->break_vars !== null) {
+                $context->removeClausesOfVarsChangedWith($case_scope->parent_remove_vars_at_breaks);
+            }
+
             $context->removeClausesOfVarsChangedIn($case_context);
         }
 

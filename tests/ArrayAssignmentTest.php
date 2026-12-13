@@ -6576,6 +6576,19 @@ final class ArrayAssignmentTest extends TestCase
                         $unset_first[$k]['x'] = 2;
                     }
 
+                    $unset_in_a_case = getShapes();
+                    foreach ($unset_in_a_case as $k => $row) {
+                        switch ($row['x']) {
+                            case 1:
+                                unset($unset_in_a_case[$k]);
+                                continue 2;
+                            case 2:
+                                echo 'two';
+                                break;
+                        }
+                        $unset_in_a_case[$k]['x'] = 2;
+                    }
+
                     $unset_previous = getList();
                     foreach ($unset_previous as $i => $_) {
                         if ($i > 0) {
@@ -6595,6 +6608,7 @@ final class ArrayAssignmentTest extends TestCase
                     '$assigned===' => 'array<string, array{x: int, y: int}>',
                     '$unset===' => 'array<string, array{x: int, y: int}>',
                     '$unset_first===' => 'array<string, array{x: int, y: int}>',
+                    '$unset_in_a_case===' => 'array<string, array{x: int, y: int}>',
                     '$unset_previous===' => 'array<int<0, max>, array{x: int, y: int}>',
                     '$held===' => 'array<string, array{l: array<string, array{x: int, y: int}>}>',
                 ],
@@ -6673,6 +6687,30 @@ final class ArrayAssignmentTest extends TestCase
                         $assigned_before[$k]['x'] = 1;
                     }
 
+                    $assigned_in_a_case = getShapes();
+                    foreach ($assigned_in_a_case as $k => $row) {
+                        switch ($row['x']) {
+                            case 1:
+                                $assigned_in_a_case = getShapes();
+                                break;
+                        }
+                        $assigned_in_a_case[$k]['x'] = 1;
+                    }
+
+                    $assigned_before_a_break = getShapes();
+                    foreach ($assigned_before_a_break as $k => $row) {
+                        switch ($row['x']) {
+                            case 1:
+                                if (rand(0, 1)) {
+                                    $assigned_before_a_break = getShapes();
+                                    break;
+                                }
+                                echo 'one';
+                                break;
+                        }
+                        $assigned_before_a_break[$k]['x'] = 1;
+                    }
+
                     $unset = getShapes();
                     foreach ($unset as $k => $_) {
                         if (rand(0, 1)) {
@@ -6718,6 +6756,8 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [
                     '$assigned===' => 'array<string, array{x: int, y?: int}>',
                     '$assigned_before===' => 'array<string, array{x: int, y?: int}>',
+                    '$assigned_in_a_case===' => 'array<string, array{x: int, y?: int}>',
+                    '$assigned_before_a_break===' => 'array<string, array{x: int, y?: int}>',
                     '$unset===' => 'array<string, array{x: int, y?: int}>',
                     '$unset_in_a_loop===' => 'array<string, array{x: int, y?: int}>',
                     '$key_in_a_loop===' => 'array<string, array{x: int, y?: int}>',
