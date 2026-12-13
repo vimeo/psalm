@@ -614,7 +614,7 @@ final class ReturnTypeAnalyzer
             $localized_return_type = null;
         }
 
-        // a template of the trait in the declared type would turn the nullable check off
+        // a mixed template of the trait in the declared type would turn the nullable check off
         $nullable_declared_return_type = $localized_return_type === null
             ? $declared_return_type
             : TypeExpander::expandUnion(
@@ -968,7 +968,7 @@ final class ReturnTypeAnalyzer
             if (!$inferred_return_type->ignore_nullable_issues
                 && $inferred_return_type->isNullable()
                 && !$nullable_declared_return_type->isNullable()
-                && !$nullable_declared_return_type->hasTemplate()
+                && !$nullable_declared_return_type->hasMixedTemplate()
                 && !$nullable_declared_return_type->isVoid()
             ) {
                 if ($codebase->shouldFixIssueType(

@@ -1070,6 +1070,27 @@ trait UnionTrait
     }
 
     /**
+     * Whether a template of the type is bounded by `mixed`, directly or through another template, and so takes null.
+     * isNullable() tells about a template whose bound has null.
+     *
+     * @psalm-mutation-free
+     */
+    public function hasMixedTemplate(): bool
+    {
+        foreach ($this->types as $type) {
+            // a template intersected with a class is an object
+            if ($type instanceof TTemplateParam
+                && !$type->extra_types
+                && ($type->as->hasUnconstrainedMixed() || $type->as->hasMixedTemplate())
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function hasConditional(): bool
