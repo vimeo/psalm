@@ -32,6 +32,7 @@ use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 use WeakMap;
 
@@ -653,10 +654,12 @@ final class ConstFetchAnalyzer
                 case 'ZLIB_VERSION':
                     return Type::getNonEmptyString();
 
+                case 'PHP_BINARY':
+                    return new Union([new TString(is_php_binary: true)]);
+
                 case 'GD_EXTRA_VERSION':
                 case 'PEAR_EXTENSION_DIR':
                 case 'PEAR_INSTALL_DIR':
-                case 'PHP_BINARY':
                 case 'PHP_BINDIR':
                 case 'PHP_BUILD_PROVIDER':
                 case 'PHP_CONFIG_FILE_PATH':

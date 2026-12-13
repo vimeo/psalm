@@ -2763,6 +2763,55 @@ final class TaintTest extends TestCase
         );
     }
 
+    public function testACommandThatMayBeAStringOrAListIsReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @param string|list<string> $command */
+            function runStringOrList($command): void {
+                proc_open($command, [], $pipes);
+            }
+
+            /** @param list<string>|array<string, string> $command */
+            function runArray(array $command): void {
+                proc_open($command, [], $pipes);
+            }
+
+            function runShell(string $value): void {
+                proc_open(rand(0, 1) ? $value : ["bash", "-c", $value], [], $pipes);
+            }
+
+            function runCode(string $value): void {
+                proc_open(rand(0, 1) ? $value : ["php", "-r", $value], [], $pipes);
+            }
+
+            runStringOrList((string) $_GET["a"]);
+            runArray([(string) $_GET["b"], "x"]);
+            runShell((string) $_GET["c"]);
+            runCode((string) $_GET["d"]);
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+        ));
+
+        self::assertEqualsCanonicalizing(
+            [
+                [4, 'TaintedShell'],
+                [9, 'TaintedShell'],
+                [13, 'TaintedShell'],
+                [17, 'TaintedShell'],
+                [17, 'TaintedEval'],
+            ],
+            array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
+        );
+    }
+
     public function testAnInheritedSinkReportsEachCallOnce(): void
     {
         $this->testConfig->throw_exception = false;
@@ -5665,6 +5714,46 @@ final class TaintTest extends TestCase
                     $run = proc_open(...);
                     $run(["ls", (string) $_GET["input"]], [], $pipes);',
                 'php_version' => '8.1',
+            ],
+            'procOpenEscapesTheArgumentsOfAShellScript' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(["bash", "script.sh", "-c", (string) $_GET["input"]], [], $pipes);',
+            ],
+            'procOpenOfAShellCommandWithAnEscapedArgument' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(["bash", "-c", "ls " . escapeshellarg((string) $_GET["input"])], [], $pipes);',
+            ],
+            'procOpenEscapesTheUserOfSu' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(["su", (string) $_GET["input"], "-c", "uptime"], [], $pipes);',
+            ],
+            'procOpenEscapesTheArgumentsOfAScriptOfPhpBinary' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open([PHP_BINARY, "artisan", "-r", (string) $_GET["input"]], [], $pipes);',
+            ],
+            'procOpenEscapesTheArgumentsOfAScriptOfAnInterpreterWithAnOptionOfIt' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(["python3", "/app/script.py", "-c", (string) $_GET["input"]], [], $pipes);',
+            ],
+            'procOpenEscapesTheArgumentsOfRubyRequiringALibrary' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(["ruby", "-rdate", "script.rb", (string) $_GET["input"]], [], $pipes);',
+            ],
+            'procOpenEscapesTheArgumentsOfAPhpScript' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(["php", "artisan", "-r", (string) $_GET["input"]], [], $pipes);',
+            ],
+            'procOpenEscapesTheValueOfAnOptionOfAnInterpreter' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(["python3", "-W", (string) $_GET["input"], "-c", "print(1)"], [], $pipes);',
+            ],
+            'procOpenOfAProgramThatIsNotAnInterpreterWithAnOptionOfOne' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(["grep", "-c", (string) $_GET["input"], "file.txt"], [], $pipes);',
+            ],
+            'procOpenEscapesTheArgumentsOfAPwshScript' => [
+                'code' => '<?php // --taint-analysis
+                    proc_open(["pwsh", "-File", "a.ps1", (string) $_GET["input"]], [], $pipes);',
             ],
             'procOpenEscapesTheArgumentsAppendedToACommandList' => [
                 'code' => '<?php // --taint-analysis
@@ -35783,6 +35872,246 @@ final class TaintTest extends TestCase
                     $arr = [];
                     $cb = proc_open([(string) $_POST[\'x\'], \'-l\'], [], $arr);',
                 'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfAShell' => [
+                'code' => '<?php
+                    proc_open(["sh", "-c", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfAShellWithOtherOptions' => [
+                'code' => '<?php
+                    proc_open(["/bin/bash", "-euo", "pipefail", "--rcfile", "rc", "-lc", "ls " . (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenParameterOfTheCommandOfAShell' => [
+                'code' => '<?php
+                    proc_open(["sh", "-c", "ls \"\$1\"", "sh", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfAShellAfterTheNextOption' => [
+                'code' => '<?php
+                    proc_open(["zsh", "-c", "-e", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfAShellAnotherProgramRuns' => [
+                'code' => '<?php
+                    proc_open(["docker", "exec", "app", "sh", "-c", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfAShellNotKnown' => [
+                'code' => '<?php
+                    proc_open([rand(0, 1) ? "bash" : "sh", rand(0, 1) ? "-c" : "-lc", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandAppendedToAShell' => [
+                'code' => '<?php
+                    $command = ["bash", "-c"];
+                    $command[] = (string) $_GET["input"];
+                    proc_open($command, [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandUnpackedIntoAShell' => [
+                'code' => '<?php
+                    proc_open(["bash", "-c", ...array_values($_GET)], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfCmd' => [
+                'code' => '<?php
+                    proc_open(["cmd.exe", "/d", "/c", "dir", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfPowerShell' => [
+                'code' => '<?php
+                    proc_open(["powershell", "-ExecutionPolicy", "Bypass", "-Command", "echo", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenStringGivenToAParameterTakingCommandLists' => [
+                'code' => '<?php
+                    /** @param string|array<string> $command */
+                    function run($command): void {
+                        proc_open($command, [], $pipes);
+                    }
+                    run((string) $_GET["input"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenArrayGivenToAParameterTakingCommandStrings' => [
+                'code' => '<?php
+                    /** @param string|array<string> $command */
+                    function run($command): void {
+                        proc_open($command, [], $pipes);
+                    }
+                    run(["a" => (string) $_GET["input"]]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenProgramBeforeACommandOfAShell' => [
+                'code' => '<?php
+                    function run(string $value): void {
+                        proc_open([(string) $_GET["input"], "bash", "-c", $value], [], $pipes);
+                    }',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfAShellAfterAProgramNotKnown' => [
+                'code' => '<?php
+                    function run(string $value): void {
+                        proc_open([$value, "bash", "-c", (string) $_GET["input"]], [], $pipes);
+                    }',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfCmdBeforeAnotherArgument' => [
+                'code' => '<?php
+                    function run(string $value): void {
+                        proc_open(["cmd", "/c", "dir", (string) $_GET["input"], $value], [], $pipes);
+                    }',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfCmdAfterAnOptionNotKnown' => [
+                'code' => '<?php
+                    proc_open(["cmd", rand(0, 1) ? "/q" : "/c", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfPowerShellWithTheOptionOfAScript' => [
+                'code' => '<?php
+                    proc_open(["powershell", "-Command", "Get-ChildItem", "-File", "a.ps1", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfPowerShellWithAnOptionLikeThatOfAScript' => [
+                'code' => '<?php
+                    proc_open(["powershell", "Copy-Item", "-Force", "a.ps1", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfPowerShellWithItsOwnFileOption' => [
+                'code' => '<?php
+                    proc_open(["powershell", "-NoProfile", "Get-ChildItem", "-File", "a.ps1", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenScriptOfPowerShell' => [
+                'code' => '<?php
+                    proc_open(["powershell", "-File", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfPowerShellWithoutItsOption' => [
+                'code' => '<?php
+                    proc_open(["powershell", "-NoProfile", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfFish' => [
+                'code' => '<?php
+                    proc_open(["fish", "-c", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenDestinationOfSsh' => [
+                'code' => '<?php
+                    proc_open(["ssh", (string) $_GET["input"], "uptime"], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfSsh' => [
+                'code' => '<?php
+                    proc_open(["ssh", "-p", "22", "example.com", "-t", "ls", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfSshRunBySshpass' => [
+                'code' => '<?php
+                    proc_open(["sshpass", "-e", "ssh", "example.com", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenProgramOrPhpBinary' => [
+                'code' => '<?php
+                    proc_open([rand(0, 1) ? (string) $_GET["input"] : PHP_BINARY, "-v"], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfSuBeforeTheUser' => [
+                'code' => '<?php
+                    proc_open(["su", "-c", (string) $_GET["input"], "www-data"], [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCommandOfSuAfterTheUser' => [
+                'code' => '<?php
+                    function run(string $value): void {
+                        proc_open(["sudo", "su", "-", $value, "-c", (string) $_GET["input"]], [], $pipes);
+                    }',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcessStartCommandOfAShell' => [
+                'code' => '<?php
+                    namespace Amp\\Process {
+                        final class Process {
+                            /** @param string|list<string> $command */
+                            public static function start(string|array $command): self { return new self(); }
+                        }
+                    }
+                    namespace {
+                        Amp\\Process\\Process::start(["bash", "-c", (string) $_GET["input"]]);
+                    }',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintProcOpenCodeOfPhp' => [
+                'code' => '<?php
+                    proc_open(["php", "-r", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenCodeOfAVersionOfPhpWithOtherOptions' => [
+                'code' => '<?php
+                    proc_open(["/usr/bin/php8.4", "-d", "memory_limit=1G", "-r", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenCodeOfPhpBinary' => [
+                'code' => '<?php
+                    proc_open([PHP_BINARY, "-r", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenCodeAppendedToPhpBinary' => [
+                'code' => '<?php
+                    $command = [PHP_BINARY, "-d", "memory_limit=1G", "-r"];
+                    $command[] = (string) $_GET["input"];
+                    proc_open($command, [], $pipes);',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenCodeOfPhpBinaryOrADefault' => [
+                'code' => '<?php
+                    proc_open([PHP_BINARY ?: "php", "-r", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenCodeOfAnotherProgramOrPhpBinary' => [
+                'code' => '<?php
+                    function run(string $value): void {
+                        proc_open([rand(0, 1) ? $value : PHP_BINARY, "-r", (string) $_GET["input"]], [], $pipes);
+                    }',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenCodeOfDeno' => [
+                'code' => '<?php
+                    proc_open(["deno", "-q", "eval", "--ext", "ts", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenCodeOfPython' => [
+                'code' => '<?php
+                    proc_open(["python3", "-c", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenCodeOfPythonEscapedForTheShell' => [
+                'code' => '<?php
+                    proc_open(["python3", "-Ic", escapeshellarg((string) $_GET["input"])], [], $pipes);',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenArgumentOfTheCodeOfPython' => [
+                'code' => '<?php
+                    proc_open(["python3", "-c", "import sys", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenSecondCodeOfPerl' => [
+                'code' => '<?php
+                    proc_open(["perl", "-MList::Util", "-e", "print 1;", "-ne", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenCodeOfNode' => [
+                'code' => '<?php
+                    proc_open(["node", "--eval", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedEval',
+            ],
+            'taintProcOpenCodeOfRuby' => [
+                'code' => '<?php
+                    proc_open(["ruby", "-rdate", "-e", (string) $_GET["input"]], [], $pipes);',
+                'error_message' => 'TaintedEval',
             ],
             'taintProcOpenCommandOfKeysInAnOrderNotKnown' => [
                 'code' => '<?php

@@ -3360,7 +3360,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
             if ($string_atomic_type::class === TString::class) {
                 unset($types['string']);
-                $types []= new TNonFalsyString();
+                $types []= new TNonFalsyString(is_php_binary: $string_atomic_type->is_php_binary);
             } elseif ($string_atomic_type::class === TLowercaseString::class
                 || $string_atomic_type::class === TNonEmptyLowercaseString::class
             ) {
