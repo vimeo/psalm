@@ -2578,6 +2578,7 @@ final class AssignmentAnalyzer
         bool $constrain_type = true,
         bool $prevent_null = false,
         bool $out_type_holds_value = false,
+        bool $may_keep_reference = false,
     ): void {
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
@@ -2760,10 +2761,18 @@ final class AssignmentAnalyzer
         if ($var_id) {
             $var_not_in_scope = false;
 
-            if (!$by_ref_type->hasMixed() && $constrain_type) {
+            $declared_type = ($context->byref_constraints[$var_id] ?? null)?->declared_type;
+
+            // what the variable is assigned later is written to the parameter only if the function-like keeps the
+            // reference, but what the parameter is assigned is already written to what the variable references
+            if (!$by_ref_type->hasMixed()
+                && $constrain_type
+                && ($may_keep_reference
+                    || ($declared_type && !UnionTypeComparator::isContainedBy($codebase, $by_ref_type, $declared_type)))
+            ) {
                 $context->byref_constraints[$var_id] = new ReferenceConstraint(
                     $by_ref_type,
-                    declared_type: ($context->byref_constraints[$var_id] ?? null)?->declared_type,
+                    declared_type: $declared_type,
                 );
             }
 
