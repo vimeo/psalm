@@ -5015,6 +5015,170 @@ final class FunctionTemplateTest extends TestCase
                     '$bound_using_uninferred_default===' => 'array<never, never>',
                 ],
             ],
+            'templateInNoParameterIsItsBound' => [
+                'code' => '<?php
+                    interface ParentI {}
+                    final class P1 implements ParentI {}
+
+                    /** @template-covariant TParent of ParentI|null = null */
+                    final class Node {
+                        /**
+                         * @template TNewParent of ParentI
+                         * @return Node<TNewParent>
+                         */
+                        public function withParent(ParentI $parent): Node {
+                            throw new Exception();
+                        }
+
+                        /**
+                         * @template TNewParent of ParentI
+                         * @psalm-this-out static<TNewParent>
+                         */
+                        public function setParent(ParentI $parent): void {}
+
+                        /**
+                         * @template TNewParent of ParentI
+                         * @return Node<TNewParent>
+                         */
+                        public static function create(): Node {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T of ParentI
+                     * @return Node<T>
+                     */
+                    function createNode(): Node {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template U of T
+                     * @template T of ParentI
+                     * @return list<U>
+                     */
+                    function chained(): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T of ParentI
+                     * @return T
+                     */
+                    function createParent(): ParentI {
+                        throw new Exception();
+                    }
+
+                    $node = new Node();
+                    $with = $node->withParent(new P1());
+                    $node->setParent(new P1());
+                    $static = Node::create();
+                    $function = createNode();
+                    $chained = chained();
+                    $parent = createParent();',
+                'assertions' => [
+                    '$parent===' => 'ParentI',
+                    '$with===' => 'Node<ParentI>',
+                    '$node===' => 'Node<ParentI>',
+                    '$static===' => 'Node<ParentI>',
+                    '$function===' => 'Node<ParentI>',
+                    '$chained===' => 'list<ParentI>',
+                ],
+            ],
+            'templateInNoParameterWithoutInformativeBoundStaysNever' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @return array<TKey, TValue>
+                     */
+                    function emptyMap(): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T of object = never
+                     * @return list<T>
+                     */
+                    function emptyObjects(): array {
+                        return [];
+                    }
+
+                    /** @return (func_num_args() is 0 ? "none" : "some") */
+                    function countArgs(): string {
+                        return func_num_args() === 0 ? "none" : "some";
+                    }
+
+                    /**
+                     * @psalm-purity-template P
+                     * @return Closure[P](): int
+                     */
+                    function closure(): Closure {
+                        throw new Exception();
+                    }
+
+                    $map = emptyMap();
+                    $objects = emptyObjects();
+                    $none = countArgs();
+                    $closure = closure();',
+                'assertions' => [
+                    '$map===' => 'array<never, never>',
+                    '$objects===' => 'array<never, never>',
+                    '$none===' => "'none'",
+                    '$closure===' => 'Closure[never]():int',
+                ],
+            ],
+            'templateOfTheReceiverTypeItDoesNotMatchStaysNever' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Box {
+                        /**
+                         * @template TInt of int
+                         * @template TObject of object
+                         * @psalm-if-this-is Box<TInt|list<TObject>>
+                         * @return list<TObject>
+                         */
+                        public function objects(): array;
+                    }
+
+                    /** @param Box<int> $box */
+                    function objects(Box $box): void {
+                        $objects = $box->objects();
+                        /** @psalm-check-type-exact $objects = array<never, never> */
+                    }',
+            ],
+            'templateOfAParameterTheCallOmitsStaysNever' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param list<T>|null $items
+                     * @return list<T>
+                     */
+                    function items(?array $items = null): array {
+                        return $items ?? [];
+                    }
+
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @template TValue of object
+                     * @template TBox of Box<TValue>
+                     * @param TBox|null $box
+                     * @return list<TValue>
+                     */
+                    function values(?Box $box = null): array {
+                        return [];
+                    }
+
+                    $items = items();
+                    $values = values();',
+                'assertions' => [
+                    '$items===' => 'array<never, never>',
+                    '$values===' => 'array<never, never>',
+                ],
+            ],
             'functionTemplateBoundUsingTemplateDeclaredWithAnotherTagPrefix' => [
                 'code' => '<?php
                     final class Foo {}
@@ -7872,6 +8036,29 @@ final class FunctionTemplateTest extends TestCase
 
                     createProxy(A::class, \'Ns\foo\')->bar();',
                 'error_message' => 'InvalidArgument',
+            ],
+            'templateInNoParameterIsNotAnyTypeWithinItsBound' => [
+                'code' => '<?php
+                    interface ParentI {}
+                    final class P1 implements ParentI {}
+                    final class P2 implements ParentI {}
+
+                    /** @template-covariant TParent of ParentI */
+                    interface Node {
+                        /**
+                         * @template TNewParent of ParentI
+                         * @return Node<TNewParent>
+                         */
+                        public function withParent(ParentI $parent): Node;
+                    }
+
+                    /** @param Node<P2> $node */
+                    function takesP2(Node $node): void {}
+
+                    function f(Node $node): void {
+                        takesP2($node->withParent(new P1()));
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'preventBadArraySubtyping' => [
                 'code' => '<?php

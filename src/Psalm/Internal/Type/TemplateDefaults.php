@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\PhpVisitor\Reflector\FunctionLikeDocblockScanner;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
@@ -21,13 +22,16 @@ use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_key_first;
 use function array_keys;
 use function count;
+use function in_array;
 use function reset;
 use function strtolower;
 
@@ -290,8 +294,11 @@ final class TemplateDefaults
     }
 
     /**
-     * Binds the templates the call left uninferred and without a default to their bound, when the bound uses templates
-     * and the call inferred them all (`TKey of key-of<TArr>` with `TArr` taken from an argument or from the receiver).
+     * Binds the templates the call left uninferred and without a default to their bound, when
+     *  - the bound uses templates and the call inferred them all (`TKey of key-of<TArr>` with `TArr` taken from an
+     *    argument or from the receiver), or
+     *  - no argument can infer the template, and its bound says something about it ({@see self::isInformativeBound()}).
+     *
      * The other uninferred templates stay unbound, and are `never` in the return type.
      *
      * @psalm-impure
@@ -302,6 +309,7 @@ final class TemplateDefaults
         Codebase $codebase,
     ): void {
         $pending = [];
+        $inferable_templates = null;
 
         foreach ($storage->template_types ?? [] as $template_name => $type_map) {
             $defining_id = array_key_first($type_map);
@@ -320,9 +328,22 @@ final class TemplateDefaults
                 $used_templates[$used_template->param_name][$used_template->defining_class] = true;
             }
 
-            if ($used_templates !== []) {
-                $pending[$template_name] = [$defining_id, $type_map[$defining_id], $used_templates];
+            if ($used_templates === []) {
+                // `func_num_args()` and the like get their value with the return type
+                if (in_array($template_name, FunctionLikeDocblockScanner::SPECIAL_RETURN_TEMPLATES, true)
+                    || !self::isInformativeBound($type_map[$defining_id])
+                ) {
+                    continue;
+                }
+
+                $inferable_templates ??= self::getInferableTemplates($storage);
+
+                if (isset($inferable_templates[$template_name][$defining_id])) {
+                    continue;
+                }
             }
+
+            $pending[$template_name] = [$defining_id, $type_map[$defining_id], $used_templates];
         }
 
         // until no more is bound, as a bound may use a template bound here (`TKey of key-of<TMid>`, `TMid of TArr`)
@@ -361,6 +382,57 @@ final class TemplateDefaults
                 $bound_one = true;
             }
         } while ($bound_one && $pending !== []);
+    }
+
+    /**
+     * Whether a template that no argument can infer stands for its bound. `mixed` is no bound, `array-key` is the one
+     * every array key needs (`@return array<TKey, TValue>`), and the bound of a purity template is no type.
+     *
+     * @psalm-mutation-free
+     */
+    private static function isInformativeBound(Union $bound): bool
+    {
+        if ($bound->isMixed() || $bound->isArrayKey()) {
+            return false;
+        }
+
+        foreach ($bound->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TCapabilities) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The templates an argument or the receiver can infer: those of the `@param` and `@psalm-if-this-is` types, and
+     * those the bounds of these use (`TValue` for a `TBox of Box<TValue>` parameter)
+     *
+     * @return array<string, array<string, true>>
+     * @psalm-impure
+     */
+    private static function getInferableTemplates(FunctionLikeStorage $storage): array
+    {
+        $collector = new TemplateTypeCollector(true);
+
+        foreach ($storage->params as $param) {
+            if ($param->type !== null) {
+                $collector->traverse($param->type);
+            }
+        }
+
+        if ($storage instanceof MethodStorage && $storage->if_this_is_type !== null) {
+            $collector->traverse($storage->if_this_is_type);
+        }
+
+        $inferable_templates = [];
+
+        foreach ($collector->getTemplateTypes() as $template) {
+            $inferable_templates[$template->param_name][$template->defining_class] = true;
+        }
+
+        return $inferable_templates;
     }
 
     /**

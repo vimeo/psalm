@@ -105,7 +105,7 @@ final class FunctionLikeDocblockScanner
     /**
      * The tokens of a conditional return type that a generated int template stands for
      */
-    private const SPECIAL_RETURN_TEMPLATES = [
+    public const SPECIAL_RETURN_TEMPLATES = [
         'func_num_args()' => 'TFunctionArgCount',
         'PHP_MAJOR_VERSION' => 'TPhpMajorVersion',
         'PHP_VERSION_ID' => 'TPhpVersionId',

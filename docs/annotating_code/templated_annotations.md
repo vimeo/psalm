@@ -423,6 +423,37 @@ function f(Option $option): void {
 }
 ```
 
+If no parameter uses the template and it has no default, a call gives it its constraint, or `never` if it has none (or `array-key`):
+
+```php
+<?php
+interface Factory {
+    /**
+     * @template T of Countable
+     * @return list<T>
+     */
+    public function countables(): array;
+
+    /**
+     * @template T of Countable = never
+     * @return list<T>
+     */
+    public function noCountables(): array;
+
+    /**
+     * @template T
+     * @return list<T>
+     */
+    public function none(): array;
+}
+
+function f(Factory $factory): void {
+    $factory->countables(); // list<Countable>
+    $factory->noCountables(); // list<never>, accepted as a list of any type
+    $factory->none(); // list<never>
+}
+```
+
 In a call, an argument that fixes the template wins over the default. Two cases are less obvious:
 
 * `null` for a `T|null` parameter, passed or left to the parameter default, infers `null` if the constraint allows `null`. Otherwise Psalm uses the default.
