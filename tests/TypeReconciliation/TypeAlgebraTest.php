@@ -527,6 +527,48 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'anOrOperandRepeatingAnEarlierOneAfterWhatMayChangeItIsNotReported' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 0;
+
+                        public function bump(): bool {
+                            $this->n++;
+                            return false;
+                        }
+                    }
+
+                    function viaCall(Counter $c): bool {
+                        return $c->n === 1 || $c->bump() || $c->n === 1;
+                    }
+
+                    function viaAssignment(string $s): void {
+                        if ($s === "a" || ($s = strtolower($s)) === "" || $s === "a") {
+                            echo $s;
+                        }
+                    }
+
+                    function viaByReference(string $s): void {
+                        if ($s === "a" || settype($s, "string") || $s === "a") {
+                            echo "reached";
+                        }
+                    }
+
+                    function insideAnAnd(string $s, bool $b): void {
+                        if (($b && $s === "a") || $s === "a") {
+                            echo "reached";
+                        }
+                    }
+
+                    function otherValues(string $s): void {
+                        if ($s === "a" || $s === "b" || $s === "c") {
+                            echo "reached";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+                'php_version' => '8.2',
+            ],
             'assertionOfADocblockNotIdenticalIsNotNegated' => [
                 'code' => '<?php
                     /** @psalm-assert-if-true !=string $x */
@@ -7059,6 +7101,42 @@ final class TypeAlgebraTest extends TestCase
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43',
                 'error_levels' => ['TypeDoesNotContainType'],
                 'php_version' => '8.0',
+            ],
+            'anOperandOfAnOrRepeatingAStringComparisonOfAnEarlierOneIsReported' => [
+                'code' => '<?php
+                    function f(string $s): int {
+                        if ($s === "a" || $s === "b" || $s === "a") {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:57',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anOperandOfAnOrRepeatingAnIntComparisonOfAnEarlierOneIsReported' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        if ($i === 1 || $i === 2 || $i === 1) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:53',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anOrOperandRepeatingAnEarlierOneAfterAPureOperandIsReported' => [
+                'code' => '<?php
+                    function f(string $s, bool $b): int {
+                        if ($s === "a" || $b || $s === "a") {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:49',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'aConditionThatContradictsItselfIsReported' => [
                 'code' => '<?php

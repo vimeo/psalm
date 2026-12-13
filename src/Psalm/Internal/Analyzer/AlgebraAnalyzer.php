@@ -358,8 +358,9 @@ final class AlgebraAnalyzer
             }
         }
 
-        // no clause of $formula_1, or of a part of it, can imply a clause of a negation
-        if (!self::hasImplyingClause($formula_1)) {
+        // no clause of $formula_1, or of a part of it, can imply a clause of a negation, and the operands of an ||
+        // before one are false where it is evaluated
+        if (!self::hasImplyingClause($formula_1) && count(self::getOrOperands($stmt)) < 2) {
             return;
         }
 
@@ -408,6 +409,7 @@ final class AlgebraAnalyzer
         }
 
         $assigned_var_ids = [];
+        $false_operands_formula = [];
 
         foreach ($operand_formulas as [$operand, $negated_operand_formula]) {
             // an operand reads the variables it and the operands before it assign as assigned, not as established
@@ -417,8 +419,11 @@ final class AlgebraAnalyzer
                 $statements_analyzer->node_data,
             );
 
-            $operand_formula_1 = $assigned_var_ids === [] ? $formula_1 : array_values(array_filter(
-                $formula_1,
+            // an operand is evaluated where the operands before it are false
+            $established_formula = [...$formula_1, ...$false_operands_formula];
+
+            $operand_formula_1 = $assigned_var_ids === [] ? $established_formula : array_values(array_filter(
+                $established_formula,
                 static function (Clause $clause) use ($assigned_var_ids): bool {
                     foreach ($clause->possibilities as $key => $_) {
                         foreach (array_keys($assigned_var_ids) as $assigned_var_id) {
@@ -437,6 +442,16 @@ final class AlgebraAnalyzer
             if ($operand_implication !== null) {
                 self::reportParadox($statements_analyzer, $operand, $operand_implication[0], $operand_implication[1]);
             }
+
+            // a call may change what an operand before it said of an object
+            $false_operands_formula = (new PhpParser\NodeFinder())->findFirst(
+                $operand,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || $node instanceof PhpParser\Node\Expr\Eval_,
+            ) === null
+                ? [...$false_operands_formula, ...$negated_operand_formula]
+                : [];
         }
     }
 
