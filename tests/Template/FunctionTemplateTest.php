@@ -5071,6 +5071,22 @@ final class FunctionTemplateTest extends TestCase
                     }
 
                     /**
+                     * @template T of ParentI
+                     * @return list<Node<T>>
+                     */
+                    function nodeList(): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T of ParentI
+                     * @return array<string, list<Node<T>>>
+                     */
+                    function nodeMap(): array {
+                        return [];
+                    }
+
+                    /**
                      * @template TKey of array-key
                      * @template TValue
                      */
@@ -5101,6 +5117,8 @@ final class FunctionTemplateTest extends TestCase
                     $chained = chained();
                     $parent = createParent();
                     $non_empty_list = nonEmptyList();
+                    $node_list = nodeList();
+                    $node_map = nodeMap();
                     $map = createMap();',
                 'assertions' => [
                     '$parent===' => 'ParentI',
@@ -5110,6 +5128,8 @@ final class FunctionTemplateTest extends TestCase
                     '$function===' => 'Node<ParentI>',
                     '$chained===' => 'Node<ParentI>',
                     '$non_empty_list===' => 'non-empty-list<ParentI>',
+                    '$node_list===' => 'list<Node<ParentI>>',
+                    '$node_map===' => 'array<string, list<Node<ParentI>>>',
                     '$map===' => 'Map<array-key, ParentI>',
                 ],
             ],
@@ -5275,46 +5295,46 @@ final class FunctionTemplateTest extends TestCase
                          * @template TInt of int
                          * @template TObject of object
                          * @psalm-if-this-is Box<TInt|list<TObject>>
-                         * @return list<TObject>
+                         * @return Box<TObject>
                          */
-                        public function objects(): array;
+                        public function objects(): Box;
                     }
 
                     /** @param Box<int> $box */
                     function objects(Box $box): void {
                         $objects = $box->objects();
-                        /** @psalm-check-type-exact $objects = array<never, never> */
+                        /** @psalm-check-type-exact $objects = Box<never> */
                     }',
             ],
             'templateOfAParameterTheCallOmitsStaysNever' => [
                 'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
                     /**
                      * @template T of object
                      * @param list<T>|null $items
-                     * @return list<T>
+                     * @return Box<T>
                      */
-                    function items(?array $items = null): array {
-                        return $items ?? [];
+                    function box(?array $items = null): Box {
+                        throw new Exception();
                     }
-
-                    /** @template T */
-                    interface Box {}
 
                     /**
                      * @template TValue of object
                      * @template TBox of Box<TValue>
                      * @param TBox|null $box
-                     * @return list<TValue>
+                     * @return Box<TValue>
                      */
-                    function values(?Box $box = null): array {
-                        return [];
+                    function sameBox(?Box $box = null): Box {
+                        throw new Exception();
                     }
 
-                    $items = items();
-                    $values = values();',
+                    $box = box();
+                    $same_box = sameBox();',
                 'assertions' => [
-                    '$items===' => 'array<never, never>',
-                    '$values===' => 'array<never, never>',
+                    '$box===' => 'Box<never>',
+                    '$same_box===' => 'Box<never>',
                 ],
             ],
             'functionTemplateBoundUsingTemplateDeclaredWithAnotherTagPrefix' => [

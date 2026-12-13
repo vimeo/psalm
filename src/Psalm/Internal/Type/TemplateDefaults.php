@@ -380,8 +380,8 @@ final class TemplateDefaults
      * The templates of the return or `@psalm-this-out` type that no argument or receiver can infer, so that stand for
      * their bound. None if one of them has no bound: `Map<array-key, never>` is neither the bound nor an empty map.
      *
-     * A template only found in arrays that may be empty (`list<T>`) is not one of them: a function that returns a
-     * `list<T>` for any `T` returns an empty list.
+     * A template that is only the key or the value of arrays that may be empty (`list<T>`) is not one of them: a
+     * function that returns a `list<T>` for any `T` returns an empty list.
      *
      * @return array<string, true>
      * @psalm-impure

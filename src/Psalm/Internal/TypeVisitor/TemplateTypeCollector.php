@@ -38,7 +38,8 @@ final class TemplateTypeCollector extends TypeVisitor
      *     the `T` of `T[K]` count too
      * @param bool $with_bounds whether the templates in the bound (`as`) of a template count too
      * @param bool $with_callable_owned whether the templates a callable type declares count too
-     * @param bool $with_possibly_empty_arrays whether the templates in an array or iterable that may be empty count too
+     * @param bool $with_possibly_empty_arrays whether the templates that are the key or the value of an array or
+     *     iterable that may be empty count too (the `T` of `list<T>`, not the one of `list<Box<T>>`)
      * @psalm-mutation-free
      */
     public function __construct(
@@ -55,13 +56,22 @@ final class TemplateTypeCollector extends TypeVisitor
     #[Override]
     protected function enterNode(TypeNode $type): ?int
     {
-        if (!$this->with_possibly_empty_arrays
-            && (($type instanceof TArray && !$type instanceof TNonEmptyArray)
-                || ($type instanceof TKeyedArray && !$type->isNonEmpty())
-                || $type instanceof TIterable
-                || $type instanceof TClassStringMap)
-        ) {
-            return self::DONT_TRAVERSE_CHILDREN;
+        if (!$this->with_possibly_empty_arrays) {
+            if ($type instanceof TClassStringMap) {
+                return self::DONT_TRAVERSE_CHILDREN;
+            }
+
+            if (($type instanceof TArray && !$type instanceof TNonEmptyArray) || $type instanceof TIterable) {
+                $this->traverseNonTemplates($type->type_params);
+
+                return self::DONT_TRAVERSE_CHILDREN;
+            }
+
+            if ($type instanceof TKeyedArray && !$type->isNonEmpty()) {
+                $this->traverseNonTemplates([...$type->properties, ...($type->fallback_params ?? [])]);
+
+                return self::DONT_TRAVERSE_CHILDREN;
+            }
         }
 
         if (($type instanceof TTemplateParam
@@ -111,6 +121,27 @@ final class TemplateTypeCollector extends TypeVisitor
         }
 
         return null;
+    }
+
+    /**
+     * @param array<Union> $types
+     * @psalm-external-mutation-free
+     */
+    private function traverseNonTemplates(array $types): void
+    {
+        foreach ($types as $type) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                if (!$atomic_type instanceof TTemplateParam
+                    && !$atomic_type instanceof TTemplateParamClass
+                    && !$atomic_type instanceof TTemplateKeyOf
+                    && !$atomic_type instanceof TTemplateValueOf
+                    && !$atomic_type instanceof TTemplatePropertiesOf
+                    && !$atomic_type instanceof TTemplateIndexedAccess
+                ) {
+                    $this->traverse($atomic_type);
+                }
+            }
+        }
     }
 
     /**
