@@ -42,7 +42,6 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
-use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TGlobalConstant;
@@ -104,11 +103,12 @@ final class TypeChecker extends TypeVisitor
     private array $checked_positions = [];
 
     /**
-     * The types that can only be classes, the one of a `class-string` or of an intersection, by object id
+     * The names that are constants, by object id: those of a union, as e.g. a `class-string` or an intersection only
+     * holds classes
      *
      * @var array<int, true>
      */
-    private array $class_only_types = [];
+    private array $constants = [];
 
     /**
      * In the bound of a method's template, the position a contravariant template is checked in: Hack checks the
@@ -192,15 +192,15 @@ final class TypeChecker extends TypeVisitor
             $this->checkCallableTemplateDefaults($type);
         }
 
-        if ($type instanceof TClassString && $type->as_type) {
-            $this->class_only_types[spl_object_id($type->as_type)] = true;
-        } elseif ($type instanceof TNamedObject || $type instanceof TTemplateParam) {
-            foreach ($type->extra_types as $extra_type) {
-                $this->class_only_types[spl_object_id($extra_type)] = true;
+        if (!$type instanceof Atomic) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof TNamedObject
+                    && ConstFetchAnalyzer::getDocblockConstant($this->source->getCodebase(), $atomic_type) !== null
+                ) {
+                    $this->constants[spl_object_id($atomic_type)] = true;
+                }
             }
-        }
-
-        if ($type instanceof TNamedObject) {
+        } elseif ($type instanceof TNamedObject) {
             $param_variances = $this->checkNamedObject($type);
 
             if ($type instanceof TGenericObject && $param_variances !== null) {
@@ -405,9 +405,7 @@ final class TypeChecker extends TypeVisitor
             );
         }
 
-        if (!isset($this->class_only_types[spl_object_id($atomic)])
-            && ConstFetchAnalyzer::getDocblockConstant($codebase, $atomic) !== null
-        ) {
+        if (isset($this->constants[spl_object_id($atomic)])) {
             return null;
         }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
@@ -608,7 +609,7 @@ final class UnionTypeComparator
         array $container_parts,
         ?TypeComparisonResult $union_comparison_result,
     ): array {
-        if (!self::hasInputPartToReplace($input_type)) {
+        if (!self::hasInputPartToReplace($codebase, $input_type)) {
             return array_values($input_type->getAtomicTypes());
         }
 
@@ -660,10 +661,8 @@ final class UnionTypeComparator
 
     /**
      * Whether getInputParts() can replace a part of the input: only its top-level parts are replaced
-     *
-     * @psalm-pure
      */
-    private static function hasInputPartToReplace(Union $input_type): bool
+    private static function hasInputPartToReplace(Codebase $codebase, Union $input_type): bool
     {
         foreach ($input_type->getAtomicTypes() as $part) {
             if ($part instanceof TTemplateParam
@@ -672,7 +671,7 @@ final class UnionTypeComparator
                 || $part instanceof TTemplateKeyOf
                 || $part instanceof TTemplateValueOf
                 || $part instanceof TTypeAlias
-                || $part instanceof TClassConstant
+                || ConstFetchAnalyzer::isConstantType($codebase, $part)
             ) {
                 return true;
             }
@@ -1586,16 +1585,18 @@ final class UnionTypeComparator
                 }
             }
 
-            if (!$atomic_type instanceof TTypeAlias && !$atomic_type instanceof TClassConstant) {
+            if (!$atomic_type instanceof TTypeAlias
+                && !ConstFetchAnalyzer::isConstantType($codebase, $atomic_type)
+            ) {
                 $atomic_types[] = $atomic_type;
                 continue;
             }
 
-            if ($atomic_type instanceof TTypeAlias) {
-                $fq_classlike_name = $atomic_type->declaring_fq_classlike_name;
-            } else {
-                $fq_classlike_name = $atomic_type->fq_classlike_name;
-            }
+            $fq_classlike_name = match (true) {
+                $atomic_type instanceof TTypeAlias => $atomic_type->declaring_fq_classlike_name,
+                $atomic_type instanceof TClassConstant => $atomic_type->fq_classlike_name,
+                default => null,
+            };
 
             $expanded = TypeExpander::expandAtomic(
                 $codebase,

@@ -2891,6 +2891,110 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'globalConstantsInClassTemplates' => [
+                'code' => '<?php
+                    const MODE_READ = "r";
+                    const MODE_WRITE = "w";
+
+                    /** @template T of MODE_READ|MODE_WRITE */
+                    final class File {
+                        /** @param T $mode */
+                        public function __construct(public string $mode) {}
+                    }
+
+                    /** @template T of list<MODE_READ> */
+                    final class Files {
+                        /** @param T $modes */
+                        public function __construct(public array $modes) {}
+                    }
+
+                    /** @template T of MODE_READ */
+                    interface HasMode {
+                        /** @return T */
+                        public function getMode(): string;
+                    }
+
+                    /** @implements HasMode<MODE_READ> */
+                    final class Reader implements HasMode {
+                        public function getMode(): string {
+                            return "r";
+                        }
+                    }
+
+                    /** @template T of MODE_READ|MODE_WRITE */
+                    abstract class Stream {
+                        /** @param T $mode */
+                        public function __construct(public string $mode) {}
+                    }
+
+                    /** @extends Stream<MODE_READ> */
+                    final class ReadStream extends Stream {}
+
+                    /** @param Stream<MODE_READ> $stream */
+                    function read(Stream $stream): string {
+                        return $stream->mode;
+                    }
+
+                    new Files(["r"]);
+                    read(new ReadStream("r"));
+
+                    $a = (new File("w"))->mode;
+                    $b = (new Reader())->getMode();
+                    $c = (new ReadStream("r"))->mode;',
+                'assertions' => [
+                    '$a===' => "'w'",
+                    '$b===' => "'r'",
+                    '$c===' => "'r'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'globalConstantWildcardInClassTemplateBound' => [
+                'code' => '<?php
+                    /** @template T of PHP_URL_* */
+                    final class Component {
+                        /** @param T $component */
+                        public function __construct(public int $component) {}
+                    }
+
+                    $a = (new Component(PHP_URL_PORT))->component;',
+                'assertions' => [
+                    '$a===' => '2',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'globalConstantsInConditionalReturnType' => [
+                'code' => '<?php
+                    /** @return ($n is INF ? "inf" : ($n is NAN ? "nan" : "number")) */
+                    function describe(float $n): string {
+                        return $n === INF ? "inf" : (is_nan($n) ? "nan" : "number");
+                    }
+
+                    $a = describe(INF);
+                    $b = describe(NAN);
+                    $c = describe(1.5);',
+                'assertions' => [
+                    '$a===' => "'inf'",
+                    '$b===' => "'nan'",
+                    '$c===' => "'number'",
+                ],
+            ],
+            'callableTemplateNamedAsAnImportedConstant' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const T = 3;
+                    }
+
+                    namespace App {
+                        use const Lib\T;
+
+                        /** @param callable<T>(T):T $identity */
+                        function f(callable $identity): string {
+                            return $identity("a");
+                        }
+                    }',
+            ],
             'classInDocblockTypeWinsOverTheGlobalConstantOfItsName' => [
                 'code' => '<?php
                     namespace Lib {
@@ -5587,6 +5691,56 @@ final class ConstantTest extends TestCase
                     /** @param Countable&OLDEST $order */
                     function f(object $order): void {}',
                 'error_message' => 'UndefinedDocblockClass',
+            ],
+            'globalConstantInIntersectionWithAnObjectShape' => [
+                'code' => '<?php
+                    const OLDEST = 1;
+
+                    /** @param object{a: string}&OLDEST $order */
+                    function f(object $order): void {}',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
+            'globalConstantInIntersectionWithAnIterable' => [
+                'code' => '<?php
+                    const OLDEST = 1;
+
+                    /** @param iterable<int>&OLDEST $order */
+                    function f(iterable $order): void {}',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
+            'globalConstantInPropertiesOf' => [
+                'code' => '<?php
+                    const OLDEST = 1;
+
+                    /** @param key-of<properties-of<OLDEST>> $order */
+                    function f(string $order): void {}',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
+            'globalConstantInMixin' => [
+                'code' => '<?php
+                    const OLDEST = 1;
+
+                    /** @mixin OLDEST */
+                    final class A {}',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
+            'globalConstantInImplementedTemplateBadValue' => [
+                'code' => '<?php
+                    const MODE_READ = "r";
+
+                    /** @template T */
+                    interface HasMode {
+                        /** @return T */
+                        public function getMode(): string;
+                    }
+
+                    /** @implements HasMode<MODE_READ> */
+                    final class Reader implements HasMode {
+                        public function getMode(): string {
+                            return "other";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'classInDocblockTypeIsNotTheGlobalConstantOfItsName' => [
                 'code' => '<?php
