@@ -1294,7 +1294,7 @@ final class AtomicStaticCallAnalyzer
                 $pseudo_method_storage->return_type,
                 $template_result,
                 $method_id,
-                count($args),
+                CallAnalyzer::getArgCountType($statements_analyzer, $stmt),
                 $codebase,
             );
 

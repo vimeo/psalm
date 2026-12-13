@@ -2174,7 +2174,7 @@ final class NewAnalyzer extends CallAnalyzer
             $self_out_candidate,
             $template_result,
             $method_id,
-            count($stmt->getArgs()),
+            CallAnalyzer::getArgCountType($statements_analyzer, $stmt),
             $codebase,
         );
 

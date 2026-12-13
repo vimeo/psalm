@@ -1360,6 +1360,78 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$c' => 'string',
                 ],
             ],
+            'conditionalOnArgCountWithUnpackedArguments' => [
+                'code' => '<?php
+                    /**
+                     * @return (func_num_args() is 1 ? int : string)
+                     */
+                    function pick(int ...$values): int|string {
+                        return func_num_args() === 1 ? $values[0] : "many";
+                    }
+
+                    final class Picker {
+                        /**
+                         * @return (func_num_args() is 1 ? int : string)
+                         */
+                        public function pick(int ...$values): int|string {
+                            return func_num_args() === 1 ? $values[0] : "many";
+                        }
+
+                        /**
+                         * @return (func_num_args() is 1 ? int : string)
+                         */
+                        public static function staticPick(int ...$values): int|string {
+                            return func_num_args() === 1 ? $values[0] : "many";
+                        }
+                    }
+
+                    /** @return list<int> */
+                    function getList(): array {
+                        return [];
+                    }
+
+                    $function = pick(...[1, 2, 3]);
+                    $method = (new Picker())->pick(...[1, 2, 3]);
+                    $static = Picker::staticPick(...[1, 2, 3]);
+                    $one = pick(...[1]);
+                    $unknown = pick(...getList());
+                    $plain = pick(1);',
+                'assertions' => [
+                    '$function===' => 'string',
+                    '$method===' => 'string',
+                    '$static===' => 'string',
+                    '$one===' => 'int',
+                    '$unknown===' => 'int|string',
+                    '$plain===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalOnArgCountOfAMagicMethodWithUnpackedArguments' => [
+                'code' => '<?php
+                    /**
+                     * @method (func_num_args() is 1 ? int : string) pick(int ...$values)
+                     * @method static (func_num_args() is 1 ? int : string) staticPick(int ...$values)
+                     */
+                    final class Magic {
+                        public function __call(string $name, array $args): mixed {
+                            return 1;
+                        }
+
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return 1;
+                        }
+                    }
+
+                    $method = (new Magic())->pick(...[1, 2, 3]);
+                    $static = Magic::staticPick(...[1, 2, 3]);',
+                'assertions' => [
+                    '$method===' => 'string',
+                    '$static===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'InheritFuncNumArgs' => [
                 'code' => '<?php
                     abstract class A
