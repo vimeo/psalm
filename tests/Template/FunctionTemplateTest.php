@@ -5133,6 +5133,78 @@ final class FunctionTemplateTest extends TestCase
                     '$map===' => 'Map<array-key, ParentI>',
                 ],
             ],
+            'templateInNoParameterInAnArrayThatMayBeEmptyOrNot' => [
+                'code' => '<?php
+                    interface Arrays {
+                        /**
+                         * @template T of object
+                         * @return array{a: T}
+                         */
+                        public function requiredKey(): array;
+
+                        /**
+                         * @template T of object
+                         * @return array{a?: T}
+                         */
+                        public function optionalKey(): array;
+
+                        /**
+                         * @template K of array-key
+                         * @template T of object
+                         * @return non-empty-array<K, T>
+                         */
+                        public function nonEmptyArray(): array;
+
+                        /**
+                         * @template K of array-key
+                         * @return non-empty-array<K, int>
+                         */
+                        public function nonEmptyArrayOfInts(): array;
+
+                        /**
+                         * @template K of array-key
+                         * @template T of object
+                         * @return iterable<K, T>
+                         */
+                        public function iterable(): iterable;
+                    }
+
+                    function f(Arrays $arrays): void {
+                        $required_key = $arrays->requiredKey();
+                        /** @psalm-check-type-exact $required_key = array{a: object} */
+                        $optional_key = $arrays->optionalKey();
+                        /** @psalm-check-type-exact $optional_key = array{a?: never} */
+                        $non_empty_array = $arrays->nonEmptyArray();
+                        /** @psalm-check-type-exact $non_empty_array = non-empty-array<array-key, object> */
+                        $non_empty_array_of_ints = $arrays->nonEmptyArrayOfInts();
+                        /** @psalm-check-type-exact $non_empty_array_of_ints = non-empty-array<array-key, int> */
+                        $iterable = $arrays->iterable();
+                        /** @psalm-check-type-exact $iterable = iterable<never, never> */
+                    }',
+            ],
+            'templateInNoParameterDefaultingToNeverFitsAnInvariantContainer' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @var list<T> */
+                        public array $items = [];
+                    }
+
+                    /**
+                     * @template T of object = never
+                     * @return Collection<T>
+                     */
+                    function emptyCollection(): Collection {
+                        throw new Exception();
+                    }
+
+                    /** @param Collection<Foo> $collection */
+                    function takesFoos(Collection $collection): void {}
+
+                    takesFoos(emptyCollection());',
+            ],
             'templateInNoParameterStaysNeverInAnArrayOrWithoutBound' => [
                 'code' => '<?php
                     /**
@@ -8194,6 +8266,30 @@ final class FunctionTemplateTest extends TestCase
 
                     createProxy(A::class, \'Ns\foo\')->bar();',
                 'error_message' => 'InvalidArgument',
+            ],
+            'templateInNoParameterOfAnInvariantContainerIsItsBound' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @var list<T> */
+                        public array $items = [];
+                    }
+
+                    /**
+                     * @template T of object
+                     * @return Collection<T>
+                     */
+                    function createCollection(): Collection {
+                        throw new Exception();
+                    }
+
+                    /** @param Collection<Foo> $collection */
+                    function takesFoos(Collection $collection): void {}
+
+                    takesFoos(createCollection());',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'templateInNoParameterIsNotAnyTypeWithinItsBound' => [
                 'code' => '<?php
