@@ -800,7 +800,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $return_type_candidate,
                 $template_result,
                 $method_id,
-                count($stmt->getArgs()),
+                MethodCallReturnTypeFetcher::getPassedArgCount($codebase, $stmt, $method_id),
                 $codebase,
                 $class_storage,
             );
