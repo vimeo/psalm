@@ -611,7 +611,7 @@ final class TypeChecker extends TypeVisitor
                     );
 
                     // a template inside its own bound is the template with that bound
-                    $self_template = $type_param->isSingle() ? $type_param->getSingleAtomic() : null;
+                    $self_template = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
 
                     if ($self_template instanceof TTemplateParam
                         && isset($this->templates_in_their_bound[
