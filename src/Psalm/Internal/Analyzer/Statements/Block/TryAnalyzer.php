@@ -316,7 +316,22 @@ final class TryAnalyzer
             $try_scope->var_ids_changed_before_catch = $changed_var_ids;
 
             foreach ($catch_context->vars_in_scope as $var_id => $type) {
-                if (!isset($old_context->vars_in_scope[$var_id])) {
+                if (!isset($old_context->vars_in_scope[$var_id])
+                    && $var_id[0] !== '#'
+                    && (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
+                    && strpos($var_id, '[') === false
+                ) {
+                    // a property or a memoized call is not a variable that may not be defined: what the body only
+                    // fetched or checked is not known where it threw, what it assigned is
+                    if (isset($newly_assigned_var_ids[$var_id])) {
+                        $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
+                            $type->possibly_undefined,
+                            false,
+                        );
+                    } else {
+                        unset($catch_context->vars_in_scope[$var_id]);
+                    }
+                } elseif (!isset($old_context->vars_in_scope[$var_id])) {
                     $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
                         $catch_context->vars_in_scope[$var_id]->possibly_undefined,
                         true,

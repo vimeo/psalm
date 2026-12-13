@@ -278,6 +278,82 @@ final class TryCatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'memoizedCallNarrowedInTryIsNotKnownInCatch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mt(): void { if (rand(0, 1)) { throw new Exception(); } }
+
+                    /** @psalm-immutable */
+                    final class O {
+                        public function __construct(private string $v) {}
+                        public function get(): string { return $this->v; }
+                    }
+
+                    function m(O $o): void {
+                        try {
+                            mt();
+                            if ($o->get() !== "a") { return; }
+                            echo 1;
+                        } catch (Exception $_) {
+                            $t = $o->get();
+                            /** @psalm-check-type-exact $t = string */
+                            echo $t;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyNarrowedInTryIsNotKnownInCatch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mt(): void { if (rand(0, 1)) { throw new Exception(); } }
+
+                    final class Q {
+                        public function __construct(public readonly string $v) {}
+                    }
+
+                    function m(Q $o): void {
+                        try {
+                            mt();
+                            if ($o->v !== "a") { return; }
+                            echo 1;
+                        } catch (Exception $_) {
+                            $t = $o->v;
+                            /** @psalm-check-type-exact $t = string */
+                            echo $t;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyAssignedInTryKeepsItsTypeInCatch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mt(): void { if (rand(0, 1)) { throw new Exception(); } }
+
+                    final class P {
+                        public string $v = "";
+                    }
+
+                    function m(P $o): void {
+                        try {
+                            $o->v = "a";
+                            mt();
+                        } catch (Exception $_) {
+                            $t = $o->v;
+                            /** @psalm-check-type-exact $t = "a" */
+                            echo $t;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'propertyFetchedInTryIsNotPossiblyUndefinedInArrayShape' => [
                 'code' => '<?php
                     /**
