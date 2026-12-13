@@ -429,6 +429,53 @@ return array (
         'mode=' => 'int',
       ),
     ),
+    'swoole\\table::decr' => 
+    array (
+      'old' => 
+      array (
+        0 => 'float|int',
+        'key' => 'string',
+        'column' => 'string',
+        'incrby=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'false|float|int',
+        'key' => 'string',
+        'column' => 'string',
+        'incrby=' => 'int',
+      ),
+    ),
+    'swoole\\table::incr' => 
+    array (
+      'old' => 
+      array (
+        0 => 'float|int',
+        'key' => 'string',
+        'column' => 'string',
+        'incrby=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'false|float|int',
+        'key' => 'string',
+        'column' => 'string',
+        'incrby=' => 'int',
+      ),
+    ),
+    'swoole\\websocket\\server::unpack' => 
+    array (
+      'old' => 
+      array (
+        0 => 'Swoole\\WebSocket\\Frame',
+        'data' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'Swoole\\WebSocket\\Frame|false',
+        'data' => 'string',
+      ),
+    ),
     'swoole_get_local_ip' => 
     array (
       'old' => 
@@ -445,13 +492,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ms' => 'int',
         'callback' => 'callable[impure]',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ms' => 'int',
         'callback' => 'callable[impure]',
         '...params=' => 'mixed',
@@ -461,13 +508,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ms' => 'int',
         'callback' => 'callable[impure]',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ms' => 'int',
         'callback' => 'callable[impure]',
         '...params=' => 'mixed',

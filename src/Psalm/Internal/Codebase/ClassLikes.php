@@ -52,7 +52,12 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TLiteralFloat;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Union;
 use ReflectionClass;
 use ReflectionProperty;
@@ -142,6 +147,25 @@ final class ClassLikes
     private const KIND_INTERFACE = 2;
     private const KIND_TRAIT = 4;
     private const KIND_ENUM = 8;
+
+    /**
+     * The issues only consolidateAnalyzedData() reports, which a run of some files skips
+     */
+    public const CONSOLIDATED_DATA_ISSUES = [
+        ClassMustBeFinal::class,
+        MissingImmutableAnnotation::class,
+        MissingInterfaceImmutableAnnotation::class,
+        PossiblyUnusedMethod::class,
+        PossiblyUnusedParam::class,
+        PossiblyUnusedProperty::class,
+        PossiblyUnusedReturnValue::class,
+        UnusedClass::class,
+        UnusedConstructor::class,
+        UnusedMethod::class,
+        UnusedParam::class,
+        UnusedProperty::class,
+        UnusedReturnValue::class,
+    ];
 
     /**
      * @var array<lowercase-string, bool>
@@ -942,8 +966,11 @@ final class ClassLikes
                 if ($mut !== Capabilities::ALL
                     && !$classlike_storage->has_mutations_annotation
                 ) {
-                    $change = $codebase->alter_code
-                        && isset($project_analyzer->getIssuesToFix()['MissingImmutableAnnotation']);
+                    $change = $codebase->shouldFixIssueType(
+                        'MissingImmutableAnnotation',
+                        $classlike_storage->location->file_path,
+                        $classlike_storage->suppressed_issues,
+                    );
 
                     $stmts = $codebase->getStatementsForFile(
                         $classlike_storage->location->file_path,
@@ -2522,12 +2549,14 @@ final class ClassLikes
                         );
                     }
 
-                    // psalter removes an unused private constructor under the UnusedMethod name
+                    // psalter never removes a private constructor: without it `new` works outside the class
                     self::reportOrRemoveUnused(
                         $issue,
                         $method_storage->suppressed_issues,
                         $method_storage->stmt_location,
-                        !$declaring_classlike_storage->is_trait && !$has_variable_calls,
+                        !$declaring_classlike_storage->is_trait
+                            && !$has_variable_calls
+                            && $method_name !== '__construct',
                         'UnusedMethod',
                     );
                 }
@@ -2672,9 +2701,11 @@ final class ClassLikes
                                 );
                             }
 
-                            if ($codebase->alter_code
-                                && isset($project_analyzer->getIssuesToFix()['MissingParamType'])
-                            ) {
+                            if ($codebase->shouldFixIssueType(
+                                'MissingParamType',
+                                $method_storage->location->file_path,
+                                $method_storage->suppressed_issues,
+                            )) {
                                 $function_analyzer = $project_analyzer->getFunctionLikeAnalyzer(
                                     $method_id,
                                     $method_storage->location->file_path,
@@ -2978,6 +3009,22 @@ final class ClassLikes
             ) {
                 $property_id = $classlike_storage->name . '::$' . $property_name;
 
+                $suppressed_issues = $classlike_storage->suppressed_issues + $property_storage->suppressed_issues;
+
+                // the docblock of the constructor is the nearest one of a promoted property without its own
+                if ($property_storage->is_promoted
+                    && ($constructor_id = $classlike_storage->declaring_method_ids['__construct'] ?? null)
+                    && $codebase->methods->hasStorage($constructor_id)
+                ) {
+                    $constructor_storage = $codebase->methods->getStorage($constructor_id);
+
+                    foreach ($constructor_storage->params as $param) {
+                        if ($param->name === $property_name && $param->promoted_property) {
+                            $suppressed_issues += $constructor_storage->suppressed_issues;
+                        }
+                    }
+                }
+
                 if ($property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
                     || $property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED
                 ) {
@@ -3000,7 +3047,7 @@ final class ClassLikes
 
                         self::reportOrRemoveUnused(
                             $issue,
-                            $classlike_storage->suppressed_issues + $property_storage->suppressed_issues,
+                            $suppressed_issues,
                             $property_storage->stmt_location,
                             !$has_variable_calls
                                 && self::canRemoveStatement(
@@ -3026,7 +3073,7 @@ final class ClassLikes
 
                     self::reportOrRemoveUnused(
                         $issue,
-                        $classlike_storage->suppressed_issues + $property_storage->suppressed_issues,
+                        $suppressed_issues,
                         $property_storage->stmt_location,
                         !$property_constructor_referenced
                             && !$has_variable_calls
@@ -3183,6 +3230,24 @@ final class ClassLikes
         }
     }
 
+    /**
+     * PHP converts the int value of a constant declared float (and not int) to a float
+     *
+     * @psalm-pure
+     */
+    private function convertIntForFloatConstant(Atomic $atomic, ?Union $signature_type): Atomic
+    {
+        if (!$atomic instanceof TInt
+            || $signature_type === null
+            || !$signature_type->hasFloat()
+            || $signature_type->hasInt()
+        ) {
+            return $atomic;
+        }
+
+        return $atomic instanceof TLiteralInt ? new TLiteralFloat((float) $atomic->value) : new TFloat();
+    }
+
     private function getConstantType(
         ClassLikeStorage $class_like_storage,
         string $constant_name,
@@ -3229,7 +3294,7 @@ final class ClassLikes
 
                 /** @psalm-suppress InaccessibleProperty Lazy resolution */
                 $constant_storage->inferred_type = new Union(
-                    [$resolved_atomic],
+                    [$this->convertIntForFloatConstant($resolved_atomic, $constant_storage->signature_type)],
                     ['from_calculation' => $resolved_from_calculation],
                 );
 
