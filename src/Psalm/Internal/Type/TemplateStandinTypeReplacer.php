@@ -952,9 +952,12 @@ final class TemplateStandinTypeReplacer
             }
 
             foreach ($template_types as $template_type) {
+                $upper_bound = $template_result->upper_bounds
+                    [$template_type->param_name][$template_type->defining_class] ?? null;
+
+                // a later bound narrows the object in place
                 $upper_bounds[$template_type->param_name][$template_type->defining_class]
-                    = $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]
-                        ?? null;
+                    = $upper_bound !== null ? clone $upper_bound : null;
             }
         }
 
