@@ -23,7 +23,6 @@ use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
-use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
@@ -1140,9 +1139,6 @@ final class Psalm
                 exit(1);
             }
         }
-
-        Perf\Collector::step('preload');
-        Preloader::preload($threads, $scanThreads, $progress, $hasJit);
     }
 
     private static function explainIssue(mixed $query): never

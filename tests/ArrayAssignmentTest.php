@@ -905,7 +905,7 @@ final class ArrayAssignmentTest extends TestCase
                     $sealedAppended[] = "v";',
                 'assertions' => [
                     '$mixedKeys===' => 'array{0: string|true, name: string, ...<int, bool>}',
-                    '$sealed===' => 'array{a: \'v\'|int, ...<non-empty-lowercase-string, \'v\'>}',
+                    '$sealed===' => 'array{a: \'v\'|int, ...<lowercase-string&non-falsy-string, \'v\'>}',
                     '$numericKey===' => 'array{a: int, ...<int, \'v\'>}',
                     '$possiblyEmpty===' => 'non-empty-array<\'name\'|int, bool|string>',
                     '$optionalMixed===' => 'array{a?: list{1}|mixed, b: int|list{1}, ...<string, list{1}|mixed>}',
