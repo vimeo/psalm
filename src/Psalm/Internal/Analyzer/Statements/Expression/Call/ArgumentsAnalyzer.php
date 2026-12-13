@@ -414,7 +414,8 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * PhpParser attaches the docblock in front of an argument to the argument, the expression is analysed
+     * PhpParser attaches the docblock in front of an argument to the argument, the expression is analysed. Only the
+     * docblocks that suppress issues are passed.
      *
      * @param list<PhpParser\Node\Arg> $args
      */
@@ -423,7 +424,7 @@ final class ArgumentsAnalyzer
         foreach ($args as $arg) {
             $arg_docblock = $arg->getDocComment();
 
-            if ($arg_docblock !== null) {
+            if ($arg_docblock !== null && str_contains($arg_docblock->getText(), 'psalm-suppress')) {
                 $arg->value->setAttribute(ExpressionAnalyzer::ARGUMENT_DOCBLOCK_ATTRIBUTE, $arg_docblock);
                 ExpressionAnalyzer::$has_argument_docblocks = true;
             }
