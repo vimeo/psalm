@@ -47,7 +47,7 @@ abstract class DataFlowGraph
      * The type of the edge from an argument that is no object to a parameter that may also be given objects: an open
      * assignment of a property that no fetch of a property takes, as the function fetches the properties of the
      * parameter only where it is an object, which this argument isn't. A builtin decoding a string (see
-     * UNSERIALIZATION_PATH_TYPE) forgets it: what it decodes may be an object.
+     * UNSERIALIZATION_PATH_TYPE and DECODING_PATH_TYPE) forgets it: what it decodes may be an object.
      */
     public const NON_OBJECT_PATH_TYPE = 'non-object';
 
