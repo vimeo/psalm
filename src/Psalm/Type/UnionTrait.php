@@ -2036,6 +2036,11 @@ trait UnionTrait
             return $input_taints;
         }
 
+        // an int the code capped (min($seconds, 5)) can't make a call wait for as long as the client chooses either
+        if ($atomic instanceof TIntRange && $atomic->max_bound !== null) {
+            return $input_taints;
+        }
+
         // numeric types can't be tainted (except sleep & the custom taints not added to `input`), neither can bool
         if ($atomic instanceof TInt || $atomic instanceof TFloat) {
             return $input_taints & ~TaintKind::NUMERIC_ONLY;
