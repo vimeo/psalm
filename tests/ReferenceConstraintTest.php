@@ -748,32 +748,93 @@ final class ReferenceConstraintTest extends TestCase
                         }
                     }',
             ],
-            'variablePassedByReferenceToAFunctionUsingAReferenceLocallyIsReassigned' => [
+            'variableReferencingAPropertyPassedToANarrowerParameterIsReassigned' => [
                 'code' => '<?php
-                    final class Holder {
-                        public int $value = 0;
-
-                        public function set(int &$i): int {
-                            $this->value = $i;
-
-                            $alias = &$i;
-                            $alias = 1;
-
-                            $items = [&$i];
-                            $items[0] = 2;
-
-                            $add = function () use (&$i): void {
-                                $i = 3;
-                            };
-                            $add();
-
-                            return $this->value;
-                        }
+                    function setInt(int &$i): void {
+                        $i = 1;
                     }
 
-                    $x = 0;
-                    (new Holder())->set($x);
-                    $x = "a";',
+                    final class A {
+                        /** @var int|string */
+                        public $value = 1;
+
+                        public function f(): void {
+                            $x = &$this->value;
+                            $x = 0;
+                            setInt($x);
+                            $x = "a";
+                        }
+                    }',
+            ],
+            'variablePassedByReferenceToAFunctionUsingAReferenceLocallyIsReassigned' => [
+                'code' => '<?php
+                    function alias(int &$i): void {
+                        $alias = &$i;
+                        $alias = 1;
+                    }
+
+                    function localArray(int &$i): void {
+                        $items = [&$i];
+                        $items[0] = 2;
+                        $more = ["a" => 1];
+                        $more["b"] = &$i;
+                        $more["b"] = 3;
+                    }
+
+                    function localClosure(int &$i): void {
+                        $set = function () use (&$i): void {
+                            $i = 3;
+                        };
+                        $set();
+                    }
+
+                    function boundGlobalAndStatic(int &$i): void {
+                        /** @var int $bound_global */
+                        global $bound_global;
+                        $bound_global = &$i;
+                        /** @var int */
+                        static $bound_static = 0;
+                        $bound_static = &$i;
+                    }
+
+                    /** @return list<int> */
+                    function otherScopes(int &$i): array {
+                        $i = 1;
+                        $get = function (int $i): array {
+                            $items = [&$i];
+                            return $items;
+                        };
+                        $object = new class {
+                            public int $i = 0;
+                            public function keep(int &$i): void {
+                                $this->i = &$i;
+                            }
+                        };
+                        $object->keep($i);
+                        $get(1);
+                        return [$i];
+                    }
+
+                    function reassign(): void {
+                        $a = 0;
+                        alias($a);
+                        $a = "a";
+                        $b = 0;
+                        localArray($b);
+                        $b = "a";
+                        $c = 0;
+                        localClosure($c);
+                        $c = "a";
+                        $d = 0;
+                        boundGlobalAndStatic($d);
+                        $d = "a";
+                        $e = 0;
+                        otherScopes($e);
+                        $e = "a";
+                        echo $a . $b . $c . $d . $e;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
             ],
             'dontAllowByRefVarToBeAltered' => [
                 'code' => '<?php
@@ -1398,6 +1459,102 @@ final class ReferenceConstraintTest extends TestCase
                         $x = "a";
                         echo $x;
                     }',
+            ],
+            'byRefConstraintOfAnIfContainsTheOuterOne' => [
+                'code' => '<?php
+                    function fillObject(object &$data): void { $data = new ArrayObject([1]); }
+                    function fill(array|object &$data): void { $data = [1, 2]; }
+
+                    function submit(mixed &$data, bool $write): void {
+                        if (!is_array($data) && !is_object($data)) {
+                            return;
+                        }
+
+                        if (is_object($data)) {
+                            fillObject($data);
+                        }
+
+                        if ($write) {
+                            fill($data);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintOfAnElseIfContainsTheOuterOne' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    $v = 5;
+                    if (rand(0, 1)) {
+                        fillInt($v);
+                    } elseif (rand(0, 1)) {
+                        fillIntOrString($v);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintOfAnElseContainsTheOuterOne' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    $v = 5;
+                    if (rand(0, 1)) {
+                        fillInt($v);
+                    } else {
+                        fillIntOrString($v);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWithinTheReferencedPropertyAfterANarrowerOne' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int|string $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (is_int($r)) {
+                                fillInt($r);
+                            }
+                            if (rand(0, 1)) {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWiderThanAPropertyNoLongerReferenced' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            $local = 1;
+                            $r = &$local;
+                            fillInt($r);
+                            if (rand(0, 1)) {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'staticVariableThatIsNeverWrittenHasTheTypeOfItsInitializer' => [
                 'code' => '<?php
@@ -2282,6 +2439,268 @@ final class ReferenceConstraintTest extends TestCase
                     $x = "a";',
                 'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
             ],
+            'referenceKeptThroughAnAliasLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+                        public mixed $other = null;
+
+                        public function keep(int &$i): void {
+                            $alias = &$i;
+                            $this->value = &$alias;
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughALocalArrayLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+                        public mixed $other = null;
+
+                        public function keep(int &$i): void {
+                            $items = [&$i];
+                            $this->value = $items;
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughAnItemOfALocalArrayLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+                        public mixed $other = null;
+
+                        public function keep(int &$i): void {
+                            $items = [];
+                            $items["a"]["b"] = &$i;
+                            $this->value = $items;
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughALocalClosureLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+                        public mixed $other = null;
+
+                        public function keep(int &$i): void {
+                            $get = function () use (&$i): int {
+                                return $i;
+                            };
+                            $this->value = $get;
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughANestedClosureLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+                        public mixed $other = null;
+
+                        public function keep(int &$i): void {
+                            $keep = function () use (&$i): void {
+                                $this->value = &$i;
+                            };
+                            $keep();
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughATernaryLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+                        public mixed $other = null;
+
+                        public function keep(int &$i): void {
+                            $this->value = rand(0, 1) ? [&$i] : [];
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughACoalesceLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+                        public mixed $other = null;
+
+                        public function keep(int &$i): void {
+                            $this->value ??= $this->other ?? [&$i];
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughAnObjectLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+                        public mixed $other = null;
+
+                        public function keep(int &$i): void {
+                            $this->value = new ArrayObject([&$i]);
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughAStaticVariableLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+                        public mixed $other = null;
+
+                        public function keep(int &$i): void {
+                            static $items = [];
+                            $items[] = &$i;
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughAGlobalVariableLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+                        public mixed $other = null;
+
+                        public function keep(int &$i): void {
+                            global $items;
+                            $items = [&$i];
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughALoopLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+                        public mixed $other = null;
+
+                        public function keep(int &$i): void {
+                            foreach ([1, 2] as $_) {
+                                if (isset($alias)) {
+                                    $this->value = &$alias;
+                                }
+                                $alias = &$i;
+                            }
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughAMatchLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public function match(int &$i, int $b): array {
+                            return match ($b) {
+                                1 => [&$i],
+                                default => [],
+                            };
+                        }
+                    }
+
+                    $x = 5;
+                    $items = (new A())->match($x, 1);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptInAGeneratorLimitsTheVariable' => [
+                'code' => '<?php
+                    /** @return Generator<int, int> */
+                    function generate(int &$i): Generator {
+                        yield $i;
+                        yield $i;
+                    }
+
+                    $x = 5;
+                    $generator = generate($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptInAnotherByRefParameterLimitsTheVariable' => [
+                'code' => '<?php
+                    function keep(int &$i, array &$items): void {
+                        $items = [&$i];
+                    }
+
+                    $x = 5;
+                    $items = [];
+                    keep($x, $items);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21',
+                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'php_version' => '8.0',
+            ],
             'referenceKeptInAReturnedClosureLimitsTheVariable' => [
                 'code' => '<?php
                     /** @return Closure(): int */
@@ -2378,6 +2797,285 @@ final class ReferenceConstraintTest extends TestCase
 
                     $v = 8;',
                 'error_message' => 'ConflictingReferenceConstraint',
+            ],
+            'narrowestOfTwoByRefConstraintsIsKeptAfterAnIf' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; $GLOBALS["scalar"] = &$i; }
+
+                    $v = 5;
+                    fillInt($v);
+                    if (rand(0, 1)) {
+                        fillIntOrString($v);
+                    }
+                    $v = "b";',
+                'error_message' => 'ReferenceConstraintViolation',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowestOfTwoByRefConstraintsIsKeptAfterAnElseIf' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; $GLOBALS["scalar"] = &$i; }
+
+                    $v = 5;
+                    if (rand(0, 1)) {
+                        fillInt($v);
+                    } elseif (rand(0, 1)) {
+                        fillIntOrString($v);
+                    }
+                    $v = "b";',
+                'error_message' => 'ReferenceConstraintViolation',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowestOfTwoByRefConstraintsIsKeptAfterAnElse' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; $GLOBALS["scalar"] = &$i; }
+
+                    $v = 5;
+                    if (rand(0, 1)) {
+                        fillInt($v);
+                    } else {
+                        fillIntOrString($v);
+                    }
+                    $v = "b";',
+                'error_message' => 'ReferenceConstraintViolation',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overlappingReferenceConstraintsConflict' => [
+                'code' => '<?php
+                    function fillIntOrString(int|string &$i): void { $i = "a"; $GLOBALS["scalar"] = &$i; }
+                    function fillIntOrArray(int|array &$i): void { $i = []; $GLOBALS["array"] = &$i; }
+
+                    $v = 5;
+                    fillIntOrString($v);
+                    if (rand(0, 1)) {
+                        $v = 5;
+                        fillIntOrArray($v);
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintOfAnIfWiderThanTheReferencedProperty' => [
+                'code' => '<?php
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (rand(0, 1)) {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintOfAnElseIfWiderThanTheReferencedProperty' => [
+                'code' => '<?php
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (rand(0, 1)) {
+                                echo 1;
+                            } elseif (rand(0, 1)) {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintOfAnElseWiderThanTheReferencedProperty' => [
+                'code' => '<?php
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (rand(0, 1)) {
+                                echo 1;
+                            } else {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWiderThanTheReferencedPropertyAfterACallOfItsType' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            fillInt($r);
+                            if (rand(0, 1)) {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWiderThanTheReferencedPropertyAfterAnIfOfItsType' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (rand(0, 1)) {
+                                fillInt($r);
+                            }
+                            if (rand(0, 1)) {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintOfAnElseWiderThanTheReferencedPropertyAfterAnIfOfItsType' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (rand(0, 1)) {
+                                fillInt($r);
+                            } else {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWiderThanTheReferencedPropertyAfterANarrowerOne' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; }
+                    function fillScalar(int|string|bool &$i): void { $i = true; }
+
+                    class A {
+                        public int|string $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (is_int($r)) {
+                                fillInt($r);
+                            }
+                            if (rand(0, 1)) {
+                                fillScalar($r);
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWiderThanTheItemsOfTheIteratedProperty' => [
+                'code' => '<?php
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        /** @var list<int> */
+                        public array $items = [1];
+
+                        public function f(): void {
+                            foreach ($this->items as &$item) {
+                                if (rand(0, 1)) {
+                                    fillIntOrString($item);
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWiderThanTheDeclaredTypeOfAStaticVariable' => [
+                'code' => '<?php
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    function f(): void {
+                        /** @var int */
+                        static $s = 1;
+                        if (rand(0, 1)) {
+                            fillIntOrString($s);
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWiderThanTheDeclaredTypeOfAGlobal' => [
+                'code' => '<?php
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    function f(): void {
+                        /** @var int $g */
+                        global $g;
+                        if (rand(0, 1)) {
+                            fillIntOrString($g);
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'byRefConstraintWiderThanThePropertyReferencedOnOnePath' => [
+                'code' => '<?php
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $s = 1;
+                            $r = &$s;
+                            fillInt($r);
+                            if (rand(0, 1)) {
+                                $r = &$this->foo;
+                            }
+                            if (rand(0, 1)) {
+                                fillIntOrString($r);
+                            }
+                        }
+                    }
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'invalidDocblockForBadAnnotation' => [
                 'code' => '<?php

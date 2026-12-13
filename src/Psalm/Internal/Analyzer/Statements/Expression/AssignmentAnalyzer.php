@@ -2157,6 +2157,7 @@ final class AssignmentAnalyzer
                         $referenced_type,
                         false,
                         [$rhs_var_id],
+                        $referenced_type,
                     );
                 }
 
@@ -2750,9 +2751,19 @@ final class AssignmentAnalyzer
         if ($var_id) {
             $var_not_in_scope = false;
 
-            // what is assigned later is also written where the function-like keeps the reference
-            if (!$by_ref_type->hasMixed() && $constrain_type && $may_keep_reference) {
-                $context->byref_constraints[$var_id] = new ReferenceConstraint($by_ref_type);
+            $declared_type = ($context->byref_constraints[$var_id] ?? null)?->declared_type;
+
+            // what the variable is assigned later is written to the parameter only if the function-like keeps the
+            // reference, but what the parameter is assigned is already written to what the variable references
+            if (!$by_ref_type->hasMixed()
+                && $constrain_type
+                && ($may_keep_reference
+                    || ($declared_type && !UnionTypeComparator::isContainedBy($codebase, $by_ref_type, $declared_type)))
+            ) {
+                $context->byref_constraints[$var_id] = new ReferenceConstraint(
+                    $by_ref_type,
+                    declared_type: $declared_type,
+                );
             }
 
             if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
