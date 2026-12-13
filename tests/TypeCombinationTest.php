@@ -655,6 +655,20 @@ final class TypeCombinationTest extends TestCase
                         $x[] = "some_" . $id;
                     }',
                 'assertions' => [
+                    '$x===' => "list{0?: 'TEXT', ...<non-falsy-string>}",
+                ],
+            ],
+            'loopNonLowercaseLiteralWithPossiblyFalsyNonEmptyLowercaseShouldBeNonEmptyAndNotLowercase' => [
+                'code' => '<?php
+                    /** @var list<lowercase-string> $strings */
+                    $strings = [];
+
+                    $x = array();
+                    foreach ($strings as $string) {
+                        $x[] = "TEXT";
+                        $x[] = "0" . $string;
+                    }',
+                'assertions' => [
                     '$x===' => "list{0?: 'TEXT', ...<non-empty-string>}",
                 ],
             ],
