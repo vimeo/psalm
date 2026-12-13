@@ -1806,7 +1806,7 @@ final class AssertionFinder
 
                     if ($var_name) {
                         $if_types[$var_name] = self::getAlternatives(
-                            $assertion->var_id === 0 && $expr instanceof PhpParser\Node\Expr\FuncCall
+                            $expr instanceof PhpParser\Node\Expr\FuncCall
                                 ? self::withContainedNeedle($assertion->rule, $expr, $this_class_name, $source)
                                 : $assertion->rule,
                         );
@@ -1905,15 +1905,18 @@ final class AssertionFinder
         ?string $this_class_name,
         StatementsAnalyzer $source,
     ): array {
-        $needle = $expr->getArgs()[1] ?? null;
+        $function_id = self::getCalledFunctionId($expr, $source);
 
         if (count($rules) !== 1
             || !$rules[0] instanceof IsIdentical
-            || $needle === null
-            || $needle->name !== null
-            || $needle->unpack
-            || !in_array(self::getCalledFunctionId($expr, $source), ['str_contains', 'strpos'], true)
+            || ($function_id !== 'str_contains' && $function_id !== 'strpos')
         ) {
+            return $rules;
+        }
+
+        $needle = ArgumentsAnalyzer::getCallMapArgs($function_id, $expr->getArgs())[1] ?? null;
+
+        if ($needle === null || $needle->unpack) {
             return $rules;
         }
 

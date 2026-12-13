@@ -500,7 +500,7 @@ final class FunctionCallReturnTypeFetcher
             if ($atomic_type instanceof TKeyedArray && $atomic_type->is_list) {
                 $second_part = $atomic_type->properties[1] ?? $atomic_type->fallback_params[1] ?? null;
 
-                if ($second_part !== null) {
+                if ($second_part !== null && isset($atomic_type->properties[0])) {
                     $atomic_type = $atomic_type->setProperties([
                         0 => $atomic_type->properties[0]->setPossiblyUndefined(false),
                         1 => $second_part->setPossiblyUndefined(false),

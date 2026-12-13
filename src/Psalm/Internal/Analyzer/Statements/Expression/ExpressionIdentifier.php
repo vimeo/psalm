@@ -260,8 +260,13 @@ final class ExpressionIdentifier
     ): ?string {
         $needle_type = $source->node_data->getType($needle);
 
+        // an object may be cast to another string each time
+        if ($needle_type?->isString() !== true) {
+            return null;
+        }
+
         // in hexadecimal, so that no character of it is taken for a part of an id
-        $needle_id = $needle_type?->isSingleStringLiteral() === true
+        $needle_id = $needle_type->isSingleStringLiteral()
             ? bin2hex($needle_type->getSingleStringLiteral()->value)
             : self::getExtendedVarId($needle, $this_class_name, $source);
 

@@ -150,13 +150,21 @@ final class TryAnalyzer
             $newly_assigned_var_ids,
         );
 
+        $checks_of_try = [];
+
         foreach ($context->vars_in_scope as $var_id => $type) {
             if (!isset($try_context->vars_in_scope[$var_id])) {
                 $try_context->vars_in_scope[$var_id] = $type;
+                $is_check = $var_id[0] === '#';
+
+                if ($is_check && !$type->possibly_undefined) {
+                    $checks_of_try[$var_id] = true;
+                }
 
                 // a property that was fetched in the try is not a variable that may have not been defined
                 $context->vars_in_scope[$var_id] = (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
                     && strpos($var_id, '[') === false
+                    && !$is_check
                     ? $type
                     : $type->setPossiblyUndefined(true, true);
             } else {
@@ -178,6 +186,8 @@ final class TryAnalyzer
         }
 
         $try_context->vars_possibly_in_scope = $context->vars_possibly_in_scope;
+        // what was checked before the try does not hold in a catch for a variable the body changed
+        $try_context->parent_remove_vars = $context->parent_remove_vars;
         $try_context->possibly_thrown_exceptions = $context->possibly_thrown_exceptions;
 
         $try_leaves_loop = $context->loop_scope
@@ -252,7 +262,8 @@ final class TryAnalyzer
 
         $finally_vars_possibly_in_scope = $try_context->vars_possibly_in_scope;
 
-        $definitely_newly_assigned_var_ids = $newly_assigned_var_ids;
+        // the code after the try is reached only where the checks of the body were made when every catch leaves
+        $definitely_newly_assigned_var_ids = $newly_assigned_var_ids + ($all_catches_leave ? $checks_of_try : []);
         $has_continuing_catch = false;
 
         /** @var int $i */
