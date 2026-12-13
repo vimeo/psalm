@@ -88,6 +88,12 @@ final class ClassLikesTest extends TestCase
         $this->classlikes->addNeverDeclaredClassLike('bar');
 
         self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+
+        $this->classlikes->addFullyQualifiedClassName('Foo');
+        $this->classlikes->addNeverDeclaredClassLike('foo');
+
+        self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+        self::assertSame('Foo', $this->classlikes->getUnAliasedName('Foo'));
     }
 
     public function testThreadDataCarriesNeverDeclaredClassLikes(): void
