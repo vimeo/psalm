@@ -26,16 +26,6 @@ final class ArrayCreationInfo
     public array $item_value_atomic_types = [];
 
     /**
-     * @var array<string, DataFlowNode>
-     */
-    public array $item_key_parent_nodes = [];
-
-    /**
-     * @var array<string, DataFlowNode>
-     */
-    public array $item_value_parent_nodes = [];
-
-    /**
      * @var array<int|string, Union>
      */
     public array $property_types = [];
@@ -123,9 +113,10 @@ final class ArrayCreationInfo
 
     /**
      * The nodes of the unpacked items, whose paths are added once the keys they end up at are
-     * known, with the parent nodes of the arrays unpacked
+     * known, with the parent nodes of the arrays unpacked and the unpacked-taint bitmasks for the
+     * collapsed array type and the disjoint-shape array type
      *
-     * @var list<array{DataFlowNode, array<string, DataFlowNode>}>
+     * @var list<array{DataFlowNode, array<string, DataFlowNode>, int, int}>
      */
     public array $unpacked_nodes = [];
 
@@ -146,13 +137,6 @@ final class ArrayCreationInfo
         foreach ($key_type->getAtomicTypes() as $atomic_type) {
             $this->item_key_atomic_types[] = $atomic_type;
         }
-
-        if ($key_type->parent_nodes) {
-            $this->item_key_parent_nodes = DataFlowNode::combineParentNodes(
-                $this->item_key_parent_nodes,
-                $key_type->parent_nodes,
-            );
-        }
     }
 
     /**
@@ -163,13 +147,6 @@ final class ArrayCreationInfo
     {
         foreach ($value_type->getAtomicTypes() as $atomic_type) {
             $this->item_value_atomic_types[] = $atomic_type;
-        }
-
-        if ($value_type->parent_nodes) {
-            $this->item_value_parent_nodes = DataFlowNode::combineParentNodes(
-                $this->item_value_parent_nodes,
-                $value_type->parent_nodes,
-            );
         }
     }
 }
