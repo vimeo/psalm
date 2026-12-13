@@ -3483,6 +3483,55 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callResultWidenedToWhatTheCallbackTakes' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param callable(R): void $callback
+                     * @return Collection<R>
+                     */
+                    function tap(mixed $value, callable $callback): Collection
+                    {
+                        $callback($value);
+
+                        return new Collection([$value]);
+                    }
+
+                    /** @return Collection<Animal> */
+                    function typed(): Collection { return tap(new Dog(), function (Animal $_): void {}); }
+
+                    /** @return Collection<Animal> */
+                    function untyped(): Collection { return tap(new Dog(), function ($_): void {}); }
+
+                    /** @return Collection<Animal> */
+                    function named(): Collection { return tap(callback: function (Animal $_): void {}, value: new Dog()); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callResultOfATypeDerivedFromItsTemplates' => [
                 'code' => '<?php
                     /** @template T */
@@ -5856,6 +5905,126 @@ final class TypeVariableTest extends TestCase
                     $c->add(new Cat());',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:40:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWiderThanTheCallbackAllowsAfterTheValue' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @param callable(R): void $callback
+                     * @return Collection<R>
+                     */
+                    function tap(mixed $value, callable $callback): Collection
+                    {
+                        $callback($value);
+
+                        return new Collection([$value]);
+                    }
+
+                    /** @return Collection<object> */
+                    function objects(): Collection { return tap(new Dog(), function (Animal $_): void {}); }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:38:61 - Type object should be a subtype of Animal',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatIsAnIntersectionNamingItsTemplateTwice' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    final class Cat extends Animal {}
+
+                    /** @template T */
+                    class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /** @template T */
+                    interface HasFirst {
+                        /** @return T */
+                        public function first(): mixed;
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $_value
+                     * @return Collection<R>&HasFirst<R>
+                     */
+                    function box(mixed $_value): Collection { throw new Exception(); }
+
+                    $c = box(new Dog());
+                    $c->add(new Cat());',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatIsTheObjectOfASelfOut' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    final class Cat extends Animal {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+
+                        /**
+                         * @template R
+                         * @param R $_value
+                         * @psalm-self-out self<R>
+                         * @return self<R>
+                         */
+                        public function become(mixed $_value): self { throw new Exception(); }
+                    }
+
+                    $box = new Box(1);
+                    $same = $box->become(new Dog());
+                    $same->set(new Cat());',
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

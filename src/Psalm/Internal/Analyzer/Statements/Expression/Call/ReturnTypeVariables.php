@@ -13,8 +13,11 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\TemplateVariance;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -33,7 +36,8 @@ final class ReturnTypeVariables
      * A template of the called function-like that its arguments only bind from below may be any wider type: as an
      * invariant type argument of the object it returns (`Collection<R>`), it stays open to widening, as the templates
      * of a `new` do. As for them, an argument that nothing can constrain later is pinned, and so is a template the
-     * call also gives out in another type (`Pair<R, list<R>>`, `@param-out R`), which widening would not reach.
+     * call also gives out in another type (`Pair<R, list<R>>`, `@param-out R`, `@psalm-self-out self<R>`), which
+     * widening would not reach.
      *
      * @param FunctionLikeStorage|MethodIdentifier $callee what declares the parameters
      */
@@ -55,6 +59,11 @@ final class ReturnTypeVariables
                 $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
                 $template_names = array_keys($storage->template_types ?? []);
                 $type_params = $atomic_type->type_params;
+                $types_of_the_object = $atomic_type->type_params;
+
+                foreach ($atomic_type->extra_types as $extra_type) {
+                    $types_of_the_object[] = new Union([$extra_type]);
+                }
 
                 foreach ($type_params as $offset => $type_param) {
                     $template = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
@@ -66,7 +75,7 @@ final class ReturnTypeVariables
                         && isset($template_names[$offset])
                         && $storage->getTemplateVariance($offset) === TemplateVariance::Invariant
                         && $atomic_type->getProjection($offset) === null
-                        && !self::isPartOfAnother($template, $atomic_type->type_params)
+                        && !self::isPartOfAnother($template, $types_of_the_object)
                         && !isset(
                             NewAnalyzer::getUnconstrainableTemplates($codebase, $storage)[$template_names[$offset]],
                         )
@@ -97,7 +106,7 @@ final class ReturnTypeVariables
 
     /**
      * @param array<Union> $types
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isPartOfAnother(TTemplateParam $template, array $types): bool
     {
@@ -157,8 +166,18 @@ final class ReturnTypeVariables
             return null;
         }
 
-        foreach ($params as $param) {
-            foreach ($param->out_type?->getTemplateTypes() ?? [] as $out_template) {
+        $out_types = array_map(static fn(FunctionLikeParameter $param): ?Union => $param->out_type, $params);
+
+        if ($callee instanceof MethodIdentifier) {
+            $declaring_method_id = $codebase->methods->getDeclaringMethodId($callee) ?? $callee;
+
+            if ($codebase->methods->hasStorage($declaring_method_id)) {
+                $out_types[] = $codebase->methods->getStorage($declaring_method_id)->self_out_type;
+            }
+        }
+
+        foreach ($out_types as $out_type) {
+            foreach ($out_type?->getTemplateTypes() ?? [] as $out_template) {
                 if ($out_template->param_name === $template->param_name
                     && $out_template->defining_class === $template->defining_class
                 ) {
@@ -172,7 +191,10 @@ final class ReturnTypeVariables
             $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? $bounds,
             $codebase,
         );
-        $arg_upper_bound = $template_result->upper_bounds[$template->param_name][$template->defining_class] ?? null;
+        $arg_upper_bound = isset($template_result->upper_bounds[$template->param_name][$template->defining_class])
+            && $stmt instanceof PhpParser\Node\Expr\CallLike
+                ? self::getUpperBound($statements_analyzer, $stmt, $params, $template, $template_result)
+                : null;
         $constraint = TemplateInferredTypeReplacer::replace($template->as, $template_result, $codebase);
 
         // the class of the object may accept more than the template does (`Collection<object>` for an `R of Animal`)
@@ -196,5 +218,60 @@ final class ReturnTypeVariables
             $constraint,
             false,
         );
+    }
+
+    /**
+     * What the arguments let the template take at most. The parameter of a closure was narrowed to what the other
+     * arguments bound the template to, which doesn't limit it: `fn(Animal $a)` still takes any `Animal` after a `Dog`.
+     *
+     * @param array<int, FunctionLikeParameter> $params
+     */
+    private static function getUpperBound(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\CallLike $stmt,
+        array $params,
+        TTemplateParam $template,
+        TemplateResult $template_result,
+    ): ?TemplateBound {
+        $codebase = $statements_analyzer->getCodebase();
+        $template_result = clone $template_result;
+        $template_result->upper_bounds = [];
+
+        foreach (ArgumentsAnalyzer::getArgsByParam($stmt->getArgs(), $params) as $offset => $arg) {
+            $param_type = $params[$offset]->type;
+            $arg_type = $statements_analyzer->node_data->getType($arg->value);
+
+            if (!$param_type || !$arg_type) {
+                continue;
+            }
+
+            $declared_types = [];
+
+            foreach ($arg_type->getAtomicTypes() as $atomic_type) {
+                if (($atomic_type instanceof TClosure || $atomic_type instanceof TCallable) && $atomic_type->params) {
+                    $atomic_type = $atomic_type->replace(array_map(
+                        static fn(FunctionLikeParameter $param): FunctionLikeParameter
+                            => $param->type_inferred && $param->signature_type
+                                ? $param->setType($param->signature_type)
+                                : $param,
+                        $atomic_type->params,
+                    ), $atomic_type->return_type);
+                }
+
+                $declared_types[] = $atomic_type;
+            }
+
+            TemplateStandinTypeReplacer::fillTemplateResult(
+                $param_type,
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $arg_type->getBuilder()->setTypes($declared_types)->freeze(),
+                $offset,
+                replace: false,
+            );
+        }
+
+        return $template_result->upper_bounds[$template->param_name][$template->defining_class] ?? null;
     }
 }
