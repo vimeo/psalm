@@ -1233,7 +1233,7 @@ final class ArgumentsAnalyzer
             ];
 
             // a variadic parameter also takes the extra argument: give no type from it on
-            foreach (array_values($callback_params) as $offset => $callback_param) {
+            foreach ($callback_params as $offset => $callback_param) {
                 if ($callback_param->variadic) {
                     $element_params = array_slice($element_params, 0, $offset);
                     break;
