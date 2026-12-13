@@ -34,16 +34,22 @@ use Psalm\Tests\Progress\EchoProgress;
 use Psalm\Type\Union;
 
 use function array_map;
+use function file_put_contents;
 use function get_class;
 use function getcwd;
 use function ksort;
 use function microtime;
+use function mkdir;
 use function ob_end_clean;
 use function ob_get_clean;
 use function ob_start;
 use function realpath;
+use function rmdir;
 use function sort;
 use function str_replace;
+use function sys_get_temp_dir;
+use function uniqid;
+use function unlink;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -778,6 +784,51 @@ function checkDirRegression(): int
             . "examples/plugins/StringChecker.php\n\nScanning files",
             $output,
         );
+    }
+
+    public function testCheckListsOnlyUnknownRequiredExtensionsAsUnsupported(): void
+    {
+        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-extensions-', true);
+        mkdir($directory);
+        file_put_contents($directory . DIRECTORY_SEPARATOR . 'composer.json', '{
+            "require": {
+                "php": "^8.1",
+                "ext-bz2": "*",
+                "ext-fileinfo": "*",
+                "ext-foo": "*",
+                "ext-mbstring": "*",
+                "ext-odbc": "*",
+                "ext-PDO_SQLite": "*",
+                "ext-redis": "*",
+                "ext-zend-opcache": "*"
+            }
+        }');
+        file_put_contents($directory . DIRECTORY_SEPARATOR . 'a.php', '<?php');
+
+        try {
+            $config = Config::loadFromXML(
+                $directory,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="." />
+                    </projectFiles>
+                </psalm>',
+            );
+            $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config);
+            $this->project_analyzer->setPhpVersion('8.1', 'tests');
+            $this->project_analyzer->progress = new EchoProgress();
+
+            ob_start();
+            $this->project_analyzer->check($directory);
+            $output = str_replace("\r\n", "\n", (string) ob_get_clean());
+        } finally {
+            unlink($directory . DIRECTORY_SEPARATOR . 'a.php');
+            unlink($directory . DIRECTORY_SEPARATOR . 'composer.json');
+            rmdir($directory);
+        }
+
+        $this->assertStringContainsString("\nEnabled extensions: redis\nUnsupported extensions: foo\n", $output);
     }
 
     #[DataProvider('entryPointProvider')]
