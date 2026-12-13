@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ReturnTypeVariables;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
@@ -302,7 +303,13 @@ final class MethodCallReturnTypeFetcher
                 }
 
                 $return_type_candidate = self::replaceTemplateTypes(
-                    $return_type_candidate,
+                    ReturnTypeVariables::open(
+                        $statements_analyzer,
+                        $stmt,
+                        $overload ?? $method_id,
+                        $return_type_candidate,
+                        $template_result,
+                    ),
                     $template_result,
                     $method_id,
                     count($stmt->getArgs()),
@@ -1639,7 +1646,7 @@ final class MethodCallReturnTypeFetcher
      * The bounds the arguments give, with the caller's `static` resolved: expanding the return type with the class
      * the call is made on leaves it alone
      */
-    private static function withCallerStaticResolved(TemplateResult $template_result): TemplateResult
+    public static function withCallerStaticResolved(TemplateResult $template_result): TemplateResult
     {
         $resolved_template_result = null;
 

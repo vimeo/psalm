@@ -3026,6 +3026,206 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callResultIsWidenedToTheDeclaredType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<string>
+                     */
+                    function viaVariable(Collection $ids): Collection
+                    {
+                        $urls = $ids->map(fn(int $id): string => "/posts/" . $id);
+
+                        return $urls;
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<string>
+                     */
+                    function viaMethod(Collection $ids): Collection
+                    {
+                        return $ids->map(fn(int $id): string => "/posts/" . $id);
+                    }
+
+                    /** @return Collection<string> */
+                    function viaStaticMethod(int $id): Collection { return Collection::of("/posts/" . $id); }
+
+                    /** @return Collection<string> */
+                    function viaFunction(int $id): Collection { return box("/posts/" . $id); }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<Animal>
+                     */
+                    function ofObjects(Collection $ids): Collection
+                    {
+                        return $ids->map(fn(int $_): Animal => new Dog());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultTakesTheTypeOfPropertiesAndParameters' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    final class Holder {
+                        /** @var Collection<Animal> */
+                        private Collection $animals;
+
+                        public function __construct() { $this->animals = box(new Dog()); }
+
+                        /** @return Collection<Animal> */
+                        public function get(): Collection { return $this->animals; }
+                    }
+
+                    /** @param Collection<Animal> $_animals */
+                    function takesAnimals(Collection $_animals): void {}
+
+                    takesAnimals(box(new Dog()));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultKeepsWhatItWasInferredAs' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    $dogs = box(new Dog());
+                    $dogs->first()?->bark();
+                    $dog = $dogs->first();
+
+                    $looped = box(new Dog());
+                    foreach ([1, 2, 3] as $_) {
+                        $looped = $looped->map(fn(Dog $dog): Dog => clone $dog);
+                    }
+                    $item = $looped->first();
+
+                    $widened = box(new Dog());
+                    $widened->add(new Animal());
+                    $animal = $widened->first();',
+                'assertions' => [
+                    '$dog===' => 'Dog|null',
+                    '$item===' => 'Dog|null',
+                    '$animal===' => 'Animal|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'firstClassCallableOfMethodKeepsNestedTypeVariables' => [
                 // as in the result of the call, a variable nested in the result stays the object's own
                 'code' => '<?php
@@ -4633,6 +4833,233 @@ final class TypeVariableTest extends TestCase
                         takesString($g());
                     }',
                 'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfAnotherTypeThanTheDeclaredOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<int>
+                     */
+                    function ids(Collection $ids): Collection
+                    {
+                        return $ids->map(fn(int $id): string => "/posts/" . $id);
+                    }',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultPinnedByAnInvariantArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    /**
+                     * @template R
+                     * @param callable(): Collection<R> $factory
+                     * @return Collection<R>
+                     */
+                    function call(callable $factory): Collection { return $factory(); }
+
+                    /**
+                     * @param Collection<Dog> $dogs
+                     * @return Collection<Animal>
+                     */
+                    function animals(Collection $dogs): Collection { return call(fn(): Collection => $dogs); }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultPinnedByAClassString' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    /**
+                     * @template R of object
+                     * @param class-string<R> $class
+                     * @return Collection<R>
+                     */
+                    function ofClass(string $class): Collection { throw new Exception($class); }
+
+                    /** @return Collection<Animal> */
+                    function animals(): Collection { return ofClass(Dog::class); }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfATemplateNothingCanConstrain' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return self<R>
+                         */
+                        public static function of(mixed $value): self { return new self([$value]); }
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal { public function bark(): void {} }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Collection<R>
+                     */
+                    function box(mixed $value): Collection { return new Collection([$value]); }
+
+                    /** @template T */
+                    final class Value {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @return T */
+                        public function get(): mixed { return $this->value; }
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Value<R>
+                     */
+                    function value(mixed $value): Value { return new Value($value); }
+
+                    /** @return Value<Animal> */
+                    function animal(): Value { return value(new Dog()); }',
+                'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

@@ -60,6 +60,7 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
@@ -1062,19 +1063,19 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * The type variable a template of a constructed class is carried as: the
-     * bounds the constructor arguments inferred are its lower bounds, and the
-     * template's declared constraint and what the arguments bound it by from
-     * above (a callback's parameter, a contravariant argument's type) its upper
+     * The type variable a template of a constructed class, or of a called
+     * function-like, is carried as: the bounds the arguments inferred are its
+     * lower bounds, and the template's declared constraint and what the
+     * arguments bound it by from above (a callback's parameter, a contravariant argument's type) its upper
      * bounds.
      *
      * @param non-empty-list<TemplateBound> $arg_bounds
      * @param bool $bound_through_class_string whether an argument binds the template through a
      *     `class-string<T>` position
      */
-    private static function mintTypeVariable(
+    public static function mintTypeVariable(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\New_ $stmt,
+        PhpParser\Node\Expr $stmt,
         array $arg_bounds,
         ?TemplateBound $arg_upper_bound,
         Union $constraint,
@@ -2080,22 +2081,23 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * Whether the constructor binds the given template through a `class-string<T>`
-     * (`T::class`) parameter position, which names the template's type exactly
+     * Whether a parameter binds the given template through a `class-string<T>`
+     * (`T::class`) position, which names the template's type exactly
      * rather than providing a value of it.
      *
+     * @param list<FunctionLikeParameter> $params
      * @psalm-mutation-free
      */
-    private static function templateBoundThroughClassString(
-        MethodStorage $method_storage,
+    public static function isTemplateBoundThroughClassString(
+        array $params,
         string $template_name,
     ): bool {
-        foreach ($method_storage->params as $constructor_param) {
-            if (!$constructor_param->type) {
+        foreach ($params as $param) {
+            if (!$param->type) {
                 continue;
             }
 
-            foreach ($constructor_param->type->getAtomicTypes() as $param_atomic_type) {
+            foreach ($param->type->getAtomicTypes() as $param_atomic_type) {
                 if ($param_atomic_type instanceof TTemplateParamClass
                     && $param_atomic_type->param_name === $template_name
                 ) {
@@ -2281,7 +2283,7 @@ final class NewAnalyzer extends CallAnalyzer
      * @return array<string, true>
      * @psalm-mutation-free
      */
-    private static function getUnconstrainableTemplates(Codebase $codebase, ClassLikeStorage $storage): array
+    public static function getUnconstrainableTemplates(Codebase $codebase, ClassLikeStorage $storage): array
     {
         $unconstrainable = [];
 
@@ -2587,7 +2589,7 @@ final class NewAnalyzer extends CallAnalyzer
                         $template_result->upper_bounds[$template_name][$fq_class_name] ?? null,
                         $constraint,
                         $method_storage
-                            && self::templateBoundThroughClassString($method_storage, $template_name),
+                            && self::isTemplateBoundThroughClassString($method_storage->params, $template_name),
                     );
                 }
             } elseif (self::isGivenToBoundParentTemplate(
