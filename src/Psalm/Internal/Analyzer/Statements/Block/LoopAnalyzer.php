@@ -26,6 +26,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\Comparator\IntegerRangeComparator;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
+use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Storage\Assertion;
@@ -35,7 +36,6 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -3127,17 +3127,18 @@ final class LoopAnalyzer
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== []
             || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()
-            || self::getKnownArraySize($type) !== self::getKnownArraySize($other_type);
+            || self::getKnownArraySizes($type) !== self::getKnownArraySizes($other_type);
     }
 
     /**
-     * @return array{int|null, int|null} the exact and the minimum number of items
+     * @return list<array{int|null, int|null}>
      * @psalm-pure
      */
-    private static function getKnownArraySize(Union $type): array
+    private static function getKnownArraySizes(Union $type): array
     {
-        $array = $type->getAtomicTypes()['array'] ?? null;
+        $collector = new KnownArraySizesCollector();
+        $collector->traverse($type);
 
-        return $array instanceof TNonEmptyArray ? [$array->count, $array->min_count] : [null, null];
+        return $collector->getSizes();
     }
 }

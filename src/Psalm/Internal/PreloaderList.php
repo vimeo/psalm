@@ -1182,6 +1182,7 @@ final class PreloaderList {
         \Psalm\Internal\TypeVisitor\GeneratedParamNamer::class,
         \Psalm\Internal\TypeVisitor\IndexedAccessOffsetExpander::class,
         \Psalm\Internal\TypeVisitor\IntersectedTemplateNarrower::class,
+        \Psalm\Internal\TypeVisitor\KnownArraySizesCollector::class,
         \Psalm\Internal\TypeVisitor\LiteralStringHasher::class,
         \Psalm\Internal\TypeVisitor\LiteralValueGeneralizer::class,
         \Psalm\Internal\TypeVisitor\OverriddenTemplateReplacer::class,

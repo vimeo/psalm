@@ -2051,6 +2051,22 @@ final class ArrayFunctionCallTest extends TestCase
                         }
                     }',
             ],
+            'arraySpliceWithAnUnknownReplacementForgetsTheCount' => [
+                'code' => '<?php
+                    /** @var array<string, int> */
+                    $a = $_GET["a"];
+                    assert(count($a) === 2);
+
+                    array_splice($a, 0, 0, json_decode("1"));
+
+                    $count = count($a);
+                    $values = array_values($a);',
+                'assertions' => [
+                    '$count===' => 'int<1, max>',
+                    '$values===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+            ],
             'arrayCombine' => [
                 'code' => '<?php
                     $c = array_combine(["a", "b", "c"], [1, 2, 3]);',
