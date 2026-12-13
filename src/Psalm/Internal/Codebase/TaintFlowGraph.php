@@ -32,6 +32,7 @@ use Psalm\Issue\TaintedSSRF;
 use Psalm\Issue\TaintedShell;
 use Psalm\Issue\TaintedSleep;
 use Psalm\Issue\TaintedSql;
+use Psalm\Issue\TaintedStackTrace;
 use Psalm\Issue\TaintedSystemSecret;
 use Psalm\Issue\TaintedTextWithQuotes;
 use Psalm\Issue\TaintedTimingComparison;
@@ -52,10 +53,12 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function abs;
 use function array_column;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_flip;
+use function array_intersect_key;
 use function array_keys;
 use function array_pop;
 use function array_reverse;
@@ -86,7 +89,6 @@ use function substr;
 use function unpack;
 
 use const PHP_INT_MAX;
-
 use const SORT_STRING;
 
 /**
@@ -132,6 +134,9 @@ final class TaintFlowGraph extends DataFlowGraph
     /** The secrets that must not be compared in a time that depends on them */
     public const COMPARED_SECRETS = TaintKind::SECRET_KEY | TaintKind::SYSTEM_SECRET;
 
+    /** The secrets that must not reach a parameter stack traces print (see DataFlowNode::getForStackTrace()) */
+    public const STACK_TRACE_SECRETS = TaintKind::USER_SECRET | TaintKind::SYSTEM_SECRET | TaintKind::SECRET_KEY;
+
     /**
      * The separator DataFlowNode uses to build a specialized node id from its
      * unspecialized base id and specialization key (see DataFlowNode::make()).
@@ -168,6 +173,22 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /** @var array<string, string|DataFlowNode> */
     private array $sinks = [];
+
+    /**
+     * The sinks of the parameters stack traces print (see addStackTraceSink()), kept out of the graph until there is
+     * a source of the secrets they take
+     *
+     * @var array<string, string|DataFlowNode>
+     */
+    private array $stack_trace_sinks = [];
+
+    /**
+     * The nodes of the arguments of the parameters of $stack_trace_sinks, with the ids of their sinks and the lengths
+     * of the paths to them
+     *
+     * @var array<string, array<string, int>>
+     */
+    private array $stack_trace_arguments = [];
 
     private NodeTable $table;
 
@@ -831,6 +852,72 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Adds the sink of a parameter stack traces print, which takes only secrets, from the nodes of its arguments. It
+     * goes in the graph only if a secret has a source (see addStackTraceSinks()): there is one on every parameter.
+     *
+     * @param list<DataFlowNode> $arguments
+     * @psalm-capabilities read-props|write-this-props|write-props
+     */
+    public function addStackTraceSink(DataFlowNode $sink, array $arguments): void
+    {
+        $this->stack_trace_sinks[$sink->id] = $this->table->encode($sink);
+
+        foreach ($arguments as $argument) {
+            $this->stack_trace_arguments[$argument->id][$sink->id] = $argument->code_location
+                && $sink->code_location
+                && $argument->code_location->file_path === $sink->code_location->file_path
+                ? abs($sink->code_location->raw_line_number - $argument->code_location->raw_line_number)
+                : 0;
+        }
+    }
+
+    /**
+     * Puts the sinks of the parameters stack traces print in the graph, with the paths from their arguments that only
+     * secrets take
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private function addStackTraceSinks(): void
+    {
+        foreach ($this->stack_trace_sinks as $id => $row) {
+            $this->sinks[$id] = $row;
+            $this->nodes[$id] = $row;
+        }
+
+        $removed_taints = ~self::STACK_TRACE_SECRETS | TaintShadows::of(~self::STACK_TRACE_SECRETS);
+
+        foreach ($this->stack_trace_arguments as $from_id => $sink_ids) {
+            foreach ($sink_ids as $sink_id => $length) {
+                if ($from_id !== $sink_id) {
+                    $this->forward_edges[$from_id][$sink_id] = $this->getPath('arg', $length, 0, $removed_taints);
+                }
+            }
+        }
+    }
+
+    /**
+     * Takes the sinks of the parameters stack traces print out of the graph
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private function removeStackTraceSinks(): void
+    {
+        foreach ($this->stack_trace_sinks as $id => $_) {
+            unset($this->sinks[$id], $this->nodes[$id]);
+        }
+
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            $kept = array_diff_key($destinations, $this->stack_trace_sinks);
+
+            if ($kept === []) {
+                unset($this->forward_edges[$from_id]);
+            } elseif (count($kept) !== count($destinations)) {
+                $this->forward_edges[$from_id] = $kept;
+            }
+        }
+    }
+
+    /**
      * Records that the sink prints what the method prints (see $cli_output_sinks)
      *
      * @psalm-external-mutation-free
@@ -1368,6 +1455,33 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * The sources of the flows that may carry one of $taints: those of a source that has one, or of all the sources if
+     * an edge adds one
+     *
+     * @return array<string, string|DataFlowNode>
+     * @psalm-capabilities read-props
+     */
+    private function getSourcesOf(int $taints): array
+    {
+        foreach ($this->forward_edges as $destinations) {
+            foreach ($destinations as $path) {
+                if (($path->added_taints & $taints) !== 0) {
+                    return $this->sources;
+                }
+            }
+        }
+
+        $sources = [];
+        foreach ($this->sources as $id => $row) {
+            if (($this->table->getTaints($row) & $taints) !== 0) {
+                $sources[$id] = $row;
+            }
+        }
+
+        return $sources;
+    }
+
+    /**
      * The graph of a forked worker goes back to the main process serialized: hundreds of thousands of nodes and
      * paths on a large code base. Each id is written once, in a list of them, and the nodes, sources, sinks and
      * paths refer to it by its index there, so that after unserialize() the keys of all those arrays share one
@@ -1654,12 +1768,18 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addGraph(self $other): void
     {
-        if ($this->table->isEmpty() && $this->nodes === [] && $this->sources === [] && $this->sinks === []) {
+        if ($this->table->isEmpty()
+            && $this->nodes === []
+            && $this->sources === []
+            && $this->sinks === []
+            && $this->stack_trace_sinks === []
+        ) {
             // the rows of the first graph merged are rows of a copy of its table
             $this->table = clone $other->table;
             $this->sources = $other->sources;
             $this->sinks = $other->sinks;
             $this->nodes = $other->nodes;
+            $this->stack_trace_sinks = $other->stack_trace_sinks;
             $strings = $files = null;
         } else {
             [$strings, $files] = $this->table->importTables($other->table);
@@ -1667,6 +1787,11 @@ final class TaintFlowGraph extends DataFlowGraph
             self::importRows($this->sources, $other->sources, $strings, $files);
             self::importRows($this->sinks, $other->sinks, $strings, $files);
             self::importRows($this->nodes, $other->nodes, $strings, $files);
+            self::importRows($this->stack_trace_sinks, $other->stack_trace_sinks, $strings, $files);
+        }
+
+        foreach ($other->stack_trace_arguments as $from_id => $sink_ids) {
+            $this->stack_trace_arguments[$from_id] = ($this->stack_trace_arguments[$from_id] ?? []) + $sink_ids;
         }
 
         $this->addTimingComparisonsOf($other, $strings, $files);
@@ -1813,6 +1938,20 @@ final class TaintFlowGraph extends DataFlowGraph
     public function connectSinksAndSources(Progress $progress): void
     {
         $progress->startPhase(Phase::TAINT_GRAPH_RESOLUTION);
+
+        // The sinks of the parameters stack traces print (see addStackTraceSink()) are on every parameter and take only
+        // secrets: resolved with the others, the walk would record them in every function-like any flow enters, and
+        // replay them through each of its calls. They go in the graph only if a secret has a source, before the graph
+        // is prepared, and are resolved first, by themselves, from the sources of secrets: only what a secret enters
+        // is walked. The edges adding taints are all there already: the preparation adds none adding a secret.
+        $secret_sources = $this->stack_trace_sinks === [] ? [] : $this->getSourcesOf(self::STACK_TRACE_SECRETS);
+
+        if ($secret_sources !== []) {
+            $this->addStackTraceSinks();
+        }
+
+        $this->stack_trace_arguments = [];
+
         Perf\Collector::step('taint.prepare.sort');
 
         // the graph is dumped in the same order whichever order the analysis of the files added it in
@@ -1862,6 +2001,31 @@ final class TaintFlowGraph extends DataFlowGraph
             count($this->sinks),
             count($this->specializations),
         );
+
+        if ($secret_sources !== []) {
+            (new TaintFlowResolution(
+                $this,
+                $this->forward_edges,
+                $this->nodes,
+                $secret_sources,
+                array_intersect_key($this->sinks, $this->stack_trace_sinks),
+                $this->specializations,
+                $this->specialized_calls,
+                $this->despecialized_calls,
+                $this->impure_functions,
+                $this->shared_state,
+                $this->table,
+                Config::getInstance(),
+                $project_analyzer,
+                $codebase,
+            ))->resolve($progress);
+
+            $this->removeStackTraceSinks();
+            gc_mem_caches();
+        }
+
+        unset($secret_sources);
+        $this->stack_trace_sinks = [];
 
         $resolution = new TaintFlowResolution(
             $this,
@@ -2974,6 +3138,62 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Where the flow from $predecessor into $sink is reported: at the sink, unless it is where issues aren't reported
+     */
+    private static function getIssueLocation(
+        DataFlowNode $predecessor,
+        DataFlowNode $sink,
+        Config $config,
+    ): ?CodeLocation {
+        if ($sink->code_location
+            && $config->reportIssueInFile('TaintedInput', $sink->code_location->file_path)
+        ) {
+            return $sink->code_location;
+        }
+
+        if ($predecessor->code_location === null) {
+            return null;
+        }
+
+        // the values of an argument (see addArgumentValuesSink() and addArgumentKeySinks()) are reported like a
+        // sink on the argument itself: where the argument comes from, when its parameter is declared where
+        // issues aren't reported (a stub)
+        $argument_location = $predecessor->taintSource?->code_location;
+        $argument_id = $predecessor->unspecialized_id ?? $predecessor->id;
+        if ($argument_location !== null
+            && ($sink->id === $argument_id . '[*]' || str_starts_with($sink->id, $argument_id . "['"))
+            && !$config->reportIssueInFile('TaintedInput', $predecessor->code_location->file_path)
+        ) {
+            return $argument_location;
+        }
+
+        return $predecessor->code_location;
+    }
+
+    /**
+     * Reports secrets $taints passed to a parameter that stack traces print
+     *
+     * @param list<array{location: ?CodeLocation, label: string, entry_path_type: string}> $issue_trace
+     */
+    private static function reportStackTraceFlow(
+        int $taints,
+        CodeLocation $issue_location,
+        array $issue_trace,
+        string $path,
+    ): void {
+        IssueBuffer::maybeAdd(new TaintedStackTrace(
+            'Detected a ' . match (true) {
+                ($taints & TaintKind::USER_SECRET) !== 0 => 'user secret',
+                ($taints & TaintKind::SYSTEM_SECRET) !== 0 => 'system secret',
+                default => 'secret key',
+            } . ' passed to a parameter that stack traces print: mark it #[\\SensitiveParameter]',
+            $issue_location,
+            $issue_trace,
+            $path,
+        ));
+    }
+
+    /**
      * Reports the flow of taints $taints from $predecessor into $sink.
      */
     public function reportTaintedFlow(
@@ -2993,31 +3213,20 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
-        if ($sink->code_location
-            && $config->reportIssueInFile('TaintedInput', $sink->code_location->file_path)
-        ) {
-            $issue_location = $sink->code_location;
-        } elseif ($predecessor->code_location !== null) {
-            $issue_location = $predecessor->code_location;
-
-            // the values of an argument (see addArgumentValuesSink() and addArgumentKeySinks()) are reported like a
-            // sink on the argument itself: where the argument comes from, when its parameter is declared where
-            // issues aren't reported (a stub)
-            $argument_location = $predecessor->taintSource?->code_location;
-            $argument_id = $predecessor->unspecialized_id ?? $predecessor->id;
-            if ($argument_location !== null
-                && ($sink->id === $argument_id . '[*]' || str_starts_with($sink->id, $argument_id . "['"))
-                && !$config->reportIssueInFile('TaintedInput', $issue_location->file_path)
-            ) {
-                $issue_location = $argument_location;
-            }
-        } else {
+        $issue_location = self::getIssueLocation($predecessor, $sink, $config);
+        if ($issue_location === null) {
             return;
         }
 
         $issue_trace = $this->getIssueTrace($predecessor);
         $path = $this->getPredecessorPath($predecessor)
             . ' -> ' . $this->getSuccessorPath($sink);
+
+        if (DataFlowNode::isStackTrace($sink->id)) {
+            self::reportStackTraceFlow($taints, $issue_location, $issue_trace, $path);
+
+            return;
+        }
 
         $max = $codebase->taint_count;
         for ($x = 0; $x < $max; $x++) {
