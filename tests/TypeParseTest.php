@@ -251,6 +251,10 @@ final class TypeParseTest extends TestCase
         yield 'union with a callable' => ['int|callable(int'];
         yield 'union with a trailing comma' => ['int|array<int, string,'];
         yield 'nested in a generic' => ['array<int, list<string>'];
+        yield 'generic in an encapsulation' => ['(int|array<int)'];
+        yield 'generic in a callable parameter' => ['callable(array<int): void'];
+        yield 'generic before a method parameter name' => ['bad(int|array<int $x)'];
+        yield 'shape before a method parameter name' => ['bad(array{a: int $x)'];
     }
 
     #[DataProvider('unterminatedBracketInsideAnotherTypeProvider')]
@@ -271,6 +275,8 @@ final class TypeParseTest extends TestCase
         yield 'nullable' => ['?array{a: int}', 'array{a: int}|null'];
         yield 'union with a callable' => ['int|callable(int): string', 'callable[impure](int):string|int'];
         yield 'nested in a generic' => ['array<int, list<string>>', 'array<int, list<string>>'];
+        yield 'generic in an encapsulation' => ['(int|array<int>)', 'array<array-key, int>|int'];
+        yield 'generic in a callable parameter' => ['callable(array<int>): void', 'callable[impure](array<array-key, int>):void'];
     }
 
     #[DataProvider('closedBracketInsideAnotherTypeProvider')]
