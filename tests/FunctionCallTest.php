@@ -6794,6 +6794,15 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'isIterableOfAnAnonymousClassThatIsNotTraversableIsImpossible' => [
+                'code' => '<?php
+                    function f(): void {
+                        $object = new class {};
+
+                        if (is_iterable($object)) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'negatedArrayIsListOfADocblockListInAUnionOverANativeArrayContradictsTheDocblock' => [
                 'code' => '<?php
                     /** @param list<string>|string $items */
