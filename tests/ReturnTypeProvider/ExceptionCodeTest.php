@@ -81,6 +81,44 @@ final class ExceptionCodeTest extends TestCase
                 }
             ',
         ];
+        yield 'IntersectionWithPDOException' => [
+            'code' => '<?php
+                interface Marker extends \Throwable {}
+
+                /** @var Marker&\PDOException $e */
+                $code = $e->getCode();
+            ',
+            'assertions' => ['$code' => 'int|string'],
+        ];
+        yield 'compareCodeOfIntersectionWithPDOExceptionWithSqlState' => [
+            'code' => '<?php
+                interface Marker extends \Throwable {}
+
+                function isDuplicate(Marker $e): bool
+                {
+                    return $e instanceof \PDOException && $e->getCode() === "23000";
+                }
+            ',
+        ];
+        yield 'IntersectionWithChildOfPDOException' => [
+            'code' => '<?php
+                interface Marker extends \Throwable {}
+                class StorageException extends \PDOException {}
+
+                /** @var Marker&StorageException $e */
+                $code = $e->getCode();
+            ',
+            'assertions' => ['$code' => 'int|string'],
+        ];
+        yield 'IntersectionWithoutPDOException' => [
+            'code' => '<?php
+                interface Marker extends \Throwable {}
+
+                /** @var Marker&\LogicException $e */
+                $code = $e->getCode();
+            ',
+            'assertions' => ['$code' => 'int'],
+        ];
         yield 'CustomThrowable' => [
             'code' => '<?php
                 interface CustomThrowable extends \Throwable {}
