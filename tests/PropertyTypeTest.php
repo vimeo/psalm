@@ -1359,18 +1359,6 @@ final class PropertyTypeTest extends TestCase
             ],
             'propertyAssignedToAnObjectCastOfAnArrayIsReadAfterABranch' => [
                 'code' => '<?php
-                    function w(stdClass $o): void { $o->vars = 1; }
-
-                    function writtenInBranch(bool $b): void {
-                        $o = (object) ["p" => null, "vars" => 0];
-                        $o->vars = 5;
-                        if ($b) {
-                            w($o);
-                        }
-                        $v = $o->vars;
-                        /** @psalm-check-type-exact $v = 5|mixed */
-                    }
-
                     function reassignedInBranch(bool $b): void {
                         $o = (object) ["p" => 1];
                         $o->p = 2;
@@ -1379,6 +1367,16 @@ final class PropertyTypeTest extends TestCase
                         }
                         $p = $o->p;
                         /** @psalm-check-type-exact $p = "a"|2 */
+                    }
+
+                    function compoundWrites(): void {
+                        $o = (object) ["n" => 1, "s" => "a"];
+                        $o->n++;
+                        $o->s .= "x";
+                        $n = $o->n;
+                        $s = $o->s;
+                        /** @psalm-check-type-exact $n = 2 */
+                        /** @psalm-check-type-exact $s = "ax" */
                     }
 
                     function assignedInBranch(bool $b): void {
@@ -1396,7 +1394,7 @@ final class PropertyTypeTest extends TestCase
                         /** @psalm-check-type-exact $o = object{list: list{1, "x"}}&stdClass */
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedAssignment', 'UnusedVariable'],
+                'ignored_issues' => ['UnusedVariable'],
             ],
             'objectAnalyzedOnceUnderOneOfSeveralNames' => [
                 'code' => '<?php

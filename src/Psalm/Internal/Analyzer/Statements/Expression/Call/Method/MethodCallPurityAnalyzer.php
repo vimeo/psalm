@@ -1671,7 +1671,7 @@ final class MethodCallPurityAnalyzer
                 $context->forgetPropertyOfHeldObject($property_id);
 
                 if (isset($context->vars_in_scope[$property_id])) {
-                    $context->vars_in_scope[$property_id] = CallAnalyzer::forgetPropertyInCreationShape(
+                    $context->vars_in_scope[$property_id] = CallAnalyzer::replacePropertyInCreationShape(
                         $codebase,
                         $context->vars_in_scope[$property_id],
                         $name,
