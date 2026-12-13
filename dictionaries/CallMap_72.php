@@ -28166,6 +28166,7 @@ return array (
     0 => 'false|list<mixed>',
     'stream' => 'resource',
     'format' => 'string',
+    '&...vars=' => 'mixed',
     -2 => 'none',
   ),
   'fscanf\'1' => 

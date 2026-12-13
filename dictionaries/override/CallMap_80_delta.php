@@ -7547,12 +7547,14 @@ return array (
         0 => 'false|list<mixed>',
         'stream' => 'resource',
         'format' => 'string',
+        '&...vars=' => 'mixed',
       ),
       'new' => 
       array (
         0 => 'false|list<mixed>|null',
         'stream' => 'resource',
         'format' => 'string',
+        '&...vars=' => 'mixed',
       ),
     ),
     'fseek' => 
