@@ -806,17 +806,55 @@ final class ArgTest extends TestCase
                         return [1, "a"];
                     }
 
+                    /**
+                     * @template B
+                     * @param mixed $a
+                     * @param B $b
+                     * @param mixed $c
+                     * @return B
+                     */
+                    function second(mixed $a, mixed $b, mixed $c = null): mixed {
+                        return $b;
+                    }
+
+                    /** @return list{string, bool} */
+                    function aStringAndABool(): array {
+                        return ["a", true];
+                    }
+
+                    /**
+                     * @template A
+                     * @param A $a
+                     * @param A $b
+                     * @return A
+                     */
+                    function same(mixed $a, mixed $b): mixed {
+                        return $a;
+                    }
+
+                    /** @return array{0: int, ...<int, string>} */
+                    function unsealedWithoutAnOrder(): array {
+                        return [0 => 1, 5 => "a"];
+                    }
+
+                    /** @var list<int> $prefix */
+                    $prefix = [];
+
                     $list = pair(...intAndString());
                     $after_an_argument = pair(5, ...aString());
                     $named = pair(...byName());
                     $int_keys = pair(...inTheOrderOfTheShape());
-                    $unsealed_list = pair(...unsealed());',
+                    $unsealed_list = pair(...unsealed());
+                    $after_a_list_of_unknown_length = second(...$prefix, ...aStringAndABool());
+                    $without_an_order = same(...unsealedWithoutAnOrder());',
                 'assertions' => [
                     '$list===' => 'list{int, string}',
                     '$after_an_argument===' => 'list{5, string}',
                     '$named===' => 'list{int, string}',
                     '$int_keys===' => 'list{string, int}',
                     '$unsealed_list===' => 'list{int, string}',
+                    '$after_a_list_of_unknown_length===' => 'bool|int|string',
+                    '$without_an_order===' => 'int|string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
