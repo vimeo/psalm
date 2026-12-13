@@ -24118,7 +24118,7 @@ return array (
   'enchant_broker_free_dict' => 
   array (
     -1 => 'bool',
-    'dictionary' => 'EnchantBroker',
+    'dictionary' => 'EnchantDictionary',
   ),
   'enchant_broker_get_dict_path' => 
   array (

@@ -7,11 +7,13 @@ namespace Psalm\Tests;
 use Override;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -2737,6 +2739,77 @@ final class FunctionCallTest extends TestCase
                     function bat(string $s) {
                         return file_get_contents($s);
                     }',
+            ],
+            'fileGetContentsParametersBeforePhp80' => [
+                'code' => '<?php
+                    $a = file_get_contents("foo", false, null, 0, 8);
+                    $b = file_get_contents("foo", true);
+                    $c = file_get_contents("foo", false, stream_context_create());',
+                'assertions' => [
+                    '$a' => 'false|string',
+                    '$b' => 'false|string',
+                    '$c' => 'false|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'dateTimeSetParametersBeforePhp80' => [
+                'code' => '<?php
+                    $date = new DateTime();
+                    $a = date_time_set($date, 10, 30);
+                    $b = date_time_set($date, 10, 30, 15, 500);',
+                'assertions' => [
+                    '$a===' => 'DateTime|false',
+                    '$b===' => 'DateTime|false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'enchantBrokerFreeDictTakesDictionary' => [
+                'code' => '<?php
+                    function f(EnchantDictionary $dictionary): void {
+                        enchant_broker_free_dict($dictionary);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'DeprecatedFunction'],
+                'php_version' => '8.0',
+            ],
+            'numberFormatterSetSymbolTakesStringBeforePhp80' => [
+                'code' => '<?php
+                    function euro(NumberFormatter $formatter): void {
+                        numfmt_set_symbol($formatter, NumberFormatter::CURRENCY_SYMBOL, "EUR");
+                        $formatter->setSymbol(NumberFormatter::CURRENCY_SYMBOL, "EUR");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'ociLobAndCollectionParametersBeforePhp80' => [
+                'code' => '<?php
+                    function lob(OCILob $lob, OCILob $other): void {
+                        oci_lob_append($lob, $other);
+                        oci_lob_erase($lob, 0, 8);
+                        oci_lob_export($lob, "file", 0, 8);
+                        oci_lob_flush($lob, 1);
+                        oci_lob_import($lob, "file");
+                        oci_lob_read($lob, 8);
+                        oci_lob_save($lob, "data", 0);
+                        oci_lob_seek($lob, 0, 1);
+                        oci_lob_truncate($lob, 8);
+                        oci_lob_write($lob, "data", 4);
+                        ocisetbufferinglob($lob, true);
+                    }
+
+                    function collection(OCICollection $collection, OCICollection $other): void {
+                        oci_collection_append($collection, "value");
+                        oci_collection_assign($collection, $other);
+                        oci_collection_element_assign($collection, 0, "value");
+                        oci_collection_element_get($collection, 0);
+                        oci_collection_trim($collection, 1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '7.4',
             ],
             'validCallables' => [
                 'code' => '<?php
@@ -7431,6 +7504,13 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => ['PossiblyUndefinedIntArrayOffset'],
             ],
+            'fileGetContentsContextIsNotTheSecondParameterBeforePhp80' => [
+                'code' => '<?php
+                    file_get_contents("foo", stream_context_create());',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'streamSelectDoesNotTakeAContextBeforePhp86' => [
                 'code' => '<?php
                     $read = [STDIN];
@@ -7493,7 +7573,7 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'floatAndIntUnionIsAnInvalidOffsetOfAConstantArray' => [
+            'floatAndIntUnionIsAPossiblyInvalidOffsetOfAConstantArray' => [
                 'code' => '<?php
                     final class A {
                         const S = [1 => "a", 1024 => "b"];
@@ -7503,9 +7583,9 @@ final class FunctionCallTest extends TestCase
                             return self::S[$x];
                         }
                     }',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
             ],
-            'intAndFloatUnionIsAnInvalidOffsetOfAConstantArray' => [
+            'intAndFloatUnionIsAPossiblyInvalidOffsetOfAConstantArray' => [
                 'code' => '<?php
                     final class A {
                         const S = [1 => "a", 1024 => "b"];
@@ -7515,7 +7595,7 @@ final class FunctionCallTest extends TestCase
                             return self::S[$x];
                         }
                     }',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36',
             ],
             'emptyStringIsNotANonEmptyLowercaseString' => [
                 'code' => '<?php
@@ -9442,6 +9522,57 @@ final class FunctionCallTest extends TestCase
                     . "\n  extra key ['child']['age']",
             ],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
+    public function testArgumentsAfterAnInvalidPassByReferenceAreStillChecked(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(int &$a, int $b, string $c): void {}
+
+                /**
+                 * @template T
+                 * @param list<T> $list
+                 * @param T $item
+                 * @param-out list<T> $list
+                 */
+                function append(array &$list, $item, int $times): void {}
+
+                f(1);
+                f(1, "x", "y");
+                append([], 1);
+
+                function increment(int &...$numbers): void {}
+
+                increment(1, "x");
+                array_walk([1], static function (string $value): void {});',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '12: InvalidPassByReference - Parameter 1 of f expects a variable',
+                '12: TooFewArguments - Too few arguments for f - expecting b to be passed',
+                '12: TooFewArguments - Too few arguments for f - expecting c to be passed',
+                '13: InvalidPassByReference - Parameter 1 of f expects a variable',
+                '13: InvalidScalarArgument - Argument 2 of f expects int, but \'x\' provided',
+                '14: InvalidPassByReference - Parameter 1 of append expects a variable',
+                '14: TooFewArguments - Too few arguments for append - expecting times to be passed',
+                '18: InvalidPassByReference - Parameter 1 of increment expects a variable',
+                '18: InvalidPassByReference - Parameter 2 of increment expects a variable',
+                '19: InvalidPassByReference - Parameter 1 of array_walk expects a variable',
+                '19: InvalidScalarArgument - Parameter 1 of closure passed to function array_walk expects string, but 1 provided',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type . ' - ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 

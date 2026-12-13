@@ -2684,6 +2684,14 @@ final class AssignmentAnalyzer
                         null,
                     );
                 }
+
+                if ($codebase->properties->hasStorage($property_id)) {
+                    $by_ref_out_type = InstancePropertyAssignmentAnalyzer::getStoredType(
+                        $codebase,
+                        $by_ref_out_type,
+                        $codebase->properties->getStorage($property_id)->signature_type,
+                    );
+                }
             }
         }
 
