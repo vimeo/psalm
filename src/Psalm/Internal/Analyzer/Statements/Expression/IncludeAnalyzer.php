@@ -183,7 +183,7 @@ final class IncludeAnalyzer
 
                 // a file outside of the analyzed ones
                 if (!$codebase->file_storage_provider->has($path_to_file) || $config->mustBeIgnored($path_to_file)) {
-                    self::markEmptyArraysPossiblyFilled($stmt, $context, $codebase);
+                    self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context, $codebase);
 
                     return true;
                 }
@@ -231,6 +231,7 @@ final class IncludeAnalyzer
                 );
 
                 $include_file_analyzer->cli_only = $cli_only;
+                $include_file_analyzer->includer_variable_use_graph = $statements_analyzer->variable_use_graph;
 
                 $include_file_analyzer->addParentFilePath($current_file_analyzer->getFilePath());
                 $include_file_analyzer->addRequiredFilePath($current_file_analyzer->getFilePath());
@@ -300,7 +301,7 @@ final class IncludeAnalyzer
             }
 
             if (isset($context->phantom_files[$path_to_file])) {
-                self::markEmptyArraysPossiblyFilled($stmt, $context, $codebase);
+                self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context, $codebase);
 
                 return true;
             }
@@ -308,7 +309,7 @@ final class IncludeAnalyzer
             $var_id = ExpressionIdentifier::getExtendedVarId($stmt->expr, null)
                 ?? self::getConstantPhantomFileId($stmt->expr);
             if ($var_id && isset($context->phantom_files[$var_id])) {
-                self::markEmptyArraysPossiblyFilled($stmt, $context, $codebase);
+                self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context, $codebase);
 
                 return true;
             }
@@ -345,21 +346,24 @@ final class IncludeAnalyzer
             $context->check_functions = false;
         }
 
-        self::markEmptyArraysPossiblyFilled($stmt, $context, $codebase);
+        self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context, $codebase);
 
         return true;
     }
 
     /**
-     * A file that is not analyzed may fill the arrays the scope including it has empty: reading their items gives
-     * values Psalm doesn't know, while appending to them still builds on the empty array. A superglobal can only be
-     * put back to its usual type.
+     * A file that is not analyzed may read every variable of the scope including it, and fill the arrays it has empty:
+     * reading their items gives values Psalm doesn't know, while appending to them still builds on the empty array. A
+     * superglobal can only be put back to its usual type.
      */
-    private static function markEmptyArraysPossiblyFilled(
+    private static function markScopeSeenByUnanalyzedFile(
+        StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Include_ $stmt,
         Context $context,
         Codebase $codebase,
     ): void {
+        $statements_analyzer->markVariablesInScopeUsed($context);
+
         foreach ($context->vars_in_scope as $var_id => $type) {
             if (!$type->isEmptyArray()) {
                 continue;
