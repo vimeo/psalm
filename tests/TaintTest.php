@@ -10511,6 +10511,18 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     echo (bool) $_GET["flag"];',
             ],
+            'scalarsOfSettypeHoldNoText' => [
+                'code' => '<?php // --taint-analysis
+                    $id = (string) $_GET["id"];
+                    $price = $id;
+                    $enabled = $id;
+                    $nothing = $id;
+                    settype($id, "int");
+                    settype($price, "float");
+                    settype($enabled, "bool");
+                    settype($nothing, "null");
+                    echo $id, $price, $enabled, $nothing;',
+            ],
             'scalarsOfCastFunctionsHoldNoText' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-sink sql $q */
@@ -17734,15 +17746,56 @@ final class TaintTest extends TestCase
                         public function __construct(public string $url) {}
                     }
 
-                    function show(mixed $data): void {
-                        settype($data, "object");
+                    function show(mixed $data, string $type): void {
+                        settype($data, $type);
                         if (is_object($data)) {
                             /** @psalm-suppress MixedArgument, MixedPropertyFetch, NoInterfaceProperties */
                             echo $data->scalar;
                         }
                     }
 
+                    show((string) $_GET["a"], "object");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectAStringGivenToAMixedParameterIsConvertedToByALiteralTypeName' => [
+                'code' => '<?php // --taint-analysis
+                    function show(mixed $data): void {
+                        settype($data, "object");
+                        /** @psalm-suppress MixedArgument, MixedPropertyFetch, NoInterfaceProperties */
+                        echo $data->scalar;
+                    }
+
                     show((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAStringConvertedBySettype' => [
+                'code' => '<?php // --taint-analysis
+                    $name = $_GET["name"];
+                    settype($name, "string");
+                    echo $name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnItemConvertedBySettypeAfterIsset' => [
+                'code' => '<?php // --taint-analysis
+                    $row = $_GET;
+                    if (isset($row["name"])) {
+                        settype($row["name"], "string");
+                        echo $row["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAVariableTheTypeNameGivenToSettypeAssigns' => [
+                'code' => '<?php // --taint-analysis
+                    $name = "safe";
+                    settype($name, ($name = (string) $_GET["name"]) ? "string" : "string");
+                    echo $name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnArrayMadeBySettype' => [
+                'code' => '<?php // --taint-analysis
+                    $names = (string) $_GET["name"];
+                    settype($names, "array");
+                    echo $names[0];',
                 'error_message' => 'TaintedHtml',
             ],
             'taintAnImmutableObjectBuiltInTheBodyFromAStringGivenToTheParameter' => [

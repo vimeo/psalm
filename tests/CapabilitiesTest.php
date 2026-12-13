@@ -8698,6 +8698,22 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
+            'impureToStringInSettype' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function greet(Name $n): string {
+                        settype($n, "string");
+                        return $n;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
             'impureToStringInEcho' => [
                 'code' => '<?php
                     final class Name {
