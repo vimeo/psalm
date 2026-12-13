@@ -68,7 +68,7 @@ final class ShellCommandTaints
         }
 
         foreach ($paths as $path => $_) {
-            $graph->addPath($argument_node, $sink, (string) $path);
+            $graph->addPath($argument_node, $sink, $path);
         }
     }
 
