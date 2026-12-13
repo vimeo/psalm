@@ -33,9 +33,11 @@ use Psalm\Storage\Assertion;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -3017,6 +3019,28 @@ final class LoopAnalyzer
                     );
                     $changed = true;
                 }
+            } elseif ($atomic instanceof TGenericObject) {
+                $start_params = self::getGenericObjectTypeParams($start_type, $atomic);
+                $end_params = self::getGenericObjectTypeParams($end_type, $atomic);
+
+                if ($start_params !== null && $end_params !== null) {
+                    $type_params = [];
+
+                    foreach ($end_params as $i => $end_param) {
+                        $type_params[] = self::widenIntRanges(
+                            $start_params[$i],
+                            self::getGrowingLiteralIntsAsRange($start_params[$i], $end_param),
+                            $bounds,
+                        );
+                    }
+
+                    if ($type_params != $end_params) {
+                        // the objects of the class the type holds are one object with the widened arguments
+                        $atomic = $atomic->setTypeParams($type_params);
+                        $key = $atomic->getKey();
+                        $changed = true;
+                    }
+                }
             } elseif ($atomic instanceof TArray) {
                 $start_value = self::getArrayValueType($start_type, null);
 
@@ -3034,6 +3058,76 @@ final class LoopAnalyzer
         }
 
         return $changed ? $end_type->setTypes($types) : $end_type;
+    }
+
+    /**
+     * The type arguments the objects of the class of $object the type holds have, all of them combined, null if it
+     * holds none or their arguments are not those of $object
+     *
+     * @return ?non-empty-list<Union>
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getGenericObjectTypeParams(Union $type, TGenericObject $object): ?array
+    {
+        $type_params = null;
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TGenericObject
+                || $atomic->value !== $object->value
+                || count($atomic->type_params) !== count($object->type_params)
+            ) {
+                continue;
+            }
+
+            if ($type_params === null) {
+                $type_params = $atomic->type_params;
+
+                continue;
+            }
+
+            foreach ($type_params as $i => $type_param) {
+                $type_params[$i] = Type::combineUnionTypes($type_param, $atomic->type_params[$i]);
+            }
+        }
+
+        return $type_params;
+    }
+
+    /**
+     * Literal ints that go past those the type started with are the next ones of a chain a pass can't follow to
+     * its end (`Collection<R>` of a `map()` adding 1): they are the range they span, to be widened as one
+     *
+     * @psalm-pure
+     */
+    private static function getGrowingLiteralIntsAsRange(Union $start_type, Union $end_type): Union
+    {
+        $start_bounds = self::getIntBounds($start_type);
+        $end_bounds = self::getIntBounds($end_type);
+
+        if ($start_bounds === null
+            || $end_bounds === null
+            || $start_bounds[0] === null
+            || $start_bounds[1] === null
+            || $end_bounds[0] === null
+            || $end_bounds[1] === null
+            || ($end_bounds[0] >= $start_bounds[0] && $end_bounds[1] <= $start_bounds[1])
+        ) {
+            return $end_type;
+        }
+
+        foreach ($end_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TInt && !$atomic instanceof TLiteralInt) {
+                return $end_type;
+            }
+        }
+
+        $types = array_filter(
+            $end_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => !$atomic instanceof TInt,
+        );
+        $types[] = new TIntRange(min($start_bounds[0], $end_bounds[0]), max($start_bounds[1], $end_bounds[1]));
+
+        return $end_type->setTypes($types);
     }
 
     /**
