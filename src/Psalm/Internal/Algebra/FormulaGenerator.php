@@ -38,10 +38,12 @@ use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsIdentical;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TConditional;
@@ -150,6 +152,11 @@ final class FormulaGenerator
                     $left_assertions,
                     static fn(Clause $clause): bool => !self::mentionsAnyAssigned($clause, $right_assigned_ids),
                 ));
+                $left_assertions = self::renameAssignedHaystacks(
+                    $left_assertions,
+                    $right_assigned_ids,
+                    $conditional->right,
+                );
             }
 
             $clauses = [...$left_assertions, ...$right_assertions];
@@ -1787,19 +1794,84 @@ final class FormulaGenerator
     private static function mentionsAnyAssigned(Clause $clause, array $assigned_ids): bool
     {
         foreach ($clause->possibilities as $var => $_) {
-            foreach ($assigned_ids as $assigned_id => $_) {
-                if ($var === $assigned_id
-                    || str_starts_with($var, $assigned_id . '[')
-                    || str_starts_with($var, $assigned_id . '->')
-                    || str_starts_with($assigned_id, $var . '[')
-                    || ExpressionIdentifier::dependsOnVar($var, $assigned_id)
-                ) {
-                    return true;
-                }
+            if (self::isChangedByAnyAssigned($var, $assigned_ids)) {
+                return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * @param array<string, true> $assigned_ids
+     * @psalm-pure
+     */
+    private static function isChangedByAnyAssigned(string $var, array $assigned_ids): bool
+    {
+        foreach ($assigned_ids as $assigned_id => $_) {
+            if ($var === $assigned_id
+                || str_starts_with($var, $assigned_id . '[')
+                || str_starts_with($var, $assigned_id . '->')
+                || str_starts_with($assigned_id, $var . '[')
+                || ExpressionIdentifier::dependsOnVar($var, $assigned_id)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * What `in_array($n, $a)` says of `$n` still holds once $expr changes `$a`, but it is about the array `$a` was: an
+     * id that is no variable keeps it apart from what `$a` is now
+     *
+     * @param list<Clause> $clauses
+     * @param array<string, true> $assigned_ids
+     * @return list<Clause>
+     */
+    private static function renameAssignedHaystacks(
+        array $clauses,
+        array $assigned_ids,
+        PhpParser\Node\Expr $expr,
+    ): array {
+        foreach ($clauses as $i => $clause) {
+            $possibilities = [];
+            $renamed = false;
+
+            foreach ($clause->possibilities as $var => $assertions) {
+                foreach ($assertions as $key => $assertion) {
+                    if (($assertion instanceof InArray || $assertion instanceof NotInArray)
+                        && $assertion->haystack !== null
+                        && self::isChangedByAnyAssigned($assertion->haystack, $assigned_ids)
+                    ) {
+                        $assertion = new ($assertion::class)(
+                            $assertion->type,
+                            '*' . (int) $expr->getAttribute('startFilePos') . ':' . $assertion->haystack,
+                            $assertion->always_held,
+                        );
+                        $key = (string) $assertion;
+                        $renamed = true;
+                    }
+
+                    $possibilities[$var][$key] = $assertion;
+                }
+            }
+
+            if ($renamed) {
+                $clauses[$i] = new Clause(
+                    $possibilities,
+                    $clause->creating_conditional_id,
+                    $clause->creating_object_id,
+                    $clause->wedge,
+                    $clause->reconcilable,
+                    $clause->generated,
+                    $clause->redefined_vars,
+                );
+            }
+        }
+
+        return $clauses;
     }
 
     /**
