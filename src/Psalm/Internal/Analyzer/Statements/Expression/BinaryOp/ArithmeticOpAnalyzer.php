@@ -1154,11 +1154,15 @@ final class ArithmeticOpAnalyzer
                 && ($left_type_part instanceof TIntRange || $right_type_part instanceof TIntRange)
             ) {
                 $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
+                $has_valid_right_operand = true;
+                $has_valid_left_operand = true;
                 return null;
             }
 
             if ($left_type_part instanceof TIntRange && $right_type_part instanceof TIntRange) {
                 self::analyzeOperandsBetweenIntRange($parent, $result_type, $left_type_part, $right_type_part);
+                $has_valid_right_operand = true;
+                $has_valid_left_operand = true;
                 return null;
             }
 
@@ -1171,6 +1175,8 @@ final class ArithmeticOpAnalyzer
                     $left_type_part,
                     $right_type_part,
                 );
+                $has_valid_right_operand = true;
+                $has_valid_left_operand = true;
                 return null;
             }
 
