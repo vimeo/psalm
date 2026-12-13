@@ -2688,10 +2688,20 @@ final class TypeCombiner
             ) {
                 $merged[] = $last;
                 $last = $range;
-            } elseif ($last->max_bound !== null
-                && ($range->max_bound === null || $range->max_bound > $last->max_bound)
-            ) {
-                $last = new TIntRange($last->min_bound, $range->max_bound);
+
+                continue;
+            }
+
+            $max_bound = TIntRange::getNewHighestBound($last->max_bound, $range->max_bound);
+
+            if ($max_bound !== $last->max_bound || $range->dependent_list_key !== $last->dependent_list_key) {
+                $last = new TIntRange(
+                    $last->min_bound,
+                    $max_bound,
+                    false,
+                    // the keys of a list merged with other ints are no keys of it
+                    $range->dependent_list_key === $last->dependent_list_key ? $last->dependent_list_key : null,
+                );
             }
         }
 

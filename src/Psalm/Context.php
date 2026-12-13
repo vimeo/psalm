@@ -585,9 +585,10 @@ final class Context
     public array $parent_remove_vars = [];
 
     /**
-     * The lists a key type of a variable in scope is bound to (see TIntRange::$dependent_list_key)
+     * The lists a key type of a variable in scope is bound to (see TIntRange::$dependent_list_key), each with a stamp
+     * of the last release of its keys, 0 for none (see releaseKeysBoundToList())
      *
-     * @var array<string, true>
+     * @var array<string, int>
      */
     public array $list_key_bound_lists = [];
 
@@ -1866,9 +1867,16 @@ final class Context
      * A key of a list (the one of `array_key_last()`, of a foreach) is a key the list has only as long as the list
      * is the one it was taken from: the types of the variables bound to $list_var_id are free of the binding once
      * the list is assigned, passed by reference, unset from or forgotten. A write under one of its offsets keeps it.
+     * The keys of `$a[$i]` are released with those of `$a`, and once `$i` changes.
      */
     public function releaseKeysBoundToList(string $list_var_id): void
     {
+        foreach ($this->list_key_bound_lists as $bound_list_var_id => $_) {
+            if (ExpressionIdentifier::dependsOnVar($bound_list_var_id, $list_var_id)) {
+                $this->releaseKeysBoundToList($bound_list_var_id);
+            }
+        }
+
         // a key taken in a nested scope (an if branch, a loop that breaks) reaches this one without being recorded
         // here: an array may have it
         if (!isset($this->list_key_bound_lists[$list_var_id])
@@ -1877,7 +1885,9 @@ final class Context
             return;
         }
 
-        unset($this->list_key_bound_lists[$list_var_id]);
+        if (isset($this->list_key_bound_lists[$list_var_id])) {
+            $this->list_key_bound_lists[$list_var_id] = ++self::$clause_removal_count;
+        }
 
         foreach ($this->vars_in_scope as $var_id => $type) {
             foreach ($type->getAtomicTypes() as $atomic_key => $atomic_type) {
@@ -1908,11 +1918,14 @@ final class Context
         Context $nested_context,
         ?StatementsAnalyzer $statements_analyzer = null,
     ): void {
-        // a list the nested scope released the keys of
-        foreach ($this->list_key_bound_lists as $list_var_id => $_) {
-            if (!isset($nested_context->list_key_bound_lists[$list_var_id])) {
+        foreach ($nested_context->list_key_bound_lists as $list_var_id => $stamp) {
+            // a list the nested scope released the keys of
+            if ($stamp > ($this->list_key_bound_lists[$list_var_id] ?? 0)) {
                 $this->releaseKeysBoundToList($list_var_id);
             }
+
+            // the keys taken in the nested scope reach this one
+            $this->list_key_bound_lists[$list_var_id] ??= 0;
         }
 
         foreach ($nested_context->parent_remove_vars as $var_id => $stamp) {

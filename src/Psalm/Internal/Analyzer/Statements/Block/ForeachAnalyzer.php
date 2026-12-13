@@ -1698,7 +1698,12 @@ final class ForeachAnalyzer
                     }
 
                     $iterated_var_id = ExpressionIdentifier::getExtendedVarId(
-                        $expr,
+                        // the keys of `$list ?? []` are those of $list
+                        $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+                            && $expr->right instanceof PhpParser\Node\Expr\Array_
+                            && $expr->right->items === []
+                            ? $expr->left
+                            : $expr,
                         $statements_analyzer->getFQCLN(),
                         $statements_analyzer,
                     );
@@ -1706,7 +1711,7 @@ final class ForeachAnalyzer
                     $iterator_atomic_type = $iterator_atomic_type->getGenericArrayType($iterated_var_id);
 
                     if ($iterated_var_id !== null) {
-                        $context->list_key_bound_lists[$iterated_var_id] = true;
+                        $context->list_key_bound_lists[$iterated_var_id] ??= 0;
                     }
                 } elseif (!$iterator_atomic_type instanceof TNonEmptyArray) {
                     $always_non_empty_array = false;
