@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -25,6 +26,7 @@ use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\ConditionalTaintSources;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -2033,8 +2035,9 @@ final class FunctionCallReturnTypeFetcher
         );
         $graph->addNode($return_node);
 
-        $removed_taints = InternalCallMapHandler::getReturnRemovedTaints($function_id);
         $input_taints = $statements_analyzer->getCodebase()->getInputTaints();
+        $removed_taints = InternalCallMapHandler::getReturnRemovedTaints($function_id)
+            | $stmt_type->getTaintsToRemove($input_taints);
 
         $args = $stmt->getArgs();
         $call_path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $params);
@@ -2045,11 +2048,18 @@ final class FunctionCallReturnTypeFetcher
                     continue;
                 }
 
+                $arg_path_type = $call_path_type ?? $path_type;
+                if (str_ends_with($arg_path_type, TaintFlowGraph::ARRAY_CONVERSION_SUFFIX)
+                    && CastAnalyzer::getArrayConversionSuffix($arg_type) === ''
+                ) {
+                    $arg_path_type = substr($arg_path_type, 0, -strlen(TaintFlowGraph::ARRAY_CONVERSION_SUFFIX));
+                }
+
                 foreach ($arg_type->parent_nodes as $parent_node) {
                     $graph->addPath(
                         $parent_node,
                         $return_node,
-                        $call_path_type ?? $path_type,
+                        $arg_path_type,
                         0,
                         $removed_taints | $arg_type->getTaintsToRemove($input_taints),
                         0,
@@ -2575,25 +2585,37 @@ final class FunctionCallReturnTypeFetcher
                 }
             }
 
-            self::taintUsingFlows(
-                $function_storage,
+            if (!self::taintUndoneEncoding(
+                $statements_analyzer,
                 $taint_flow_graph,
+                $function_storage,
                 $function_id,
                 $args,
                 $specialization_location,
                 $function_call_node,
-                $codebase->getInputTaints(),
                 $removed_taints | $conditionally_removed_taints,
                 $added_taints,
-                $arg_removed_taints,
-                $position_removed_taints,
-                $arg_position_removed_taints,
-                $arg_restored_taints,
-                $function_id === 'implode' || $function_id === 'join'
-                    ? self::getImplodedListFlows($statements_analyzer, $args)
-                    : [],
-                DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params),
-            );
+            )) {
+                self::taintUsingFlows(
+                    $function_storage,
+                    $taint_flow_graph,
+                    $function_id,
+                    $args,
+                    $specialization_location,
+                    $function_call_node,
+                    $codebase->getInputTaints(),
+                    $removed_taints | $conditionally_removed_taints,
+                    $added_taints,
+                    $arg_removed_taints,
+                    $position_removed_taints,
+                    $arg_position_removed_taints,
+                    $arg_restored_taints,
+                    $function_id === 'implode' || $function_id === 'join'
+                        ? self::getImplodedListFlows($statements_analyzer, $args)
+                        : [],
+                    DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params),
+                );
+            }
         }
 
         if (!$stmt->isFirstClassCallable()) {
@@ -2656,6 +2678,72 @@ final class FunctionCallReturnTypeFetcher
         }
 
         return $function_call_node;
+    }
+
+    /**
+     * For a call decoding what an encoder just returned (see DecodingCalls::getUndoneEncoding()), what the decoder
+     * gives back is what the string given to the encoder has, whatever the encoder removed: it flows from there, and
+     * the string decoded gives the rest
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @return bool false for any other call
+     */
+    private static function taintUndoneEncoding(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        FunctionLikeStorage $function_storage,
+        string $function_id,
+        array $args,
+        ?CodeLocation $specialization_location,
+        DataFlowNode $function_call_node,
+        int $removed_taints,
+        int $added_taints,
+    ): bool {
+        $encoding = DecodingCalls::getUndoneEncoding($statements_analyzer, $function_id, $args);
+
+        if ($encoding === null) {
+            return false;
+        }
+
+        [$encoder_id, $encoder_call] = $encoding;
+        $codebase = $statements_analyzer->getCodebase();
+        $encoder_storage = $codebase->functions->getStorage($statements_analyzer, $encoder_id);
+        $encoder_location = new CodeLocation($statements_analyzer->getSource(), $encoder_call);
+
+        $path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params)
+            ?? DecodingCalls::getDeclaredPathType($function_id, 'arg');
+        $given_back_taints = DataFlowGraph::DECODED_TAINTS[$path_type] ?? TaintKind::ALL;
+
+        $graph->addPath(
+            DataFlowNode::getForMethodArgument(
+                $encoder_id,
+                0,
+                $encoder_storage,
+                TaintFlowGraph::isCallSpecialized($graph, $codebase, $encoder_storage, $encoder_location)
+                    ? $encoder_location
+                    : null,
+            ),
+            $function_call_node,
+            'arg',
+            $added_taints | $function_storage->added_taints,
+            ~$given_back_taints | $removed_taints,
+        );
+
+        self::taintUsingFlows(
+            $function_storage,
+            $graph,
+            $function_id,
+            $args,
+            $specialization_location,
+            $function_call_node,
+            $codebase->getInputTaints(),
+            $removed_taints,
+            $added_taints,
+            [$given_back_taints],
+            call_path_type: 'arg',
+        );
+
+        return true;
     }
 
     /**
