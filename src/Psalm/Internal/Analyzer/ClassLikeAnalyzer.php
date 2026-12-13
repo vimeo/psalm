@@ -53,6 +53,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_fill_keys;
 use function array_keys;
 use function array_pop;
 use function array_search;
@@ -1293,12 +1294,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             foreach ($parent_storage->template_types as $template_name => $type_map) {
                 $extended_type = $storage->template_extended_params[$parent_storage->name][$template_name] ?? null;
 
-                foreach ($type_map as $declaring_class => $template_type) {
-                    if ($extended_type !== null
-                        && !TemplateDefaults::isLeftToBound($extended_type, $template_type)
-                    ) {
-                        $extended_types[$template_name] = [$declaring_class => $extended_type];
-                    }
+                if ($extended_type !== null) {
+                    $extended_types[$template_name] = array_fill_keys(array_keys($type_map), $extended_type);
                 }
             }
 

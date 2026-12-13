@@ -959,6 +959,99 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableAcceptingMoreThanATemplateBoundedByItself' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Version implements Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param callable(T): void $callback
+                     * @return T
+                     */
+                    function only(callable $callback): Comparable
+                    {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of int|string|array<T>
+                     * @param callable(T): void $callback
+                     * @param T $tree
+                     */
+                    function walk(callable $callback, int|string|array $tree): void {}
+
+                    $nullable = only(function (?Version $version): void {});
+                    $union = only(function (Version|string $version): void {});
+                    walk(function (int|array|null $node): void {}, [1, [2]]);',
+                'assertions' => [
+                    '$nullable===' => 'Version',
+                    '$union===' => 'Version',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'covariantTemplateBoundedByItselfKeepsTheUnionACallableAccepts' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version|Build> */
+                    final class Version implements Comparable {}
+
+                    /** @implements Comparable<Version|Build> */
+                    final class Build implements Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param callable(T): void $callback
+                     * @return T
+                     */
+                    function only(callable $callback): Comparable
+                    {
+                        throw new Exception();
+                    }
+
+                    $only = only(function (Version|Build|null $version): void {});',
+                'assertions' => ['$only===' => 'Build|Version'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateBoundedByItselfPassedToAnother' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param T $value
+                     * @param callable(T): void $callback
+                     * @return T
+                     */
+                    function visit(Comparable $value, callable $callback): Comparable
+                    {
+                        return $value;
+                    }
+
+                    /**
+                     * @template U of Comparable<U>
+                     * @param U $value
+                     * @param callable(object): void $takes_object
+                     * @param callable(Comparable): void $takes_comparable
+                     * @return U
+                     */
+                    function forward(Comparable $value, callable $takes_object, callable $takes_comparable): Comparable
+                    {
+                        visit($value, $takes_object);
+
+                        return visit($value, $takes_comparable);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
             'templatesBoundedByEachOther' => [
                 'code' => '<?php
                     /** @template E */
@@ -8091,7 +8184,7 @@ final class FunctionTemplateTest extends TestCase
                     {
                         walk($tree, function (int|float $node): void {});
                     }',
-                'error_message' => 'should be a subtype of float|int',
+                'error_message' => 'should be a subtype of int',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
