@@ -29,7 +29,7 @@ final class ConditionalReturnTypeTest extends TestCase
                 <?php
                 /**
                  * @param int|float $n
-                 * @return ($n is INF ? 'a' : ($n is NAN ? 'b' : string))
+                 * @return ($n is MissInf ? 'a' : ($n is MissNan ? 'b' : string))
                  */
                 function twoCondDoc($n) { return 'a'; }
 
@@ -41,7 +41,7 @@ final class ConditionalReturnTypeTest extends TestCase
 
                 /**
                  * @param int|float $n
-                 * @return ($n is INF ? 'a' : ($n is NAN ? 'b' : string))
+                 * @return ($n is MissInf ? 'a' : ($n is MissNan ? 'b' : string))
                  */
                 function twoCondSig($n): string { return 'a'; }
                 PHP,
@@ -55,12 +55,12 @@ final class ConditionalReturnTypeTest extends TestCase
 
         $this->assertSame(
             [
-                '4:UndefinedDocblockClass:Docblock-defined class, interface or enum named INF does not exist',
-                '4:UndefinedDocblockClass:Docblock-defined class, interface or enum named NAN does not exist',
+                '4:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissInf does not exist',
+                '4:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissNan does not exist',
                 '10:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissA does not exist',
                 '10:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissBranch does not exist',
-                '16:UndefinedDocblockClass:Docblock-defined class, interface or enum named INF does not exist',
-                '16:UndefinedDocblockClass:Docblock-defined class, interface or enum named NAN does not exist',
+                '16:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissInf does not exist',
+                '16:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissNan does not exist',
             ],
             $issues,
         );
@@ -4314,7 +4314,7 @@ final class ConditionalReturnTypeTest extends TestCase
                 'code' => '<?php
                     /**
                      * @param int|float $n
-                     * @return ($n is INF ? \'a\' : string)
+                     * @return ($n is MissInf ? \'a\' : string)
                      */
                     function docOnly($n) {
                         return \'a\';
@@ -4326,7 +4326,7 @@ final class ConditionalReturnTypeTest extends TestCase
             'conditionTypeOfAConditionalReturnWithANativeReturnTypeIsChecked' => [
                 'code' => '<?php
                     /**
-                     * @return ($n is INF ? \'a\' : string)
+                     * @return ($n is MissInf ? \'a\' : string)
                      */
                     function withSig(int|float $n): string {
                         return \'a\';
