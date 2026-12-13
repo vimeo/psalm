@@ -2808,10 +2808,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     );
                 }
 
+                // a default is a constant expression: only a native callable type forbids everything but null,
+                // a docblock one does not stop PHP from accepting a string or an array as the default
                 if ($default_type
                     && !$default_type->isNull()
-                    && $param_type->isSingleAndMaybeNullable()
-                    && $param_type->getCallableTypes()
+                    && $function_param->signature_type
+                    && $function_param->signature_type->isSingleAndMaybeNullable()
+                    && $function_param->signature_type->getCallableTypes()
                 ) {
                     IssueBuffer::maybeAdd(
                         new InvalidParamDefault(
