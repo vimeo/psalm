@@ -612,6 +612,74 @@ final class IfElseAnalyzer
                 $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($end_types, $codebase);
             }
         }
+
+        self::mergeArraysBeforeItemWrites(
+            $context,
+            $if_scope->end_contexts,
+            $vars_before_redefinitions,
+            $codebase,
+        );
+    }
+
+    /**
+     * After `if (!isset($a[$k])) { $a[$k] = []; }`, the items of the array but `$a[$k]` are those it had before the
+     * write in the branches that write to the item, and those it has in the other branches. An item known before that a
+     * branch forgot is not known after the `if` either.
+     *
+     * @param list<Context> $end_contexts
+     * @param array<string, Union> $vars_before
+     */
+    private static function mergeArraysBeforeItemWrites(
+        Context $context,
+        array $end_contexts,
+        array $vars_before,
+        Codebase $codebase,
+    ): void {
+        $array_var_ids = [];
+        $arrays_before = [];
+
+        foreach ($end_contexts as $i => $end_context) {
+            $arrays_before[$i] = [];
+
+            foreach ($end_context->arrays_before_item_writes as $item_var_id => $item_write) {
+                [$array_before, $array_type_id, $array_var_id] = $item_write;
+
+                if (isset($end_context->vars_in_scope[$array_var_id])
+                    && $end_context->vars_in_scope[$array_var_id]->getId() === $array_type_id
+                    && $end_context->isItemOfItsLastWrite($item_var_id)
+                ) {
+                    $array_var_ids[$item_var_id] = $array_var_id;
+                    $arrays_before[$i][$item_var_id] = $array_before;
+                }
+            }
+        }
+
+        $context->arrays_before_item_writes = [];
+
+        foreach ($array_var_ids as $item_var_id => $array_var_id) {
+            $merged_array_before = null;
+
+            foreach ($end_contexts as $i => $end_context) {
+                $array_before = $arrays_before[$i][$item_var_id] ?? $end_context->vars_in_scope[$array_var_id] ?? null;
+
+                if ($array_before === null
+                    || (isset($vars_before[$item_var_id]) && !isset($end_context->vars_in_scope[$item_var_id]))
+                ) {
+                    continue 2;
+                }
+
+                $merged_array_before = Type::combineUnionTypes($merged_array_before, $array_before, $codebase);
+            }
+
+            if ($merged_array_before !== null && isset($context->vars_in_scope[$array_var_id])) {
+                $context->arrays_before_item_writes[$item_var_id] = [
+                    $merged_array_before,
+                    $context->vars_in_scope[$array_var_id]->getId(),
+                    $array_var_id,
+                    $context->parent_remove_vars,
+                ];
+            }
+        }
     }
 
     /**
