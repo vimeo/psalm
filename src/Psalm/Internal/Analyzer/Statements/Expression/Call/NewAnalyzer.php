@@ -1111,7 +1111,7 @@ final class NewAnalyzer extends CallAnalyzer
                 null,
                 $new_location,
             );
-            $upper_bound->from_constructor_argument = true;
+            $upper_bound->from_constructor_argument = !$arg_upper_bound->from_union_part;
 
             $upper_bounds[] = $upper_bound;
         }

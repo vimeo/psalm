@@ -667,13 +667,16 @@ final class TypeVariableTracker
                 $comparison_result = new TypeComparisonResult();
                 $wider = $requirement;
                 $narrower = $earlier_bound;
+                // whether the key an element is compared from is optional says nothing about the type
+                $requirement_type = $requirement->type->setPossiblyUndefined(false, false);
+                $earlier_type = $earlier_bound->type->setPossiblyUndefined(false, false);
 
                 // as for a declared type, `Box<1|2>` is accepted as a `Box<int>`
                 $is_compatible = $earlier_bound->type->containsAnyLiteral()
                     || UnionTypeComparator::isContainedBy(
                         $codebase,
-                        $requirement->type,
-                        $earlier_bound->type,
+                        $requirement_type,
+                        $earlier_type,
                         false,
                         false,
                         $comparison_result,
@@ -686,8 +689,8 @@ final class TypeVariableTracker
 
                     $is_compatible = UnionTypeComparator::isContainedBy(
                         $codebase,
-                        $earlier_bound->type,
-                        $requirement->type,
+                        $earlier_type,
+                        $requirement_type,
                         false,
                         false,
                         $comparison_result,
