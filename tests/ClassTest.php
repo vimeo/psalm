@@ -200,6 +200,7 @@ final class ClassTest extends TestCase
 
     /**
      * @return iterable<string, array{string, string, bool, list<string>}>
+     * @psalm-pure
      */
     public static function provideReservedNamesByPhpVersion(): iterable
     {
@@ -832,6 +833,27 @@ final class ClassTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '7.4',
+            ],
+            'referenceToAGlobalClassLikeWhoseNameALaterPhpVersionReserves' => [
+                'code' => '<?php
+                    interface Object {
+                        public function foo(): int;
+                    }
+
+                    final class Mixed implements Object {
+                        public function foo(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(Mixed $a, Object $b): int {
+                        return $a->foo() + $b->foo();
+                    }
+
+                    f(new Mixed(), new Mixed());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.0',
             ],
             'interfaceAndTraitNamedResource' => [
                 'code' => '<?php
@@ -4637,6 +4659,17 @@ final class ClassTest extends TestCase
                 class Bar {}
                 ',
                 'error_message' => 'ReservedWord',
+            ],
+            'bodyOfAGlobalClassWhoseNameALaterPhpVersionReservesIsAnalysed' => [
+                'code' => '<?php
+                    final class mixed {
+                        public function foo(): int {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
             ],
             'classNamedResource' => [
                 'code' => '<?php
