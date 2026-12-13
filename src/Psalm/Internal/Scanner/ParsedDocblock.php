@@ -33,6 +33,9 @@ final class ParsedDocblock
     /**
      * Parse a PHP-version `@since` tag from a stub docblock.
      *
+     * Only major.minor is read: `@since 8.0.3` applies from PHP 8.0. Repeated declarations of one
+     * symbol must be listed in ascending `@since` order, since the last applicable one wins.
+     *
      * @psalm-capabilities read-props
      */
     public function parseSincePhpVersionId(string $file_path): ?int

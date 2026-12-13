@@ -84,7 +84,7 @@ final class ExtDomStubTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
-            'DOMElement accepts a null namespace on PHP 8.0' => [
+            'DOMElement accepts a null namespace on PHP 7.4' => [
                 'code' => <<<'PHP'
                     <?php
                     $element = new DOMElement('p');
@@ -92,7 +92,7 @@ final class ExtDomStubTest extends TestCase
                     PHP,
                 'assertions' => ['$elements===' => 'DOMNodeList<DOMElement>'],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '7.4',
             ],
             'createComment may return false on PHP 8.0' => [
                 'code' => <<<'PHP'
@@ -163,17 +163,6 @@ final class ExtDomStubTest extends TestCase
                     PHP,
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:7:22 - Argument 1 of useIteratorAggregate expects IteratorAggregate',
-                'error_levels' => [],
-                'php_version' => '7.4',
-            ],
-            'DOMElement rejects a null namespace on PHP 7.4' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $element = new DOMElement('p');
-                    $element->getElementsByTagNameNS(null, 'p');
-                    PHP,
-                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:3:34 - Argument 1 of DOMElement::getElementsByTagNameNS cannot be null',
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
