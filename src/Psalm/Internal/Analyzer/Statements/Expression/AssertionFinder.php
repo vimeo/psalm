@@ -4837,8 +4837,7 @@ final class AssertionFinder
 
     /**
      * What a value strictly found in the haystack can be. The negation excludes the values that each of the arrays the
-     * haystack can be always holds: any other value may be missing from it. One that the needle can't be is not
-     * excluded either, as that would be reported as redundant while the needle may be another value.
+     * haystack can be always holds: any other value may be missing from it.
      *
      * @return list<Assertion>
      */
@@ -4893,30 +4892,34 @@ final class AssertionFinder
             return [];
         }
 
+        $held_types = [];
         $assertions = [];
+        $needle_can_be_any_value = true;
 
         foreach ($value_type->getAtomicTypes() as $atomic_value_type) {
-            if (isset($always_held_values[IsType::getTypeKey($atomic_value_type)])
+            if (!isset($always_held_values[IsType::getTypeKey($atomic_value_type)])) {
+                continue;
+            }
+
+            $held_types[] = $atomic_value_type;
+            $assertions[] = $atomic_value_type instanceof TFalse
+                || $atomic_value_type instanceof TTrue
+                || $atomic_value_type instanceof TNull
+                ? new IsType($atomic_value_type)
+                : new IsIdentical($atomic_value_type);
+            $needle_can_be_any_value = $needle_can_be_any_value
                 && ($needle_type === null
                     || UnionTypeComparator::canExpressionTypesBeIdentical(
                         $codebase,
                         $needle_type,
                         new Union([$atomic_value_type]),
-                    ))
-            ) {
-                $assertions[] = $atomic_value_type instanceof TFalse
-                    || $atomic_value_type instanceof TTrue
-                    || $atomic_value_type instanceof TNull
-                    ? new IsType($atomic_value_type)
-                    : new IsIdentical($atomic_value_type);
-            }
+                    ));
         }
 
-        // the negation of InArray implies nothing, but is redundant for a value that can't be in the array: it goes
-        // before the negations that exclude values the array holds
-        return count($assertions) === count($value_type->getAtomicTypes())
+        // the negations of separate assertions are checked one by one: each has to be possible
+        return $needle_can_be_any_value && count($assertions) === count($value_type->getAtomicTypes())
             ? $assertions
-            : [new InArray($value_type, $haystack), ...$assertions];
+            : [new InArray($value_type, $haystack, $held_types ? new Union($held_types) : null)];
     }
 
     /**

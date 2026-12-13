@@ -2288,7 +2288,12 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     public static function getTypeInArray(Codebase $codebase, Union $existing_var_type, Union $new_var_type): ?Union
     {
-        $intersection = Type::intersectUnionTypes($new_var_type, $existing_var_type, $codebase);
+        $intersection = Type::intersectUnionTypes(
+            $new_var_type,
+            $existing_var_type,
+            $codebase,
+            allow_float_int_equality: false,
+        );
 
         if ($intersection !== null) {
             return $new_var_type->hasTemplate()

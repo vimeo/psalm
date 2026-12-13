@@ -379,6 +379,37 @@ final class InArrayTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'templateInAListOfObjectsNarrowsItsBound' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /**
+                     * @template T of A|B|C
+                     * @param T $o
+                     * @param list<A|C> $h
+                     * @return A|C|null
+                     */
+                    function f(object $o, array $h): ?object {
+                        return in_array($o, $h, true) ? $o : null;
+                    }',
+            ],
+            'floatIsNotInAListOfInts' => [
+                'code' => '<?php
+                    function f(?float $f, bool $x): void {
+                        if (in_array($f, [$x ? 1 : null], true)) {
+                            /** @psalm-check-type-exact $f = null */;
+                        }
+                    }
+
+                    /** @param list<1|2.5> $l */
+                    function g(float $f, array $l): void {
+                        if (in_array($f, $l, true)) {
+                            /** @psalm-check-type-exact $f = 2.5 */;
+                        }
+                    }',
+            ],
             'inAnArrayOrTheValuesOfATemplate' => [
                 'code' => '<?php
                     /**
@@ -1129,6 +1160,19 @@ final class InArrayTest extends TestCase
                         takesNonEmptyStrings($arr);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'notInAListAlwaysHoldingTheValueIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @param \'a\'|\'b\' $field
+                     * @param array{\'a\', \'b\', int} $list
+                     */
+                    function f(string $field, array $list): void {
+                        if (!in_array($field, $list, true)) {
+                            echo \'x\';
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'inArrayMultiLiteralIntNeedleChecksConstantList' => [
                 'code' => '<?php

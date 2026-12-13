@@ -19,6 +19,7 @@ use Psalm\Storage\Assertion\IsNotCountable;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
+use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -95,6 +96,21 @@ final class NegatedAssertionReconciler extends Reconciler
                 $statements_analyzer,
                 $inside_loop,
                 $failed_reconciliation,
+            );
+        }
+
+        if ($assertion instanceof NotInArray) {
+            return self::reconcileNotInArray(
+                $statements_analyzer,
+                $assertion,
+                $existing_var_type,
+                $old_var_type_string,
+                $key,
+                $negated,
+                $code_location,
+                $suppressed_issues,
+                $failed_reconciliation,
+                $inside_loop,
             );
         }
 
@@ -442,6 +458,75 @@ final class NegatedAssertionReconciler extends Reconciler
         }
 
         return $existing_var_type;
+    }
+
+    /**
+     * @param  string[]   $suppressed_issues
+     * @param  Reconciler::RECONCILIATION_*      $failed_reconciliation
+     */
+    private static function reconcileNotInArray(
+        StatementsAnalyzer $statements_analyzer,
+        NotInArray $assertion,
+        Union $existing_var_type,
+        string $old_var_type_string,
+        ?string $key,
+        bool $negated,
+        ?CodeLocation $code_location,
+        array $suppressed_issues,
+        int &$failed_reconciliation,
+        bool $inside_loop,
+    ): Union {
+        $is_redundant = SimpleAssertionReconciler::getTypeInArray(
+            $statements_analyzer->getCodebase(),
+            $existing_var_type,
+            $assertion->type,
+        ) === null;
+
+        $result_type = $existing_var_type;
+
+        if (!$is_redundant) {
+            foreach ($assertion->always_held?->getAtomicTypes() ?? [] as $held_type) {
+                if ($result_type->isUnionEmpty() || $result_type->isNever()) {
+                    break;
+                }
+
+                // the needle may not be this value but another one of the array: only the whole is reported
+                $ignored_failed_reconciliation = Reconciler::RECONCILIATION_OK;
+                $result_type = self::reconcile(
+                    $statements_analyzer,
+                    $held_type instanceof TNull || $held_type instanceof TTrue || $held_type instanceof TFalse
+                        ? new IsNotType($held_type)
+                        : new IsNotIdentical($held_type),
+                    $result_type,
+                    $result_type->getId(),
+                    $key,
+                    $negated,
+                    null,
+                    $suppressed_issues,
+                    $ignored_failed_reconciliation,
+                    $inside_loop,
+                );
+            }
+        }
+
+        if ($is_redundant || $result_type->isUnionEmpty() || $result_type->isNever()) {
+            if ($key && $code_location) {
+                self::triggerIssueForImpossible(
+                    $existing_var_type,
+                    $old_var_type_string,
+                    $key,
+                    $assertion,
+                    $is_redundant,
+                    $negated,
+                    $code_location,
+                    $suppressed_issues,
+                );
+            }
+
+            $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
+        }
+
+        return $result_type;
     }
 
     /**
