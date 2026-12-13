@@ -814,25 +814,4 @@ final class NegatedAssertionReconciler extends Reconciler
     {
         return $type instanceof TNamedObject && $type->is_static;
     }
-
-    private static function isAnalysedForAnotherClass(
-        StatementsAnalyzer $statements_analyzer,
-        Union $this_type,
-    ): bool {
-        if ($statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer) {
-            return true;
-        }
-
-        $code_class = $statements_analyzer->getFQCLN();
-
-        foreach ($this_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TNamedObject
-                && ($code_class === null || strtolower($atomic_type->value) !== strtolower($code_class))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 }
