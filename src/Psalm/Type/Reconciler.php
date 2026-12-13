@@ -374,6 +374,11 @@ class Reconciler
                 throw new InvalidArgumentException('Union::$types cannot be empty after get value for ' . $key);
             }
 
+            // empty() is true for an item the array doesn't have
+            if ($has_empty && $result_type?->possibly_missing_offset) {
+                $result_type = $result_type->setPossiblyUndefined(true);
+            }
+
             // a variable that is not set reads as null: only isset() and empty() tell it from one set to null
             $undefined_reads_as_null = $result_type
                 && $result_type->possibly_undefined
@@ -840,6 +845,20 @@ class Reconciler
                 $result_type = $result_type->setProperties(['possibly_filled_by_include' => true]);
             }
 
+            // the array has the item where a missing one, which reads as null, would fail the assertions
+            if ($before_adjustment && $before_adjustment->possibly_missing_offset) {
+                $result_type = $result_type->setProperties([
+                    'possibly_missing_offset' => !$asserts_offset_exists && self::nullPassesAssertions(
+                        $new_type_parts,
+                        $key,
+                        $statements_analyzer,
+                        $inside_loop,
+                        $template_type_map,
+                        $negated,
+                    ),
+                ]);
+            }
+
             // narrowing doesn't change the value: an object nothing else references stays so
             if ($before_adjustment && $before_adjustment->reference_free) {
                 $result_type = $result_type->setProperties(['reference_free' => true]);
@@ -857,6 +876,8 @@ class Reconciler
                 || $before_adjustment->different
                 // isset() decided what the type could not (a magic property), like it removes null from a nullable one
                 || $result_type->ignore_isset !== $before_adjustment->ignore_isset
+                // the array has the item now
+                || $result_type->possibly_missing_offset !== $before_adjustment->possibly_missing_offset
                 // a truthy offset the array was not known to have exists
                 || ($has_truthy && !$did_type_exist && str_ends_with($key, ']'));
 
@@ -2303,7 +2324,8 @@ class Reconciler
 
                     $lookup_key = $lookup_keys[0];
 
-                    $array_may_be_unset = $existing_keys[$base_key]->possibly_undefined;
+                    $array_may_be_unset = $existing_keys[$base_key]->possibly_undefined
+                        || $existing_keys[$base_key]->possibly_missing_offset;
 
                     $atomic_types = AtomicParts::splitIterables(
                         $existing_keys[$base_key]->getAtomicTypes(),
@@ -2541,8 +2563,8 @@ class Reconciler
                     }
 
                     // derived for an assertion on a nested offset, it is what a read of the item gives: isset() being
-                    // false still leaves the item possibly undefined
-                    if (!$offset_is_set
+                    // false still leaves the item possibly undefined, as does an array that may be missing itself
+                    if ((!$offset_is_set || $array_may_be_unset)
                         && !isset($new_assertions[$new_base_key])
                         && isset($existing_keys[$new_base_key])
                     ) {
@@ -3523,7 +3545,10 @@ class Reconciler
                     $negated,
                 );
 
-                if (!$null_candidate->isUnionEmpty() && !$null_candidate->isNever()) {
+                if ($failed_reconciliation !== self::RECONCILIATION_EMPTY
+                    && !$null_candidate->isUnionEmpty()
+                    && !$null_candidate->isNever()
+                ) {
                     $passes = true;
 
                     break;

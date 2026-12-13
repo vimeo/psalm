@@ -561,18 +561,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $has_variadic_param = $has_variadic_param || $param->is_variadic;
                 }
 
-                for ($i = count($args), $j = count($method_storage->params); $i < $j; ++$i) {
-                    $param = $method_storage->params[$i];
-
-                    if (!$param->is_optional
-                        && !$param->is_variadic
-                        && !$in_call_map
-                    ) {
-                        $result->too_few_arguments = true;
-                        $result->too_few_arguments_method_ids[] = $declaring_method_id ?? $method_id;
-                    }
-                }
-
                 if ($has_variadic_param || count($method_storage->params) >= count($args) || $in_call_map) {
                     $result->too_many_arguments = false;
                 } else {

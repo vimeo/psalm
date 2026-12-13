@@ -8,8 +8,12 @@ use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -169,6 +173,44 @@ final class CallableTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWrongArgumentCountIsReportedOnceOnACallableObject(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param callable-object(int, int): void $two
+                 * @param callable-object(int, int=): void $optional
+                 */
+                function f($two, $optional): void {
+                    $two(1);
+                    $two->__invoke(1);
+                    $two(1, 2, 3);
+                    $two->__invoke(1, 2, 3);
+                    $optional(1, 2, 3);
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '7: TooFewArguments - Too few arguments for object::__invoke - expecting parameter #2 to be passed',
+                '8: TooFewArguments - Too few arguments for object::__invoke - expecting parameter #2 to be passed',
+                '9: TooManyArguments - Too many arguments for object::__invoke - expecting 2 but saw 3',
+                '10: TooManyArguments - Too many arguments for object::__invoke - expecting 2 but saw 3',
+                '11: TooManyArguments - Too many arguments for object::__invoke - expecting 2 but saw 3',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type . ' - ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
     }
 
     public function testStrictOptionalCallableParamsKeepsARequiredContainerParamStrict(): void
@@ -6287,6 +6329,28 @@ final class CallableTest extends TestCase
                         if (is_callable($o)) {
                             takesIntToString($o);
                         }
+                    }',
+            ],
+            'callableObjectCalledWithTheArgumentsItsSignatureAccepts' => [
+                'code' => '<?php
+                    /**
+                     * @param callable-object(int, int=): void $optional
+                     * @param callable-object(int, int...): void $variadic
+                     * @param callable-object(int, int): void $two
+                     * @param callable-object[pure] $unknown
+                     * @param array{int, int} $args
+                     */
+                    function f($optional, $variadic, $two, $unknown, array $args): void {
+                        $optional(1);
+                        $optional->__invoke(1);
+                        $variadic(1);
+                        $variadic->__invoke(1);
+                        $variadic(1, 2, 3);
+                        $variadic->__invoke(1, 2, 3);
+                        $two(...$args);
+                        $two->__invoke(...$args);
+                        $unknown(1);
+                        $unknown->__invoke(1);
                     }',
             ],
             'callableObjectIsAcceptedForACallableOfTheSameSignature' => [

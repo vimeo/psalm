@@ -28717,6 +28717,17 @@ final class TaintTest extends TestCase
                     echo $value;',
                 'error_message' => 'TaintedHtml',
             ],
+            'argumentAfterAnInvalidPassByReferenceIsTainted' => [
+                'code' => '<?php
+                    function show(int &$count, string $html): void {
+                        echo $html;
+                        $count++;
+                    }
+
+                    /** @psalm-suppress InvalidPassByReference */
+                    show(1, (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintByRefParamOfAnImplementation' => [
                 'code' => '<?php // --taint-analysis
                     interface Reader {

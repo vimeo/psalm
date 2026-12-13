@@ -2457,7 +2457,7 @@ final class ArgumentsAnalyzer
                     $specialize_taint,
                     $args,
                 ) === false) {
-                    return;
+                    continue;
                 }
             }
 
@@ -2513,7 +2513,7 @@ final class ArgumentsAnalyzer
 
         // the type of these by-ref params names templates that later arguments bind: handled once they are bound
         foreach ($postponed_by_ref_offsets as $argument_offset => $_) {
-            if (self::handlePossiblyMatchingByRefParam(
+            self::handlePossiblyMatchingByRefParam(
                 $statements_analyzer,
                 $codebase,
                 (string) $method_id,
@@ -2530,9 +2530,7 @@ final class ArgumentsAnalyzer
                 $code_location,
                 $specialize_taint,
                 $args,
-            ) === false) {
-                return;
-            }
+            );
         }
 
         if ($statements_analyzer->taint_flow_graph
