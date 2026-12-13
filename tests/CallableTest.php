@@ -955,6 +955,42 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableContainedByStringArrayObject' => [
+                'code' => '<?php
+                    function describe(string|array|object $controller): void {}
+
+                    function viaParam(callable $controller): void {
+                        describe($controller);
+                    }
+
+                    function viaReturn(callable $controller): string|array|object {
+                        return $controller;
+                    }
+
+                    /** @param callable(int): string $c */
+                    function typedCallable(callable $c): string|array|object {
+                        describe($c);
+                        return $c;
+                    }
+
+                    /** @return callable-string|callable-array|callable-object */
+                    function toCallableParts(callable $c): string|array|object {
+                        return $c;
+                    }
+
+                    /** @return non-empty-string|non-empty-array<array-key, mixed>|object */
+                    function toNarrowerUnion(callable $c): string|array|object {
+                        return $c;
+                    }
+
+                    /** @return scalar|iterable<array-key, mixed>|object */
+                    function toBroaderUnion(callable $c): int|float|string|bool|iterable|object {
+                        return $c;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'narrowingThisInAConstructorKeepsWhatItsPropertiesAreInitialisedWith' => [
                 'code' => '<?php
                     interface Marker {}
@@ -6809,6 +6845,67 @@ final class CallableTest extends TestCase
                     $a = "";
                     $a();',
                 'error_message' => 'InvalidFunctionCall',
+            ],
+            'callableNotContainedByStringArray' => [
+                'code' => '<?php
+                    function f(string|array $x): void {}
+                    function g(callable $c): void {
+                        f($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableNotContainedByStringObject' => [
+                'code' => '<?php
+                    function f(string|object $x): void {}
+                    function g(callable $c): void {
+                        f($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableNotContainedByArrayObject' => [
+                'code' => '<?php
+                    function f(array|object $x): void {}
+                    function g(callable $c): void {
+                        f($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableNotContainedByStringArrayClosure' => [
+                'code' => '<?php
+                    function f(string|array|Closure $x): void {}
+                    function g(callable $c): void {
+                        f($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableNotContainedByStringAssocArrayObject' => [
+                'code' => '<?php
+                    /** @param string|array<string, mixed>|object $x */
+                    function f(string|array|object $x): void {}
+                    function g(callable $c): void {
+                        f($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableOrNullForStringArrayObject' => [
+                'code' => '<?php
+                    function f(string|array|object $x): void {}
+                    function g(?callable $c): void {
+                        f($c);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'callableMethodOutOfClassContextNonPublic' => [
                 'code' => '<?php

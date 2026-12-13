@@ -12,6 +12,8 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
+use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TConditional;
@@ -448,6 +450,20 @@ final class UnionTypeComparator
                 $type_match_found = true;
                 $all_to_string_cast = false;
                 $all_type_coerced_from_as_mixed = false;
+            } elseif (!$type_match_found
+                && self::isCallablePartContainedBy(
+                    $codebase,
+                    $input_type_part,
+                    $container_type,
+                    $container_type_parts,
+                    $ignore_null,
+                    $ignore_false,
+                    $union_comparison_result,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                )
+            ) {
+                continue;
             } elseif ($union_comparison_result && $alternative_bounds && !$unconditional_match) {
                 // every accepting alternative constrained a type variable, so
                 // whichever holds, the variables are bound by at least their
@@ -763,6 +779,57 @@ final class UnionTypeComparator
             $allow_interface_equality,
             $allow_float_int_equality,
         ) ?: null;
+    }
+
+    /**
+     * A callable is always a callable-string, a callable-array, or a callable-object.
+     *
+     * @param list<Atomic> $container_type_parts
+     */
+    private static function isCallablePartContainedBy(
+        Codebase $codebase,
+        Atomic $input,
+        Union $container,
+        array $container_type_parts,
+        bool $ignore_null,
+        bool $ignore_false,
+        ?TypeComparisonResult $union_comparison_result,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): bool {
+        if (!$input instanceof TCallable || count($container_type_parts) <= 1) {
+            return false;
+        }
+
+        $callable_parts_result = $union_comparison_result ? new TypeComparisonResult() : null;
+        $callable_parts = new Union([
+            new TCallableString($input->from_docblock),
+            Atomic::create('callable-array', from_docblock: $input->from_docblock),
+            new TCallableObject($input->from_docblock, $input),
+        ]);
+
+        if (!self::isContainedBy(
+            $codebase,
+            $callable_parts,
+            $container,
+            $ignore_null,
+            $ignore_false,
+            $callable_parts_result,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        )) {
+            return false;
+        }
+
+        if ($union_comparison_result && $callable_parts_result) {
+            $union_comparison_result->addTypeVariableBounds($callable_parts_result);
+
+            if ($callable_parts_result->to_string_cast) {
+                $union_comparison_result->to_string_cast = true;
+            }
+        }
+
+        return true;
     }
 
     /**
