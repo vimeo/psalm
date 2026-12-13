@@ -1128,6 +1128,11 @@ final class LoopAnalyzer
                 $always_assigned_unmodified_vars,
                 is_left_after_an_iteration: $pre_conditions === [],
             );
+
+            // a loop entered at least once whose body always returns or throws never goes on after it
+            if ($pre_conditions === [] && $final_actions === [ScopeAnalyzer::ACTION_END]) {
+                $loop_parent_context->has_returned = true;
+            }
         }
 
         $loop_parent_context->removeClausesOfVarsChangedIn($loop_context);

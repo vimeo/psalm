@@ -516,18 +516,6 @@ final class ForeachAnalyzer
             $vars_possibly_in_scope_before_loop,
         );
 
-        // a loop over a value with items, whose body always returns or throws, never goes on after it
-        if ($iterator_type !== null
-            && $always_non_empty_array
-            && ScopeAnalyzer::getControlActions(
-                $stmt->stmts,
-                $statements_analyzer->node_data,
-                [],
-            ) === [ScopeAnalyzer::ACTION_END]
-        ) {
-            $context->has_returned = true;
-        }
-
         if ($context->collect_exceptions) {
             $context->mergeExceptions($foreach_context);
             $context->mergeExceptions($inner_loop_context);
