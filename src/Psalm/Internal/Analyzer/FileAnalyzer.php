@@ -560,7 +560,6 @@ class FileAnalyzer extends SourceAnalyzer
 
         $vars_before = $this_context->vars_in_scope;
         $possibly_before = $this_context->vars_possibly_in_scope;
-        $issue_count_before = IssueBuffer::getAcceptedIssueCount();
 
         MethodMutationMemo::startRecording();
 
@@ -578,7 +577,7 @@ class FileAnalyzer extends SourceAnalyzer
             $this_context,
             $vars_before,
             $possibly_before,
-            $issue_count_before,
+            $this->getRootFilePath(),
         );
     }
 

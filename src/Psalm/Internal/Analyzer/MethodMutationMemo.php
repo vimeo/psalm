@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic\TNamedObject;
@@ -37,8 +38,8 @@ use function substr;
  * its own class: the subclasses of a base class all analyse the same constructor again. The analysis depends on
  * `$this` only through the members it looks up by name, as long as `$this` itself never escapes (passed, returned,
  * compared, `static::`...): a class whose members of all those names resolve to the same declarations gets the same
- * result. An analysis that raises an issue, escapes `$this` or gives a type naming a class between the method's class
- * and `$this` is not remembered.
+ * result and raises the same issues, which are added again. An analysis that escapes `$this`, or gives a type or an
+ * issue naming a class between the method's class and `$this`, or an issue in the file of `$this`, is not remembered.
  *
  * @internal
  */
@@ -56,12 +57,20 @@ final class MethodMutationMemo
      *     fingerprint: string,
      *     input: string,
      *     vars: array<string, Union>,
-     *     possibly: array<string, true>
+     *     possibly: array<string, true>,
+     *     issues: list<array{CodeIssue, array<string>, bool}>
      * }>>
      */
     private static array $entries = [];
 
-    /** @var list<array{methods: array<string, true>, properties: array<string, true>, escaped: bool}> */
+    /**
+     * @var list<array{
+     *     methods: array<string, true>,
+     *     properties: array<string, true>,
+     *     escaped: bool,
+     *     issues: list<array{CodeIssue, array<string>, bool}>
+     * }>
+     */
     private static array $recordings = [];
 
     /** @var ?WeakMap<PhpParser\Node\Stmt\ClassMethod, array{methods: array<string, true>, properties: array<string, true>}|null> */
@@ -143,6 +152,11 @@ final class MethodMutationMemo
                 $this_context->vars_possibly_in_scope[$var_id] = true;
             }
 
+            // the analysis would raise them again, and IssueBuffer keeps the first of equal ones
+            foreach ($entry['issues'] as [$issue, $suppressed_issues, $is_fixable]) {
+                IssueBuffer::accepts(clone $issue, $suppressed_issues, $is_fixable);
+            }
+
             $recording = array_pop(self::$recordings);
 
             if ($recording !== null) {
@@ -159,7 +173,7 @@ final class MethodMutationMemo
 
     public static function startRecording(): void
     {
-        self::$recordings[] = ['methods' => [], 'properties' => [], 'escaped' => false];
+        self::$recordings[] = ['methods' => [], 'properties' => [], 'escaped' => false, 'issues' => []];
     }
 
     public static function abandonRecording(): void
@@ -179,7 +193,7 @@ final class MethodMutationMemo
         Context $this_context,
         array $vars_before,
         array $possibly_before,
-        int $issue_count_before,
+        string $root_file_path,
     ): void {
         $recording = array_pop(self::$recordings);
 
@@ -194,6 +208,7 @@ final class MethodMutationMemo
             $outer['methods'] += $recording['methods'];
             $outer['properties'] += $recording['properties'];
             $outer['escaped'] = $outer['escaped'] || $recording['escaped'];
+            $outer['issues'] = [...$outer['issues'], ...$recording['issues']];
             self::$recordings[] = $outer;
         }
 
@@ -201,7 +216,6 @@ final class MethodMutationMemo
 
         if ($this_storage === null
             || $recording['escaped']
-            || IssueBuffer::getAcceptedIssueCount() !== $issue_count_before
             || ($this_context->vars_in_scope['$this'] ?? null) !== ($vars_before['$this'] ?? null)
             || count(self::$entries[$key] ?? []) >= self::MAX_ENTRIES_PER_KEY
         ) {
@@ -228,6 +242,13 @@ final class MethodMutationMemo
             }
         }
 
+        // another `$this` raises the same issues, unless they are in the file of its class or name it
+        foreach ($recording['issues'] as [$issue]) {
+            if ($issue->getFilePath() === $root_file_path || self::namesAny($issue->message, $own_class_names)) {
+                return;
+            }
+        }
+
         $vars = [];
 
         foreach ($this_context->vars_in_scope as $var_id => $type) {
@@ -241,12 +262,8 @@ final class MethodMutationMemo
                 return;
             }
 
-            $type_id = strtolower($type->getId());
-
-            foreach ($own_class_names as $own_class_name) {
-                if (str_contains($type_id, $own_class_name)) {
-                    return;
-                }
+            if (self::namesAny($type->getId(), $own_class_names)) {
+                return;
             }
 
             $vars[$var_id] = $type;
@@ -271,7 +288,43 @@ final class MethodMutationMemo
             'input' => $input,
             'vars' => $vars,
             'possibly' => $possibly,
+            'issues' => $recording['issues'],
         ];
+    }
+
+    /**
+     * Notes an issue the analysis of the innermost recording raises
+     *
+     * @param array<string> $suppressed_issues
+     */
+    public static function noteIssue(CodeIssue $issue, array $suppressed_issues, bool $is_fixable): void
+    {
+        $last = count(self::$recordings) - 1;
+
+        if ($last >= 0) {
+            self::$recordings[$last]['issues'][] = [clone $issue, $suppressed_issues, $is_fixable];
+        }
+    }
+
+    public static function isRecording(): bool
+    {
+        return self::$recordings !== [];
+    }
+
+    /**
+     * @param list<string> $class_names lowercase
+     */
+    private static function namesAny(string $text, array $class_names): bool
+    {
+        $text = strtolower($text);
+
+        foreach ($class_names as $class_name) {
+            if (str_contains($text, $class_name)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -8,6 +8,7 @@ use Psalm\CodeLocation\Raw;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Analyzer\MethodMutationMemo;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\Codebase\ClassLikes;
@@ -192,6 +193,10 @@ final class IssueBuffer
      */
     public static function accepts(CodeIssue $e, array $suppressed_issues = [], bool $is_fixable = false): bool
     {
+        if (MethodMutationMemo::isRecording()) {
+            MethodMutationMemo::noteIssue($e, $suppressed_issues, $is_fixable);
+        }
+
         ++self::$accepted_issue_count;
         $e->group_key ??= self::$issue_group;
 
