@@ -205,36 +205,7 @@ final class IfAnalyzer
             $new_possibly_assigned_var_ids,
         );
 
-        $if_scope->references_rebound_in_blocks
-            += $outer_context->mergeConstraintsOfReferencesReboundIn($if_context, $stmt->stmts, $codebase);
-
-        foreach ($if_context->byref_constraints as $var_id => $byref_constraint) {
-            if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
-                continue;
-            }
-
-            if (isset($outer_context->byref_constraints[$var_id])
-                && $byref_constraint->type
-                && ($outer_constraint_type = $outer_context->byref_constraints[$var_id]->type)
-                && !UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $byref_constraint->type,
-                    $outer_constraint_type,
-                )
-            ) {
-                IssueBuffer::maybeAdd(
-                    new ConflictingReferenceConstraint(
-                        'There is more than one pass-by-reference constraint on ' . $var_id
-                            . ' between ' . $byref_constraint->type->getId()
-                            . ' and ' . $outer_constraint_type->getId(),
-                        new CodeLocation($statements_analyzer, $stmt, $outer_context->include_location, true),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                $outer_context->byref_constraints[$var_id] = $byref_constraint;
-            }
-        }
+        self::mergeReferenceConstraints($statements_analyzer, $if_scope, $if_context, $outer_context, $stmt);
 
         if (!$has_leaving_statements) {
             self::updateIfScope(
@@ -423,6 +394,51 @@ final class IfAnalyzer
                 ) {
                     Reconciler::updateDependentVarOfBranch($codebase, $branch_context, $var_id, $changed_var_id);
                 }
+            }
+        }
+    }
+
+    /**
+     * Keeps the constraints the references have at the end of a branch, and reports those that conflict with the ones
+     * they have outside of it
+     */
+    public static function mergeReferenceConstraints(
+        StatementsAnalyzer $statements_analyzer,
+        IfScope $if_scope,
+        Context $branch_context,
+        Context $outer_context,
+        PhpParser\Node\Stmt\If_|PhpParser\Node\Stmt\ElseIf_|PhpParser\Node\Stmt\Else_ $branch,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $if_scope->references_rebound_in_blocks
+            += $outer_context->mergeConstraintsOfReferencesReboundIn($branch_context, $branch->stmts, $codebase);
+
+        foreach ($branch_context->byref_constraints as $var_id => $byref_constraint) {
+            if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
+                continue;
+            }
+
+            if (isset($outer_context->byref_constraints[$var_id])
+                && $byref_constraint->type
+                && ($outer_constraint_type = $outer_context->byref_constraints[$var_id]->type)
+                && !UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $byref_constraint->type,
+                    $outer_constraint_type,
+                )
+            ) {
+                IssueBuffer::maybeAdd(
+                    new ConflictingReferenceConstraint(
+                        'There is more than one pass-by-reference constraint on ' . $var_id
+                            . ' between ' . $byref_constraint->type->getId()
+                            . ' and ' . $outer_constraint_type->getId(),
+                        new CodeLocation($statements_analyzer, $branch, $outer_context->include_location, true),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            } else {
+                $outer_context->byref_constraints[$var_id] = $byref_constraint;
             }
         }
     }

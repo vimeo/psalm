@@ -11,9 +11,6 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
-use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Issue\ConflictingReferenceConstraint;
-use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyDoesNotExist;
 use Psalm\Storage\Assertion\IsNotIsset;
@@ -42,8 +39,6 @@ final class ElseAnalyzer
         Context $outer_context,
         ?PhpParser\Node\Expr $if_cond = null,
     ): ?bool {
-        $codebase = $statements_analyzer->getCodebase();
-
         if (!$else && !$if_scope->negated_clauses && !$else_context->clauses) {
             $if_scope->final_actions = array_merge([ScopeAnalyzer::ACTION_NONE], $if_scope->final_actions);
             $if_scope->assigned_var_ids = [];
@@ -162,34 +157,13 @@ final class ElseAnalyzer
         $else_context->possibly_assigned_var_ids += $pre_possibly_assigned_var_ids;
 
         if ($else) {
-            $if_scope->references_rebound_in_blocks
-                += $outer_context->mergeConstraintsOfReferencesReboundIn($else_context, $else->stmts, $codebase);
-
-            foreach ($else_context->byref_constraints as $var_id => $byref_constraint) {
-                if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
-                    continue;
-                }
-
-                if (isset($outer_context->byref_constraints[$var_id])
-                    && ($outer_constraint_type = $outer_context->byref_constraints[$var_id]->type)
-                    && $byref_constraint->type
-                    && !UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        $byref_constraint->type,
-                        $outer_constraint_type,
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new ConflictingReferenceConstraint(
-                            'There is more than one pass-by-reference constraint on ' . $var_id,
-                            new CodeLocation($statements_analyzer, $else, $outer_context->include_location, true),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } else {
-                    $outer_context->byref_constraints[$var_id] = $byref_constraint;
-                }
-            }
+            IfAnalyzer::mergeReferenceConstraints(
+                $statements_analyzer,
+                $if_scope,
+                $else_context,
+                $outer_context,
+                $else,
+            );
         }
 
         $final_actions = $else
