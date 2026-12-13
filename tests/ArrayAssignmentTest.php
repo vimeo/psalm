@@ -4750,6 +4750,135 @@ final class ArrayAssignmentTest extends TestCase
                         return $list;
                     }',
             ],
+            'writeUnderTheForeachKeysOfANestedListKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<list<int>> $rows
+                     * @return list<list<int>>
+                     */
+                    function f(array $rows): array {
+                        foreach ($rows as $i => $row) {
+                            foreach ($rows[$i] as $j => $_) {
+                                $rows[$i][$j] = 1;
+                            }
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheForeachKeysOfANestedListOrAnEmptyArrayKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheForeachKeysOfAListUnderALiteralKeyKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: list<int>} $rows
+                     * @return array{a: list<int>}
+                     */
+                    function f(array $rows): array {
+                        foreach ($rows["a"] as $i => $_) {
+                            $rows["a"][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'nestedWriteUnderTheForeachKeysOfANestedListKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<list<array{n: int}>> $rows
+                     * @return list<list<array{n: int}>>
+                     */
+                    function f(array $rows, int $i): array {
+                        if (isset($rows[$i])) {
+                            foreach ($rows[$i] as $j => $_) {
+                                $rows[$i][$j]["n"] = 1;
+                            }
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheLastKeyOfANestedListKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        if (isset($rows[$k])) {
+                            $rows[$k][array_key_last($rows[$k])] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeToAnItemOfANestedListAfterIssetKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k, int $i): array {
+                        if (isset($rows[$k][$i])) {
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheForeachKeysOfANestedListShapeKeepsIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list{0: int, 1?: int}> $rows
+                     * @return array<string, list{0: int, 1?: int}>
+                     */
+                    function f(array $rows, string $k): array {
+                        if (isset($rows[$k])) {
+                            foreach ($rows[$k] as $i => $_) {
+                                $rows[$k][$i] = 1;
+                            }
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheForeachKeysOfANestedListOfAPropertyKeepsItAList' => [
+                'code' => '<?php
+                    final class Foo {
+                        /** @var array<string, list<int>> */
+                        public array $lists = [];
+
+                        /** @var list<int> */
+                        public array $list = [];
+
+                        public function write(string $k): void {
+                            foreach ($this->lists[$k] ?? [] as $i => $_) {
+                                $this->lists[$k][$i] = 1;
+                            }
+                        }
+                    }
+
+                    /** @param array<string, Foo> $foos */
+                    function write(array $foos, string $k): void {
+                        if (isset($foos[$k])) {
+                            foreach ($foos[$k]->list as $i => $_) {
+                                $foos[$k]->list[$i] = 1;
+                            }
+                        }
+                    }',
+            ],
             'assignWithStaticClassOffsetKeepsTheKeyTypeOfTheProperty' => [
                 'code' => '<?php
                     /**
@@ -6552,6 +6681,240 @@ final class ArrayAssignmentTest extends TestCase
                         $list[$key]["name"] = "baz";
 
                         return $list;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfAnotherNestedList' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $rows[$x][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterItsKeyChanged' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $k = $x;
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterItsIntKeyWasIncremented' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, list<int>> $rows
+                     * @return array<int, list<int>>
+                     */
+                    function f(array $rows, int $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $k++;
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterTheOuterArrayWasReplaced' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $rows = ["a" => [1]];
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterItWasReplaced' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $rows[$k] = [1];
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterAnItemThatMayBeItWasReplaced' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $rows[$x] = [1];
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterItShrank' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            array_pop($rows[$k]);
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterItWasUnset' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            unset($rows[$k]);
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListTakenInABranchAfterItsKeyChanged' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        if (isset($rows[$k])) {
+                            $i = array_key_last($rows[$k]);
+                        } else {
+                            return [];
+                        }
+                        $k = $x;
+                        $rows[$k][$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListAfterItsKeyWasPassedByReference' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            change($k);
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }
+
+                    function change(string &$k): void {
+                        $k .= "a";
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyLeftByTheForeachOverANestedListOfAnOuterForeach' => [
+                'code' => '<?php
+                    /**
+                     * @param list<list<int>> $rows
+                     * @return list<list<int>>
+                     */
+                    function f(array $rows): array {
+                        $j = 5;
+                        foreach ($rows as $i => $_) {
+                            foreach ($rows[$i] as $j => $_) {
+                            }
+                            $rows[$i][$j] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyLeftByAForeachThatMayNotRun' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = 5;
+                        foreach ($rows as $i => $_) {
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfAListUnderAKeyThatMayBeReplaced' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, list<int>> $rows
+                     * @param array<string, int> $keys
+                     * @return array<int, list<int>>
+                     */
+                    function f(array $rows, array $keys, string $x): array {
+                        if (isset($keys["a"], $rows[$keys["a"]])) {
+                            foreach ($rows[$keys["a"]] as $i => $_) {
+                                $keys[$x] = 7;
+                                $rows[$keys["a"]][$i] = 1;
+                            }
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeysOfTheWrongCoalesceOperand' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [1, 2] as $i => $_) {
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
             ],
