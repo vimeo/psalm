@@ -19,6 +19,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
 use function array_any;
+use function in_array;
 use function strtolower;
 
 /**
@@ -112,9 +113,12 @@ final class ThrowAnalyzer
     {
         $catch_classes = [];
         $left_try_scopes = [];
+        $var_ids_changed_before_catch = [];
 
         // an exception the catches of a try may not take reaches the ones around it
         for ($try_scope = $context->try_scope; $try_scope !== null; $try_scope = $try_scope->outer) {
+            $var_ids_changed_before_catch += $try_scope->var_ids_changed_before_catch;
+
             $may_be_caught_by = static fn(string $catch_class): bool
                 => self::mayBeCaughtBy($codebase, $thrown_type, $catch_class);
 
@@ -128,6 +132,7 @@ final class ThrowAnalyzer
 
             foreach ($context->vars_in_scope as $var_id => $type) {
                 if (!isset($context_before->vars_in_scope[$var_id])
+                    || isset($var_ids_changed_before_catch[$var_id])
                     || ($context->parent_remove_vars[$var_id] ?? null)
                         !== ($context_before->parent_remove_vars[$var_id] ?? null)
                 ) {
@@ -169,6 +174,10 @@ final class ThrowAnalyzer
      */
     public static function isAlwaysCaught(Codebase $codebase, array $catch_classes, ?Union $thrown_type): bool
     {
+        if (in_array('throwable', $catch_classes, true)) {
+            return true;
+        }
+
         if ($thrown_type === null) {
             return false;
         }

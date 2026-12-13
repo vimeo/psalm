@@ -252,10 +252,14 @@ final class TryAnalyzer
         $has_continuing_catch = false;
         $earlier_catch_classes = [];
 
+        // what the catches throw runs the finally and leaves the try
+        $try_scope->catch_classes = [];
+
         /** @var int $i */
         foreach ($stmt->catches as $i => $catch) {
             $catch_context = clone $original_context;
             $catch_context->has_returned = false;
+            $catch_context->try_scope = $try_scope;
             $changed_var_ids = $newly_assigned_var_ids;
 
             // what a branch that throws assigned is there for the catches that can take its exception, also those that
@@ -309,9 +313,7 @@ final class TryAnalyzer
             $earlier_catch_classes = [...$earlier_catch_classes, ...$try_scope->catch_classes_by_catch[$i]];
 
             // an exception this catch throws takes them to the catches around the try
-            foreach ($changed_var_ids as $changed_var_id => $_) {
-                $catch_context->removeVarFromConflictingClauses($changed_var_id);
-            }
+            $try_scope->var_ids_changed_before_catch = $changed_var_ids;
 
             foreach ($catch_context->vars_in_scope as $var_id => $type) {
                 if (!isset($old_context->vars_in_scope[$var_id])) {

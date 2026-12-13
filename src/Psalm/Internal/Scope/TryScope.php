@@ -49,7 +49,8 @@ final class TryScope
     public array $overwritten_parent_nodes = [];
 
     /**
-     * The classes the catches of the try name, in lowercase
+     * The classes the catches of the try name, in lowercase: none while a catch is analysed, as what it throws leaves
+     * the try
      *
      * @var list<string>
      */
@@ -73,6 +74,13 @@ final class TryScope
      * The try the body of this one is in
      */
     public ?TryScope $outer = null;
+
+    /**
+     * The variables the catch being analysed may see changed by the body
+     *
+     * @var array<string, mixed>
+     */
+    public array $var_ids_changed_before_catch = [];
 
     /**
      * What the finally assigns on every path, or null when it always leaves: no exception gets out of the try then

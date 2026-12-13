@@ -804,6 +804,55 @@ final class TryCatchTest extends TestCase
                         return null;
                     }',
             ],
+            'outerCatchSeesWhatTheInnerFinallyAssignedInsteadOfTheInnerCatch' => [
+                'code' => '<?php
+                    function import(bool $missing): ?int
+                    {
+                        $status = null;
+
+                        try {
+                            try {
+                                if ($missing) {
+                                    throw new RuntimeException();
+                                }
+                            } catch (RuntimeException $e) {
+                                $status = "missing file";
+                                throw new LogicException($status, 0, $e);
+                            } finally {
+                                $status = 1;
+                            }
+                        } catch (LogicException $e) {
+                            return $status;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'outerCatchSeesWhatTheInnerFinallyAssignedInsteadOfTheBranchWhoseExceptionIsWrapped' => [
+                'code' => '<?php
+                    function import(bool $missing): ?int
+                    {
+                        $status = null;
+
+                        try {
+                            try {
+                                if ($missing) {
+                                    $status = "missing file";
+                                    echo $status;
+                                    throw new RuntimeException();
+                                }
+                            } catch (RuntimeException $e) {
+                                throw new LogicException("failed", 0, $e);
+                            } finally {
+                                $status = 1;
+                            }
+                        } catch (LogicException $e) {
+                            return $status;
+                        }
+
+                        return null;
+                    }',
+            ],
             'outerCatchDoesNotSeeWhatABranchAssignedWhenTheInnerFinallyReturns' => [
                 'code' => '<?php
                     function import(bool $missing): void
@@ -826,6 +875,91 @@ final class TryCatchTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'outerCatchDoesNotSeeWhatTheInnerCatchAssignedWhenTheInnerFinallyReturns' => [
+                'code' => '<?php
+                    function import(bool $missing): ?int
+                    {
+                        $status = null;
+
+                        try {
+                            try {
+                                if ($missing) {
+                                    throw new RuntimeException();
+                                }
+                            } catch (RuntimeException $e) {
+                                $status = "missing file";
+                                throw new LogicException($status, 0, $e);
+                            } finally {
+                                return 3;
+                            }
+                        } catch (LogicException $e) {
+                            return $status;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'outerCatchDoesNotSeeWhatABranchAssignedBeforeANeverCallTheInnerCatchAlwaysTakes' => [
+                'code' => '<?php
+                    /** @return never */
+                    function fail(): void
+                    {
+                        throw new RuntimeException();
+                    }
+
+                    function import(bool $missing): ?int
+                    {
+                        $status = null;
+
+                        try {
+                            try {
+                                if ($missing) {
+                                    $status = "missing file";
+                                    echo $status;
+                                    fail();
+                                }
+                            } catch (Throwable $e) {
+                                return 0;
+                            }
+
+                            echo random_int(0, 5);
+                        } catch (Exception $e) {
+                            return $status;
+                        }
+
+                        return 1;
+                    }',
+            ],
+            'conditionHoldsAfterATryWhoseCatchBreaksEvenIfABranchThatThrowsChangedIt' => [
+                'code' => '<?php
+                    final class File
+                    {
+                        public int $size = 0;
+                    }
+
+                    function import(?File $file, ?File $fallback, int $mode, bool $missing): int
+                    {
+                        if ($file === null && $fallback === null) {
+                            return 0;
+                        }
+
+                        switch ($mode) {
+                            case 1:
+                                try {
+                                    if ($missing) {
+                                        $file = null;
+                                        throw new RuntimeException();
+                                    }
+                                } catch (RuntimeException $e) {
+                                    break;
+                                }
+
+                                return $file === null ? $fallback->size : $file->size;
+                        }
+
+                        return 1;
+                    }',
             ],
             'catchDoesNotSeeWhatABranchAssignedBeforeAnExceptionAnEarlierCatchTakes' => [
                 'code' => '<?php
