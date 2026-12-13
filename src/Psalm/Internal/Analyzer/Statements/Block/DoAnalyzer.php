@@ -104,6 +104,8 @@ final class DoAnalyzer
             throw new UnexpectedValueException('There should be an inner loop context');
         }
 
+        $item_writes = $context->getItemWrites();
+
         $cond_id = spl_object_id($stmt->cond);
 
         // what the condition asserts can depend on the types of its operands (`$i-- > 0`), known once it is analysed
@@ -218,6 +220,8 @@ final class DoAnalyzer
                 ...$inner_loop_context->assigned_var_ids,
             ];
         }
+
+        $context->mergeItemWrites([$item_writes], [], $codebase);
 
         $do_context->loop_scope = null;
 

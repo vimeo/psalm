@@ -74,6 +74,13 @@ final class TryScope
     public array $parent_remove_vars = [];
 
     /**
+     * What Context::getItemWrites() returns everywhere the try may be left
+     *
+     * @var list<array{array<string, array{Union, string}>, array<string, Union>}>
+     */
+    public array $item_writes = [];
+
+    /**
      * The try the body of this one is in
      */
     public ?TryScope $outer = null;
@@ -104,16 +111,17 @@ final class TryScope
     /**
      * What changed where an exception or a return leaves the try, and maybe the ones around it
      *
-     * @param array<string, int> $parent_remove_vars
      * @psalm-capabilities read-props|write-this-props|write-props
      */
-    public function addChanges(array $parent_remove_vars): void
+    public function addChanges(Context $context): void
     {
-        foreach ($parent_remove_vars as $var_id => $stamp) {
+        $this->item_writes[] = $context->getItemWrites();
+
+        foreach ($context->parent_remove_vars as $var_id => $stamp) {
             $this->parent_remove_vars[$var_id] = max($stamp, $this->parent_remove_vars[$var_id] ?? 0);
         }
 
-        $this->outer?->addChanges($parent_remove_vars);
+        $this->outer?->addChanges($context);
     }
 
     /**

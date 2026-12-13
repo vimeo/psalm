@@ -1777,49 +1777,72 @@ final class Context
     }
 
     /**
-     * The items (see $arrays_before_item_writes) that are the only ones of their array written to since the type
-     * recorded for it, with the id of that type
+     * Where a path ends: the items (see $arrays_before_item_writes) that are the only ones of their array written to
+     * since the type recorded for it, each with that type and the variable id of the array, and the variables
      *
      * @internal
-     * @return array<string, string>
+     * @return array{array<string, array{Union, string}>, array<string, Union>}
      * @psalm-mutation-free
      */
-    public function getOnlyWrittenItems(): array
+    public function getItemWrites(): array
     {
-        $type_ids = [];
+        $items = [];
 
         foreach ($this->arrays_before_item_writes as $item_var_id => [$array_before, , $array_var_id]) {
             if (isset($this->vars_in_scope[$array_var_id])
                 && $this->wasOnlyItemWritten($item_var_id, $this->vars_in_scope[$array_var_id])
                 && $this->isItemOfItsLastWrite($item_var_id)
             ) {
-                $type_ids[$item_var_id] = $array_before->getId();
+                $items[$item_var_id] = [$array_before, $array_var_id];
             }
         }
 
-        return $type_ids;
+        // the variables of a context may be PHP references to each other
+        $vars = [];
+
+        foreach ($this->vars_in_scope as $var_id => $type) {
+            $vars[$var_id] = $type;
+        }
+
+        return [$items, $vars];
     }
 
     /**
-     * The types of the variables are merged where several paths meet: on all of them, the items were the only ones of
-     * their array written to (see getOnlyWrittenItems()), so they still are
+     * Where paths meet: after `if (!isset($a[$k])) { $a[$k] = []; }`, the items of the array but `$a[$k]` are those it
+     * had before the write on the paths that write to the item, and those it has on the other ones. An item known
+     * before that a path forgot is not known there either.
      *
      * @internal
-     * @param array<string, string> $item_type_ids
-     * @psalm-external-mutation-free
+     * @param list<array{array<string, array{Union, string}>, array<string, Union>}> $paths see getItemWrites()
+     * @param array<string, Union> $vars_before the variables where the paths start
      */
-    public function keepOnlyWrittenItems(array $item_type_ids): void
+    public function mergeItemWrites(array $paths, array $vars_before, Codebase $codebase): void
     {
-        foreach ($item_type_ids as $item_var_id => $_) {
-            if (!isset($this->arrays_before_item_writes[$item_var_id])) {
-                continue;
+        $this->arrays_before_item_writes = [];
+        $array_var_ids = [];
+
+        foreach ($paths as [$items]) {
+            foreach ($items as $item_var_id => [, $array_var_id]) {
+                $array_var_ids[$item_var_id] = $array_var_id;
+            }
+        }
+
+        foreach ($array_var_ids as $item_var_id => $array_var_id) {
+            $merged_array_before = null;
+
+            foreach ($paths as [$items, $vars]) {
+                $array_before = $items[$item_var_id][0] ?? $vars[$array_var_id] ?? null;
+
+                if ($array_before === null || (isset($vars_before[$item_var_id]) && !isset($vars[$item_var_id]))) {
+                    continue 2;
+                }
+
+                $merged_array_before = Type::combineUnionTypes($merged_array_before, $array_before, $codebase);
             }
 
-            [$array_before, , $array_var_id] = $this->arrays_before_item_writes[$item_var_id];
-
-            if (isset($this->vars_in_scope[$array_var_id])) {
+            if ($merged_array_before !== null && isset($this->vars_in_scope[$array_var_id])) {
                 $this->arrays_before_item_writes[$item_var_id] = [
-                    $array_before,
+                    $merged_array_before,
                     $this->vars_in_scope[$array_var_id]->getId(),
                     $array_var_id,
                     $this->parent_remove_vars,
@@ -2338,14 +2361,10 @@ final class Context
      *
      * With $statements_analyzer, the nested scope must only lead here from its end (an if branch): the clauses that
      * still hold for the types it leaves are kept.
-     *
-     * @param array<string, string> $only_written_items the items that are the only ones written to there (see
-     *     getOnlyWrittenItems())
      */
     public function removeClausesOfVarsChangedIn(
         Context $nested_context,
         ?StatementsAnalyzer $statements_analyzer = null,
-        array $only_written_items = [],
     ): void {
         $this->releaseKeysReleasedIn($nested_context);
 
@@ -2358,7 +2377,7 @@ final class Context
             // an older stamp than this context's is one the nested scope was cloned with before a sibling scope
             // changed the variable (an else after its if), not a change of its own
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
-                $this->forgetArrayBeforeItemWrites($var_id, $only_written_items);
+                $this->forgetArrayBeforeItemWrites($var_id);
 
                 if ($this->inside_conditional) {
                     $this->parent_remove_vars[$var_id] = $stamp;
@@ -2378,13 +2397,12 @@ final class Context
     /**
      * A nested scope changed the array: it may have written to other items of it than the ones written here
      *
-     * @param array<string, string> $only_written_items the items known to be the only ones written to there
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function forgetArrayBeforeItemWrites(string $array_id, array $only_written_items): void
+    private function forgetArrayBeforeItemWrites(string $array_id): void
     {
         foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
-            if ($array_var_id === $array_id && !isset($only_written_items[$item_var_id])) {
+            if ($array_var_id === $array_id) {
                 unset($this->arrays_before_item_writes[$item_var_id]);
             }
         }
@@ -2395,14 +2413,13 @@ final class Context
      * removeClausesOfVarsChangedIn() does with those it ends with
      *
      * @param array<string, int> $parent_remove_vars
-     * @param array<string, string> $only_written_items see getOnlyWrittenItems()
      * @internal
      */
-    public function removeClausesOfVarsChangedWith(array $parent_remove_vars, array $only_written_items = []): void
+    public function removeClausesOfVarsChangedWith(array $parent_remove_vars): void
     {
         foreach ($parent_remove_vars as $var_id => $stamp) {
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
-                $this->forgetArrayBeforeItemWrites($var_id, $only_written_items);
+                $this->forgetArrayBeforeItemWrites($var_id);
 
                 if ($this->inside_conditional) {
                     $this->parent_remove_vars[$var_id] = $stamp;

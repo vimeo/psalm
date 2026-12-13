@@ -9,7 +9,6 @@ use Psalm\Storage\Assertion;
 use Psalm\Type;
 use Psalm\Type\Union;
 
-use function array_intersect_assoc;
 use function array_intersect_key;
 use function max;
 use function str_contains;
@@ -60,11 +59,19 @@ final class LoopScope
     public array $parent_remove_vars_at_jumps = [];
 
     /**
-     * The items Context::getOnlyWrittenItems() returns at every `break` and `continue` so far, null before there is one
+     * What Context::getItemWrites() returns where the latest pass over the body breaks out of the loop, nothing known
+     * for a break that runs a `finally` on its way out
      *
-     * @var array<string, string>|null
+     * @var list<array{array<string, array{Union, string}>, array<string, Union>}>
      */
-    public ?array $only_written_items_at_jumps = null;
+    public array $item_writes_at_breaks = [];
+
+    /**
+     * What Context::getItemWrites() returns where the latest pass over the body continues, as for the breaks
+     *
+     * @var list<array{array<string, array{Union, string}>, array<string, Union>}>
+     */
+    public array $item_writes_at_continues = [];
 
     /**
      * What the condition being false says of the variables, when the loop has no break
@@ -237,6 +244,9 @@ final class LoopScope
     {
         if ($context->finally_scope !== $this->loop_parent_context->finally_scope) {
             $this->breaks_through_finally = true;
+            $this->item_writes_at_breaks[] = [[], []];
+        } else {
+            $this->item_writes_at_breaks[] = $context->getItemWrites();
         }
 
         $this->addParentRemoveVarsAtJump($context);
@@ -273,27 +283,13 @@ final class LoopScope
     {
         if ($context->finally_scope !== $this->loop_parent_context->finally_scope) {
             $this->continues_through_finally = true;
+            $this->item_writes_at_continues[] = [[], []];
+        } else {
+            $this->item_writes_at_continues[] = $context->getItemWrites();
         }
 
         $this->addParentRemoveVarsAtJump($context);
         $this->vars_at_continues = self::addVarsAtJump($this->vars_at_continues, $context->vars_in_scope);
-    }
-
-    /**
-     * The items that are the only ones written to on every path: those of $only_written_items that are so at the jumps
-     * too. A `finally` runs after the jumps.
-     *
-     * @param array<string, string> $only_written_items
-     * @return array<string, string>
-     * @psalm-mutation-free
-     */
-    public function withOnlyWrittenItemsAtJumps(array $only_written_items): array
-    {
-        if ($this->breaks_through_finally || $this->continues_through_finally) {
-            return [];
-        }
-
-        return array_intersect_assoc($only_written_items, $this->only_written_items_at_jumps ?? $only_written_items);
     }
 
     /**
@@ -332,12 +328,6 @@ final class LoopScope
      */
     private function addParentRemoveVarsAtJump(Context $context): void
     {
-        $only_written_items = $context->getOnlyWrittenItems();
-        $this->only_written_items_at_jumps = array_intersect_assoc(
-            $this->only_written_items_at_jumps ?? $only_written_items,
-            $only_written_items,
-        );
-
         foreach ($context->parent_remove_vars as $var_id => $stamp) {
             $this->parent_remove_vars_at_jumps[$var_id] = max(
                 $stamp,

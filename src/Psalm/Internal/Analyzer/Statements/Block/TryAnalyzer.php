@@ -129,6 +129,8 @@ final class TryAnalyzer
         $context->inside_try = $was_inside_try;
         $context->try_scope = $outer_try_scope;
 
+        $item_writes = $context->has_returned ? [] : [$context->getItemWrites()];
+
         $context->has_returned = false;
 
         // the contexts of the catches are cloned from the one before the try: the references the try body rebinds
@@ -142,6 +144,11 @@ final class TryAnalyzer
         );
 
         $newly_assigned_var_ids = $context->assigned_var_ids;
+        $item_writes_before_catches = [
+            $old_context->getItemWrites(),
+            ...$try_scope->item_writes,
+            $context->getItemWrites(),
+        ];
 
         $context->assigned_var_ids = array_merge(
             $assigned_var_ids,
@@ -185,7 +192,7 @@ final class TryAnalyzer
 
         $try_context->vars_possibly_in_scope = $context->vars_possibly_in_scope;
         // what was checked before the try does not hold in a catch for a variable the body changed
-        $try_scope->addChanges($context->parent_remove_vars);
+        $try_scope->addChanges($context);
         $try_context->parent_remove_vars = $try_scope->parent_remove_vars;
         $try_context->possibly_thrown_exceptions = $context->possibly_thrown_exceptions;
 
@@ -328,6 +335,8 @@ final class TryAnalyzer
                     );
                 }
             }
+
+            $catch_context->mergeItemWrites($item_writes_before_catches, $old_context->vars_in_scope, $codebase);
 
             $fq_catch_classes = [];
 
@@ -545,6 +554,7 @@ final class TryAnalyzer
 
             if ($catch_doesnt_leave_parent_scope) {
                 $context->intersectNullArrayOffsets($catch_context);
+                $item_writes[] = $catch_context->getItemWrites();
 
                 $definitely_newly_assigned_var_ids = array_intersect_key(
                     $new_catch_assigned_var_ids,
@@ -632,6 +642,10 @@ final class TryAnalyzer
             $context->loop_scope->final_actions[] = ScopeAnalyzer::ACTION_NONE;
         }
 
+        if ($has_continuing_catch) {
+            $context->mergeItemWrites($item_writes, $old_context->vars_in_scope, $codebase);
+        }
+
         $finally_has_returned = false;
         if ($stmt->finally) {
             if ($try_context->finally_scope) {
@@ -658,7 +672,7 @@ final class TryAnalyzer
                 $post_try_context->assigned_var_ids = [];
                 $post_try_context->possibly_assigned_var_ids = [];
 
-                $try_scope->addChanges($context->parent_remove_vars);
+                $try_scope->addChanges($context);
                 $finally_context->parent_remove_vars = $try_scope->parent_remove_vars;
 
                 $statements_analyzer->analyze($stmt->finally->stmts, $finally_context);

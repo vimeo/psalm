@@ -111,7 +111,7 @@ final class ThrowAnalyzer
      */
     public static function addThrowToTries(Codebase $codebase, Context $context, ?Union $thrown_type): bool
     {
-        $context->try_scope?->addChanges($context->parent_remove_vars);
+        $context->try_scope?->addChanges($context);
 
         $catch_classes = [];
         $left_try_scopes = [];

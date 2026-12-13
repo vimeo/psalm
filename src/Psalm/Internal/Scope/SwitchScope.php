@@ -103,11 +103,11 @@ final class SwitchScope
     public array $forgotten_vars = [];
 
     /**
-     * The items Context::getOnlyWrittenItems() returns before the switch and at every way out of the cases so far
+     * What Context::getItemWrites() returns at every way out of the cases so far
      *
-     * @var array<string, string>
+     * @var list<array{array<string, array{Union, string}>, array<string, Union>}>
      */
-    public array $only_written_items = [];
+    public array $item_writes = [];
 
     /**
      * The offsets of nullable arrays read on every way out of the cases so far, null before there is one

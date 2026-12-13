@@ -7,7 +7,6 @@ namespace Psalm\Internal\Scope;
 use Psalm\Context;
 use Psalm\Type\Union;
 
-use function array_intersect_assoc;
 use function array_intersect_key;
 use function max;
 
@@ -48,11 +47,16 @@ final class CaseScope
     public array $parent_remove_vars_at_breaks = [];
 
     /**
-     * The items Context::getOnlyWrittenItems() returns at every `break` so far, null before there is one
+     * What Context::getItemWrites() returns at every `break` so far, nothing known for one that runs a `finally`
      *
-     * @var array<string, string>|null
+     * @var list<array{array<string, array{Union, string}>, array<string, Union>}>
      */
-    public ?array $only_written_items_at_breaks = null;
+    public array $item_writes_at_breaks = [];
+
+    /**
+     * The `finally` the switch is in: a `break` in a `try` of the case that has another one runs it on its way out
+     */
+    private readonly ?FinallyScope $finally_scope;
 
     /**
      * The case of the enclosing switch, which `break 2` or more can leave
@@ -71,11 +75,9 @@ final class CaseScope
     {
         $this->vars_possibly_in_scope_at_breaks += $context->vars_possibly_in_scope;
 
-        $only_written_items = $context->getOnlyWrittenItems();
-        $this->only_written_items_at_breaks = array_intersect_assoc(
-            $this->only_written_items_at_breaks ?? $only_written_items,
-            $only_written_items,
-        );
+        $this->item_writes_at_breaks[] = $context->finally_scope === $this->finally_scope
+            ? $context->getItemWrites()
+            : [[], []];
 
         foreach ($context->parent_remove_vars as $var_id => $stamp) {
             $this->parent_remove_vars_at_breaks[$var_id] = max(
@@ -93,5 +95,6 @@ final class CaseScope
      */
     public function __construct(public Context $parent_context)
     {
+        $this->finally_scope = $parent_context->finally_scope;
     }
 }

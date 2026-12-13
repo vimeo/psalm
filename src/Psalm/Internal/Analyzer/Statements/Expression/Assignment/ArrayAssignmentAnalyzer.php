@@ -2652,15 +2652,21 @@ final class ArrayAssignmentAnalyzer
                 $written_item_ids[] = self::getIdOfWrittenItem($statements_analyzer, $context, $child_stmt);
             }
 
-            foreach ($context->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
-                if (($array_var_id === $root_var_id || str_starts_with($array_var_id, $root_var_id . '['))
-                    // the writes to a known item are followed there
-                    && !isset($context->vars_in_scope[$item_var_id])
-                    && !in_array($item_var_id, $written_item_ids, true)
-                    && self::mayBeWritten($codebase, $context, $array_var_id, strlen($root_var_id), $written_offsets)
-                ) {
-                    $context->markOtherItemsAsWritten($item_var_id);
+            self::markOtherItemsAsWritten($codebase, $context, $root_var_id, $written_item_ids, $written_offsets);
+            $array_id = $root_var_id;
+
+            foreach ($var_id_additions as $depth => $var_id_addition) {
+                foreach ($context->getVarsBoundTo($array_id) as $bound_var_id) {
+                    self::markOtherItemsAsWritten(
+                        $codebase,
+                        $context,
+                        $bound_var_id,
+                        [],
+                        array_slice($written_offsets, $depth),
+                    );
                 }
+
+                $array_id .= $var_id_addition;
             }
         }
 
@@ -2691,6 +2697,32 @@ final class ArrayAssignmentAnalyzer
             // the root array is what the outermost key is eventually written to
             $parent_var_id = $root_var_id;
             $offset_already_existed = true;
+        }
+    }
+
+    /**
+     * Marks the items with a record in Context::$arrays_before_item_writes that a write under $written_offsets (see
+     * removeAliasedOffsets()) in the array is not the only one to write around
+     *
+     * @param list<?string> $written_item_ids the item and the ones it is in, null for those that have no id
+     * @param list<array{string, Union}|null> $written_offsets
+     */
+    private static function markOtherItemsAsWritten(
+        Codebase $codebase,
+        Context $context,
+        string $array_id,
+        array $written_item_ids,
+        array $written_offsets,
+    ): void {
+        foreach ($context->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
+            if (($array_var_id === $array_id || str_starts_with($array_var_id, $array_id . '['))
+                // the writes to a known item are followed there
+                && !isset($context->vars_in_scope[$item_var_id])
+                && !in_array($item_var_id, $written_item_ids, true)
+                && self::mayBeWritten($codebase, $context, $array_var_id, strlen($array_id), $written_offsets)
+            ) {
+                $context->markOtherItemsAsWritten($item_var_id);
+            }
         }
     }
 

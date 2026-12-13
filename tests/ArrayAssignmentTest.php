@@ -6563,6 +6563,59 @@ final class ArrayAssignmentTest extends TestCase
                     '$still_there===' => 'non-empty-array<string, array{x: 1|2}>',
                 ],
             ],
+            'writesUnderAComputedKeyThroughAFinallyAReferenceOrALoopKeepTheTypesOfTheOtherItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $k = trim((string) rand());
+                    $j = trim((string) rand());
+
+                    $break_through_a_finally = [];
+                    $break_through_a_finally[trim($k)] = true;
+                    switch (rand(0, 3)) {
+                        case 0:
+                            try {
+                                $break_through_a_finally[trim($k)] = true;
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                                exit;
+                            } finally {
+                                $break_through_a_finally['q'] = true;
+                            }
+                            // no break
+                        default:
+                            echo 1;
+                    }
+                    $break_through_a_finally[trim($k)] = false;
+
+                    $by_reference = [];
+                    $by_reference[trim($k)] = true;
+                    $reference = &$by_reference;
+                    $reference[trim($j)] = true;
+                    $by_reference[trim($k)] = false;
+
+                    $sub_array_by_reference = ['a' => []];
+                    $sub_array_by_reference['a'][trim($k)] = true;
+                    $sub_array = &$sub_array_by_reference['a'];
+                    $sub_array[trim($j)] = true;
+                    $sub_array_by_reference['a'][trim($k)] = false;
+
+                    $in_an_iteration = [];
+                    $in_an_iteration[trim($k)] = (bool) rand(0, 1);
+                    $seen_in_an_iteration = [];
+                    while (rand(0, 1)) {
+                        $in_an_iteration[trim($k)] = false;
+                        $seen_in_an_iteration = $in_an_iteration;
+                        $in_an_iteration[$j] = (bool) rand(0, 1);
+                    }
+                PHP,
+                'assertions' => [
+                    '$break_through_a_finally===' => 'non-empty-array<string, bool>',
+                    '$by_reference===' => 'non-empty-array<string, bool>',
+                    '$sub_array_by_reference===' => 'array{a: non-empty-array<string, bool>}',
+                    '$seen_in_an_iteration===' => 'array<string, bool>',
+                ],
+            ],
             'nestedWritesAroundALoopOrASwitchThatWritesToTheSameItemKeepTheirKeysDefined' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6620,6 +6673,106 @@ final class ArrayAssignmentTest extends TestCase
                         foreach ($items as $item) {
                             echo $item['t'] + $item['y'];
                         }
+                    }
+                PHP,
+            ],
+            'nestedWritesAfterABlockThatMayWriteToTheSameItemFirstKeepTheirKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, list<int>> $rows */
+                    function afterALoop(array $rows): void {
+                        $items = [];
+                        foreach ($rows as $k => $values) {
+                            foreach ($values as $value) {
+                                $items[$k]['t'][] = $value;
+                            }
+                            $items[$k]['y'] = count($values);
+                        }
+                        foreach ($items as $item) {
+                            echo $item['y'];
+                        }
+                    }
+
+                    /** @param list<string> $keys */
+                    function afterADoWhile(array $keys): void {
+                        $items = [];
+                        foreach ($keys as $k) {
+                            do {
+                                $items[trim($k)]['x'] = 1;
+                            } while (rand(0, 1));
+                            $items[trim($k)]['y'] = 2;
+                        }
+                        foreach ($items as $item) {
+                            echo $item['x'] + $item['y'];
+                        }
+                    }
+
+                    /** @param list<array{k: string}> $rows */
+                    function afterASwitch(array $rows): void {
+                        $items = [];
+                        foreach ($rows as $row) {
+                            switch (rand(0, 2)) {
+                                case 0:
+                                    $items[$row['k']]['x'] = 1;
+                                    break;
+                                default:
+                                    $items[$row['k']]['x'] = 2;
+                            }
+                            $items[$row['k']]['y'] = 2;
+                        }
+                        foreach ($items as $item) {
+                            echo $item['x'] + $item['y'];
+                        }
+                    }
+
+                    /** @param list<array{k: string}> $rows */
+                    function afterASwitchWithoutADefault(array $rows): void {
+                        $items = [];
+                        foreach ($rows as $row) {
+                            switch (rand(0, 2)) {
+                                case 0:
+                                    $items[$row['k']]['x'] = 1;
+                                    break;
+                            }
+                            $items[$row['k']]['y'] = 2;
+                        }
+                        foreach ($items as $item) {
+                            echo $item['y'];
+                        }
+                    }
+
+                    /** @param list<array{k: string}> $rows */
+                    function afterATry(array $rows): void {
+                        $items = [];
+                        foreach ($rows as $row) {
+                            $items[$row['k']] = ['x' => 1];
+                            try {
+                                $items[$row['k']]['t'] = random_int(0, 9);
+                            } catch (Exception $_) {
+                                $items[$row['k']]['t'] = 0;
+                            }
+                            $items[$row['k']]['y'] = 2;
+                        }
+                        foreach ($items as $item) {
+                            echo $item['x'] + $item['t'] + $item['y'];
+                        }
+                    }
+
+                    /**
+                     * @param list<array{k: string}> $rows
+                     * @return array<string, array{t?: int, y: int}>
+                     */
+                    function afterATryThatWritesFirst(array $rows): array {
+                        $items = [];
+                        foreach ($rows as $row) {
+                            try {
+                                $items[$row['k']]['t'] = random_int(0, 9);
+                            } catch (Exception $_) {
+                                echo 'failed';
+                            }
+                            $items[$row['k']]['y'] = 2;
+                        }
+                        return $items;
                     }
                 PHP,
             ],
