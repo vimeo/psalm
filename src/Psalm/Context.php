@@ -36,6 +36,7 @@ use ReflectionReference;
 use RuntimeException;
 
 use function array_any;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
 use function array_flip;
@@ -1857,8 +1858,7 @@ final class Context
     /**
      * Drops the clauses about the variables a nested scope, analysed in a clone of this context, changed. Inside a
      * condition, the clauses are only marked as changed: the condition is checked against them for paradoxes
-     * first, and its analyser drops them afterwards (see removeClausesOfVarsChangedSince()). An operand of `&&` has
-     * no such check, and the operands after it are analysed with its clauses, so they are dropped at once.
+     * first, and its analyser drops them afterwards (see removeClausesOfVarsChangedSince()).
      *
      * With $statements_analyzer, the nested scope must only lead here from its end (an if branch): the clauses that
      * still hold for the types it leaves are kept.
@@ -1878,7 +1878,7 @@ final class Context
             // an older stamp than this context's is one the nested scope was cloned with before a sibling scope
             // changed the variable (an else after its if), not a change of its own
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
-                if ($this->inside_conditional && !$this->inside_logical_operand) {
+                if ($this->inside_conditional) {
                     $this->parent_remove_vars[$var_id] = $stamp;
                 } elseif ($statements_analyzer) {
                     $this->removeVarFromConflictingClauses(
@@ -1920,7 +1920,7 @@ final class Context
      */
     public function removeClausesOfVarsChangedSince(array $parent_remove_vars): void
     {
-        if ($this->inside_conditional && !$this->inside_logical_operand) {
+        if ($this->inside_conditional) {
             return;
         }
 
@@ -1929,6 +1929,41 @@ final class Context
                 $this->removeVarFromConflictingClauses($var_id);
             }
         }
+    }
+
+    /**
+     * The clauses of this context without those of $previous_clauses about a variable changed since
+     * $previous_remove_vars: inside a condition they are only marked as changed (see removeClausesOfVarsChangedIn()),
+     * but they don't hold for the operand evaluated next
+     *
+     * @param list<Clause> $previous_clauses
+     * @param array<string, int> $previous_remove_vars
+     * @return list<Clause>
+     */
+    public function getClausesForNextOperand(array $previous_clauses, array $previous_remove_vars): array
+    {
+        $changed_vars = array_diff_assoc($this->parent_remove_vars, $previous_remove_vars);
+
+        if ($changed_vars === []) {
+            return $this->clauses;
+        }
+
+        $clauses = [];
+
+        foreach ($this->clauses as $clause) {
+            // an equal clause that isn't the same object was added by an assignment, about the new value
+            if (in_array($clause, $previous_clauses, true)) {
+                foreach ($changed_vars as $var_id => $_) {
+                    if (self::filterClauses($var_id, [$clause]) === []) {
+                        continue 2;
+                    }
+                }
+            }
+
+            $clauses[] = $clause;
+        }
+
+        return $clauses;
     }
 
     /**

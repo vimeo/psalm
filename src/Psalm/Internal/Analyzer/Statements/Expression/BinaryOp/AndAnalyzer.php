@@ -82,6 +82,11 @@ final class AndAnalyzer
             return false;
         }
 
+        $left_context->clauses = $left_context->getClausesForNextOperand(
+            $context->clauses,
+            $context->parent_remove_vars,
+        );
+
         // a nested `&&` leaves what holds after it, without what it assigns where it is true
         $vars_assigned_in_left = self::getVarsAssignedInAnd($stmt->left, $left_context);
 

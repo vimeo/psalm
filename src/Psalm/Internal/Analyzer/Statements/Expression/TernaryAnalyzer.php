@@ -160,7 +160,9 @@ final class TernaryAnalyzer
             ];
         }
 
-        $t_else_context->clauses = $if_scope->addNegatedClauses($t_else_context->clauses);
+        $t_else_context->clauses = $if_scope->addNegatedClauses(
+            $t_else_context->getClausesForNextOperand($pre_cond_clauses, $pre_cond_remove_vars),
+        );
 
         $changed_var_ids = [];
 

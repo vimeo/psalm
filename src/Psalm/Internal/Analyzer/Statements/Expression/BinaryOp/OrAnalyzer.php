@@ -86,6 +86,9 @@ final class OrAnalyzer
 
         $post_leaving_if_context = null;
 
+        $pre_left_clauses = $context->clauses;
+        $pre_left_remove_vars = $context->parent_remove_vars;
+
         // we cap this at max depth of 4 to prevent quadratic behaviour
         // when analysing <expr> || <expr> || <expr> || <expr> || <expr>
         if (!self::isOr($stmt->left)
@@ -93,7 +96,6 @@ final class OrAnalyzer
             || !self::isOr($stmt->left->left->left)
         ) {
             $if_scope = new IfScope();
-            $pre_left_remove_vars = $context->parent_remove_vars;
 
             try {
                 $if_conditional_scope = IfConditionalAnalyzer::analyze(
@@ -225,7 +227,10 @@ final class OrAnalyzer
         }
 
         $clauses_for_right_analysis = Algebra::simplifyCNF(
-            [...$context->clauses, ...$negated_left_clauses],
+            [
+                ...$context->getClausesForNextOperand($pre_left_clauses, $pre_left_remove_vars),
+                ...$negated_left_clauses,
+            ],
         );
 
         $active_negated_type_assertions = [];

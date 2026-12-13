@@ -1945,6 +1945,75 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'anElseifReassigningAVariableInTheMiddleOfAnOrGivesTheNextOperandItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function check(string $value): bool {
+                        return $value === "b";
+                    }
+
+                    function f(bool $x, bool $y, bool $z, bool $w): void {
+                        if ($tag = get("a")) {
+                            echo $tag;
+                        } elseif (!$x || !($tag = get("b")) || check($tag)) {
+                            echo 1;
+                        } else {
+                            /** @psalm-check-type-exact $tag = non-falsy-string */
+                            echo $tag;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableInALongChainOfOrsGivesTheNextOperandItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function check(string $value): bool {
+                        return $value === "b";
+                    }
+
+                    function f(bool $x, bool $y, bool $z, bool $w): void {
+                        if ($tag = get("a")) {
+                            echo $tag;
+                        } elseif (!$x || $y || $z || $w || !($tag = get("b")) || check($tag)) {
+                            echo 1;
+                        } else {
+                            /** @psalm-check-type-exact $tag = non-falsy-string */
+                            echo $tag;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableInATernaryConditionGivesTheElseItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function check(string $value): bool {
+                        return $value === "b";
+                    }
+
+                    function f(bool $x, bool $y, bool $z, bool $w): void {
+                        if ($tag = get("a")) {
+                            echo $tag;
+                        } elseif ((!$x || !($tag = get("b"))) ? $y : check($tag)) {
+                            echo 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
             'anElseifReassigningBothVariablesOfAnAndIsNoParadox' => [
                 'code' => '<?php
                     /** @return non-empty-string|null */
@@ -7190,6 +7259,39 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
+            ],
+            'aVariableReassignedInATernaryConditionMayBeNullInAnAndInItsElse' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function check(string $value): bool {
+                        return $value === "b";
+                    }
+
+                    function f(bool $x, bool $y, bool $w): void {
+                        $tag = get("a");
+
+                        if ($tag === null && $w) {
+                            echo 1;
+                        } elseif (($x && ($tag = get("b")) === "b") ? $y : ($w && check($tag))) {
+                            echo 2;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'aTernaryConditionInAnAndContradictingTheIfBeforeAssigningItsVariableIsParadoxical' => [
+                'code' => '<?php
+                    function f(int $a, bool $x, bool $w, bool $c): void {
+                        if ($a > 3 && $x) {
+                            echo 1;
+                        } elseif ($w && ((($a > 3 && $x) || ($a = rand(0, 9)) > 5) ? $w : $c) && rand(0, 1)) {
+                            echo 2;
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5',
+                'error_levels' => ['TypeDoesNotContainType'],
             ],
             'anOperandContradictingAVariableReassignedInTheMiddleOfAnElseifAndIsReported' => [
                 'code' => '<?php
