@@ -4721,6 +4721,97 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'callableFitsTheUnionOfItsForms' => [
+                'code' => '<?php
+                    final class Holder {
+                        public string|array|object $value = "";
+                    }
+
+                    function describe(string|array|object $c): void {}
+                    function describeNullable(string|array|object|null $c): void {}
+                    function describeIterable(string|iterable|object $c): void {}
+                    /** @param scalar|list{object|string, string}|array{1: string, 0: object|string}|object $c */
+                    function describeShape(mixed $c): void {}
+                    /** @param list<string|array|object> $c */
+                    function describeAll(array $c): void {}
+                    /** @param callable(int): string|string|array|object $c */
+                    function describeOrCall(mixed $c): void {}
+
+                    function give(callable $c, ?callable $nullable): string|array|object {
+                        describe($c);
+                        describeNullable($nullable);
+                        describeIterable($c);
+                        describeShape($c);
+                        describeAll([$c]);
+                        describeOrCall($c);
+                        $holder = new Holder();
+                        $holder->value = $c;
+
+                        return $c;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableKeepsItsSignatureAsTheObjectOfTheUnionOfItsForms' => [
+                'code' => '<?php
+                    /** @param string|array|callable-object(int): string $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable(int): string $c */
+                    function give(callable $c): void {
+                        take($c);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableForATemplateOfTheUnionOfItsForms' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|array|object
+                     * @param T $c
+                     * @return T
+                     */
+                    function same(mixed $c): mixed {
+                        return $c;
+                    }
+
+                    function give(callable $c): void {
+                        $same = same($c);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayBindsTheTemplateOfTheUnionOfItsForms' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Values {
+                        /** @var list<T> */
+                        private array $values = [];
+
+                        /** @param string|array<T>|object $c */
+                        public function add(mixed $c): void {
+                            if (is_array($c)) {
+                                $this->values = array_values($c);
+                            }
+                        }
+
+                        /** @return list<T> */
+                        public function all(): array {
+                            return $this->values;
+                        }
+                    }
+
+                    /** @var callable $c */
+                    $values = new Values();
+                    $values->add($c);
+                    $all = $values->all();',
+                'assertions' => ['$all===' => 'list<`_0:class-string|non-empty-string|object>'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'objectsCanBeCallable' => [
                 'code' => '<?php
                     function foo(object $c) : void {
@@ -7246,6 +7337,97 @@ final class CallableTest extends TestCase
                     takesClosure([new Handler(), "handle"]);',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
                 'error_levels' => [],
+            ],
+            'callableMayBeAnObjectTheUnionDoesNotTake' => [
+                'code' => '<?php
+                    /** @param string|array $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable $c */
+                    function give(mixed $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableMayBeAnArrayTheUnionDoesNotTake' => [
+                'code' => '<?php
+                    /** @param string|object $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable $c */
+                    function give(mixed $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableMayBeAStringTheUnionDoesNotTake' => [
+                'code' => '<?php
+                    /** @param array|object $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable $c */
+                    function give(mixed $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableMayBeAnotherObjectThanAClosure' => [
+                'code' => '<?php
+                    /** @param string|array|Closure $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable $c */
+                    function give(mixed $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayIsNoStringKeyedArray' => [
+                'code' => '<?php
+                    /** @param string|array<string, mixed>|object $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable $c */
+                    function give(mixed $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callableOfAnotherSignatureThanTheObjectOfTheUnion' => [
+                'code' => '<?php
+                    /** @param string|array|callable-object(string): string $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable(int): string $c */
+                    function give(mixed $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'intBesideACallableThatFitsTheUnionOfItsForms' => [
+                'code' => '<?php
+                    /** @param string|array|object $c */
+                    function take(mixed $c): void {}
+
+                    /** @param callable|int $c */
+                    function give(mixed $c): void {
+                        take($c);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'stringNamingAFunctionOfTheWrongSignatureForACallableOrLiteralsParam' => [
                 'code' => <<<'PHP'

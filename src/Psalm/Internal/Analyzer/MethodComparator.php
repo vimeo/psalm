@@ -1423,11 +1423,10 @@ final class MethodComparator
 
         $is_contained_by = $codebase->analysis_php_version_id >= 7_04_00
             && $guide_param_signature_type
-            ? self::isContainedWithoutStringCast(
+            ? self::isNativeTypeContainedBy(
                 $codebase,
                 $guide_param_signature_type,
                 $implementer_param_signature_type,
-                false,
             )
             : UnionTypeComparator::isContainedByInPhp(
                 $guide_param_signature_type,
@@ -1753,11 +1752,10 @@ final class MethodComparator
         // no return type never satisfies a declared one, not even `mixed`
         $is_contained_by = $implementer_signature_return_type
             && ($codebase->analysis_php_version_id >= 7_04_00
-                ? self::isContainedWithoutStringCast(
+                ? self::isNativeTypeContainedBy(
                     $codebase,
                     $implementer_signature_return_type,
                     $guide_signature_return_type,
-                    false,
                 )
                 : UnionTypeComparator::isContainedByInPhp(
                     $implementer_signature_return_type,
@@ -2099,6 +2097,16 @@ final class MethodComparator
         return $php_string === null
             ? $type->getId()
             : (string) preg_replace('/(^|[|&(?])\\\\/', '$1', $php_string);
+    }
+
+    /**
+     * PHP only accepts a native `callable` where `callable` or `mixed` is declared, not where each of its forms is
+     * (`string|array|object`)
+     */
+    private static function isNativeTypeContainedBy(Codebase $codebase, Union $input, Union $container): bool
+    {
+        return (!$input->getCallableTypes() || $container->getCallableTypes() || $container->hasMixed())
+            && self::isContainedWithoutStringCast($codebase, $input, $container, false);
     }
 
     /**
