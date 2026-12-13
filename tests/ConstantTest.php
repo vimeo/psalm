@@ -6,9 +6,11 @@ namespace Psalm\Tests;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function defined;
 use function getcwd;
 
 use const DIRECTORY_SEPARATOR;
@@ -46,6 +48,56 @@ final class ConstantTest extends TestCase
         );
 
         $this->analyzeFile($file2, new Context());
+    }
+
+    public function testBuildDependentConstantsAreNotLiteral(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $types = [
+            'DEFAULT_INCLUDE_PATH' => 'non-empty-string',
+            'GD_VERSION' => 'non-empty-string',
+            'GMP_VERSION' => 'non-empty-string',
+            'ICONV_IMPL' => 'non-empty-string',
+            'ICONV_VERSION' => 'non-empty-string',
+            'LIBEXSLT_DOTTED_VERSION' => 'non-empty-string',
+            'LIBXML_DOTTED_VERSION' => 'non-empty-string',
+            'LIBXML_LOADED_VERSION' => 'non-empty-string',
+            'LIBXSLT_DOTTED_VERSION' => 'non-empty-string',
+            'MB_ONIGURUMA_VERSION' => 'non-empty-string',
+            'ODBC_TYPE' => 'non-empty-string',
+            'PASSWORD_ARGON2_PROVIDER' => 'non-empty-string',
+            'PCRE_VERSION' => 'non-empty-string',
+            'PHP_SHLIB_SUFFIX' => 'non-empty-string',
+            'READLINE_LIB' => 'non-empty-string',
+            'SODIUM_LIBRARY_VERSION' => 'non-empty-string',
+            'XML_SAX_IMPL' => 'non-empty-string',
+            'ZLIB_VERSION' => 'non-empty-string',
+            'GD_EXTRA_VERSION' => 'string',
+            'PHP_SBINDIR' => 'string',
+            'GD_BUNDLED' => 'int<0, 1>',
+            'PCRE_JIT_SUPPORT' => 'bool',
+            'ZEND_DEBUG_BUILD' => 'bool',
+            'ZEND_THREAD_SAFE' => 'bool',
+            'GD_MAJOR_VERSION' => 'int<0, max>',
+            'PCRE_VERSION_MAJOR' => 'int<0, max>',
+            'PHP_WINDOWS_VERSION_BUILD' => 'int<0, max>',
+            'SODIUM_LIBRARY_MAJOR_VERSION' => 'int<0, max>',
+            'LIBXML_VERSION' => 'int<1, max>',
+            'LIBXSLT_VERSION' => 'int<1, max>',
+            'PHP_FD_SETSIZE' => 'int<1, max>',
+            'ZLIB_VERNUM' => 'int<1, max>',
+        ];
+
+        foreach ($types as $const_name => $type) {
+            // some depend on the extensions, the version or the OS of the PHP running the tests
+            if (defined($const_name)) {
+                $this->assertSame(
+                    $type,
+                    ConstFetchAnalyzer::getGlobalConstType($codebase, $const_name, $const_name)?->getId(),
+                    $const_name,
+                );
+            }
+        }
     }
 
     public function testTheNamespaceConstantsOfAnEarlierAnalysisAreForgotten(): void
@@ -4302,32 +4354,6 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
-            'buildDependentConstantsAreNotLiteral' => [
-                'code' => '<?php
-                    $threadSafe = ZEND_THREAD_SAFE;
-                    $debugBuild = ZEND_DEBUG_BUILD;
-                    $jit = PCRE_JIT_SUPPORT;
-                    $pcre = PCRE_VERSION;
-                    $pcreMajor = PCRE_VERSION_MAJOR;
-                    $libxml = LIBXML_VERSION;
-                    $libxmlDotted = LIBXML_DOTTED_VERSION;
-                    $suffix = PHP_SHLIB_SUFFIX;
-                    $fdSetSize = PHP_FD_SETSIZE;
-                    $includePath = DEFAULT_INCLUDE_PATH;
-                ',
-                'assertions' => [
-                    '$threadSafe===' => 'bool',
-                    '$debugBuild===' => 'bool',
-                    '$jit===' => 'bool',
-                    '$pcre===' => 'non-empty-string',
-                    '$pcreMajor===' => 'int<0, max>',
-                    '$libxml===' => 'int<1, max>',
-                    '$libxmlDotted===' => 'non-empty-string',
-                    '$suffix===' => 'non-empty-string',
-                    '$fdSetSize===' => 'int<1, max>',
-                    '$includePath===' => 'non-empty-string',
-                ],
-            ],
             'buildDependentConstantsCanBeCheckedForAnotherBuild' => [
                 'code' => '<?php
                     namespace Foo;
@@ -4342,6 +4368,10 @@ final class ConstantTest extends TestCase
 
                     function oldLibxml(): bool {
                         return LIBXML_VERSION < 20900 || LIBXML_LOADED_VERSION === "20900";
+                    }
+
+                    function gnuLibiconv(): bool {
+                        return ICONV_IMPL === "libiconv" || ICONV_IMPL === "glibc";
                     }
 
                     function sharedLibrary(): string {

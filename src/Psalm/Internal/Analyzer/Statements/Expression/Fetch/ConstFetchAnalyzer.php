@@ -631,6 +631,7 @@ final class ConstFetchAnalyzer
                 case 'ICONV_VERSION':
                 case 'INTL_ICU_DATA_VERSION':
                 case 'INTL_ICU_VERSION':
+                case 'LIBENCHANT_VERSION':
                 case 'LIBEXSLT_DOTTED_VERSION':
                 case 'LIBXML_DOTTED_VERSION':
                 case 'LIBXML_LOADED_VERSION':
