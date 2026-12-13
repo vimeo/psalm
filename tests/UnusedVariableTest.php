@@ -2395,6 +2395,23 @@ final class UnusedVariableTest extends TestCase
                         }
                     }',
             ],
+            'useVariableOverwrittenInTheCatchInsideFinally' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mightThrow(): void {}
+
+                    $step = 0;
+                    try {
+                        mightThrow();
+                    } catch (Exception) {
+                        $step = 1;
+                        mightThrow();
+                        $step = 2;
+                    } finally {
+                        echo $step;
+                    }
+                    PHP,
+            ],
             'usedVarInCatchAndAfter' => [
                 'code' => '<?php
                     function foo() : void {

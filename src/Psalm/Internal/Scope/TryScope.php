@@ -8,6 +8,7 @@ use Psalm\Context;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Union;
 
+use function in_array;
 use function strcspn;
 use function substr;
 
@@ -40,6 +41,14 @@ final class TryScope
      * @var array<string, array<string, DataFlowNode>>
      */
     public array $overwritten_parent_nodes = [];
+
+    /**
+     * When the catches take every exception, what the variables hold where the body may throw: only a catch that does
+     * not assign them leaves it to a finally
+     *
+     * @var array<string, Union>
+     */
+    public array $caught_types = [];
 
     /**
      * The classes the catches of the try name, in lowercase: none while a catch is analysed, as what it throws leaves
@@ -113,5 +122,14 @@ final class TryScope
         }
 
         return $vars_in_scope;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function catchesEveryException(): bool
+    {
+        return in_array('throwable', $this->catch_classes, true)
+            || (in_array('exception', $this->catch_classes, true) && in_array('error', $this->catch_classes, true));
     }
 }

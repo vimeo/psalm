@@ -27855,7 +27855,6 @@ return array (
     0 => 'false|list<mixed>',
     'stream' => 'resource',
     'format' => 'string',
-    '&...w vars=' => 'mixed',
     -2 => 'none',
   ),
   'fscanf\'1' => 
@@ -79853,7 +79852,7 @@ return array (
   'set_error_handler' => 
   array (
     0 => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
-    'error_handler' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
+    'error_handler' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):mixed|null',
     'error_types=' => 'int',
     -2 => 'none',
   ),

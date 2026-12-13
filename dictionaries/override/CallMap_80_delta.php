@@ -7547,14 +7547,12 @@ return array (
         0 => 'false|list<mixed>',
         'stream' => 'resource',
         'format' => 'string',
-        '&...w vars=' => 'mixed',
       ),
       'new' => 
       array (
         0 => 'false|list<mixed>|null',
         'stream' => 'resource',
         'format' => 'string',
-        '&...w vars=' => 'mixed',
       ),
     ),
     'fseek' => 
@@ -32300,13 +32298,13 @@ return array (
       'old' => 
       array (
         0 => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
-        'error_handler' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):bool|null',
+        'error_handler' => 'callable[impure](int, string, string=, int=, array<array-key, mixed>=):mixed|null',
         'error_types=' => 'int',
       ),
       'new' => 
       array (
         0 => 'callable[impure](int, string, string, int):bool|null',
-        'callback' => 'callable[impure](int, string, string, int):bool|null',
+        'callback' => 'callable[impure](int, string, string, int):mixed|null',
         'error_levels=' => 'int',
       ),
     ),
