@@ -1166,6 +1166,98 @@ final class ArrayAccessTest extends TestCase
         );
     }
 
+    public function testAnOffsetThatMayBeOneOfALiteralStringIsPossiblyInvalid(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function anyInt(int $i): string { $s = "ab"; return $s[$i]; }
+
+                /** @param int<1, max> $i */
+                function atLeastOne(int $i): string { $s = "ab"; return $s[$i]; }
+
+                /** @param 0|5 $i */
+                function union(int $i): string { $s = "ab"; return $s[$i]; }
+
+                /** @param int|false $i */
+                function possiblyFalse($i): string { $s = "ab"; return $s[$i]; }
+
+                /**
+                 * @template T of int
+                 * @param T $i
+                 */
+                function template(int $i): string { $s = "ab"; return $s[$i]; }
+
+                function singleLetter(string $s, int $i): string { return $s[0][$i]; }
+
+                /** @param int<-3, max> $i */
+                function write(int $i): string { $s = "ab"; $s[$i] = "x"; return $s; }
+
+                /** @param int<2, max> $i */
+                function pastTheEnd(int $i): void { $s = "ab"; echo $s[$i]; }
+
+                /** @param int<min, -3> $i */
+                function beforeTheStart(int $i): void { $s = "ab"; echo $s[$i]; }
+
+                /** @param 2|5 $i */
+                function unionPastTheEnd(int $i): void { $s = "ab"; echo $s[$i]; }
+
+                function emptyString(int $i): void { $s = ""; echo $s[$i]; }
+
+                function notAnInt(float $i): void { $s = "ab"; echo $s[$i]; }
+
+                function mixedOffset(mixed $i): void { $s = "ab"; echo $s[$i]; }
+
+                /** @param int<-2, 1> $i */
+                function inside(int $i): string { $s = "ab"; return $s[$i]; }
+
+                function coalesce(int $i): ?string { $s = "ab"; return $s[$i] ?? null; }
+
+                function checked(int $i): bool { $s = "ab"; return isset($s[$i]); }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $messages[] = $issue->line_from . ' ' . $issue->type . ': ' . $issue->message;
+        }
+
+        $cannot_access = 'Cannot access value on variable $s using ';
+        $expecting = ' offset, expecting -2|-1|0|1';
+        $mixed_argument = 'MixedArgument: Argument 1 of echo cannot be mixed, expecting string';
+
+        $this->assertSame(
+            [
+                '2 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a int' . $expecting,
+                '5 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a int<1, max>' . $expecting,
+                '8 PossiblyInvalidArrayOffset: ' . $cannot_access
+                    . "offset value of '0|5', expecting -2|-1|0|1",
+                '11 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a false|int' . $expecting,
+                '17 PossiblyInvalidArrayOffset: ' . $cannot_access . 'a T:fn-template as int' . $expecting,
+                '19 PossiblyInvalidArrayOffset: Cannot access value on variable $s[0] using a int offset, '
+                    . 'expecting 0',
+                '22 PossiblyInvalidArrayOffset: Cannot access value on variable $s[$i] using a int<-3, max> offset, '
+                    . 'expecting int<-2, max>',
+                '25 InvalidArrayOffset: ' . $cannot_access . 'a int<2, max>' . $expecting,
+                '25 ' . $mixed_argument,
+                '28 InvalidArrayOffset: ' . $cannot_access . 'a int<min, -3>' . $expecting,
+                '28 ' . $mixed_argument,
+                '31 InvalidArrayOffset: ' . $cannot_access . "offset value of '2|5', expecting -2|-1|0|1",
+                '31 ' . $mixed_argument,
+                '33 InvalidArrayOffset: ' . $cannot_access . 'a int offset, expecting never',
+                '33 ' . $mixed_argument,
+                '35 InvalidArrayOffset: ' . $cannot_access . 'a float' . $expecting,
+                '35 ' . $mixed_argument,
+                '37 MixedArrayOffset: ' . $cannot_access . 'mixed offset',
+            ],
+            $messages,
+        );
+    }
+
     public function testMessagesNameAnArrayWithoutVariable(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -4556,6 +4648,15 @@ final class ArrayAccessTest extends TestCase
                     echo $a[2];
                     echo $a[3];
                     echo $a[4];',
+            ],
+            'shortLiteralStringReadAtARandomOffsetIsAString' => [
+                'code' => '<?php
+                    function octalDigit(): string {
+                        $digits = "01234567";
+                        return $digits[random_int(0, strlen($digits) - 1)];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
             ],
             'writePastTheEndOfALiteralStringPadsIt' => [
                 'code' => '<?php
