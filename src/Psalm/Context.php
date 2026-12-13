@@ -1607,6 +1607,8 @@ final class Context
     /**
      * Whether a check showed that $haystack_id contains the needle of $comparand (see
      * ExpressionIdentifier::getContainedComparand()), and neither changed since
+     *
+     * @psalm-capabilities read-props
      */
     public function containsNeedle(string $haystack_id, string $comparand): bool
     {
@@ -1628,15 +1630,21 @@ final class Context
 
     /**
      * The stamp of the check recorded under $check_id, the oldest one when the branches that reach here each made
-     * their own
+     * their own. Null when the check may not have been made.
      *
      * @psalm-mutation-free
      */
     private function getCheckStamp(string $check_id): ?int
     {
+        $check = $this->vars_in_scope[$check_id] ?? null;
+
+        if ($check === null || $check->possibly_undefined || $check->possibly_undefined_from_try) {
+            return null;
+        }
+
         $checked_at = null;
 
-        foreach (($this->vars_in_scope[$check_id] ?? null)?->getAtomicTypes() ?? [] as $stamp) {
+        foreach ($check->getAtomicTypes() as $stamp) {
             if (!$stamp instanceof TLiteralInt) {
                 return null;
             }
