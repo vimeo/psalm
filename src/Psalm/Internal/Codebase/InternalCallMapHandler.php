@@ -23,6 +23,7 @@ use Psalm\Type\Union;
 use ReflectionFunction;
 use UnexpectedValueException;
 
+use function array_is_list;
 use function array_key_first;
 use function array_search;
 use function arsort;
@@ -289,15 +290,13 @@ final class InternalCallMapHandler
 
                             // a sealed shape with the keys of a list is spread over the parameters, one element each
                             if ($array_atomic_type->fallback_params === null
-                                && array_keys($array_atomic_type->properties)
-                                    === array_keys(array_values($array_atomic_type->properties))
+                                && array_is_list($array_atomic_type->properties)
                             ) {
                                 foreach ($array_atomic_type->properties as $element_type) {
                                     $element_param = $possible_function_params[$element_offset]
                                         ?? ($last_param?->is_variadic ? $last_param : null);
 
                                     if ($element_param === null) {
-                                        $comparisons = [];
                                         $all_args_match = false;
                                         break 2;
                                     }
@@ -344,7 +343,7 @@ final class InternalCallMapHandler
                 $matching_param_count_callable = $possible_callable;
             }
 
-                if ($all_args_match && (!$type_coerced || $method_id === 'max' || $method_id === 'min')) {
+            if ($all_args_match && (!$type_coerced || $method_id === 'max' || $method_id === 'min')) {
                 return $possible_callable;
             }
 
