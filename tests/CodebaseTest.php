@@ -316,6 +316,33 @@ final class CodebaseTest extends TestCase
         );
     }
 
+    /**
+     * Its workers share them before they send their storages (see ShutdownScannerTask). The main process doesn't
+     * share them again, since that fragments the memory its analysis workers start from.
+     */
+    #[Test]
+    public function aScanWithSeveralThreadsLeavesTheEqualTypesToItsWorkers(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class A {
+                    public function f(string $a): void {}
+                    public function g(string $b): void {}
+                }
+            ',
+        );
+        $this->codebase->scanner->addFileToDeepScan('somefile.php');
+
+        // too few files to fork a worker
+        $this->codebase->scanFiles(2);
+
+        $methods = $this->codebase->classlike_storage_provider->get('a')->methods;
+
+        self::assertEquals($methods['f']->params[0]->type, $methods['g']->params[0]->type);
+        self::assertNotSame($methods['f']->params[0]->type, $methods['g']->params[0]->type);
+    }
+
     #[Test]
     public function equalIdTablesShareOneArray(): void
     {

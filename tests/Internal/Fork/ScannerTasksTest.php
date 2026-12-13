@@ -48,6 +48,45 @@ final class ScannerTasksTest extends TestCase
         $this->assertSame(['ADDED_UNRESOLVED_CONSTANT'], array_keys($result['unresolved_global_constants']));
     }
 
+    public function testTheStoragesAWorkerReportsShareEqualDeclaredTypes(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        /** @var Channel<void, void> $channel */
+        [$channel] = createChannelPair();
+
+        (new InitScannerTask())->run($channel, new NullCancellation());
+
+        foreach (['A', 'B'] as $class) {
+            $this->addFile(
+                $class . '.php',
+                '<?php
+                    final class ' . $class . ' {
+                        public string $p = "";
+                        public function f(string $s, A $a): int { return 0; }
+                    }
+                    function ' . $class . '_function(string $s): int { return 0; }
+                ',
+            );
+            $codebase->scanner->addFileToDeepScan($class . '.php');
+        }
+
+        $codebase->scanner->scanFiles($codebase->classlikes);
+
+        $result = (new ShutdownScannerTask())->run($channel, new NullCancellation());
+
+        $a = $result['classlike_storage']['a'];
+        $b = $result['classlike_storage']['b'];
+        $a_function = $result['file_storage']['a.php']->functions['a_function'];
+
+        $this->assertNotNull($a->methods['f']->params[0]->type);
+        $this->assertSame($a->methods['f']->params[0]->type, $b->methods['f']->params[0]->type);
+        $this->assertSame($a->methods['f']->return_type, $b->methods['f']->return_type);
+        $this->assertSame($a->properties['p']->type, $b->properties['p']->type);
+        $this->assertSame($a->methods['f']->return_type, $a_function->return_type);
+        // a class name is checked at each place
+        $this->assertNotSame($a->methods['f']->params[1]->type, $b->methods['f']->params[1]->type);
+    }
+
     /**
      * Merging what a worker reports into the parent leaves it with the same globals as merging all the worker has
      * (see Functions::addGlobalFunctions()), including when the worker replaced a stub it inherited.
