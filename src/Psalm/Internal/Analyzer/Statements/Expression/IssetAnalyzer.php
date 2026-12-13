@@ -202,8 +202,7 @@ final class IssetAnalyzer
     ): void {
         NullsafeAnalyzer::markIssetChain($stmt);
 
-        // isset mode is restored, not left: a nullsafe fetch in isset mode checks with isset() whether the array has
-        // its receiver
+        // NullsafeAnalyzer runs isset() on an array item while in isset mode, which must stay on after it
         $was_inside_isset = $context->inside_isset;
         $was_isset_root_id = $context->isset_root_id;
 
