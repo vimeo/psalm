@@ -4302,6 +4302,71 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'buildDependentConstantsAreNotLiteral' => [
+                'code' => '<?php
+                    $threadSafe = ZEND_THREAD_SAFE;
+                    $debugBuild = ZEND_DEBUG_BUILD;
+                    $jit = PCRE_JIT_SUPPORT;
+                    $pcre = PCRE_VERSION;
+                    $pcreMajor = PCRE_VERSION_MAJOR;
+                    $libxml = LIBXML_VERSION;
+                    $libxmlDotted = LIBXML_DOTTED_VERSION;
+                    $suffix = PHP_SHLIB_SUFFIX;
+                    $fdSetSize = PHP_FD_SETSIZE;
+                    $includePath = DEFAULT_INCLUDE_PATH;
+                ',
+                'assertions' => [
+                    '$threadSafe===' => 'bool',
+                    '$debugBuild===' => 'bool',
+                    '$jit===' => 'bool',
+                    '$pcre===' => 'non-empty-string',
+                    '$pcreMajor===' => 'int<0, max>',
+                    '$libxml===' => 'int<1, max>',
+                    '$libxmlDotted===' => 'non-empty-string',
+                    '$suffix===' => 'non-empty-string',
+                    '$fdSetSize===' => 'int<1, max>',
+                    '$includePath===' => 'non-empty-string',
+                ],
+            ],
+            'buildDependentConstantsCanBeCheckedForAnotherBuild' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    function threadModel(): string {
+                        return ZEND_THREAD_SAFE ? "ZTS" : "NTS";
+                    }
+
+                    function jit(): string {
+                        return \PCRE_JIT_SUPPORT ? "jit" : "no jit";
+                    }
+
+                    function oldLibxml(): bool {
+                        return LIBXML_VERSION < 20900 || LIBXML_LOADED_VERSION === "20900";
+                    }
+
+                    function sharedLibrary(): string {
+                        return match (PHP_SHLIB_SUFFIX) {
+                            "dll" => "Windows",
+                            "dylib", "so" => "Unix",
+                            default => "other",
+                        };
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'buildDependentConstantInClassConstantIsNotLiteral' => [
+                'code' => '<?php
+                    class A {
+                        const THREAD_SAFE = ZEND_THREAD_SAFE;
+                    }
+                    $threadSafe = A::THREAD_SAFE;
+                ',
+                'assertions' => [
+                    '$threadSafe===' => 'bool',
+                ],
+            ],
             'phpDebugInClassConstantIsBoolSincePhp84' => [
                 'code' => '<?php
                     class A {
