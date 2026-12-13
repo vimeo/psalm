@@ -2554,6 +2554,31 @@ final class PropertyTypeTest extends TestCase
                         return property_exists($o, "zz") ? $o->zz : null;
                     }',
             ],
+            'propertyExistsGuardsTheReadOnceTheObjectIsPassedToABuiltinThatWritesNoProperty' => [
+                'code' => '<?php
+                    final class B {
+                        public function __toString(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            print_r($b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $b->zz;
+                        }
+                    }
+
+                    function g(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            /** @psalm-suppress ImplicitToStringCast */
+                            $path = realpath($b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $path, $b->zz;
+                        }
+                    }',
+            ],
             'propertyExistsGuardsTheAssignmentsOfAnUndeclaredPropertyInAClassWithAMagicSetter' => [
                 'code' => '<?php
                     class A {
@@ -11666,6 +11691,25 @@ final class PropertyTypeTest extends TestCase
                     function f(B $b): void {
                         if (isset($b->zz)) {
                             forget($b);
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Instance property B::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentOnceABuiltinCallsAFunctionThatUnsetsThePropertyOfTheObject' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function forget(B $b): void {
+                        /** @psalm-suppress UndefinedPropertyFetch */
+                        unset($b->zz);
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            call_user_func("forget", $b);
                             $b->zz = "x";
                         }
                     }',

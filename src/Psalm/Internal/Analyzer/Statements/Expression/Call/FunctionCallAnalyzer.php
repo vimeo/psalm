@@ -769,6 +769,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
                 $function_call_info->function_storage,
                 $stmt->getArgs(),
+                $function_call_info->in_call_map && $function_call_info->function_id !== null
+                    ? $codebase->functions->getCallMapFunctionCapabilities(
+                        $statements_analyzer,
+                        $context,
+                        $codebase,
+                        $function_call_info->function_id,
+                        $stmt->getArgs(),
+                    )
+                    : null,
             );
         }
 
