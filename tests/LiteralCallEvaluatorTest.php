@@ -134,6 +134,24 @@ final class LiteralCallEvaluatorTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'negativeIntWrittenAsUnsignedDependsOnPlatform' => [
+            'code' => '<?php
+                $bin = decbin(-1);
+                $hex = dechex(-1);
+                $oct = decoct(-1);
+                $unsigned = sprintf("%u", -1);
+                $signed = sprintf("%d %s", -1, -2);
+                $positive = sprintf("%04x", 255);',
+            'assertions' => [
+                '$bin===' => 'string',
+                '$hex===' => 'string',
+                '$oct===' => 'string',
+                '$unsigned===' => 'non-empty-string',
+                '$signed===' => "'-1 -2'",
+                '$positive===' => "'00ff'",
+            ],
+        ];
+
         yield 'substrBeforePhp8CanReturnFalse' => [
             'code' => '<?php
                 $start = substr("abc", 0, 1);
@@ -200,6 +218,13 @@ final class LiteralCallEvaluatorTest extends TestCase
                 /** @param "ab" $s */
                 function f(string $s): void {
                     if (strrev($s) === "cd") {
+                        echo "other";
+                    }
+                }
+
+                /** @param "12" $s */
+                function g(string $s): void {
+                    if (+$s === 13 || -$s === 13) {
                         echo "other";
                     }
                 }',
