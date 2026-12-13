@@ -74,21 +74,6 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     public const VISIBILITY_PROTECTED = 2;
     public const VISIBILITY_PRIVATE = 3;
 
-    public const SPECIAL_TYPES = [
-        'int' => 'int',
-        'string' => 'string',
-        'float' => 'float',
-        'bool' => 'bool',
-        'false' => 'false',
-        'object' => 'object',
-        'never' => 'never',
-        'callable' => 'callable',
-        'array' => 'array',
-        'iterable' => 'iterable',
-        'null' => 'null',
-        'mixed' => 'mixed',
-    ];
-
     /**
      * The names PHP reserves, which no class, interface, trait or enum can take, with the PHP version that reserves
      * them (see `reserved_class_names` in zend_compile.c)
