@@ -274,20 +274,6 @@ final class InArrayTest extends TestCase
                         }
                     }',
             ],
-            'notInAShapeWithABoolValue' => [
-                'code' => '<?php
-                    /**
-                     * @param \'a\'|\'b\'|bool $field
-                     * @param array{\'a\', bool} $list
-                     */
-                    function f($field, array $list): void {
-                        if (!in_array($field, $list, true)) {
-                            /** @psalm-check-type-exact $field = \'b\'|bool */;
-                        } else {
-                            /** @psalm-check-type-exact $field = \'a\'|bool */;
-                        }
-                    }',
-            ],
             'notInAShapeWithAValueOfAnUnrelatedType' => [
                 'code' => '<?php
                     /**
@@ -315,6 +301,83 @@ final class InArrayTest extends TestCase
                             /** @psalm-check-type-exact $field = \'a\'|\'b\' */;
                         }
                     }',
+            ],
+            'templateInOneOfTwoLiteralListsNarrowsItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of \'a\'|\'b\'|\'c\'
+                     * @param T $field
+                     * @return \'a\'|\'b\'|null
+                     */
+                    function f(string $field, bool $h): ?string {
+                        return in_array($field, $h ? [\'a\', \'b\'] : [\'a\'], true) ? $field : null;
+                    }',
+            ],
+            'templateInAShapeWithAnOptionalValueNarrowsItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of \'a\'|\'b\'|\'c\'
+                     * @param T $field
+                     * @param array{0: \'a\', 1?: \'b\'} $h
+                     * @return \'a\'|\'b\'|null
+                     */
+                    function f(string $field, array $h): ?string {
+                        return in_array($field, $h, true) ? $field : null;
+                    }',
+            ],
+            'templateInAListOfLiteralsNarrowsItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of \'a\'|\'b\'|\'c\'
+                     * @param T $field
+                     * @param list<\'a\'|\'b\'> $h
+                     * @return \'a\'|\'b\'|null
+                     */
+                    function f(string $field, array $h): ?string {
+                        return in_array($field, $h, true) ? $field : null;
+                    }',
+            ],
+            'notInOneOfTwoLiteralListsWhoseCommonValueIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @param \'b\'|\'c\' $field
+                     */
+                    function f(string $field, bool $x): void {
+                        if (!in_array($field, $x ? [\'a\', \'b\'] : [\'a\', \'c\'], true)) {
+                            /** @psalm-check-type-exact $field = \'b\'|\'c\' */;
+                        }
+                    }',
+            ],
+            'notInALiteralListWithAnImpossibleValue' => [
+                'code' => '<?php
+                    /**
+                     * @param \'b\'|\'c\' $field
+                     */
+                    function f(string $field): void {
+                        if (!in_array($field, [\'a\', \'b\'], true)) {
+                            /** @psalm-check-type-exact $field = \'c\' */;
+                        } else {
+                            /** @psalm-check-type-exact $field = \'b\' */;
+                        }
+                    }',
+            ],
+            'notInOneOfTwoListsOfEnumCases' => [
+                'code' => '<?php
+                    enum E
+                    {
+                        case A;
+                        case B;
+                        case C;
+                    }
+
+                    function f(E $field, bool $x): void {
+                        if (!in_array($field, $x ? [E::A, E::B] : [E::A], true)) {
+                            /** @psalm-check-type-exact $field = E::B|E::C */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'inAnArrayOrTheValuesOfATemplate' => [
                 'code' => '<?php

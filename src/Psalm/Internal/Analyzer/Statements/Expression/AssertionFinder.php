@@ -4819,7 +4819,12 @@ final class AssertionFinder
                     $if_types[$first_var_name] = [[new InArray($value_of_type, $haystack)]];
                 }
             } else {
-                $assertions = self::getInArrayNeedleAssertions($second_arg_type, $haystack);
+                $assertions = self::getInArrayNeedleAssertions(
+                    $needle_type,
+                    $second_arg_type,
+                    $haystack,
+                    $source->getCodebase(),
+                );
 
                 if ($assertions !== []) {
                     $if_types[$first_var_name] = [$assertions];
@@ -4832,14 +4837,19 @@ final class AssertionFinder
 
     /**
      * What a value strictly found in the haystack can be. The negation excludes the values that each of the arrays the
-     * haystack can be always holds: any other value may be missing from it.
+     * haystack can be always holds: any other value may be missing from it. One that the needle can't be is not
+     * excluded either, as that would be reported as redundant while the needle may be another value.
      *
      * @return list<Assertion>
      */
-    private static function getInArrayNeedleAssertions(Union $haystack_type, ?string $haystack): array
-    {
+    private static function getInArrayNeedleAssertions(
+        ?Union $needle_type,
+        Union $haystack_type,
+        ?string $haystack,
+        Codebase $codebase,
+    ): array {
         $value_type = null;
-        $held_values_by_shape = [];
+        $always_held_values = null;
         $has_only_shapes = true;
 
         foreach ($haystack_type->getAtomicTypes() as $atomic_type) {
@@ -4858,12 +4868,14 @@ final class AssertionFinder
                         }
                     }
 
-                    $held_values_by_shape[] = $held_values;
+                    $always_held_values = $always_held_values === null
+                        ? $held_values
+                        : array_intersect_key($always_held_values, $held_values);
                 }
             } elseif ($atomic_type instanceof TArray) {
                 $array_value_type = $atomic_type->type_params[1];
                 $has_only_shapes = false;
-                $held_values_by_shape[] = [];
+                $always_held_values = [];
             } elseif (AtomicKind::isNeverArray($atomic_type)) {
                 continue;
             } else {
@@ -4881,11 +4893,17 @@ final class AssertionFinder
             return [];
         }
 
-        $always_held_values = array_intersect_key(...$held_values_by_shape);
         $assertions = [];
 
         foreach ($value_type->getAtomicTypes() as $atomic_value_type) {
-            if (isset($always_held_values[IsType::getTypeKey($atomic_value_type)])) {
+            if (isset($always_held_values[IsType::getTypeKey($atomic_value_type)])
+                && ($needle_type === null
+                    || UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $codebase,
+                        $needle_type,
+                        new Union([$atomic_value_type]),
+                    ))
+            ) {
                 $assertions[] = $atomic_value_type instanceof TFalse
                     || $atomic_value_type instanceof TTrue
                     || $atomic_value_type instanceof TNull
