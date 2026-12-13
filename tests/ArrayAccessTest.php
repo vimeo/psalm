@@ -3713,6 +3713,73 @@ final class ArrayAccessTest extends TestCase
                         return $v;
                     }',
             ],
+            'destructureArrayAccessObjectGivesTheReturnTypeOfItsOffsetGet' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, int|string> */
+                    final class Narrow implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): int { return 0; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    final class Foo {}
+
+                    /** @implements ArrayAccess<string, Foo> */
+                    final class FooMap implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): ?Foo { return null; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @implements ArrayAccess<int, mixed> */
+                    abstract class Bag implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): static { return $this; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    final class SubBag extends Bag {}
+
+                    /**
+                     * @implements ArrayAccess<string, int>
+                     * @implements IteratorAggregate<int, string>
+                     */
+                    final class WordCounts implements ArrayAccess, IteratorAggregate {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): int { return 0; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                        public function getIterator(): Iterator { return new ArrayIterator(["the"]); }
+                    }
+
+                    /**
+                     * @implements ArrayAccess<int, WordCounts>
+                     * @implements IteratorAggregate<int, string>
+                     */
+                    final class Documents implements ArrayAccess, IteratorAggregate {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): WordCounts { return new WordCounts(); }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                        public function getIterator(): Iterator { return new ArrayIterator(["the"]); }
+                    }
+
+                    ["k" => $narrower] = new Narrow();
+                    ["x" => $nullable] = new FooMap();
+                    [$first] = new SubBag();
+                    [["the" => $nested]] = new Documents();',
+                'assertions' => [
+                    '$narrower===' => 'int',
+                    '$nullable===' => 'Foo|null',
+                    '$first===' => 'SubBag',
+                    '$nested===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'allowEmptyList' => [
                 'code' => '<?php
                     function test(): void {
@@ -6389,6 +6456,17 @@ final class ArrayAccessTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'destructureArrayAccessOfMixedIsNotWhatItIterates' => [
+                'code' => '<?php
+                    /** @param Traversable<int, string>&ArrayAccess<int, mixed> $x */
+                    function f($x): void {
+                        [$v] = $x;
+                        echo $v;
+                    }',
+                'error_message' => 'MixedAssignment',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'destructureNullable' => [
                 'code' => '<?php
