@@ -32,6 +32,7 @@ use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 use WeakMap;
 
@@ -623,13 +624,44 @@ final class ConstFetchAnalyzer
                 case 'PHP_EOL':
                     return Type::getSingleLetter();
 
+                case 'DEFAULT_INCLUDE_PATH':
+                case 'GD_VERSION':
+                case 'GMP_MPIR_VERSION':
+                case 'GMP_VERSION':
+                case 'ICONV_IMPL':
+                case 'ICONV_VERSION':
+                case 'INTL_ICU_DATA_VERSION':
+                case 'INTL_ICU_VERSION':
+                case 'LIBENCHANT_VERSION':
+                case 'LIBEXSLT_DOTTED_VERSION':
+                case 'LIBXML_DOTTED_VERSION':
+                case 'LIBXML_LOADED_VERSION':
+                case 'LIBXSLT_DOTTED_VERSION':
+                case 'MB_ONIGURUMA_VERSION':
+                case 'ODBC_TYPE':
+                case 'OPENSSL_VERSION_TEXT':
+                case 'PASSWORD_ARGON2_PROVIDER':
+                case 'PCRE_VERSION':
+                case 'PGSQL_LIBPQ_VERSION':
+                case 'PGSQL_LIBPQ_VERSION_STR':
+                case 'PHP_BUILD_DATE':
+                case 'PHP_SHLIB_SUFFIX':
                 case 'PHP_VERSION':
+                case 'READLINE_LIB':
+                case 'SODIUM_LIBRARY_VERSION':
+                case 'XML_SAX_IMPL':
+                case 'ZEND_VM_KIND':
+                case 'ZLIB_VERSION':
                     return Type::getNonEmptyString();
 
+                case 'PHP_BINARY':
+                    return new Union([new TString(is_php_binary: true)]);
+
+                case 'GD_EXTRA_VERSION':
                 case 'PEAR_EXTENSION_DIR':
                 case 'PEAR_INSTALL_DIR':
-                case 'PHP_BINARY':
                 case 'PHP_BINDIR':
+                case 'PHP_BUILD_PROVIDER':
                 case 'PHP_CONFIG_FILE_PATH':
                 case 'PHP_CONFIG_FILE_SCAN_DIR':
                 case 'PHP_DATADIR':
@@ -642,6 +674,7 @@ final class ConstFetchAnalyzer
                 case 'PHP_OS_FAMILY':
                 case 'PHP_PREFIX':
                 case 'PHP_SAPI':
+                case 'PHP_SBINDIR':
                 case 'PHP_SYSCONFDIR':
                     return Type::getString();
 
@@ -667,8 +700,41 @@ final class ConstFetchAnalyzer
                         ? Type::getBool()
                         : Type::getIntRange(0, 1);
 
+                case 'GD_BUNDLED':
+                    return Type::getIntRange(0, 1);
+
+                case 'MYSQLI_IS_MARIADB':
+                case 'PCRE_JIT_SUPPORT':
+                case 'ZEND_DEBUG_BUILD':
+                case 'ZEND_THREAD_SAFE':
+                    return Type::getBool();
+
+                case 'GD_MAJOR_VERSION':
+                case 'GD_MINOR_VERSION':
+                case 'GD_RELEASE_VERSION':
+                case 'PCRE_VERSION_MAJOR':
+                case 'PCRE_VERSION_MINOR':
+                case 'PHP_WINDOWS_VERSION_BUILD':
+                case 'PHP_WINDOWS_VERSION_MAJOR':
+                case 'PHP_WINDOWS_VERSION_MINOR':
+                case 'PHP_WINDOWS_VERSION_PLATFORM':
+                case 'PHP_WINDOWS_VERSION_PRODUCTTYPE':
+                case 'PHP_WINDOWS_VERSION_SP_MAJOR':
+                case 'PHP_WINDOWS_VERSION_SP_MINOR':
+                case 'PHP_WINDOWS_VERSION_SUITEMASK':
+                case 'SODIUM_LIBRARY_MAJOR_VERSION':
+                case 'SODIUM_LIBRARY_MINOR_VERSION':
+                    return Type::getIntRange(0, null);
+
+                case 'CURLVERSION_NOW':
+                case 'LIBEXSLT_VERSION':
+                case 'LIBXML_VERSION':
+                case 'LIBXSLT_VERSION':
+                case 'OPENSSL_VERSION_NUMBER':
+                case 'PHP_FD_SETSIZE':
                 case 'PHP_MAXPATHLEN':
                 case 'PHP_VERSION_ID':
+                case 'ZLIB_VERNUM':
                     return Type::getIntRange(1, null);
 
                 case 'PHP_FLOAT_EPSILON':

@@ -1892,7 +1892,6 @@ final class ArrayFetchAnalyzer
      * @param TArray|TKeyedArray|TClassStringMap $type
      * @param-out TArray|TKeyedArray|TClassStringMap $type
      * @param list<TLiteralInt|TLiteralString> $key_values
-     * @psalm-suppress ConflictingReferenceConstraint Ignore
      */
     private static function handleArrayAccessOnArray(
         bool $in_assignment,
@@ -2660,6 +2659,7 @@ final class ArrayFetchAnalyzer
         if ($key_values) {
             $properties = $type->properties;
             $missing_key_in_isset = false;
+            $missing_key_outside_isset = false;
             foreach ($key_values as $key_value) {
                 $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($key_value->value);
                 $key_value = $string_to_int === false ? $key_value : new TLiteralInt($string_to_int);
@@ -2791,12 +2791,13 @@ final class ArrayFetchAnalyzer
                     if ($context->inside_isset) {
                         $missing_key_in_isset = true;
                     } else {
-                        $array_access_type = Type::getMixed();
+                        $missing_key_outside_isset = true;
                     }
                 }
             }
 
-            if ($missing_key_in_isset && $array_access_type === null) {
+            // the offset of a key the shape has gives its value, the missing ones are reported
+            if (($missing_key_in_isset || $missing_key_outside_isset) && $array_access_type === null) {
                 $array_access_type = Type::getMixed();
             }
 
@@ -2836,6 +2837,8 @@ final class ArrayFetchAnalyzer
                     || $in_assignment)
                 && !$union_comparison_results->to_string_cast
             ) {
+                $int_offset_value_type = self::getValueTypeForIntOffset($type, $offset_type->freeze());
+
                 if ($replacement_type) {
                     $generic_params = Type::combineUnionTypes(
                         $type->getGenericValueType(),
@@ -2917,12 +2920,14 @@ final class ArrayFetchAnalyzer
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $generic_params,
+                        $int_offset_value_type
+                            ? Type::combineUnionTypes($int_offset_value_type, $replacement_type)
+                            : $generic_params,
                     );
                 } else {
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getValueTypeOfUnknownKey(),
+                        $int_offset_value_type ?? $type->getValueTypeOfUnknownKey(),
                     );
                 }
 
@@ -2944,13 +2949,56 @@ final class ArrayFetchAnalyzer
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getValueTypeOfUnknownKey(),
+                        self::getValueTypeForIntOffset($type, $offset_type->freeze())
+                            ?? $type->getValueTypeOfUnknownKey(),
                     );
                 } else {
                     $array_access_type = Type::getMixed();
                 }
             }
         }
+    }
+
+    /**
+     * The values of the shape an int offset that is not a literal may read, or null where they are all of them: an int
+     * offset never reads a string key, which PHP would have made an int key if it were numeric
+     *
+     * @psalm-external-mutation-free
+     */
+    public static function getValueTypeForIntOffset(
+        TKeyedArray $type,
+        Union $offset_type,
+        bool $possibly_undefined = false,
+    ): ?Union {
+        if (!$offset_type->isInt(true)
+            || ($type->fallback_params !== null && $type->fallback_params[1]->isVanillaMixed())
+        ) {
+            return null;
+        }
+
+        $value_type = null;
+
+        foreach ($type->properties as $key => $property) {
+            if (is_int($key)) {
+                $value_type = Type::combineUnionTypes($property, $value_type);
+            }
+        }
+
+        $fallback_value_type = $type->fallback_params !== null
+            && !self::replaceTemplatesWithBounds($type->fallback_params[0])->isString()
+            ? $type->fallback_params[1]
+            : null;
+
+        if ($value_type === null && $fallback_value_type === null) {
+            return null;
+        }
+
+        return Type::combineUnionTypes(
+            $fallback_value_type,
+            $value_type,
+            literal_limit: TypeCombiner::LITERAL_LIMIT,
+            possibly_undefined: $possibly_undefined,
+        );
     }
 
     /**

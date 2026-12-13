@@ -836,6 +836,74 @@ final class AnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'suppressDocblockInFrontOfAnArgumentInATraitUsedByTwoClasses' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function take(int $i): void {
+                        echo $i;
+                    }
+
+                    trait T {
+                        public function run(mixed $m): void {
+                            take(/** @psalm-suppress MixedArgument */ $m);
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'suppressDocblockInFrontOfAnArgumentInAConstructor' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function take(int $i): void {
+                        echo $i;
+                    }
+
+                    final class A {
+                        private int $i;
+
+                        public function __construct(mixed $m) {
+                            take(/** @psalm-suppress MixedArgument */ $m);
+                            $this->i = 1;
+                        }
+
+                        public function get(): int {
+                            return $this->i;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'suppressDocblockInFrontOfAnArgumentInALoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function take(int $i): void {
+                        echo $i;
+                    }
+
+                    function f(int $times): void {
+                        $next = 1;
+                        for ($i = 0; $i < $times; $i++) {
+                            take(/** @psalm-suppress PossiblyNullArgument */ $next);
+                            $next = null;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'scalarAndMixedKeywordTypesInNamespace' => [
                 'code' => '<?php
                     namespace N;

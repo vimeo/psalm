@@ -383,7 +383,7 @@ function uksort(array &$array, callable $callback): bool
  *
  * @param array<K,T> $array
  *
- * @return array<K,T>
+ * @return ($array is non-empty-array ? non-empty-array<K,T> : array<K,T>)
  * @psalm-flow ($array) -(arrayvalue-fetch+arrayvalue-assignment|arraykey-fetch+arraykey-assignment)-> return
  */
 function array_change_key_case(array $array, int $case = CASE_LOWER)

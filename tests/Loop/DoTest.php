@@ -1097,6 +1097,20 @@ final class DoTest extends TestCase
                     '$z===' => '1|2',
                 ],
             ],
+            'doWhileVarAssignedBeforeTheContinueOfABodyEndingInAThrow' => [
+                'code' => '<?php
+                    function f(): int {
+                        do {
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            throw new Exception();
+                        } while (rand(0, 1));
+
+                        return $z;
+                    }',
+            ],
             'doWhileVarAssignedBeforeContinue2OfANestedLoop' => [
                 'code' => '<?php
                     do {

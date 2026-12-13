@@ -893,8 +893,7 @@ final class ArrayAccessTest extends TestCase
             [
                 '10 PossiblyNullReference',
                 '2 PossiblyInvalidArrayAccess',
-                '3 InvalidArrayAccess',
-                '5 InvalidArrayAccess',
+                '3 PossiblyInvalidArrayAccess',
                 '6 PossiblyInvalidArrayAssignment',
                 '7 PossiblyNullArrayAccess',
                 '8 PossiblyNullArrayAccess',
@@ -1266,7 +1265,6 @@ final class ArrayAccessTest extends TestCase
                 function xml(SimpleXMLElement|false $s): ?SimpleXMLElement { return $s[0]; }
                 function xmlWrite(SimpleXMLElement|false $s): void { $s[0] = "a"; }
                 function xmlIsset(SimpleXMLElement|false $s): bool { return isset($s[0]); }
-                /** @psalm-suppress PossiblyFalseReference */
                 function dom(DOMNodeList|false $s): mixed { return $s[0]; }
                 function objectIsset(string|object $s): bool { return isset($s[0]); }
             ',
@@ -1297,8 +1295,8 @@ final class ArrayAccessTest extends TestCase
                 '27 PossiblyInvalid' . $read . 'false',
                 '28 PossiblyInvalid' . $read . 'false',
                 '29 PossiblyInvalid' . $write . 'false',
-                '32 PossiblyInvalid' . $read . 'false',
-                '33 PossiblyInvalid' . $read . 'object',
+                '31 PossiblyInvalid' . $read . 'false',
+                '32 PossiblyInvalid' . $read . 'object',
             ],
             $issues,
         );
@@ -2097,6 +2095,142 @@ final class ArrayAccessTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'intOffsetOfAShapeReadsOnlyItsIntKeysAndAFallbackOfIntKeys' => [
+                'code' => '<?php
+                    /** @param array{0: int, name: string, ...<string, float>} $p */
+                    function stringFallback(array $p, int $i): void {
+                        $w = $p[$i] ?? null;
+                        /** @psalm-check-type-exact $w = int|null */;
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = int */;
+                    }
+
+                    /** @param array{\'0\': int, name: string} $p */
+                    function numericStringKey(array $p, int $i): void {
+                        $v = $p[$i] ?? null;
+                        /** @psalm-check-type-exact $v = int|null */;
+                    }
+
+                    /**
+                     * @param array{0: int, 1: bool, name: string} $p
+                     * @param int<0, 1> $r
+                     * @param 0|1 $u
+                     * @param non-negative-int $n
+                     */
+                    function offsets(array $p, int $r, int $u, int $n): void {
+                        $x = $p[$r];
+                        /** @psalm-check-type-exact $x = bool|int */;
+                        $y = $p[$u];
+                        /** @psalm-check-type-exact $y = bool|int */;
+                        $z = $p[$n] ?? null;
+                        /** @psalm-check-type-exact $z = bool|int|null */;
+                        if (isset($p[$n])) {
+                            $q = $p[$n];
+                            /** @psalm-check-type-exact $q = bool|int */;
+                        }
+                    }',
+            ],
+            'intOffsetOfAShapeDoesNotReadItsStringKeys' => [
+                'code' => '<?php
+                    /** @param array{data: string, 0: int, ...<int, float>} $p */
+                    function intOffset(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                    }
+
+                    /**
+                     * @template T of int
+                     * @param array{data: string, 0: int, ...<int, float>} $p
+                     * @param T $i
+                     */
+                    function templateOffset(array $p, $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                    }
+
+                    /** @param array{data: string, 0: int, ...<array-key, float>} $p */
+                    function stringOffset(array $p, string $s): void {
+                        $v = $p[$s];
+                        /** @psalm-check-type-exact $v = float|int|string */;
+                    }
+
+                    /** @param array<array-key, array<string, int>> $p */
+                    function nestedWriteInALoop(array $p, int $n): array {
+                        $p["data"] = "x";
+                        $i = 0;
+                        while ($n-- > 0) {
+                            $p[$i]["a"] = 1;
+                            $i++;
+                        }
+                        return $p;
+                    }
+
+                    /** @param array<int, array<string, int>> $p */
+                    function nestedWrite(array $p, int $i): array {
+                        $p["data"] = "x";
+                        $p[$i]["a"] = 1;
+                        return $p;
+                    }
+',
+            ],
+            'intOffsetOfAShapeWithAMixedFallbackIsMixed' => [
+                'code' => '<?php
+                    /** @param array{data: string, 0: int, ...<int, mixed>} $p */
+                    function mixedFallback(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'intOffsetOfAShapeWithAFallbackKeyedByATemplateOfInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int
+                     * @param array{0: int, name: string, ...<K, float>} $p
+                     */
+                    function ofInt(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                    }
+
+                    /**
+                     * @template K of array-key
+                     * @param array{0: int, name: string, ...<K, float>} $p
+                     */
+                    function ofArrayKey(array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                    }',
+            ],
+            'intOffsetOfAShapeWithAFallbackKeyedByTheKeyOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int, string>
+                     * @param T $keys
+                     * @param array{name: string, 0: int, ...<key-of<T>, float>} $p
+                     */
+                    function f(array $keys, array $p, int $i): void {
+                        $v = $p[$i];
+                        /** @psalm-check-type-exact $v = float|int */;
+                        if (is_float($v)) {
+                            echo "float";
+                        }
+                    }',
+            ],
+            'nestedIssetOnAShapeWithAFallbackKeyedByATemplateOfInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int
+                     * @param array{data: array{b: string}, 0: array{a: int}, ...<K, array{c: float}>} $p
+                     */
+                    function g(array $p, int $i): void {
+                        if (isset($p[$i]["c"])) {
+                            $w = $p[$i];
+                            /** @psalm-check-type-exact $w = array{c: float} */;
+                        }
+                    }',
+            ],
             'templateThatIsAnArrayKeyAsAnArrayOffset' => [ // #11477
                 'code' => '<?php
                     /**
@@ -3484,6 +3618,29 @@ final class ArrayAccessTest extends TestCase
                     $value = $data[getOffset()];',
                 'assertions' => [
                     '$value===' => 'int',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'offsetOfLiteralsPartlyOutsideTheKeysOfAShapeIsAValueOfTheShape' => [
+                'code' => '<?php
+                    /** @var array{a: string, b: int} $shape */
+                    $shape = [];
+                    /** @var \'a\'|\'c\' $key */
+                    $key = \'a\';
+                    /** @var list{string, int} $list */
+                    $list = [];
+                    /** @var 1|5 $index */
+                    $index = 1;
+                    /** @var \'a\'|\'b\'|\'c\' $any */
+                    $any = \'a\';
+
+                    $from_shape = $shape[$key];
+                    $from_list = $list[$index];
+                    $from_both = $shape[$any];',
+                'assertions' => [
+                    '$from_shape===' => 'string',
+                    '$from_list===' => 'int',
+                    '$from_both===' => 'int|string',
                 ],
                 'ignored_issues' => ['PossiblyInvalidArrayOffset'],
             ],
@@ -5690,7 +5847,7 @@ final class ArrayAccessTest extends TestCase
             'readingAnOffsetOfADomNodeListOrFalseReportsOnlyTheArrayAccess' => [
                 'code' => '<?php
                     function dom(DOMNodeList|false $s): mixed { return $s[0]; }',
-                'error_message' => 'InvalidArrayAccess',
+                'error_message' => 'PossiblyInvalidArrayAccess',
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],

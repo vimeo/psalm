@@ -38,10 +38,12 @@ use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsIdentical;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TConditional;
@@ -150,6 +152,11 @@ final class FormulaGenerator
                     $left_assertions,
                     static fn(Clause $clause): bool => !self::mentionsAnyAssigned($clause, $right_assigned_ids),
                 ));
+                $left_assertions = self::renameAssignedHaystacks(
+                    $left_assertions,
+                    $right_assigned_ids,
+                    $conditional->right,
+                );
             }
 
             $clauses = [...$left_assertions, ...$right_assertions];
@@ -336,7 +343,7 @@ final class FormulaGenerator
                 );
             }
 
-            $opposite_comparison = self::getOppositeComparison($conditional->expr);
+            $opposite_comparison = self::getOppositeComparison($conditional->expr, $source);
 
             if ($opposite_comparison !== null) {
                 return self::getFormula(
@@ -1412,7 +1419,7 @@ final class FormulaGenerator
         if (!$negated) {
             // the negations of `empty($a[$b[0]])` and `$a > $b` have clauses their formulas have not
             return self::isEmptyOfOffsetWithoutId($conditional, $this_class_name, $source)
-                || self::getOppositeComparison($conditional) !== null;
+                || self::getOppositeComparison($conditional, $source) !== null;
         }
 
         $formula = self::getFormula(
@@ -1582,10 +1589,23 @@ final class FormulaGenerator
     /**
      * The comparison that holds when an order comparison of two variables is false (`$a <= $b` for `$a > $b`).
      * The bounds the comparison takes from the int type of the other operand can't be negated, so the negation is
-     * the formula of this comparison.
+     * the formula of this comparison. Neither can what a call that isn't false asserts (`strpos($a, 'x') === false`).
      */
-    private static function getOppositeComparison(PhpParser\Node\Expr $conditional): ?PhpParser\Node\Expr\BinaryOp
-    {
+    private static function getOppositeComparison(
+        PhpParser\Node\Expr $conditional,
+        FileSource $source,
+    ): ?PhpParser\Node\Expr\BinaryOp {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+            $false_position = AssertionFinder::hasFalseVariable($conditional, self::getNodeData($source));
+            $call = $false_position === AssertionFinder::ASSIGNMENT_TO_LEFT ? $conditional->right : $conditional->left;
+
+            return $false_position !== null
+                && $call instanceof PhpParser\Node\Expr\CallLike
+                && self::getNodeData($source)?->getIfTrueAssertions($call) !== null
+                    ? new VirtualNotIdentical($conditional->left, $conditional->right, $conditional->getAttributes())
+                    : null;
+        }
+
         if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp
             || !$conditional->left instanceof PhpParser\Node\Expr\Variable
             || !$conditional->right instanceof PhpParser\Node\Expr\Variable
@@ -1787,19 +1807,84 @@ final class FormulaGenerator
     private static function mentionsAnyAssigned(Clause $clause, array $assigned_ids): bool
     {
         foreach ($clause->possibilities as $var => $_) {
-            foreach ($assigned_ids as $assigned_id => $_) {
-                if ($var === $assigned_id
-                    || str_starts_with($var, $assigned_id . '[')
-                    || str_starts_with($var, $assigned_id . '->')
-                    || str_starts_with($assigned_id, $var . '[')
-                    || ExpressionIdentifier::dependsOnVar($var, $assigned_id)
-                ) {
-                    return true;
-                }
+            if (self::isChangedByAnyAssigned($var, $assigned_ids)) {
+                return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * @param array<string, true> $assigned_ids
+     * @psalm-pure
+     */
+    private static function isChangedByAnyAssigned(string $var, array $assigned_ids): bool
+    {
+        foreach ($assigned_ids as $assigned_id => $_) {
+            if ($var === $assigned_id
+                || str_starts_with($var, $assigned_id . '[')
+                || str_starts_with($var, $assigned_id . '->')
+                || str_starts_with($assigned_id, $var . '[')
+                || ExpressionIdentifier::dependsOnVar($var, $assigned_id)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * What `in_array($n, $a)` says of `$n` still holds once $expr changes `$a`, but it is about the array `$a` was: an
+     * id that is no variable keeps it apart from what `$a` is now
+     *
+     * @param list<Clause> $clauses
+     * @param array<string, true> $assigned_ids
+     * @return list<Clause>
+     */
+    private static function renameAssignedHaystacks(
+        array $clauses,
+        array $assigned_ids,
+        PhpParser\Node\Expr $expr,
+    ): array {
+        foreach ($clauses as $i => $clause) {
+            $possibilities = [];
+            $renamed = false;
+
+            foreach ($clause->possibilities as $var => $assertions) {
+                foreach ($assertions as $key => $assertion) {
+                    if (($assertion instanceof InArray || $assertion instanceof NotInArray)
+                        && $assertion->haystack !== null
+                        && self::isChangedByAnyAssigned($assertion->haystack, $assigned_ids)
+                    ) {
+                        $assertion = new ($assertion::class)(
+                            $assertion->type,
+                            '*' . (int) $expr->getAttribute('startFilePos') . ':' . $assertion->haystack,
+                            $assertion->always_held,
+                        );
+                        $key = (string) $assertion;
+                        $renamed = true;
+                    }
+
+                    $possibilities[$var][$key] = $assertion;
+                }
+            }
+
+            if ($renamed) {
+                $clauses[$i] = new Clause(
+                    $possibilities,
+                    $clause->creating_conditional_id,
+                    $clause->creating_object_id,
+                    $clause->wedge,
+                    $clause->reconcilable,
+                    $clause->generated,
+                    $clause->redefined_vars,
+                );
+            }
+        }
+
+        return $clauses;
     }
 
     /**

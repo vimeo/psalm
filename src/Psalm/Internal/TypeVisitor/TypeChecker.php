@@ -38,6 +38,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
+use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
@@ -404,13 +405,27 @@ final class TypeChecker extends TypeVisitor
             $this->context_free = false;
         }
 
-        $fq_class_name_lc = strtolower($atomic->value);
+        $fq_class_name = $atomic->value;
+
+        if (!$this->inherited && $atomic->text !== null && $atomic->text !== '') {
+            $written_name = Type::getFQCLNFromString($atomic->text, $this->source->getAliases());
+
+            // a type inherited from another file may be written there with a name that means another class here
+            if ($codebase->classlikes->isDeprecatedAlias($written_name)
+                && $codebase->classlikes->getUnAliasedName($written_name)
+                    === $codebase->classlikes->getUnAliasedName($atomic->value)
+            ) {
+                $fq_class_name = $written_name;
+            }
+        }
+
+        $fq_class_name_lc = strtolower($fq_class_name);
 
         if (!$this->inherited
             && $codebase->classlike_storage_provider->has($fq_class_name_lc)
-            && $this->source->getFQCLN() !== $atomic->value
+            && $this->source->getFQCLN() !== $fq_class_name
             // a method of a trait is checked as a method of the class that uses it
-            && $this->context?->self !== $atomic->value
+            && $this->context?->self !== $fq_class_name
         ) {
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
 
@@ -418,18 +433,18 @@ final class TypeChecker extends TypeVisitor
                 if ($class_storage->is_interface) {
                     IssueBuffer::maybeAdd(
                         new DeprecatedInterface(
-                            'Interface ' . $atomic->value . ' is marked as deprecated',
+                            'Interface ' . $fq_class_name . ' is marked as deprecated',
                             $this->code_location,
-                            $atomic->value,
+                            $fq_class_name,
                         ),
                         $this->source->getSuppressedIssues() + $this->suppressed_issues,
                     );
                 } else {
                     IssueBuffer::maybeAdd(
                         new DeprecatedClass(
-                            'Class ' . $atomic->value . ' is marked as deprecated',
+                            'Class ' . $fq_class_name . ' is marked as deprecated',
                             $this->code_location,
-                            $atomic->value,
+                            $fq_class_name,
                         ),
                         $this->source->getSuppressedIssues() + $this->suppressed_issues,
                     );
@@ -518,6 +533,17 @@ final class TypeChecker extends TypeVisitor
             }
         }
       
+        // a bound may name the template itself (`T of Comparable<T>`) or one after it
+        $written_types = [];
+
+        foreach ($atomic->type_params as $i => $type_param) {
+            if (isset($expected_type_param_keys[$i]) && $atomic->getProjection($i) !== TypeArgumentProjection::Star) {
+                foreach ($expected_type_params[$expected_type_param_keys[$i]] as $defining_class => $_) {
+                    $written_types[$expected_type_param_keys[$i]][$defining_class] = $type_param;
+                }
+            }
+        }
+
         $param_variances = [];
         foreach ($atomic->type_params as $i => $type_param) {
             $declared_variance = $class_storage->getTemplateVariance($i);
@@ -546,6 +572,13 @@ final class TypeChecker extends TypeVisitor
                 $expected_template_name = $expected_type_param_keys[$i];
 
                 foreach ($expected_type_params[$expected_template_name] as $defining_class => $expected_type_param) {
+                    if (TemplateDefaults::isLeftToBound($type_param, $expected_type_param)) {
+                        continue;
+                    }
+
+                    $bound_result = new TemplateResult($expected_type_params, $written_types);
+                    $bound_result->lower_bounds = [...$bound_result->lower_bounds, ...$template_result->lower_bounds];
+
                     $expected_type_param = TemplateInferredTypeReplacer::replace(
                         TypeExpander::expandUnion(
                             $codebase,
@@ -554,7 +587,7 @@ final class TypeChecker extends TypeVisitor
                             null,
                             null,
                         ),
-                        $template_result,
+                        $bound_result,
                         $codebase,
                     );
 

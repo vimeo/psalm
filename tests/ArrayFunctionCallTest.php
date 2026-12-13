@@ -2000,6 +2000,73 @@ final class ArrayFunctionCallTest extends TestCase
                     '$c' => 'non-empty-list<string>',
                 ],
             ],
+            'arrayValuesAndArrayKeysKeepTheCountedSize' => [
+                'code' => '<?php
+                    /** @var array<string, float> */
+                    $a = $_GET["a"];
+                    /** @var array<string, float> */
+                    $atLeast = $_GET["b"];
+                    /** @var array<string, float> */
+                    $big = $_GET["c"];
+
+                    assert(count($a) === 2);
+                    assert(count($atLeast) >= 2);
+                    assert(count($big) === 101);
+
+                    $values = array_values($a);
+                    $keys = array_keys($a);
+                    $reversed = array_values(array_reverse($a));
+                    $filtered_keys = array_keys($a, 1.5, true);
+                    $unpacked_keys = array_keys(...[$a, 1.5]);
+                    $values_at_least = array_values($atLeast);
+                    $big_values = array_values($big);
+                    $big_keys = array_keys($big);
+
+                    $a["k"] = 1.5;
+                    $values_after_write = array_values($a);
+                    array_pop($a);
+                    $values_after_pop = array_values($a);',
+                'assertions' => [
+                    '$values===' => 'list{float, float}',
+                    '$keys===' => 'list{string, string}',
+                    '$reversed===' => 'list{float, float}',
+                    '$filtered_keys===' => 'list<string>',
+                    '$unpacked_keys===' => 'list<string>',
+                    '$values_at_least===' => 'non-empty-list<float>',
+                    '$big_values===' => 'non-empty-list<float>',
+                    '$big_keys===' => 'non-empty-list<string>',
+                    '$values_after_write===' => 'non-empty-list<float>',
+                    '$values_after_pop===' => 'list<float>',
+                ],
+            ],
+            'arrayValuesOfACountedArrayIsATuple' => [
+                'code' => '<?php
+                    /** @param list{string, string} $pair */
+                    function takesPair(array $pair): void { echo $pair[0] . $pair[1]; }
+
+                    /** @param array<string, string> $v */
+                    function f(array $v): void {
+                        if (count($v) === 2) {
+                            takesPair(array_values($v));
+                        }
+                    }',
+            ],
+            'arraySpliceWithAnUnknownReplacementForgetsTheCount' => [
+                'code' => '<?php
+                    /** @var array<string, int> */
+                    $a = $_GET["a"];
+                    assert(count($a) === 2);
+
+                    array_splice($a, 0, 0, json_decode("1"));
+
+                    $count = count($a);
+                    $values = array_values($a);',
+                'assertions' => [
+                    '$count===' => 'int<1, max>',
+                    '$values===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+            ],
             'arrayCombine' => [
                 'code' => '<?php
                     $c = array_combine(["a", "b", "c"], [1, 2, 3]);',
@@ -2852,6 +2919,23 @@ final class ArrayFunctionCallTest extends TestCase
                     if (2 < count($rightCount)) {
                         echo $rightCount[0];
                     }',
+            ],
+            'arraysOfAtLeastTwoItemsCombinedHaveNoExactCount' => [
+                'code' => '<?php
+                    /** @var array<string, int> */
+                    $a = $_GET["a"];
+                    assert(count($a) >= 2);
+
+                    if (rand(0, 1)) {
+                        $a = ["x" => 1, "y" => 2, "z" => 3];
+                    }
+
+                    $count = count($a);
+                    $values = array_values($a);',
+                'assertions' => [
+                    '$count===' => 'int<1, max>',
+                    '$values===' => 'non-empty-list<int>',
+                ],
             ],
             'arrayEmptyArrayAfterCountLessThanOne' => [
                 'code' => '<?php
@@ -4998,10 +5082,35 @@ final class ArrayFunctionCallTest extends TestCase
                     $c = array_chunk($arr, 2);
                     ',
                 'assertions' => [
-                    '$a' => 'list<non-empty-list<int>>',
+                    '$a' => 'non-empty-list<non-empty-list<int>>',
                     '$b' => 'list<non-empty-list<string>>',
                     '$c' => 'list<non-empty-list<float>>',
                 ],
+            ],
+            'arrayChunkOfANonEmptyArrayIsANonEmptyList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $nonEmptyList
+                     * @param non-empty-array<string, int> $nonEmptyArray
+                     * @param array{a: int, b?: int} $shape
+                     * @param array{a?: int} $optionalShape
+                     * @param list<int> $list
+                     * @param array<string, int> $array
+                     */
+                    function f(array $nonEmptyList, array $nonEmptyArray, array $shape, array $optionalShape, array $list, array $array): void {
+                        $a = array_chunk($nonEmptyList, 2);
+                        $b = array_chunk($nonEmptyArray, 2, true);
+                        $c = array_chunk($shape, 2);
+                        $d = array_chunk($optionalShape, 2);
+                        $e = array_chunk($list, 2);
+                        $g = array_chunk($array, 2, true);
+                        /** @psalm-check-type-exact $a = non-empty-list<non-empty-list<int>> */;
+                        /** @psalm-check-type-exact $b = non-empty-list<non-empty-array<string, int>> */;
+                        /** @psalm-check-type-exact $c = non-empty-list<non-empty-list<int>> */;
+                        /** @psalm-check-type-exact $d = list<non-empty-list<int>> */;
+                        /** @psalm-check-type-exact $e = list<non-empty-list<int>> */;
+                        /** @psalm-check-type-exact $g = list<non-empty-array<string, int>> */;
+                    }',
             ],
             'arrayChunkPreservedKeys' => [
                 'code' => '<?php
@@ -5012,7 +5121,7 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var array<string, float> $arr */
                     $c = array_chunk($arr, 2, true);',
                 'assertions' => [
-                    '$a' => 'list<non-empty-array<string, int>>',
+                    '$a' => 'non-empty-list<non-empty-array<string, int>>',
                     '$b' => 'list<non-empty-array<int<0, max>, string>>',
                     '$c' => 'list<non-empty-array<string, float>>',
                 ],
@@ -5066,7 +5175,7 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var mixed[] $arr */
                     $c = array_chunk($arr, 2);',
                 'assertions' => [
-                    '$a' => 'list<non-empty-list<mixed>>',
+                    '$a' => 'non-empty-list<non-empty-list<mixed>>',
                     '$b' => 'list<non-empty-list<mixed>>',
                     '$c' => 'list<non-empty-list<mixed>>',
                 ],
@@ -5104,6 +5213,21 @@ final class ArrayFunctionCallTest extends TestCase
                             $chars,
                             array_slice($chars, 1)
                         );
+                    }',
+            ],
+            'arrayChangeKeyCaseOfNonEmptyArrayIsNonEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<string, int> $nonEmpty
+                     * @param array<string, int> $any
+                     */
+                    function f(array $nonEmpty, array $any): void {
+                        $a = array_change_key_case($nonEmpty);
+                        $b = array_change_key_case($nonEmpty, CASE_UPPER);
+                        $c = array_change_key_case($any);
+                        /** @psalm-check-type-exact $a = non-empty-array<string, int> */;
+                        /** @psalm-check-type-exact $b = non-empty-array<string, int> */;
+                        /** @psalm-check-type-exact $c = array<string, int> */;
                     }',
             ],
             'arrayFillKeys' => [

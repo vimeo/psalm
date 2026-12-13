@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use ArgumentCountError;
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\RedundantFunctionCall;
 use Psalm\Issue\TooFewArguments;
@@ -67,6 +68,10 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
             $type = $node_type_provider->getType($call_arg->value);
             if ($type === null) {
                 continue;
+            }
+
+            if ($call_arg->unpack) {
+                $type = ArrayAnalyzer::getUnpackedType($statements_source->getCodebase(), $type);
             }
 
             // if it's an array, used with splat operator

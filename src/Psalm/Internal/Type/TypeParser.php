@@ -1285,12 +1285,6 @@ final class TypeParser
                 throw new TypeParseTreeException('class-string param can only target to named or callable objects');
             }
 
-            assert(
-                $types !== [],
-                'Since `Union` cannot be empty and all non-supported atomics lead to thrown exception,'
-                .' we can safely assert that the types array is non-empty.',
-            );
-
             return new Union($types);
         }
 

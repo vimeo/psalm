@@ -6261,6 +6261,19 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateBoundedByItselfWithADefault' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Version implements Comparable {}
+
+                    /** @template T of Comparable<T> = Version */
+                    abstract class Repository {}
+
+                    function f(Repository $repository): void {}',
+            ],
             'classTemplateDefaultUsingKeyOfAnEarlierTemplate' => [
                 'code' => '<?php
                     /**
@@ -9248,6 +9261,21 @@ final class ClassTemplateTest extends TestCase
                      */
                     abstract class Bad {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:24 - The default string of template T is not within its bound int',
+            ],
+            'classTemplateDefaultOutsideItsOwnBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> = Other */
+                    abstract class Repository {}',
+                'error_message' => 'The default Other of template T is not within its bound Comparable<Other',
             ],
             'classTemplateDefaultUsingLaterTemplate' => [
                 'code' => '<?php

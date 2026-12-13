@@ -78,6 +78,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 use ReflectionProperty;
+use WeakMap;
 
 use function array_all;
 use function array_any;
@@ -135,6 +136,21 @@ final class TypeExpander
         TClosedResource::class => true,
         TObject::class => true,
     ];
+
+    /**
+     * The unions whose types combining leaves as they are
+     *
+     * @var ?WeakMap<Union, true>
+     */
+    private static ?WeakMap $combined = null;
+
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$combined = null;
+    }
 
     /**
      * @param bool $final whether `static` is the class of $static_class_type, not late static: the class is final, or
@@ -204,8 +220,16 @@ final class TypeExpander
 
         // combining can still simplify the parts, e.g. drop a subclass of another class of the union
         if (!$changed && count($new_return_type_parts) > 1) {
-            $fleshed_out_type = TypeCombiner::combineKeepingNeverBoundVariables($new_return_type_parts, $codebase);
-            $changed = $fleshed_out_type->getAtomicTypes() !== $return_type->getAtomicTypes();
+            self::$combined ??= new WeakMap();
+
+            if (!isset(self::$combined[$return_type])) {
+                $fleshed_out_type = TypeCombiner::combineKeepingNeverBoundVariables($new_return_type_parts, $codebase);
+                $changed = $fleshed_out_type->getAtomicTypes() !== $return_type->getAtomicTypes();
+
+                if (!$changed) {
+                    self::$combined[$return_type] = true;
+                }
+            }
         }
 
         // keeps the type, its cached ids and the types that hold it, with what a rebuilt type would reset
@@ -409,7 +433,6 @@ final class TypeExpander
     /**
      * @param-out Atomic $return_type
      * @return non-empty-list<Atomic>
-     * @psalm-suppress ConflictingReferenceConstraint, ReferenceConstraintViolation The output type is always Atomic
      * @psalm-suppress ComplexMethod
      */
     private static function expandAtomicOfAnyOrigin(
@@ -1486,8 +1509,14 @@ final class TypeExpander
         } elseif ($parent_class && $return_type_lc === 'parent') {
             $return_type = $return_type->setValue($parent_class);
         } else {
-            $new_value = $codebase->classlikes->getUnAliasedName($return_type->value);
+            $written_value = $return_type->value;
+            $new_value = $codebase->classlikes->getUnAliasedName($written_value);
             $return_type = $return_type->setValue($new_value);
+
+            if ($new_value !== $written_value && $return_type->text === null) {
+                /** @psalm-suppress InaccessibleProperty setValue() just cloned the type */
+                $return_type->text = '\\' . $written_value;
+            }
         }
 
         return $return_type;

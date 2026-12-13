@@ -4034,6 +4034,20 @@ final class ForeachTest extends TestCase
                     '$z===' => '1|2',
                 ],
             ],
+            'foreachOverNonEmptyArrayVarAssignedBeforeTheContinueOfABodyEndingInAThrow' => [
+                'code' => '<?php
+                    function f(): int {
+                        foreach ([1, 2] as $_) {
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            throw new Exception();
+                        }
+
+                        return $z;
+                    }',
+            ],
             'foreachOverNonEmptyArrayOffsetNotAssignedBeforeOneOfTheContinuesKeepsItsType' => [
                 'code' => '<?php
                     final class C {

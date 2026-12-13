@@ -29137,7 +29137,6 @@ return array (
     -1 => 'array<array-key, mixed>|false|int|null',
     'stream' => 'resource',
     'format' => 'string',
-    '&...w vars=' => 'mixed',
   ),
   'fscanf\'1' => 
   array (
