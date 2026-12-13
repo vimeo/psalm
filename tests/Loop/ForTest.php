@@ -350,7 +350,7 @@ final class ForTest extends TestCase
                             if ($i < 10) {
                                 continue;
                             }
-                            /** @psalm-check-type-exact $i = int<10, max> */;
+                            /** @psalm-check-type-exact $i = int<10, 12> */;
                             return $i;
                         }
                     }',
@@ -766,6 +766,90 @@ final class ForTest extends TestCase
                 'assertions' => [
                     '$z===' => '1|2',
                 ],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInAReturn' => [
+                'code' => '<?php
+                    function fetch(string $url): string {
+                        for ($attempt = 1; $attempt <= 3; $attempt++) {
+                            $body = file_get_contents($url);
+                            if ($body === false) {
+                                $error = "attempt $attempt failed";
+                                continue;
+                            }
+
+                            return $body;
+                        }
+
+                        throw new RuntimeException($error);
+                    }',
+            ],
+            'forExceptionCaughtBeforeAContinueIsDefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function send(): string {
+                        return "ok";
+                    }
+
+                    function retry(): string {
+                        for ($attempt = 1; $attempt <= 3; $attempt++) {
+                            try {
+                                return send();
+                            } catch (RuntimeException $e) {
+                                continue;
+                            }
+                        }
+
+                        throw $e;
+                    }',
+            ],
+            'forVarsHoldWhatTheContinuesOfABodyEndingInAThrowLeft' => [
+                'code' => '<?php
+                    $before = rand(0, 1) ? "x" : null;
+                    for ($i = 0; $i < 3; $i++) {
+                        $reassigned = 1;
+                        if (rand(0, 1)) {
+                            $before = "a";
+                            $reassigned = "a";
+                            continue;
+                        }
+                        if (rand(0, 1)) {
+                            $before = "b";
+                            $reassigned = "b";
+                            continue;
+                        }
+                        throw new Exception();
+                    }',
+                'assertions' => [
+                    '$before===' => "'a'|'b'",
+                    '$reassigned===' => "'a'|'b'",
+                ],
+            ],
+            'forVarAssignedBeforeContinue2OfABodyEndingInAThrow' => [
+                'code' => '<?php
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            foreach ([1, 2] as $j) {
+                                if (rand(0, 1)) {
+                                    $z = $j;
+                                    continue 2;
+                                }
+                            }
+                            throw new Exception();
+                        }
+
+                        return $z;
+                    }',
+            ],
+            'postExpressionReadsAVarAssignedBeforeTheContinueOfABodyEndingInAReturn' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 3; $i++, print $z) {
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            return;
+                        }
+                    }',
             ],
             'forAlwaysEnteredVarDefinedBeforeIsAssignedBeforeContinue' => [
                 'code' => '<?php
@@ -1187,6 +1271,21 @@ final class ForTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'forPossiblyNotEnteredVarAssignedBeforeTheContinueOfABodyEndingInAReturn' => [
+                'code' => '<?php
+                    function f(int $n): int {
+                        for ($i = 0; $i < $n; $i++) {
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            return 2;
+                        }
+
+                        return $z;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'postExpressionAfterAContinueTheBodyDidNotNarrowBeforeIsPossiblyNull' => [
                 'code' => '<?php
                     final class A { public int $n = 0; }
@@ -1259,6 +1358,56 @@ final class ForTest extends TestCase
                         }
 
                         return $z;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'forVarNotAssignedBeforeOneOfTheContinuesOfABodyEndingInAReturn' => [
+                'code' => '<?php
+                    function f(): int {
+                        for ($i = 0; $i < 10; $i++) {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            return 2;
+                        }
+
+                        return $z;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'forVarNotAssignedBeforeABreakOfABodyEndingInAReturn' => [
+                'code' => '<?php
+                    function f(): int {
+                        for ($i = 0; $i < 10; $i++) {
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            return 2;
+                        }
+
+                        return $z;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'forVarAssignedBeforeAContinueIsUndefinedInTheFirstIterationOfABodyEndingInAReturn' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 10; $i++) {
+                            echo $z;
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            return;
+                        }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
