@@ -72,7 +72,6 @@ use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
-use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
@@ -1142,6 +1141,21 @@ final class Codebase
             && isset($this->issues_to_fix[$issue_type])
             && !$this->config->suppressesIssueType($suppressed_issues, $issue_type)
             && $this->config->getReportingLevelForIssue($issue) !== Config::REPORT_SUPPRESS;
+    }
+
+    /**
+     * Whether Psalter was asked to fix the issue type, and neither $suppressed_issues nor an issue handler of the
+     * config suppresses it in the file
+     *
+     * @internal
+     * @param array<array-key, string> $suppressed_issues
+     */
+    public function shouldFixIssueType(string $issue_type, string $file_path, array $suppressed_issues): bool
+    {
+        return $this->alter_code
+            && isset($this->issues_to_fix[$issue_type])
+            && !$this->config->suppressesIssueType($suppressed_issues, $issue_type)
+            && $this->config->getReportingLevelForFile($issue_type, $file_path) !== Config::REPORT_SUPPRESS;
     }
 
     /**

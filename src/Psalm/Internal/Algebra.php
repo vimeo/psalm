@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal;
 
 use Psalm\Exception\ComplicatedExpressionException;
-use Psalm\Internal\Perf;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\Falsy;
