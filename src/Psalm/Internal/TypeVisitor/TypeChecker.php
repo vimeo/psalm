@@ -557,7 +557,7 @@ final class TypeChecker extends TypeVisitor
                 $expected_template_name = $expected_type_param_keys[$i];
 
                 foreach ($expected_type_params[$expected_template_name] as $defining_class => $expected_type_param) {
-                    if (TemplateDefaults::isLeftToBound($type_param, $expected_type_param)) {
+                    if (TemplateDefaults::isLeftToBound($type_param, $expected_type_param, $class_storage->name)) {
                         continue;
                     }
 

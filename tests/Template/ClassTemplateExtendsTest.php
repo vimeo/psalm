@@ -533,6 +533,22 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @param Graph<City, Road> $graph */
                     function f(Graph $graph): void {}',
             ],
+            'templatesBoundedByEachOtherAreFilledInAClassNameWithoutTypeArguments' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {}
+
+                    function f(Graph $graph): void {}',
+            ],
             'subclassAssertedOfAGenericParentTakesTheTypeArgumentsOfTheParent' => [
                 'code' => '<?php
                     /**
@@ -7825,6 +7841,24 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'writtenTypeArgumentsOfTemplatesBoundedByEachOtherAreStillChecked' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {}
+
+                    /** @param Graph<Node<int>, Edge<string>> $graph */
+                    function f(Graph $graph): void {}',
+                'error_message' => 'InvalidTemplateParam',
+            ],
             'classImplementingADiamondOfInterfacesDoesNotFitTheirParentOfAnotherArgument' => [
                 'code' => '<?php
                     /** @template A */
