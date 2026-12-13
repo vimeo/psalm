@@ -5442,6 +5442,91 @@ final class ArrayAssignmentTest extends TestCase
                     }
                 PHP,
             ],
+            'appendAfterAWriteToAnotherItemInATernaryOrByReferenceKeepsThatItemPossiblyEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, non-empty-list<int>> $a */
+                    function ternary(array $a, string $k, string $j, bool $b): void
+                    {
+                        $a[$k] = [];
+                        $written = $b ? ($a[$j] = []) : null;
+                        $a[$k][] = 1;
+
+                        foreach ($a as $l) {
+                            if ($l === []) {
+                                echo $written === null ? 'a' : 'b';
+                            }
+                        }
+                    }
+
+                    /** @param array<string, non-empty-list<int>> $a */
+                    function reference(array $a, string $k, string $j): void
+                    {
+                        $a[$k] = [];
+                        $item = &$a[$j];
+                        $item = [];
+                        $a[$k][] = 1;
+
+                        foreach ($a as $l) {
+                            if ($l === []) {
+                                echo 'empty';
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'nestedWritesAfterAnIfInAnotherIfOrBeforeAnUnrelatedIfFillTheItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<array{string, string, int}> */
+                    function getRows(): array {
+                        return [];
+                    }
+
+                    $inner = [];
+                    $else = [];
+                    $first = [];
+                    $second = [];
+                    $unrelated = [];
+                    foreach (getRows() as [$k, $j, $v]) {
+                        if ($v > 2) {
+                            if (!isset($inner[$k])) {
+                                $inner[$k] = [];
+                            }
+                            $inner[$k][] = $k;
+                        } else {
+                            if (empty($else[$k])) {
+                                $else[$k] = [];
+                            }
+                            $else[$k][] = $k;
+                        }
+
+                        if (empty($first[$k])) {
+                            $first[$k] = [];
+                        }
+                        if (empty($second[$j])) {
+                            $second[$j] = [];
+                        }
+                        $first[$k][] = $j;
+                        $second[$j][] = $k;
+
+                        if (empty($unrelated[$k])) {
+                            $unrelated[$k] = [];
+                        }
+                        if ($v > 2) {
+                            echo $v;
+                        }
+                        $unrelated[$k][] = $j;
+                    }
+                PHP,
+                'assertions' => [
+                    '$inner===' => 'array<string, non-empty-list<string>>',
+                    '$else===' => 'array<string, non-empty-list<string>>',
+                    '$first===' => 'array<string, non-empty-list<string>>',
+                    '$second===' => 'array<string, non-empty-list<string>>',
+                    '$unrelated===' => 'array<string, non-empty-list<string>>',
+                ],
+            ],
             'appendAfterAnAppendToAnotherItemKeepsThatItem' => [
                 'code' => <<<'PHP'
                     <?php

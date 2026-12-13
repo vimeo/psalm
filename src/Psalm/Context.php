@@ -1648,7 +1648,8 @@ final class Context
     /**
      * Whether the item (`$a[$k]`) is still the one the last write recorded in $arrays_before_item_writes wrote to: it
      * is known since, or neither it nor its key was stamped in $parent_remove_vars. The write in progress stamps the
-     * array too. Assigning the array or the key drops the record, see removeDescendents()
+     * array too. Assigning the array or the key drops the record, see removeDescendents(). A reference to an item of
+     * the array may write to it without the array being assigned.
      *
      * @internal
      * @psalm-mutation-free
@@ -1659,11 +1660,17 @@ final class Context
             return false;
         }
 
+        [,, $array_var_id, $stamps] = $this->arrays_before_item_writes[$item_var_id];
+
+        foreach ($this->references_in_scope as $referenced_var_id) {
+            if (str_starts_with($referenced_var_id, $array_var_id . '[')) {
+                return false;
+            }
+        }
+
         if (isset($this->vars_in_scope[$item_var_id]) && !$this->vars_in_scope[$item_var_id]->possibly_undefined) {
             return true;
         }
-
-        $stamps = $this->arrays_before_item_writes[$item_var_id][3];
 
         foreach ($this->parent_remove_vars as $var_id => $stamp) {
             if (($stamps[$var_id] ?? null) !== $stamp
@@ -1911,6 +1918,13 @@ final class Context
             // an older stamp than this context's is one the nested scope was cloned with before a sibling scope
             // changed the variable (an else after its if), not a change of its own
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
+                // the nested scope may have written to other items of the array
+                foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
+                    if ($array_var_id === $var_id) {
+                        unset($this->arrays_before_item_writes[$item_var_id]);
+                    }
+                }
+
                 if ($this->inside_conditional) {
                     $this->parent_remove_vars[$var_id] = $stamp;
                 } elseif ($statements_analyzer) {

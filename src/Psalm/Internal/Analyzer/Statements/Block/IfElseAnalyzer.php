@@ -494,9 +494,7 @@ final class IfElseAnalyzer
             $codebase,
         );
 
-        if ($if_scope->end_contexts) {
-            self::mergeArraysBeforeItemWrites($context, $if_scope->end_contexts, $codebase);
-        }
+        self::mergeArraysBeforeItemWrites($context, $if_scope->end_contexts, $pre_if_vars, $codebase);
 
         self::addBranchAssignmentOffsets($context, $if_scope);
 
@@ -620,58 +618,62 @@ final class IfElseAnalyzer
 
     /**
      * After `if (!isset($a[$k])) { $a[$k] = []; }`, the items of the array but `$a[$k]` are those it had before the
-     * write in the branches that write to the item, and those it has in the other branches
+     * write in the branches that write to the item, and those it has in the other branches. An item known before the
+     * `if` that a branch forgot is not known after it either.
      *
-     * @param non-empty-list<Context> $end_contexts
+     * @param list<Context> $end_contexts
+     * @param array<string, Union> $pre_if_vars
      */
     private static function mergeArraysBeforeItemWrites(
         Context $context,
         array $end_contexts,
+        array $pre_if_vars,
         Codebase $codebase,
     ): void {
         $array_var_ids = [];
-        $forgotten_item_ids = [];
+        $arrays_before = [];
 
-        foreach ($end_contexts as $end_context) {
-            foreach ($end_context->arrays_before_item_writes as $item_var_id => [, $array_type_id, $array_var_id]) {
-                if (isset($end_context->vars_in_scope[$item_var_id], $end_context->vars_in_scope[$array_var_id])
+        foreach ($end_contexts as $i => $end_context) {
+            $arrays_before[$i] = [];
+
+            foreach ($end_context->arrays_before_item_writes as $item_var_id => $item_write) {
+                [$array_before, $array_type_id, $array_var_id] = $item_write;
+
+                if (isset($end_context->vars_in_scope[$array_var_id])
                     && $end_context->vars_in_scope[$array_var_id]->getId() === $array_type_id
+                    && $end_context->isItemOfItsLastWrite($item_var_id)
                 ) {
                     $array_var_ids[$item_var_id] = $array_var_id;
-                } else {
-                    $forgotten_item_ids[$item_var_id] = true;
+                    $arrays_before[$i][$item_var_id] = $array_before;
                 }
             }
         }
 
         $context->arrays_before_item_writes = [];
 
-        foreach (array_diff_key($array_var_ids, $forgotten_item_ids) as $item_var_id => $array_var_id) {
-            if (!isset($context->vars_in_scope[$array_var_id])) {
-                continue;
-            }
+        foreach ($array_var_ids as $item_var_id => $array_var_id) {
+            $merged_array_before = null;
 
-            $array_before = null;
+            foreach ($end_contexts as $i => $end_context) {
+                $array_before = $arrays_before[$i][$item_var_id] ?? $end_context->vars_in_scope[$array_var_id] ?? null;
 
-            foreach ($end_contexts as $end_context) {
-                if (!isset($end_context->vars_in_scope[$array_var_id])) {
+                if ($array_before === null
+                    || (isset($pre_if_vars[$item_var_id]) && !isset($end_context->vars_in_scope[$item_var_id]))
+                ) {
                     continue 2;
                 }
 
-                $array_before = Type::combineUnionTypes(
-                    $array_before,
-                    $end_context->arrays_before_item_writes[$item_var_id][0]
-                        ?? $end_context->vars_in_scope[$array_var_id],
-                    $codebase,
-                );
+                $merged_array_before = Type::combineUnionTypes($merged_array_before, $array_before, $codebase);
             }
 
-            $context->arrays_before_item_writes[$item_var_id] = [
-                $array_before,
-                $context->vars_in_scope[$array_var_id]->getId(),
-                $array_var_id,
-                $context->parent_remove_vars,
-            ];
+            if ($merged_array_before !== null && isset($context->vars_in_scope[$array_var_id])) {
+                $context->arrays_before_item_writes[$item_var_id] = [
+                    $merged_array_before,
+                    $context->vars_in_scope[$array_var_id]->getId(),
+                    $array_var_id,
+                    $context->parent_remove_vars,
+                ];
+            }
         }
     }
 
