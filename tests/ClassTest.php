@@ -1606,6 +1606,29 @@ final class ClassTest extends TestCase
                 'ignored_issues' => ['TypeDoesNotContainType'],
                 'php_version' => '8.0',
             ],
+            'deprecatedAliasNamedAsATypeInheritedFromAnotherNamespace' => [
+                'code' => '<?php
+                    namespace Lib {
+                        class Foo {}
+                        class Api {
+                            /** @param Foo $p */
+                            public function m($p): void {}
+                        }
+                    }
+                    namespace App {
+                        if (false) {
+                            /** @deprecated */
+                            class Foo {}
+                        }
+                        class Bar {}
+                        class_alias("App\Bar", "App\Foo");
+                        class Kid extends \Lib\Api {
+                            public function m($p): void {}
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType', 'MissingParamType'],
+            ],
             'childOfAnAliasWhoseDeclarationThatNeverRunsIsFinal' => [
                 'code' => '<?php
                     if (false) {

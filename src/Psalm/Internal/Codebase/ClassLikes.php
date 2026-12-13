@@ -868,7 +868,9 @@ final class ClassLikes
         } while (!isset($seen_names[strtolower($name)]));
 
         // aliases of each other, in branches that don't run together
-        return $never_declared_name ?? $alias_name;
+        return $this->existing_classlikes_lc[strtolower($alias_name)] ?? false
+            ? $alias_name
+            : $never_declared_name ?? $alias_name;
     }
 
     public function consolidateAnalyzedData(Methods $methods, ?Progress $progress, bool $find_unused_code): void

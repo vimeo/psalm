@@ -410,7 +410,11 @@ final class TypeChecker extends TypeVisitor
         if (!$this->inherited && $atomic->text !== null && $atomic->text !== '') {
             $written_name = Type::getFQCLNFromString($atomic->text, $this->source->getAliases());
 
-            if ($codebase->classlikes->isDeprecatedAlias($written_name)) {
+            // a type inherited from another file may be written there with a name that means another class here
+            if ($codebase->classlikes->isDeprecatedAlias($written_name)
+                && $codebase->classlikes->getUnAliasedName($written_name)
+                    === $codebase->classlikes->getUnAliasedName($atomic->value)
+            ) {
                 $fq_class_name = $written_name;
             }
         }
