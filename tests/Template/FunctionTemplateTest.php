@@ -220,6 +220,40 @@ final class FunctionTemplateTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingClosureParamType', 'MissingClosureReturnType', 'MixedArgument'],
             ],
+            'methodTemplateBoundedByAClassTemplateGivenMixedIsWhatTheClassTemplateIs' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /**
+                         * @template U of T
+                         * @param U $u
+                         * @return U
+                         */
+                        public function same(mixed $u): mixed { return $u; }
+
+                        /**
+                         * @template U of list<T>
+                         * @param U $u
+                         * @return U
+                         */
+                        public function sameList(mixed $u): mixed { return $u; }
+                    }
+
+                    /** @var Box<int> $box */
+                    $box = new Box();
+
+                    /** @var mixed $mixed */
+                    $mixed = $_GET["x"];
+
+                    $same = $box->same($mixed);
+                    $list = $box->sameList($mixed);',
+                'assertions' => [
+                    '$same===' => 'int',
+                    '$list===' => 'list<int>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.1',
+            ],
             'templateBoundedByATemplateGivenMixedIsWhatItsBoundWasInferredAs' => [
                 'code' => '<?php
                     /**
