@@ -47,7 +47,6 @@ use Psalm\Issue\PossiblyUnusedProperty;
 use Psalm\Issue\RedundantCast;
 use Psalm\Issue\RedundantCastGivenDocblockType;
 use Psalm\Issue\UnnecessaryVarAnnotation;
-use Psalm\Issue\UnusedConstructor;
 use Psalm\Issue\UnusedMethod;
 use Psalm\Issue\UnusedProperty;
 use Psalm\Issue\UnusedVariable;
@@ -190,7 +189,6 @@ final class ProjectAnalyzer
         PossiblyUnusedProperty::class,
         RedundantCast::class,
         RedundantCastGivenDocblockType::class,
-        UnusedConstructor::class,
         UnusedMethod::class,
         UnusedProperty::class,
         UnusedVariable::class,

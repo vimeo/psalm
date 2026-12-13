@@ -381,9 +381,16 @@ final class UnusedCodeTest extends TestCase
                     return $b->$name;
                 }
 
+                final class E {
+                    private function __construct(int $x) { echo $x; }
+
+                    public static function make(): void {}
+                }
+
                 new A();
                 echo (new C())->used, (new C())->getUsed();
                 new D();
+                E::make();
             ',
         );
         $this->analyzeFile($file_path, new Context(), false);
@@ -403,6 +410,7 @@ final class UnusedCodeTest extends TestCase
                 'PossiblyUnusedProperty $promoted' => false,
                 'PossiblyUnusedProperty $public_property' => true,
                 'PossiblyUnusedProperty $same_line' => false,
+                'UnusedConstructor __construct' => false,
                 'UnusedMethod privateMethod' => true,
                 'UnusedMethod sameLineMethod' => false,
                 'UnusedProperty $private_property' => true,

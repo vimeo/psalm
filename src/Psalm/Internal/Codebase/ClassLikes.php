@@ -2522,20 +2522,15 @@ final class ClassLikes
                         );
                     }
 
-                    // --issues=UnusedMethod removes this constructor as well as an unused method
-                    $issue_name = 'UnusedMethod';
-                    if ($method_name === '__construct'
-                        && isset($project_analyzer->getIssuesToFix()['UnusedConstructor'])
-                    ) {
-                        $issue_name = 'UnusedConstructor';
-                    }
-
+                    // psalter never removes a private constructor: without it `new` works outside the class
                     self::reportOrRemoveUnused(
                         $issue,
                         $method_storage->suppressed_issues,
                         $method_storage->stmt_location,
-                        !$declaring_classlike_storage->is_trait && !$has_variable_calls,
-                        $issue_name,
+                        !$declaring_classlike_storage->is_trait
+                            && !$has_variable_calls
+                            && $method_name !== '__construct',
+                        'UnusedMethod',
                     );
                 }
             } else {
