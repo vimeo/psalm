@@ -116,8 +116,10 @@ class NumberFormatter
     /** @psalm-capabilities read-props */
     public function getAttribute(int $attribute): false|float|int {}
 
+    /** @psalm-capabilities read-props */
     public function getErrorCode(): int {}
 
+    /** @psalm-capabilities read-props */
     public function getErrorMessage(): string {}
 
     /** @psalm-capabilities read-props */
@@ -189,8 +191,10 @@ class IntlDateFormatter
     /** @psalm-capabilities read-props */
     public function getDateType(): false|int {}
 
+    /** @psalm-capabilities read-props */
     public function getErrorCode(): int {}
 
+    /** @psalm-capabilities read-props */
     public function getErrorMessage(): string {}
 
     /** @psalm-capabilities read-props */
@@ -277,8 +281,10 @@ class Collator
     /** @psalm-capabilities read-props */
     public function getAttribute(int $attribute): false|int {}
 
+    /** @psalm-capabilities read-props */
     public function getErrorCode(): int {}
 
+    /** @psalm-capabilities read-props */
     public function getErrorMessage(): string {}
 
     /** @psalm-capabilities read-props */

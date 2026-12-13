@@ -46,9 +46,6 @@ final class Reflection
     /**
      * What the builtin methods that aren't impure may do. Creating or rebinding a closure is not an effect:
      * what the closure does is carried by its type, which ClosureReturnTypeProvider keeps.
-     *
-     * The getErrorCode() and getErrorMessage() of the intl classes are left out: the other getters change what
-     * they return, so their results may not be memoized.
      */
     private const METHOD_CAPABILITIES = [
         'closure::bind' => Capabilities::NONE,
@@ -63,6 +60,8 @@ final class Reflection
         'intlcalendar::getactualminimum' => Capabilities::READ_PROPS,
         'intlcalendar::getavailablelocales' => Capabilities::NONE,
         'intlcalendar::getdayofweektype' => Capabilities::READ_PROPS,
+        'intlcalendar::geterrorcode' => Capabilities::READ_PROPS,
+        'intlcalendar::geterrormessage' => Capabilities::READ_PROPS,
         'intlcalendar::getfirstdayofweek' => Capabilities::READ_PROPS,
         'intlcalendar::getgreatestminimum' => Capabilities::READ_PROPS,
         'intlcalendar::getkeywordvaluesforlocale' => Capabilities::NONE,
@@ -96,6 +95,8 @@ final class Reflection
         'intltimezone::getdisplayname' => Capabilities::READ_PROPS | Capabilities::READ_GLOBALS,
         'intltimezone::getdstsavings' => Capabilities::READ_PROPS,
         'intltimezone::getequivalentid' => Capabilities::NONE,
+        'intltimezone::geterrorcode' => Capabilities::READ_PROPS,
+        'intltimezone::geterrormessage' => Capabilities::READ_PROPS,
         'intltimezone::getgmt' => Capabilities::NONE,
         'intltimezone::getianaid' => Capabilities::NONE,
         'intltimezone::getid' => Capabilities::READ_PROPS,
@@ -109,6 +110,8 @@ final class Reflection
         'intltimezone::hassamerules' => Capabilities::READ_PROPS,
         'intltimezone::todatetimezone' => Capabilities::READ_PROPS,
         'intltimezone::usedaylighttime' => Capabilities::READ_PROPS,
+        'messageformatter::geterrorcode' => Capabilities::READ_PROPS,
+        'messageformatter::geterrormessage' => Capabilities::READ_PROPS,
         'messageformatter::getlocale' => Capabilities::READ_PROPS,
         'messageformatter::getpattern' => Capabilities::READ_PROPS,
         'normalizer::getrawdecomposition' => Capabilities::NONE,
